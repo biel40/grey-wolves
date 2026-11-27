@@ -18,8 +18,8 @@ describe('pause menu audio settings', () => {
   });
 
   it('shows saved values and sends changes without closing the pause menu', () => {
-    const onVolumeChange = vi.fn();
-    const onMutedChange = vi.fn();
+    const onVolumeChange = vi.fn<(volume: number) => void>();
+    const onMutedChange = vi.fn<(muted: boolean) => void>();
     menu = new PauseMenu(document.body, {
       ...scenario,
       audioSettings: { volume: 0.68, muted: true, onVolumeChange, onMutedChange },

@@ -1,4 +1,5 @@
 import type { AbstractEngine } from '@babylonjs/core/Engines/abstractEngine';
+import { GameAudio } from '../audio/gameAudio.ts';
 import type { FrameScheduler } from '../core/gameLoop.ts';
 import { ActionState } from '../core/input/actions.ts';
 import { DEFAULT_KEY_BINDINGS, type KeyBindings } from '../core/input/keyBindings.ts';
@@ -40,6 +41,7 @@ export interface GameAppOptions {
 export class GameApp implements Disposable {
   readonly actions = new ActionState();
   readonly #options: GameAppOptions;
+  readonly #audio: GameAudio;
   readonly #keyboard: KeyboardInput;
   readonly #touchHelm: TouchHelm;
   #session: GameSession | null = null;
@@ -52,9 +54,11 @@ export class GameApp implements Disposable {
     this.#options = options;
     this.#quality = options.quality ?? DEFAULT_GRAPHICS_QUALITY;
     this.#lighting = options.lighting ?? DEFAULT_LIGHTING_PRESET;
+    const host = options.window ?? window;
+    this.#audio = new GameAudio(host);
     this.#keyboard = new KeyboardInput(
       this.actions,
-      options.window ?? window,
+      host,
       options.bindings ?? DEFAULT_KEY_BINDINGS,
     );
     this.#touchHelm = new TouchHelm(options.uiRoot, this.actions);
@@ -63,6 +67,7 @@ export class GameApp implements Disposable {
     } catch (error) {
       this.#touchHelm.dispose();
       this.#keyboard.dispose();
+      this.#audio.dispose();
       throw error;
     }
   }
@@ -101,6 +106,7 @@ export class GameApp implements Disposable {
     this.#keyboard.setFreeCameraCapture(false);
     this.#touchHelm.dispose();
     this.#keyboard.dispose();
+    this.#audio.dispose();
     this.actions.reset();
   }
 
@@ -112,6 +118,7 @@ export class GameApp implements Disposable {
       uiRoot: o.uiRoot,
       input: this.actions,
       scenario: o.scenario ?? TRAINING_SCENARIO,
+      audio: this.#audio,
       ...(o.scheduler ? { scheduler: o.scheduler } : {}),
       ...(o.bindings ? { bindings: o.bindings } : {}),
       ...(o.focusTarget ? { focusTarget: o.focusTarget } : {}),

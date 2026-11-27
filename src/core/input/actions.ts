@@ -11,7 +11,12 @@ export const HELM_ACTIONS = [
   'depthDown',
 ] as const;
 
-export const BOAT_ACTIONS = ['togglePeriscope', 'toggleTorpedoDoor', 'launchTorpedo'] as const;
+export const BOAT_ACTIONS = [
+  'togglePeriscope',
+  'toggleTorpedoDoor',
+  'launchTorpedo',
+  'crashDive',
+] as const;
 
 export const CAMERA_ACTIONS = ['cameraBoost', 'cameraPrecision'] as const;
 

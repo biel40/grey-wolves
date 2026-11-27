@@ -75,6 +75,7 @@ export class HelmController {
     const periscopePresses = input.consumePresses('togglePeriscope');
     const torpedoDoorPresses = input.consumePresses('toggleTorpedoDoor');
     const launchPresses = input.consumePresses('launchTorpedo');
+    const crashPresses = input.consumePresses('crashDive');
     if (snapshot.paused) return this.#commands;
 
     const sub = snapshot.submarine;
@@ -102,11 +103,20 @@ export class HelmController {
 
       const depthSteps = steps.depthDown - steps.depthUp;
       if (depthSteps !== 0) {
-        const { depthStepM } = this.#settings;
-        const current = snapToStep(sub.targetDepthM, depthStepM);
-        const depthM = clamp(current + depthSteps * depthStepM, 0, this.#config.maxDepthM);
+        const depthM = steppedDepthOrder(
+          sub.targetDepthM,
+          depthSteps,
+          this.#settings.depthStepM,
+          this.#config.dive.minSubmergedDepthM,
+          this.#config.maxDepthM,
+        );
         if (depthM !== sub.targetDepthM) this.#commands.push({ type: 'setDepth', depthM });
       }
+    }
+
+    if (crashPresses > 0) {
+      const depthM = Math.max(sub.targetDepthM, this.#config.dive.crashDiveDepthM);
+      this.#commands.push({ type: 'setDepth', depthM, emergency: true });
     }
 
     if (periscopePresses % 2 === 1) {
@@ -157,6 +167,32 @@ export class HelmController {
     }
     return steps;
   }
+}
+
+/**
+ * Steps the ordered depth along the `stepM` grid. Surface (0) and periscope depth
+ * (`minSubmergedM`) are the first two stops, so 0 -> 13 -> 15 -> 20 and back.
+ */
+export function steppedDepthOrder(
+  currentM: number,
+  steps: number,
+  stepM: number,
+  minSubmergedM: number,
+  maxDepthM: number,
+): number {
+  let depthM = currentM;
+  const deeper = steps > 0;
+  for (let i = 0; i < Math.abs(steps); i++) {
+    if (deeper) {
+      depthM =
+        depthM < minSubmergedM ? minSubmergedM : (Math.floor(depthM / stepM + 1e-9) + 1) * stepM;
+    } else if (depthM <= minSubmergedM) {
+      depthM = 0;
+    } else {
+      depthM = Math.max(minSubmergedM, (Math.ceil(depthM / stepM - 1e-9) - 1) * stepM);
+    }
+  }
+  return clamp(depthM, 0, maxDepthM);
 }
 
 /** Rounds to the nearest multiple of `step`, tolerant of floating-point noise. */

@@ -10,7 +10,8 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
 | M0 Foundation        | Done                                  | [roadmap](ROADMAP.md#m0)        |
 | M1 Basic navigation  | Implemented, **pending owner review** | [M1 evidence](milestones/M1.md) |
 | M2 Ocean & periscope | Next — **not authorized**             | [roadmap](ROADMAP.md#m2)        |
-| M3–M6                | Not started                           | [roadmap](ROADMAP.md)           |
+| M3, M5–M6            | Not started                           | [roadmap](ROADMAP.md)           |
+| M4 HUD, sound & PWA  | Audio implemented                     | [audio](GAME_SYSTEMS.md#audio)  |
 
 ## Working
 
@@ -26,19 +27,26 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
 - Four lighting presets (`day`, `overcast`, `sunset`, `night`) with procedural PBR IBL cubemap
   and dusk/night vessel navigation lights; three graphics quality profiles (`low`, `medium`, `high`)
   switchable live in the pause menu or via `?quality=` / `?lighting=`.
-- Gradual helm: ordered/actual heading, speed and depth; surfaced/submerged state.
-  See [navigation](GAME_SYSTEMS.md#navigation).
+- Gradual helm: ordered/actual heading, speed and depth. Physical diving and surfacing (ballast,
+  buoyancy, hydroplanes, braking, trim/heel, alarm dive `X`) with dive-state HUD and
+  simulation-driven foam, bubbles, vent spray and runoff. See [navigation](GAME_SYSTEMS.md#navigation).
 - External camera (`V` orbit / chase) plus independent 3D Free Roam observation camera (`C`,
   `WASD`, `Q/E`, `Shift`/`Ctrl`, pointer-lock mouse look, wheel speed, above/below water),
   keyboard and touch helm, contextual HUD, pause menu, restart.
 - Dev perf overlay (`?debug`), production PWA build with offline precache and prompt-to-update.
+- Music and submarine effects with persistent master volume and mute in the pause menu.
+  See [audio](GAME_SYSTEMS.md#audio).
 
 ## Limitations and open items
 
 - Type VIIC hull lines and fitting coordinates are proportioned from photos rather than a lines
   plan; visual inspection and screenshot comparison still need the owner's browser review.
-- Audio playback and settings are planned for M4. See the [draft audio library](ASSETS.md#draft-audio-library).
 - No periscope station, contacts, detection or combat (later milestones).
+- No time compression yet; the dive model stays stable at coarse steps (tested at 0.25 s).
+- No licensed recorded valve, compressed-air or electric-motor sounds yet; dive audio uses the
+  project's synthesized library (owner to source recordings; register via add-asset).
+- Waves move the boat only in rendering (heave/pitch/roll layer that fades with depth); the
+  simulation itself does not see waves.
 - PWA installability not verified (needs a real HTTPS deployment).
 - Real-device performance not measured in a visible browser yet; see [PERFORMANCE](PERFORMANCE.md).
 - Not a Git repository yet (owner decision pending).

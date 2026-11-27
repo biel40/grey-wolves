@@ -1,4 +1,5 @@
 import type { AbstractEngine } from '@babylonjs/core/Engines/abstractEngine';
+import type { GameAudio } from '../audio/gameAudio.ts';
 import { GameLoop, type FrameScheduler } from '../core/gameLoop.ts';
 import { HELM_ACTIONS, type ActionSource } from '../core/input/actions.ts';
 import { DEFAULT_KEY_BINDINGS, type KeyBindings } from '../core/input/keyBindings.ts';
@@ -24,6 +25,7 @@ export interface GameSessionDeps {
   readonly uiRoot: HTMLElement;
   readonly input: ActionSource;
   readonly scenario: Scenario;
+  readonly audio?: GameAudio;
   readonly scheduler?: FrameScheduler;
   readonly config?: SubmarineConfig;
   readonly fixedDtS?: number;
@@ -71,6 +73,7 @@ export class GameSession implements Disposable {
     const config = deps.config ?? DEFAULT_SUBMARINE_CONFIG;
     const fixedDtS = deps.fixedDtS ?? DEFAULT_FIXED_DT_S;
     const bindings = deps.bindings ?? DEFAULT_KEY_BINDINGS;
+    const audio = deps.audio;
 
     this.simulation = new Simulation(
       deps.scenario.initialSubmarine,
@@ -109,6 +112,15 @@ export class GameSession implements Disposable {
           controls: controlsReference(bindings),
           quality: this.#renderer.quality,
           lighting: this.#renderer.lighting,
+          ...(audio
+            ? {
+                audioSettings: {
+                  ...audio.settings,
+                  onVolumeChange: (volume: number) => audio.setVolume(volume),
+                  onMutedChange: (muted: boolean) => audio.setMuted(muted),
+                },
+              }
+            : {}),
           onQualityChange: (quality) => this.setQuality(quality),
           onLightingChange: (lighting) => this.setLighting(lighting),
           onClose: this.#onMenuClosed,
@@ -128,6 +140,10 @@ export class GameSession implements Disposable {
       );
       this.#bag.add(() => this.loop.stop());
       this.#bag.listen(document, 'visibilitychange', this.#onVisibilityChange);
+      if (audio) {
+        this.#bag.add(() => audio.endSession());
+        audio.beginSession(this.#current, config.dive.surfacedDraughtM);
+      }
     } catch (error) {
       this.#bag.dispose();
       throw error;
@@ -172,6 +188,7 @@ export class GameSession implements Disposable {
   /** Queues a pause/resume order for the next simulation tick. */
   setPaused(paused: boolean): void {
     if (this.#disposed) return;
+    if (paused) this.#deps.audio?.pause();
     this.#pending.push({ type: 'pause', paused });
   }
 
@@ -222,6 +239,7 @@ export class GameSession implements Disposable {
     }
     this.#previous = this.#current;
     this.#current = this.simulation.step(dtS, commands);
+    this.#deps.audio?.update(this.#current);
     if (!this.#current.paused) this.#awaitingResume = false;
   };
 
@@ -246,6 +264,7 @@ export class GameSession implements Disposable {
     }
 
     this.#renderer.render(this.#previous, this.#current, alpha, frameDtS, input);
+    this.#deps.audio?.setListenerWater(this.#renderer.cameraWaterBlend);
     this.#hud.update(this.#current, this.#renderer.cameraMode, this.#renderer.freeRoamSpeedMps);
     this.#debug.update(frameDtS, () => this.#renderer.getStats(), this.loop.droppedSteps);
   };

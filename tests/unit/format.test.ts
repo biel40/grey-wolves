@@ -41,7 +41,9 @@ describe('HUD formatting', () => {
   });
 
   it('labels dive states with words, not colours', () => {
-    expect(formatDiveState('periscope')).toBe('Periscope depth');
+    expect(formatDiveState('submerged', true)).toBe('Periscope depth');
+    expect(formatDiveState('submerged')).toBe('Submerged');
+    expect(formatDiveState('crashDiving')).toBe('Alarm dive');
     expect(formatDiveState('surfaced')).toBe('Surfaced');
   });
 

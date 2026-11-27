@@ -84,22 +84,24 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
     const snapshot = app!.session!.snapshot;
     expect(snapshot.submarine.targetSpeedMps).toBeCloseTo((5 * 1852) / 3600, 9);
     expect(snapshot.submarine.targetHeadingDeg).toBe(95);
-    expect(snapshot.submarine.targetDepthM).toBe(5);
+    // First step down from the surface orders periscope depth (keel depth).
+    expect(snapshot.submarine.targetDepthM).toBe(13);
 
     // Ordered values differ from actual ones -> shown with the ORD label.
     expect(gaugeOrder('speed').hidden).toBe(false);
     expect(gaugeOrder('speed').textContent).toContain('5.0 kn');
     expect(gaugeOrder('heading').textContent).toContain('095°');
-    expect(gaugeOrder('depth').textContent).toContain('5 m');
-    expect(hudText('[data-hud="dive-state"]')).toBe('Diving');
+    expect(gaugeOrder('depth').textContent).toContain('13 m');
+    expect(hudText('[data-hud="dive-state"]')).toBe('Preparing to dive');
 
-    // Run 60 s of game time: actual values converge gradually (AC-02 end to end).
-    scheduler.frames(60 * 60, FRAME_MS);
+    // Run 90 s of game time: actual values converge gradually (AC-02 end to end).
+    scheduler.frames(90 * 60, FRAME_MS);
     const later = app!.session!.snapshot.submarine;
     expect(later.speedMps).toBeLessThanOrEqual(later.targetSpeedMps + 1e-9);
-    expect(later.depthM).toBe(5);
+    expect(Math.abs(later.depthM - 13)).toBeLessThanOrEqual(0.3);
     expect(later.headingDeg).toBe(95);
-    expect(hudText('[data-gauge="depth"] [data-hud="value"]')).toBe('5 m');
+    expect(hudText('[data-gauge="depth"] [data-hud="value"]')).toBe('13 m');
+    expect(hudText('[data-hud="dive-state"]')).toBe('Periscope depth');
     expect(gaugeOrder('depth').hidden).toBe(true);
   });
 
@@ -259,9 +261,9 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
     expect(periscopeBtn.getAttribute('aria-pressed')).toBe('false');
 
     // Diving to periscope depth alone must not auto-raise the periscope.
-    for (let i = 0; i < 2; i++) tap('KeyE', scheduler);
-    scheduler.frames(60 * 20, FRAME_MS);
-    expect(app!.session!.snapshot.submarine.depthM).toBe(10);
+    tap('KeyE', scheduler);
+    scheduler.frames(60 * 90, FRAME_MS);
+    expect(Math.abs(app!.session!.snapshot.submarine.depthM - 13)).toBeLessThanOrEqual(0.3);
     expect(app!.session!.snapshot.submarine.periscopeRaised).toBe(false);
     expect(attackScope.position.y).toBeCloseTo(restAttackY, 6);
 
@@ -325,8 +327,74 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
 
     // Dive deep: bow foam fades away below the surface layer.
     for (let i = 0; i < 4; i++) tap('KeyE', scheduler);
-    scheduler.frames(60 * 30, FRAME_MS);
+    scheduler.frames(60 * 90, FRAME_MS);
     expect(bowFoam.isEnabled()).toBe(false);
+  });
+
+  it('dive effects follow the simulated dive: foam and bubbles while going under, none once deep', () => {
+    const scene = app!.session!.scene;
+    // NullEngine does not animate particles, so assert on the simulation-driven emission.
+    const live = (name: string): number =>
+      scene.particleSystems.find((system) => system.name === name)?.emitRate ?? -1;
+    expect(live('diveFoam')).toBe(0);
+    expect(live('diveBubbles')).toBe(0);
+
+    for (let i = 0; i < 6; i++) tap('KeyW', scheduler);
+    scheduler.frames(60 * 10, FRAME_MS);
+    expect(live('diveFoam')).toBe(0); // no dive, no dive foam
+
+    tap('KeyX', scheduler); // alarm dive to the default alarm depth
+    expect(app!.session!.snapshot.diveState).toBe('crashDiving');
+    expect(hudText('[data-hud="dive-state"]')).toBe('Alarm dive');
+    let sawFoam = false;
+    let sawSpray = false;
+    let sawBubbles = false;
+    for (let s = 0; s < 40; s++) {
+      scheduler.frames(30, FRAME_MS);
+      sawFoam ||= live('diveFoam') > 0;
+      sawSpray ||= live('diveVentSpray') > 0;
+      sawBubbles ||= live('diveBubbles') > 0;
+    }
+    expect(sawFoam && sawSpray && sawBubbles).toBe(true);
+
+    // Settled deep: every emitter is silent.
+    scheduler.frames(60 * 60, FRAME_MS);
+    expect(app!.session!.snapshot.diveState).toBe('submerged');
+    for (const name of ['diveFoam', 'diveBubbles', 'diveVentSpray', 'diveRunoff']) {
+      expect(live(name)).toBe(0);
+    }
+  });
+
+  it('surfacing pours runoff from the casing and the camera atmosphere follows the camera, not the boat', () => {
+    const session = app!.session!;
+    const scene = session.scene;
+    const runoff = scene.particleSystems.find((system) => system.name === 'diveRunoff')!;
+    for (let i = 0; i < 4; i++) tap('KeyW', scheduler);
+    tap('KeyX', scheduler);
+    scheduler.frames(60 * 70, FRAME_MS);
+    expect(session.snapshot.submarine.depthM).toBeGreaterThan(15);
+    // Orbit camera above the water while the boat is deep: air atmosphere, sky visible.
+    expect(scene.getMeshByName('skyDome')!.isEnabled()).toBe(true);
+
+    for (let i = 0; i < 6; i++) tap('KeyQ', scheduler); // order the surface
+    expect(session.snapshot.submarine.targetDepthM).toBe(0);
+    let sawRunoff = false;
+    for (let s = 0; s < 140 && session.snapshot.diveState !== 'surfaced'; s++) {
+      scheduler.frames(60, FRAME_MS);
+      sawRunoff ||= runoff.emitRate > 0;
+    }
+    expect(session.snapshot.diveState).toBe('surfaced');
+    expect(sawRunoff).toBe(true);
+  });
+
+  it('restarting disposes every dive particle system and texture', () => {
+    const count = (): number =>
+      app!.session!.scene.particleSystems.filter((system) => system.name.startsWith('dive')).length;
+    expect(count()).toBe(4);
+    const oldScene = app!.session!.scene;
+    app!.session!.dispose();
+    expect(oldScene.particleSystems.length).toBe(0);
+    expect(oldScene.textures.some((texture) => texture.name.startsWith('dive'))).toBe(false);
   });
 
   it('AC-05: restarting leaves no duplicated loops, scenes, DOM or listeners', () => {

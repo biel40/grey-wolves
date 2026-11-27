@@ -28,6 +28,10 @@ superseded context in [changes](changes/), not here.
 - **Configurable graphics quality profiles.** `low`, `medium` and `high` (`src/rendering/quality.ts`)
   scale texture resolution, LOD hand-over distances, ocean grid subdivisions, wake/detail toggles
   and DPR cap live from the pause menu.
+- **Physical dive model, keel-depth reference.** Depth is keel depth (depth-gauge convention) so
+  the periscope band matches the model geometry; diving is ballast + buoyancy + hydroplanes with a
+  braking-curve planesman, not a timed animation. Tuned against owner duration/pitch targets
+  (gameplay values, not historical specifications).
 - **Helm always answers.** The boat turns even at very low speed (accessibility aid over realism).
 - **Text over colour.** Ordered values carry an `ORD` label; state is never colour-only.
 - **Controlled PWA updates.** `registerType: 'prompt'` and a "Reload" toast; never a silent update.

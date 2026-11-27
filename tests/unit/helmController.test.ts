@@ -4,7 +4,11 @@ import { TRAINING_SCENARIO } from '../../src/gameplay/trainingScenario.ts';
 import { DEFAULT_SUBMARINE_CONFIG as CFG } from '../../src/simulation/config.ts';
 import { Simulation } from '../../src/simulation/simulation.ts';
 import type { Command } from '../../src/simulation/types.ts';
-import { HelmController, DEFAULT_HELM_SETTINGS } from '../../src/ui/helmController.ts';
+import {
+  HelmController,
+  DEFAULT_HELM_SETTINGS,
+  steppedDepthOrder,
+} from '../../src/ui/helmController.ts';
 import { knotsToMps } from '../../src/ui/units.ts';
 
 const DT = 1 / 30;
@@ -157,5 +161,33 @@ describe('ActionState', () => {
     state.press('cycleCamera', 'a');
     state.reset();
     expect(state.consumePresses('cycleCamera')).toBe(0);
+  });
+});
+
+describe('steppedDepthOrder', () => {
+  const step = (current: number, steps: number): number =>
+    steppedDepthOrder(current, steps, 5, CFG.dive.minSubmergedDepthM, CFG.maxDepthM);
+
+  it('stops at the surface and periscope depth before following the 5 m grid', () => {
+    expect(step(0, 1)).toBe(13);
+    expect(step(13, 1)).toBe(15);
+    expect(step(15, 1)).toBe(20);
+    expect(step(20, -1)).toBe(15);
+    expect(step(15, -1)).toBe(13);
+    expect(step(13, -1)).toBe(0);
+    expect(step(0, 3)).toBe(20);
+    expect(step(148, 2)).toBe(CFG.maxDepthM);
+  });
+});
+
+describe('alarm dive', () => {
+  it('orders an emergency dive to at least the configured alarm depth', () => {
+    const { actions, tick, sim } = setup();
+    actions.press('crashDive', 'k');
+    actions.release('crashDive', 'k');
+    expect(tick()).toEqual([
+      { type: 'setDepth', depthM: CFG.dive.crashDiveDepthM, emergency: true },
+    ]);
+    expect(sim.snapshot.diveState).toBe('crashDiving');
   });
 });

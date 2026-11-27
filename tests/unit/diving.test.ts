@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SUBMARINE_CONFIG as CFG, type SubmarineConfig } from '../../src/simulation/config.ts';
+import {
+  DEFAULT_SUBMARINE_CONFIG as CFG,
+  type SubmarineConfig,
+} from '../../src/simulation/config.ts';
 import { createDiveDynamics, normalizeDepthOrder } from '../../src/simulation/diving.ts';
 import { Simulation } from '../../src/simulation/simulation.ts';
 import type {
@@ -186,20 +189,27 @@ describe('motion quality', () => {
     expect(maxStep(trace, vertical)).toBeLessThan(MAX_VERTICAL_ACCEL * DT);
   });
 
-  it.each([0, 2, 4, 7])('holds the ordered depth within ±0.3 m without oscillation at %i kn', (kn) => {
-    const trace = maneuver(boat(30, kn), [dive(60)], 360);
-    const settledAt = trace.timeTo('submerged');
-    expect(settledAt).not.toBeNull();
-    const after = trace.snapshots.slice(Math.round(settledAt! / DT));
-    for (const s of after) {
-      expect(Math.abs(s.submarine.depthM - 60)).toBeLessThanOrEqual(0.3);
-      expect(s.diveState).toBe('submerged');
-    }
-    expect(maxOf(trace, depth)).toBeLessThanOrEqual(60.3);
-  });
+  it.each([0, 2, 4, 7])(
+    'holds the ordered depth within ±0.3 m without oscillation at %i kn',
+    (kn) => {
+      const trace = maneuver(boat(30, kn), [dive(60)], 360);
+      const settledAt = trace.timeTo('submerged');
+      expect(settledAt).not.toBeNull();
+      const after = trace.snapshots.slice(Math.round(settledAt! / DT));
+      for (const s of after) {
+        expect(Math.abs(s.submarine.depthM - 60)).toBeLessThanOrEqual(0.3);
+        expect(s.diveState).toBe('submerged');
+      }
+      expect(maxOf(trace, depth)).toBeLessThanOrEqual(60.3);
+    },
+  );
 
   it('pitch and roll change smoothly (bounded rate) and return to level when holding', () => {
-    const trace = maneuver(boat(DRAUGHT), [dive(40, true), { type: 'setHeading', headingDeg: 90 }], 200);
+    const trace = maneuver(
+      boat(DRAUGHT),
+      [dive(40, true), { type: 'setHeading', headingDeg: 90 }],
+      200,
+    );
     expect(maxStep(trace, pitch)).toBeLessThan(6 * DT); // < 6 deg/s
     expect(maxStep(trace, (s) => s.submarine.dive.rollDeg)).toBeLessThan(3 * DT);
     expect(Math.abs(trace.last.submarine.dive.pitchDeg)).toBeLessThan(0.3);
@@ -248,7 +258,13 @@ describe('interruptions and reversals', () => {
       ],
     });
     const phases = new Set(trace.snapshots.map((s) => s.diveState));
-    for (const phase of ['preparingDive', 'diving', 'surfacing', 'crashDiving', 'surfaced'] as const) {
+    for (const phase of [
+      'preparingDive',
+      'diving',
+      'surfacing',
+      'crashDiving',
+      'surfaced',
+    ] as const) {
       expect(phases.has(phase)).toBe(true);
     }
     expect(trace.last.diveState).toBe('surfaced');

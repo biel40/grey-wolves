@@ -8,8 +8,25 @@ Observable behaviour per system. Numbers live in code: simulation limits and rat
 
 - The player orders heading, speed and depth; the boat eases toward each order (sense of weight),
   never jumps, and never exceeds configured limits.
-- Submerged top speed is lower than surfaced top speed. Dive state (`DiveState`: surfaced, diving,
-  surfacing, periscope, submerged) is derived from depth and ordered depth (`getDiveState`).
+- Submerged top speed (electric) applies in every phase except `surfaced`.
+- **Depth is keel depth**, as on the boat's depth gauge: surfaced at trim reads the draught
+  (`dive.surfacedDraughtM`, equal to the model's). Depth orders are 0 (surface) or at least
+  periscope depth (`dive.minSubmergedDepthM`); `Q`/`E` step 0 → periscope depth → the 5 m grid.
+  The periscope band (`periscopeDepthMinM..Max`) is checked against the model: tower under,
+  raised attack periscope head out.
+- Diving is physical, not an animation (`src/simulation/diving.ts`, tuning in `DiveConfig`):
+  main ballast floods/blows at finite rates against the reserve buoyancy of casing and tower;
+  once awash the hydroplanes (authority grows with speed, trim pumps at rest) drive depth along
+  a braking curve, so the boat accelerates, brakes before the ordered depth and holds it within
+  ±0.3 m without oscillating. Surfacing rises on the planes to `blowStartDepthM`, then blows.
+- `X` (touch `ALM`) orders an alarm dive: no preparation, fast flooding, steeper bow-down trim,
+  to at least `crashDiveDepthM`.
+- Phases (`DiveState`): surfaced → preparingDive → diving / crashDiving → levelingOff →
+  submerged, plus ascending (between submerged depths) and surfacing. Any order can interrupt or
+  reverse a manoeuvre without jumps in depth, speed or attitude.
+- Trim follows vertical vs. forward speed and the planes; heel follows turns (outward surfaced,
+  inward deep). Both are second-order smoothed and part of the simulated state.
+- Measured durations (6 kn, 1×) are asserted in `tests/unit/diving.test.ts`.
 - The helm always answers, even at very low speed (accessibility aid).
 - The periscope mast is raised and lowered manually (`P`, HUD toggle chip, or touch `PER`) and
   eases smoothly at the configured rate (`periscopeExtendRatePerS`).
@@ -57,6 +74,26 @@ instruments without ornament. Lighting presets live in `src/rendering/lighting.t
 ocean shares its 5-wave spectrum with hull buoyancy and stays translucent enough to read a
 submerged boat from the external camera; the hull wets with clear-coat sheen and darkens with depth.
 
+Dive visuals (`src/rendering/diveVisuals.ts` tuning, `diveEffects.ts` pools) react only to the
+simulated depth, vertical speed and ballast rate plus the local wave height:
+
+- Wave heave/pitch/roll decay with depth (orbital motion); trim and heel come from the simulation.
+- Vent spray from the casing while the tanks flood near the surface; waterline foam where the
+  casing or tower cuts the surface; rising bubbles from vents and flood ports underwater; runoff
+  from the casing holes and deck edge after surfacing. Emission scales with the graphics profile.
+- The stern wake and bow foam fade out as casing and tower go under.
+- Hydroplanes follow the simulated planesman.
+- Air/underwater atmosphere blends over a thin band around the camera's local surface and darkens
+  with camera depth; it depends on the camera, never on the boat's depth.
+
 ## Audio
 
-Not implemented (M4). Rules: [brief](BRIEF.md#art-and-audio), registry: [ASSETS](ASSETS.md).
+- The first click, tap or key press unlocks audio. The opening theme gives way to a patrol track.
+  A dive changes the score and plays the klaxon. The hull creaks as the boat goes underwater.
+- Waves and surface diesel give way to muffled hull ambience underwater. The sea bed follows the
+  camera's eye, not the boat: crossing the waterline swaps the bed (with hysteresis so wave bob
+  does not flap it) and sweeps a low-pass over outside sounds (sea, diesel); music, klaxon and
+  creak are unfiltered. The diesel is audible when the boat is moving on the surface. The sonar cue is reserved for future contact feedback.
+- **Audio** in the pause menu provides **Master volume** and **Mute audio**. Both preferences
+  persist locally across restarts and reloads. Pausing or hiding the tab suspends playback.
+- The MP3s are [bundled locally](ASSETS.md#audio-library) and precached in production.

@@ -36,7 +36,10 @@ export const TRAINING_SCENARIO: Scenario = Object.freeze({
     torpedoDoorProgress: 0,
     torpedoesRemaining: DEFAULT_SUBMARINE_CONFIG.initialTorpedoes,
     torpedoCooldownS: 0,
-    dive: createDiveDynamics(DEFAULT_SUBMARINE_CONFIG.dive.surfacedDraughtM, DEFAULT_SUBMARINE_CONFIG.dive),
+    dive: createDiveDynamics(
+      DEFAULT_SUBMARINE_CONFIG.dive.surfacedDraughtM,
+      DEFAULT_SUBMARINE_CONFIG.dive,
+    ),
   }),
   initialShips: Object.freeze([
     createMerchantShip({

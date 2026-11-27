@@ -118,7 +118,10 @@ function ballastTarget(phase: DiveState, depthM: number, ballast: number, cfg: D
 /** Vertical hull drag as an acceleration opposing the motion (positive opposes diving). */
 function dragAccel(verticalSpeedMps: number, immersion: number, cfg: DiveConfig): number {
   const linear = cfg.surfaceHeaveDampingPerS * (1 - immersion) + cfg.linearDragPerS;
-  return linear * verticalSpeedMps + cfg.quadraticDragPerM * verticalSpeedMps * Math.abs(verticalSpeedMps);
+  return (
+    linear * verticalSpeedMps +
+    cfg.quadraticDragPerM * verticalSpeedMps * Math.abs(verticalSpeedMps)
+  );
 }
 
 /**
@@ -173,7 +176,11 @@ export function stepDive(
   const absError = Math.abs(error);
   const desiredW =
     Math.sign(error) *
-    Math.min(rateLimit, Math.sqrt(2 * cfg.brakingAccelMps2 * absError), cfg.depthGainPerS * absError);
+    Math.min(
+      rateLimit,
+      Math.sqrt(2 * cfg.brakingAccelMps2 * absError),
+      cfg.depthGainPerS * absError,
+    );
   const control = clamp(
     cfg.verticalSpeedGainPerS * (desiredW - w) + drag - buoyancy,
     -authority,

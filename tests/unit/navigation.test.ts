@@ -180,7 +180,9 @@ describe('depth', () => {
     expect(crash.dive.emergency).toBe(true);
     const deeper = applyHelmCommand(crash, { type: 'setDepth', depthM: 40 }, CFG);
     expect(deeper.dive.emergency).toBe(true);
-    expect(applyHelmCommand(crash, { type: 'setDepth', depthM: 0 }, CFG).dive.emergency).toBe(false);
+    expect(applyHelmCommand(crash, { type: 'setDepth', depthM: 0 }, CFG).dive.emergency).toBe(
+      false,
+    );
   });
 
   it('sanitizes out-of-range initial states', () => {

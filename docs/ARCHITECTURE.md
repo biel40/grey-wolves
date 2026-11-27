@@ -16,17 +16,17 @@ main.ts -> RenderEngine (one WebGL context) + GameApp (input devices, restarts) 
 
 ## Responsibilities
 
-| Path                             | Owns                                                                                                        |
-| -------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `src/main.ts`                    | Composition root: engine, app, HMR teardown, fatal errors, PWA registration (production only).              |
-| `src/app/`                       | `GameApp` (app lifetime, restarts), `GameSession` (one run: sim + renderer + HUD + menus + loop).           |
-| `src/core/`                      | Framework-free infrastructure: `GameLoop`, semantic input (`input/`), `DisposableBag`, `visualSettings.ts`. |
-| `src/simulation/`                | Pure state, navigation, commands and config. No Babylon, DOM or audio.                                      |
-| `src/rendering/`                 | Everything Babylon: engine, scene, displaced ocean, wake, lighting/IBL, Type VIIC (`uboat/`), camera rig.   |
-| `src/gameplay/`                  | Scenarios (M1: training). Missions and AI arrive later.                                                     |
-| `src/ui/`                        | DOM HUD, pause menu, helm controller, touch helm, debug overlay, PWA toast, units and formatting.           |
-| `tests/`                         | `unit/`, `integration/` (real Babylon on `NullEngine` + happy-dom), `helpers/` (fake rAF, leaks).           |
-| `src/audio/`, `src/persistence/` | Not created yet (M4 audio; settings in IndexedDB later).                                                    |
+| Path              | Owns                                                                                                        |
+| ----------------- | ----------------------------------------------------------------------------------------------------------- |
+| `src/main.ts`     | Composition root: engine, app, HMR teardown, fatal errors, PWA registration (production only).              |
+| `src/app/`        | `GameApp` (app lifetime, restarts), `GameSession` (one run: sim + renderer + HUD + menus + loop).           |
+| `src/core/`       | Framework-free infrastructure: `GameLoop`, semantic input (`input/`), `DisposableBag`, `visualSettings.ts`. |
+| `src/simulation/` | Pure state, navigation, commands and config. No Babylon, DOM or audio.                                      |
+| `src/rendering/`  | Everything Babylon: engine, scene, displaced ocean, wake, lighting/IBL, Type VIIC (`uboat/`), camera rig.   |
+| `src/gameplay/`   | Scenarios (M1: training). Missions and AI arrive later.                                                     |
+| `src/ui/`         | DOM HUD, pause menu, helm controller, touch helm, debug overlay, PWA toast, units and formatting.           |
+| `tests/`          | `unit/`, `integration/` (real Babylon on `NullEngine` + happy-dom), `helpers/` (fake rAF, leaks).           |
+| `src/audio/`      | Gesture-unlocked Web Audio mixer, bundled MP3s and local audio preferences.                                 |
 
 `src/app/` is a deviation from the brief's tree: it makes composition importable and testable,
 because `main.ts` has side effects.
@@ -43,15 +43,20 @@ because `main.ts` has side effects.
 ## Contracts
 
 ```ts
-SubmarineState { positionM {x,z}, headingDeg, speedMps, depthM,
+SubmarineState { positionM {x,z}, headingDeg, speedMps, depthM /* keel */,
                  targetHeadingDeg, targetSpeedMps, targetDepthM,
-                 periscopeRaised, periscopeExtension }
-Command = setHeading | setSpeed | setDepth | setPeriscope | pause  // explicit booleans
+                 periscopeRaised, periscopeExtension, torpedo…,
+                 dive { phase, phaseTimeS, emergency, verticalSpeedMps, ballast,
+                        pitchDeg, rollDeg (+ rates), planeAngle } }
+Command = setHeading | setSpeed | setDepth{emergency?} | setPeriscope | … | pause
 Simulation.step(dtSeconds, commands) -> SimulationSnapshot  // { tick, timeS, paused, submarine, diveState }
 ```
 
 - SI units internally (m, s, m/s). Knots exist only in `src/ui`.
-- Depth is positive downward; visual Y is up (`worldY = -depth`).
+- Depth is positive downward; visual Y is up (`worldY = -depth`). Submarine depth is keel depth;
+  the boat mesh sits at `-depth - KEEL_Y` (model origin = design waterline).
+- `dive` is the single authoritative vertical state: rendering (attitude, planes, effects),
+  cameras, HUD and audio read it; none of them animate depth or trim on their own.
 - Heading 0° → +Z, 90° → +X (clockwise), normalized to [0, 360). Babylon is left-handed:
   `rotation.y = headingRad`.
 - Commands apply in order at the start of a step; non-finite values are ignored; values are clamped.
@@ -68,6 +73,8 @@ Simulation.step(dtSeconds, commands) -> SimulationSnapshot  // { tick, timeS, pa
 - Every listener goes through `DisposableBag.listen()` (AbortSignal) or is removed explicitly.
 - Restart = `GameSession.dispose()` + new `GameSession`. The integration test proves no loops,
   scenes, DOM nodes or listeners accumulate (AC-05).
+- `GameApp` keeps one audio context and the volume preferences. `GameSession` selects sounds from
+  simulation snapshots and releases its sources and asset loads on restart.
 - In dev, `import.meta.hot.dispose` tears the whole app down before a hot update.
 
 ## Conventions

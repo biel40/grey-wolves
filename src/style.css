@@ -184,7 +184,10 @@ kbd {
   text-transform: uppercase;
 }
 
+.chip[data-state='preparingDive'],
 .chip[data-state='diving'],
+.chip[data-state='levelingOff'],
+.chip[data-state='ascending'],
 .chip[data-state='surfacing'],
 .chip[data-state='raising'],
 .chip[data-state='lowering'],
@@ -229,7 +232,8 @@ kbd {
   color: var(--steel-300);
 }
 
-.chip-alert {
+.chip-alert,
+.chip[data-state='crashDiving'] {
   border-color: var(--signal);
   color: var(--signal);
 }
@@ -482,6 +486,33 @@ kbd {
 .setting-label {
   color: var(--steel-300);
   font-size: 0.9em;
+}
+
+.audio-volume {
+  display: flex;
+  flex: 1 1 10rem;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.audio-volume input {
+  flex: 1;
+  min-inline-size: 5rem;
+  accent-color: var(--brass);
+  cursor: pointer;
+}
+
+.audio-volume input:focus-visible {
+  outline: 2px solid var(--brass);
+  outline-offset: 2px;
+}
+
+.audio-volume span {
+  min-inline-size: 4ch;
+  color: var(--steel-300);
+  font-size: 0.9em;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
 }
 
 .segmented {

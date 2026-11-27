@@ -27,25 +27,29 @@ npm run preview    # http://localhost:4173, offline-capable after the first visi
 
 ## Controls
 
-| Input              | Action                                                                   |
-| ------------------ | ------------------------------------------------------------------------ |
-| `W` / `S`          | Ordered speed up / down (or Free Roam forward / back)                    |
-| `A` / `D`          | Ordered heading port / starboard (or Free Roam strafe left / right)      |
-| `Q` / `E`          | Ordered depth shallower / deeper (or Free Roam descend / ascend)         |
-| `P`                | Raise / lower periscope                                                  |
-| `G`                | Open / close outer bow torpedo door                                      |
-| `T`                | Launch test torpedo (requires open torpedo door)                         |
-| `C`                | Toggle Free Roam observation camera (restores previous external mode)    |
-| `V`                | Switch external follow camera (`orbit` / `chase`)                        |
-| `Shift` / `Ctrl`   | Free Roam accelerated / precision movement                               |
-| `Esc`              | Pause menu (resume, restart scenario, display settings, controls)        |
-| `` ` ``            | Performance overlay                                                      |
-| Mouse / wheel      | Orbit & zoom (external); pointer-lock / drag look & speed (Free Roam)    |
-| Touch              | Drag to orbit, pinch to zoom, on-screen helm buttons                     |
+| Input            | Action                                                                |
+| ---------------- | --------------------------------------------------------------------- |
+| `W` / `S`        | Ordered speed up / down (or Free Roam forward / back)                 |
+| `A` / `D`        | Ordered heading port / starboard (or Free Roam strafe left / right)   |
+| `Q` / `E`        | Ordered depth shallower / deeper (or Free Roam descend / ascend)      |
+| `X`              | Alarm (crash) dive                                                    |
+| `P`              | Raise / lower periscope                                               |
+| `G`              | Open / close outer bow torpedo door                                   |
+| `T`              | Launch test torpedo (requires open torpedo door)                      |
+| `C`              | Toggle Free Roam observation camera (restores previous external mode) |
+| `V`              | Switch external follow camera (`orbit` / `chase`)                     |
+| `Shift` / `Ctrl` | Free Roam accelerated / precision movement                            |
+| `Esc`            | Pause menu (resume, restart scenario, display settings, controls)     |
+| `` ` ``          | Performance overlay                                                   |
+| Mouse / wheel    | Orbit & zoom (external); pointer-lock / drag look & speed (Free Roam) |
+| Touch            | Drag to orbit, pinch to zoom, on-screen helm buttons                  |
 
 Hold a helm key to repeat the order. The boat answers gradually: speed, heading and depth ease
 toward the ordered values, and the HUD shows the ordered value (`ORD`) until it is reached.
-Submerged top speed is lower than surfaced top speed. The game pauses when the tab is hidden.
+Submerged top speed is lower than surfaced top speed. Depth is keel depth (a surfaced boat reads
+its ~5 m draught); the first step down orders periscope depth (13 m). Dives take tens of seconds:
+the boat floods its tanks, tips bow-down, brakes and levels off. The game pauses when the tab is
+hidden.
 
 ## Scripts
 

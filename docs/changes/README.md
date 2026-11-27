@@ -23,3 +23,6 @@ Template:
 - [2026-11-27 Manual periscope control and continuous mast shafts](2026-11-27-manual-periscope.md)
 - [2026-11-27 Free Roam camera, WWII merchant ship and visual torpedo sandbox](2026-11-27-naval-sandbox.md)
 - [2026-11-27 Draft audio library](2026-11-27-draft-audio-library.md)
+- [2026-11-27 In-game audio](2026-11-27-in-game-audio.md)
+- [2026-11-27 Physical diving and surfacing](2026-11-27-diving-surfacing.md)
+- [2026-11-27 Camera-aware waterline audio](2026-11-27-camera-waterline-audio.md)

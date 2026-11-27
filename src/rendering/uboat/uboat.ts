@@ -6,27 +6,27 @@ import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import type { Scene } from '@babylonjs/core/scene';
-import { clamp } from '../../simulation/math.ts';
+import { DEG_TO_RAD, clamp } from '../../simulation/math.ts';
 import { depthToWorldY, type InterpolatedPose } from '../coordinates.ts';
+import {
+  DEFAULT_DIVE_VISUAL_CONFIG,
+  hullSubmergenceM,
+  waveCoupling,
+  wakeFactor,
+  type DiveVisualConfig,
+} from '../diveVisuals.ts';
 import type { LightingConfig } from '../lighting.ts';
 import type { QualityProfile } from '../quality.ts';
 import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight, type WaveComponent } from '../waves.ts';
 import { PERISCOPE_TRAVEL_M } from './fittingsGeometry.ts';
 import type { MeshData } from './meshBuilder.ts';
 import { towerNavLightPositions } from './towerGeometry.ts';
-import { BOW_TORPEDO_DOORS, smoothstep } from './typeVIIC.ts';
+import { BOW_TORPEDO_DOORS, KEEL_Y, smoothstep } from './typeVIIC.ts';
 import { UboatMaterials } from './uboatMaterials.ts';
 import { buildUboatModel, type ModelMesh } from './uboatModel.ts';
 
 /** Wave sampling arm lengths along the hull (m) for realistic buoyancy pitch and roll. */
 const BUOYANCY_HALF_LENGTH_M = 25;
-const BUOYANCY_HALF_BEAM_M = 3.1;
-/** Depth at which surface wave heave/pitch/roll fade completely to zero. */
-const SURFACE_WAVE_FADE_DEPTH_M = 6.5;
-const MAX_DIVE_PITCH_RAD = 0.14;
-const PITCH_PER_MPS = 0.075;
-const MAX_WAVE_PITCH_RAD = 0.08;
-const MAX_WAVE_ROLL_RAD = 0.12;
 const MAX_RUDDER_RAD = 0.48;
 const MAX_PLANE_RAD = 0.4;
 
@@ -49,6 +49,7 @@ export class Uboat {
   readonly #muzzleStarboard: TransformNode;
   readonly #muzzlePort: TransformNode;
   readonly #waves: readonly WaveComponent[];
+  readonly #visual: DiveVisualConfig;
 
   #profile: QualityProfile;
   #activeLod = -1;
@@ -68,10 +69,12 @@ export class Uboat {
     lighting: LightingConfig,
     isHeadless: boolean,
     waves: readonly WaveComponent[] = DEFAULT_WAVE_COMPONENTS,
+    visual: DiveVisualConfig = DEFAULT_DIVE_VISUAL_CONFIG,
   ) {
     this.#scene = scene;
     this.#profile = profile;
     this.#waves = waves;
+    this.#visual = visual;
     this.#deepColor.copyFrom(lighting.underwaterFog);
     this.#materials = new UboatMaterials(scene, profile, isHeadless);
 
@@ -153,7 +156,7 @@ export class Uboat {
     return this.#activeLod;
   }
 
-  /** 1 when surfaced, fading smoothly to 0 as the boat submerges. */
+  /** Surface wake / bow foam strength: 1 surfaced, fading to 0 as casing and tower go under. */
   get surfaceFactor(): number {
     return this.#surfaceFactor;
   }
@@ -198,23 +201,29 @@ export class Uboat {
     const sinH = Math.sin(pose.headingRad);
     const cosH = Math.cos(pose.headingRad);
 
-    // 1. Wave buoyancy (fades cleanly to zero when submerged).
-    const surfaceFactor = clamp(1 - pose.depthM / SURFACE_WAVE_FADE_DEPTH_M, 0, 1);
-    this.#surfaceFactor = surfaceFactor;
+    // 1. Surface wave interaction, decaying with depth (orbital motion ~ exp(-kz)).
+    //    Dive trim and heel come from the simulation; waves only add to them.
+    const vis = this.#visual;
+    const submergence = hullSubmergenceM(pose.depthM);
+    const coupling = waveCoupling(submergence, vis);
+    this.#surfaceFactor = wakeFactor(submergence, vis);
+    const maxWavePitch = vis.maxWavePitchDeg * DEG_TO_RAD;
+    const maxWaveRoll = vis.maxWaveRollDeg * DEG_TO_RAD;
+    const rollArm = vis.waveRollArmM;
 
     let targetHeave = 0;
     let targetWavePitch = 0;
     let targetWaveRoll = 0;
 
-    if (surfaceFactor > 0.001) {
+    if (coupling > 0) {
       const bowX = pose.x + sinH * BUOYANCY_HALF_LENGTH_M;
       const bowZ = pose.z + cosH * BUOYANCY_HALF_LENGTH_M;
       const sternX = pose.x - sinH * BUOYANCY_HALF_LENGTH_M;
       const sternZ = pose.z - cosH * BUOYANCY_HALF_LENGTH_M;
-      const stbdX = pose.x + cosH * BUOYANCY_HALF_BEAM_M;
-      const stbdZ = pose.z - sinH * BUOYANCY_HALF_BEAM_M;
-      const portX = pose.x - cosH * BUOYANCY_HALF_BEAM_M;
-      const portZ = pose.z + sinH * BUOYANCY_HALF_BEAM_M;
+      const stbdX = pose.x + cosH * rollArm;
+      const stbdZ = pose.z - sinH * rollArm;
+      const portX = pose.x - cosH * rollArm;
+      const portZ = pose.z + sinH * rollArm;
 
       const hBow = sampleWaveHeight(bowX, bowZ, timeS, this.#waves);
       const hStern = sampleWaveHeight(sternX, sternZ, timeS, this.#waves);
@@ -222,39 +231,30 @@ export class Uboat {
       const hPort = sampleWaveHeight(portX, portZ, timeS, this.#waves);
 
       // Gentle low-pass average over hull footprint.
-      targetHeave = (hBow + hStern + hStbd + hPort) * 0.25 * surfaceFactor;
+      targetHeave = (hBow + hStern + hStbd + hPort) * 0.25 * coupling;
       // Positive rx pitches bow (+Z) downward in Babylon left-handed Y-up.
       targetWavePitch =
-        clamp(
-          Math.atan2(hStern - hBow, BUOYANCY_HALF_LENGTH_M * 2),
-          -MAX_WAVE_PITCH_RAD,
-          MAX_WAVE_PITCH_RAD,
-        ) * surfaceFactor;
+        clamp(Math.atan2(hStern - hBow, BUOYANCY_HALF_LENGTH_M * 2), -maxWavePitch, maxWavePitch) *
+        coupling;
       // Positive rz lifts starboard (+X) toward +Y in Babylon left-handed Y-up.
       targetWaveRoll =
-        clamp(
-          Math.atan2(hStbd - hPort, BUOYANCY_HALF_BEAM_M * 2),
-          -MAX_WAVE_ROLL_RAD,
-          MAX_WAVE_ROLL_RAD,
-        ) * surfaceFactor;
+        clamp(Math.atan2(hStbd - hPort, rollArm * 2), -maxWaveRoll, maxWaveRoll) * coupling;
     }
 
-    const divePitch = clamp(
-      pose.verticalSpeedMps * PITCH_PER_MPS,
-      -MAX_DIVE_PITCH_RAD,
-      MAX_DIVE_PITCH_RAD,
-    );
-    const targetPitch = divePitch + targetWavePitch;
-
-    const heaveBlend = dt > 0 ? 1 - Math.exp(-dt * 2.8) : 1;
-    const rotBlend = dt > 0 ? 1 - Math.exp(-dt * 2.2) : 1;
+    // Wave motion is smoothed (hull inertia); the simulated trim/heel are already smooth.
+    const heaveBlend = dt > 0 ? 1 - Math.exp(-dt * vis.waveHeaveResponsePerS) : 1;
+    const rotBlend = dt > 0 ? 1 - Math.exp(-dt * vis.waveAttitudeResponsePerS) : 1;
     this.#heaveM += (targetHeave - this.#heaveM) * heaveBlend;
-    this.#pitchRad += (targetPitch - this.#pitchRad) * rotBlend;
+    this.#pitchRad += (targetWavePitch - this.#pitchRad) * rotBlend;
     this.#rollRad += (targetWaveRoll - this.#rollRad) * rotBlend;
 
-    // Model origin y = 0 sits right on the design waterline (draught = 4.74 m below y = 0).
-    this.mesh.position.set(pose.x, depthToWorldY(pose.depthM) + this.#heaveM, pose.z);
-    this.mesh.rotation.set(this.#pitchRad, pose.headingRad, this.#rollRad);
+    // Model origin y = 0 is the design waterline; the simulation tracks the keel (KEEL_Y).
+    this.mesh.position.set(pose.x, depthToWorldY(pose.depthM) - KEEL_Y + this.#heaveM, pose.z);
+    this.mesh.rotation.set(
+      pose.pitchRad + this.#pitchRad,
+      pose.headingRad,
+      pose.rollRad + this.#rollRad,
+    );
 
     // 2. Distance-based LOD selection.
     if (cameraPos) {
@@ -278,13 +278,13 @@ export class Uboat {
     }
 
     // 4. Hull wetness (soaking when submerged, drying gradually after surfacing, spray at speed).
-    const sprayWet = surfaceFactor * clamp(0.18 + Math.abs(pose.speedMps) * 0.045, 0.18, 0.55);
-    const targetWet = pose.depthM > 2.2 ? 1.0 : sprayWet;
+    const sprayWet = coupling * clamp(0.18 + Math.abs(pose.speedMps) * 0.045, 0.18, 0.55);
+    const targetWet = submergence > 2.2 ? 1.0 : sprayWet;
     const wetRate = targetWet > this.#wetness ? 1.8 : 0.055;
     if (dt > 0) {
       this.#wetness += (targetWet - this.#wetness) * (1 - Math.exp(-dt * wetRate));
     }
-    this.#materials.updateSurface(this.#wetness, pose.depthM, this.#deepColor);
+    this.#materials.updateSurface(this.#wetness, Math.max(0, submergence), this.#deepColor);
   }
 
   dispose(): void {
@@ -312,9 +312,8 @@ export class Uboat {
     if (rudStbd) rudStbd.rotation.y = this.#rudderRad;
     if (rudPort) rudPort.rotation.y = this.#rudderRad;
 
-    // Bow and stern hydroplanes deflect with dive rate and depth order.
-    const diveSignal = pose.verticalSpeedMps * 0.45 + clamp(pose.depthDeltaM * 0.05, -0.6, 0.6);
-    const targetPlane = clamp(diveSignal * MAX_PLANE_RAD, -MAX_PLANE_RAD, MAX_PLANE_RAD);
+    // Bow and stern hydroplanes follow the simulated planesman's order.
+    const targetPlane = clamp(pose.planeAngle, -1, 1) * MAX_PLANE_RAD;
     this.#planeRad += (targetPlane - this.#planeRad) * ctrlBlend;
     const bowPlanes = this.#parts.get('bowPlanes');
     const sternPlanes = this.#parts.get('sternPlanes');

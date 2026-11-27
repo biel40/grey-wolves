@@ -28,9 +28,13 @@ export class Environment {
   readonly #skylight: HemisphericLight;
   readonly #clearAir = new Color4(0, 0, 0, 1);
   readonly #clearWater = new Color4(0, 0, 0, 1);
+  readonly #clearColor = new Color4(0, 0, 0, 1);
+  /** Last applied atmosphere: water blend [0, 1], underwater light, extra fog density. */
+  #water = -1;
+  #light = 1;
+  #extraFog = 0;
   #envTexture: RawCubeTexture | null = null;
   #lighting: LightingConfig;
-  #underwater: boolean | null = null;
 
   constructor(scene: Scene, skyRadiusM: number, lighting: LightingConfig) {
     this.#scene = scene;
@@ -49,7 +53,6 @@ export class Environment {
     this.#skyColors = colors;
 
     this.applyLighting(lighting);
-    this.setUnderwater(false);
   }
 
   get lighting(): LightingConfig {
@@ -93,32 +96,59 @@ export class Environment {
     }
     prevEnv?.dispose();
 
-    // Re-apply active fog state immediately.
-    const currentUnderwater = this.#underwater ?? false;
-    this.#underwater = null;
-    this.setUnderwater(currentUnderwater);
+    // Re-apply the active atmosphere immediately.
+    const water = Math.max(0, this.#water);
+    this.#water = -1;
+    this.setAtmosphere(water, this.#light, this.#extraFog);
   }
 
-  /** Switches atmosphere when the camera crosses the sea surface. Cheap no-op otherwise. */
-  setUnderwater(underwater: boolean): void {
-    if (this.#underwater === underwater) return;
-    this.#underwater = underwater;
-    const scene = this.#scene;
-    const lighting = this.#lighting;
-    if (underwater) {
-      scene.fogColor.copyFrom(lighting.underwaterFog);
-      scene.fogDensity = lighting.fogDensityUnderwater;
-      scene.clearColor = this.#clearWater;
-      this.#sun.intensity = lighting.sunIntensity * 0.52;
-      this.#skylight.intensity = lighting.skyLightIntensity * 0.72;
-    } else {
-      scene.fogColor.copyFrom(lighting.horizonHaze);
-      scene.fogDensity = lighting.fogDensityAir;
-      scene.clearColor = this.#clearAir;
-      this.#sun.intensity = lighting.sunIntensity;
-      this.#skylight.intensity = lighting.skyLightIntensity;
+  /** True while the camera sees the underwater atmosphere (more water than air). */
+  get underwater(): boolean {
+    return this.#water >= 0.5;
+  }
+
+  /**
+   * Blends air and underwater atmosphere for the active camera (allocation-free).
+   * @param water 0 = air, 1 = under water (from the camera's depth below the local surface).
+   * @param light underwater light factor (darker with camera depth).
+   * @param extraFog additional underwater fog density (thicker with camera depth).
+   */
+  setAtmosphere(water: number, light: number, extraFog = 0): void {
+    if (
+      Math.abs(water - this.#water) < 1e-3 &&
+      Math.abs(light - this.#light) < 1e-3 &&
+      Math.abs(extraFog - this.#extraFog) < 1e-6
+    ) {
+      return;
     }
-    this.#sky.setEnabled(!underwater);
+    this.#water = water;
+    this.#light = light;
+    this.#extraFog = extraFog;
+    const scene = this.#scene;
+    const l = this.#lighting;
+    const air = 1 - water;
+    const deep = water * light;
+    scene.fogColor.set(
+      l.horizonHaze.r * air + l.underwaterFog.r * deep,
+      l.horizonHaze.g * air + l.underwaterFog.g * deep,
+      l.horizonHaze.b * air + l.underwaterFog.b * deep,
+    );
+    scene.fogDensity = l.fogDensityAir * air + (l.fogDensityUnderwater + extraFog) * water;
+    this.#clearColor.set(
+      this.#clearAir.r * air + this.#clearWater.r * deep,
+      this.#clearAir.g * air + this.#clearWater.g * deep,
+      this.#clearAir.b * air + this.#clearWater.b * deep,
+      1,
+    );
+    scene.clearColor = this.#clearColor;
+    this.#sun.intensity = l.sunIntensity * (air + water * 0.52 * light);
+    this.#skylight.intensity = l.skyLightIntensity * (air + water * 0.72 * light);
+    this.#sky.setEnabled(water < 0.5);
+  }
+
+  /** Hard switch kept for callers without a camera depth (equivalent to a full blend). */
+  setUnderwater(underwater: boolean): void {
+    this.setAtmosphere(underwater ? 1 : 0, 1);
   }
 
   dispose(): void {

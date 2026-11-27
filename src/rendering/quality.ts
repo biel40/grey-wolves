@@ -25,6 +25,8 @@ export interface QualityProfile {
   readonly wakeAndFoam: boolean;
   /** Enable PBR clear-coat water film for hull wetness. */
   readonly wetnessClearCoat: boolean;
+  /** Emission scale for dive foam, bubbles, vent spray and runoff (0 disables them). */
+  readonly diveEffectsScale: number;
 }
 
 export const QUALITY_PROFILES: Readonly<Record<GraphicsQuality, QualityProfile>> = Object.freeze({
@@ -39,6 +41,7 @@ export const QUALITY_PROFILES: Readonly<Record<GraphicsQuality, QualityProfile>>
     detailMap: false,
     wakeAndFoam: false,
     wetnessClearCoat: false,
+    diveEffectsScale: 0.35,
   }),
   medium: Object.freeze({
     id: 'medium',
@@ -51,6 +54,7 @@ export const QUALITY_PROFILES: Readonly<Record<GraphicsQuality, QualityProfile>>
     detailMap: true,
     wakeAndFoam: true,
     wetnessClearCoat: true,
+    diveEffectsScale: 0.65,
   }),
   high: Object.freeze({
     id: 'high',
@@ -63,6 +67,7 @@ export const QUALITY_PROFILES: Readonly<Record<GraphicsQuality, QualityProfile>>
     detailMap: true,
     wakeAndFoam: true,
     wetnessClearCoat: true,
+    diveEffectsScale: 1,
   }),
 });
 

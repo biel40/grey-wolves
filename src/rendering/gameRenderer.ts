@@ -18,6 +18,12 @@ import { getQualityProfile } from './quality.ts';
 import { NavalFleetRenderer } from './ships/fleetRenderer.ts';
 import { TorpedoRenderer } from './torpedoRenderer.ts';
 import { Uboat } from './uboat/uboat.ts';
+import { DiveEffects } from './diveEffects.ts';
+import {
+  computeUnderwaterBlend,
+  DEFAULT_DIVE_VISUAL_CONFIG,
+  type UnderwaterBlend,
+} from './diveVisuals.ts';
 import { SurfaceWake } from './wake.ts';
 import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight } from './waves.ts';
 
@@ -51,6 +57,8 @@ export class GameRenderer implements Disposable {
   readonly #ocean: Ocean;
   readonly #submarine: Uboat;
   readonly #wake: SurfaceWake;
+  readonly #diveEffects: DiveEffects;
+  readonly #waterBlend: UnderwaterBlend = { water: 0, light: 1 };
   readonly #fleet: NavalFleetRenderer;
   readonly #torpedoes: TorpedoRenderer;
   readonly #cameraRig: CameraRig;
@@ -78,12 +86,28 @@ export class GameRenderer implements Disposable {
     this.#ocean = new Ocean(scene, profile, lighting);
     this.#submarine = new Uboat(scene, profile, lighting, this.#isHeadless);
     this.#wake = new SurfaceWake(scene, profile, lighting);
+    this.#diveEffects = new DiveEffects(scene, this.#submarine.mesh, profile, lighting);
     this.#fleet = new NavalFleetRenderer(scene, profile, lighting, this.#isHeadless);
     this.#torpedoes = new TorpedoRenderer(scene, profile, lighting);
     this.#cameraRig = new CameraRig(scene, this.#submarine.mesh, {
       attachControls: options.attachCameraControls,
     });
     this.#environment = new Environment(scene, this.#cameraRig.camera.maxZ * 0.8, lighting);
+  }
+
+  /** Pooled dive effects (diagnostics and tests). */
+  get diveEffects(): DiveEffects {
+    return this.#diveEffects;
+  }
+
+  /** True while the active camera sees the underwater atmosphere. */
+  get cameraUnderwater(): boolean {
+    return this.#environment.underwater;
+  }
+
+  /** Camera eye water blend (0 = air, 1 = underwater), smoothed across the waterline band. */
+  get cameraWaterBlend(): number {
+    return this.#waterBlend.water;
   }
 
   get cameraMode(): CameraMode {
@@ -121,6 +145,7 @@ export class GameRenderer implements Disposable {
     this.#submarine.setQuality(profile, this.#isHeadless);
     this.#ocean.setQuality(profile);
     this.#wake.setQuality(profile);
+    this.#diveEffects.setQuality(profile);
     this.#fleet.setQuality(profile);
     this.#torpedoes.setQuality(profile);
   }
@@ -133,6 +158,7 @@ export class GameRenderer implements Disposable {
     this.#ocean.applyLighting(lighting);
     this.#submarine.applyLighting(lighting);
     this.#wake.applyLighting(lighting);
+    this.#diveEffects.applyLighting(lighting);
     this.#fleet.applyLighting(lighting);
     this.#torpedoes.applyLighting(lighting);
   }
@@ -167,6 +193,7 @@ export class GameRenderer implements Disposable {
     const oceanFocusZ = this.#cameraRig.isFreeRoam ? camPos.z : pose.z;
     this.#ocean.update(oceanFocusX, oceanFocusZ, timeS, camPos);
     this.#wake.update(pose, this.#submarine.surfaceFactor, timeS, simDt);
+    this.#diveEffects.update(pose, timeS, simDt);
 
     // 4. Update naval surface entities, active torpedoes, bubble trails and impact VFX.
     this.#fleet.update(current.ships, timeS, simDt);
@@ -182,10 +209,16 @@ export class GameRenderer implements Disposable {
     );
 
     // 5. Transition surface <-> underwater atmosphere cleanly for whichever camera is active.
+    //    Depends only on the camera eye vs. the local wave height, never on the boat's depth.
     const surfaceAtCam = sampleWaveHeight(camPos.x, camPos.z, timeS, DEFAULT_WAVE_COMPONENTS);
-    const underwater = this.#cameraRig.isUnderwater(surfaceAtCam);
-    this.#environment.setUnderwater(underwater);
-    this.#ocean.setUnderwater(underwater);
+    const cameraDepthM = surfaceAtCam - camPos.y;
+    const blend = computeUnderwaterBlend(cameraDepthM, this.#waterBlend);
+    this.#environment.setAtmosphere(
+      blend.water,
+      blend.light,
+      Math.max(0, cameraDepthM) * DEFAULT_DIVE_VISUAL_CONFIG.underwaterFogPerM,
+    );
+    this.#ocean.setUnderwater(this.#cameraRig.isUnderwater(surfaceAtCam));
 
     this.#engine.beginFrame();
     this.scene.render();
@@ -207,6 +240,7 @@ export class GameRenderer implements Disposable {
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
+    this.#diveEffects.dispose();
     this.#torpedoes.dispose();
     this.#fleet.dispose();
     this.#submarine.dispose();

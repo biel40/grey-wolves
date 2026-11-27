@@ -50,7 +50,9 @@ export default defineConfig({
       },
       workbox: {
         // Versioned precache: every file gets a content revision; outdated caches are purged.
-        globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}', 'assets/audio/**/*.mp3'],
+        // Vite hashes bundle names. Public MP3 names stay stable and need content revisions.
+        dontCacheBustURLsMatching: /^assets\/(?!audio\/)/,
         cleanupOutdatedCaches: true,
         navigateFallback: 'index.html',
         // The Babylon chunk exceeds Workbox's 2 MiB default.

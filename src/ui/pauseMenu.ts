@@ -13,6 +13,13 @@ import { fromTemplate, requireElement, setText } from './dom.ts';
 
 export type PauseMenuChoice = 'resume' | 'restart';
 
+interface PauseMenuAudioSettings {
+  readonly volume: number;
+  readonly muted: boolean;
+  readonly onVolumeChange: (volume: number) => void;
+  readonly onMutedChange: (muted: boolean) => void;
+}
+
 export interface PauseMenuOptions {
   readonly scenarioTitle: string;
   readonly scenarioSummary: string;
@@ -22,6 +29,7 @@ export interface PauseMenuOptions {
   readonly lighting?: LightingPreset;
   readonly onQualityChange?: (quality: GraphicsQuality) => void;
   readonly onLightingChange?: (lighting: LightingPreset) => void;
+  readonly audioSettings?: PauseMenuAudioSettings;
   readonly onClose: (choice: PauseMenuChoice) => void;
 }
 
@@ -43,6 +51,19 @@ const TEMPLATE = /* html */ `
       <div class="setting-row">
         <span class="setting-label" id="lighting-label">Lighting</span>
         <div class="segmented" role="group" aria-labelledby="lighting-label" data-menu="lighting"></div>
+      </div>
+    </section>
+    <section class="pause-settings" aria-labelledby="audio-title" data-menu="audio">
+      <h3 id="audio-title">Audio</h3>
+      <div class="setting-row">
+        <label class="setting-label" for="master-volume">Master volume</label>
+        <div class="audio-volume">
+          <input id="master-volume" type="range" min="0" max="100" step="1">
+          <span data-menu="volume-value" aria-hidden="true"></span>
+        </div>
+        <div class="segmented">
+          <button type="button" class="segmented-button" data-menu="mute">Mute audio</button>
+        </div>
       </div>
     </section>
     <section aria-labelledby="controls-title">
@@ -83,6 +104,7 @@ export class PauseMenu implements Disposable {
       options.lighting ?? DEFAULT_LIGHTING_PRESET,
       (value) => options.onLightingChange?.(value),
     );
+    this.#buildAudio(dialog, options.audioSettings);
 
     const list = requireElement(dialog, '[data-menu="controls"]', HTMLElement);
     for (const [keys, description] of options.controls) {
@@ -122,6 +144,37 @@ export class PauseMenu implements Disposable {
 
   dispose(): void {
     this.#bag.dispose();
+  }
+
+  #buildAudio(dialog: HTMLDialogElement, settings: PauseMenuAudioSettings | undefined): void {
+    const section = requireElement(dialog, '[data-menu="audio"]', HTMLElement);
+    if (!settings) {
+      section.remove();
+      return;
+    }
+
+    const volume = requireElement(section, '#master-volume', HTMLInputElement);
+    const readout = requireElement(section, '[data-menu="volume-value"]', HTMLElement);
+    const updateReadout = (): void => {
+      const percentage = `${volume.value}%`;
+      setText(readout, percentage);
+      volume.setAttribute('aria-valuetext', percentage);
+    };
+    volume.value = String(Math.round(settings.volume * 100));
+    updateReadout();
+    this.#bag.listen(volume, 'input', () => {
+      updateReadout();
+      settings.onVolumeChange(volume.valueAsNumber / 100);
+    });
+
+    const mute = requireElement(section, '[data-menu="mute"]', HTMLButtonElement);
+    let muted = settings.muted;
+    mute.setAttribute('aria-pressed', String(muted));
+    this.#bag.listen(mute, 'click', () => {
+      muted = !muted;
+      mute.setAttribute('aria-pressed', String(muted));
+      settings.onMutedChange(muted);
+    });
   }
 
   #buildSegmented<T extends string>(

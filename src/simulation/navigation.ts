@@ -1,10 +1,5 @@
 import type { SubmarineConfig } from './config.ts';
-import {
-  createDiveDynamics,
-  isSubmergedPhase,
-  normalizeDepthOrder,
-  stepDive,
-} from './diving.ts';
+import { createDiveDynamics, isSubmergedPhase, normalizeDepthOrder, stepDive } from './diving.ts';
 import {
   DEG_TO_RAD,
   clamp,
@@ -66,6 +61,9 @@ export function sanitizeState(state: SubmarineState, config: SubmarineConfig): S
   };
 }
 
+const finite = (value: number, fallback: number): number =>
+  Number.isFinite(value) ? value : fallback;
+
 /** Keeps a supplied dive state (finite, bounded) or derives one at rest for the depth. */
 function sanitizeDive(
   dive: DiveDynamics | undefined,
@@ -74,8 +72,6 @@ function sanitizeDive(
 ): DiveDynamics {
   const rest = createDiveDynamics(depthM, config.dive);
   if (!dive) return rest;
-  const finite = (value: number, fallback: number): number =>
-    Number.isFinite(value) ? value : fallback;
   return {
     phase: dive.phase,
     phaseTimeS: Math.max(0, finite(dive.phaseTimeS, 0)),

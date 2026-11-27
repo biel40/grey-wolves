@@ -60,7 +60,13 @@ describe('coordinates', () => {
       headingDeg: 350,
       speedMps: 2,
       periscopeExtension: 0.2,
-      dive: { ...createDiveDynamics(10, DEFAULT_SUBMARINE_CONFIG.dive), verticalSpeedMps: 0.2, pitchDeg: 2, rollDeg: 1, ballast: 0.5 },
+      dive: {
+        ...createDiveDynamics(10, DEFAULT_SUBMARINE_CONFIG.dive),
+        verticalSpeedMps: 0.2,
+        pitchDeg: 2,
+        rollDeg: 1,
+        ballast: 0.5,
+      },
     });
     const b = sub({
       positionM: { x: 2, z: 4 },
@@ -71,7 +77,13 @@ describe('coordinates', () => {
       targetDepthM: 20,
       periscopeRaised: true,
       periscopeExtension: 0.6,
-      dive: { ...createDiveDynamics(11, DEFAULT_SUBMARINE_CONFIG.dive), verticalSpeedMps: 0.4, pitchDeg: 4, rollDeg: 3, ballast: 0.6 },
+      dive: {
+        ...createDiveDynamics(11, DEFAULT_SUBMARINE_CONFIG.dive),
+        verticalSpeedMps: 0.4,
+        pitchDeg: 4,
+        rollDeg: 3,
+        ballast: 0.6,
+      },
     });
     const result = interpolatePose(a, b, 0.5, 1 / 30, out);
     expect(result).toBe(out);

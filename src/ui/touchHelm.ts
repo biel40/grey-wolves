@@ -8,6 +8,7 @@ const BUTTONS: ReadonlyArray<readonly [InputAction, string, string]> = [
   ['turnStarboard', '▶', 'Turn to starboard'],
   ['depthUp', '▲', 'Shallower'],
   ['depthDown', '▼', 'Deeper'],
+  ['crashDive', 'ALM', 'Alarm (crash) dive'],
   ['togglePeriscope', 'PER', 'Raise or lower periscope'],
   ['toggleTorpedoDoor', 'TUB', 'Open or close torpedo door'],
   ['launchTorpedo', 'TOR', 'Launch test torpedo'],

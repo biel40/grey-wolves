@@ -17,6 +17,7 @@ export const DEFAULT_KEY_BINDINGS: KeyBindings = Object.freeze({
   KeyP: 'togglePeriscope',
   KeyG: 'toggleTorpedoDoor',
   KeyT: 'launchTorpedo',
+  KeyX: 'crashDive',
   KeyC: 'toggleFreeRoam',
   KeyV: 'cycleCamera',
   ShiftLeft: 'cameraBoost',

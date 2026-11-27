@@ -1,4 +1,5 @@
 import { DisposableBag, type Disposable } from '../core/lifecycle.ts';
+import { DEFAULT_SUBMARINE_CONFIG } from '../simulation/config.ts';
 import type { DiveState, SimulationSnapshot, TorpedoDoorState } from '../simulation/types.ts';
 import { fromTemplate, requireElement, setText } from './dom.ts';
 import {
@@ -19,6 +20,9 @@ import {
 export interface HudOptions {
   readonly scenarioTitle: string;
   readonly maxDepthM: number;
+  /** Keel-depth band labelled "Periscope depth" while holding (defaults to the default config). */
+  readonly periscopeDepthMinM?: number;
+  readonly periscopeDepthMaxM?: number;
   readonly totalTorpedoes: number;
   /** Short key hints for submarine control, e.g. [['W/S', 'Speed'], ...]. */
   readonly keyHints: ReadonlyArray<readonly [string, string]>;
@@ -133,6 +137,9 @@ export class Hud implements Disposable {
   readonly #freeRoamHints: ReadonlyArray<readonly [string, string]>;
 
   #lastDiveState: DiveState | null = null;
+  #lastAtPeriscopeDepth = false;
+  readonly #periscopeMinM: number;
+  readonly #periscopeMaxM: number;
   #lastPeriscopeStatus: PeriscopeStatus | null = null;
   #lastTorpedoDoor: TorpedoDoorState | null = null;
   #lastTorpedoes = -1;
@@ -142,6 +149,8 @@ export class Hud implements Disposable {
 
   constructor(container: HTMLElement, options: HudOptions) {
     this.#maxDepthM = options.maxDepthM;
+    this.#periscopeMinM = options.periscopeDepthMinM ?? DEFAULT_SUBMARINE_CONFIG.periscopeDepthMinM;
+    this.#periscopeMaxM = options.periscopeDepthMaxM ?? DEFAULT_SUBMARINE_CONFIG.periscopeDepthMaxM;
     this.#totalTorpedoes = options.totalTorpedoes;
     this.#helmHints = options.keyHints;
     this.#freeRoamHints = options.freeRoamHints ?? options.keyHints;
@@ -199,15 +208,28 @@ export class Hud implements Disposable {
     );
 
     const depth = depthDisplayUnits(sub.depthM);
-    const depthOrder = depthDisplayUnits(sub.targetDepthM);
+    // Depth is keel depth: a boat surfaced at trim reads its draught, which satisfies a
+    // surface order (0), so no ORD label is shown then.
+    const depthOrder =
+      sub.targetDepthM === 0 && snapshot.diveState === 'surfaced'
+        ? depth
+        : depthDisplayUnits(sub.targetDepthM);
     if (updateGauge(this.#depth, depth, depthOrder, formatDepth)) {
       this.#depthFill.style.setProperty('--ratio', String(depth / this.#maxDepthM));
       this.#depthOrder.style.setProperty('--ratio', String(depthOrder / this.#maxDepthM));
     }
 
-    if (snapshot.diveState !== this.#lastDiveState) {
+    const atPeriscopeDepth =
+      snapshot.diveState === 'submerged' &&
+      sub.depthM >= this.#periscopeMinM &&
+      sub.depthM <= this.#periscopeMaxM;
+    if (
+      snapshot.diveState !== this.#lastDiveState ||
+      atPeriscopeDepth !== this.#lastAtPeriscopeDepth
+    ) {
       this.#lastDiveState = snapshot.diveState;
-      setText(this.#diveState, formatDiveState(snapshot.diveState));
+      this.#lastAtPeriscopeDepth = atPeriscopeDepth;
+      setText(this.#diveState, formatDiveState(snapshot.diveState, atPeriscopeDepth));
       this.#diveState.dataset['state'] = snapshot.diveState;
     }
 

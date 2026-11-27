@@ -38,13 +38,18 @@ export function formatDepth(metres: number): string {
 
 const DIVE_STATE_LABELS: Readonly<Record<DiveState, string>> = {
   surfaced: 'Surfaced',
+  preparingDive: 'Preparing to dive',
   diving: 'Diving',
-  surfacing: 'Surfacing',
-  periscope: 'Periscope depth',
+  crashDiving: 'Alarm dive',
+  levelingOff: 'Leveling off',
   submerged: 'Submerged',
+  ascending: 'Ascending',
+  surfacing: 'Surfacing',
 };
 
-export function formatDiveState(state: DiveState): string {
+/** Dive state label; a boat holding inside the periscope band reads "Periscope depth". */
+export function formatDiveState(state: DiveState, atPeriscopeDepth = false): string {
+  if (state === 'submerged' && atPeriscopeDepth) return 'Periscope depth';
   return DIVE_STATE_LABELS[state];
 }
 
