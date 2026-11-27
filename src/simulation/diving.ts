@@ -196,7 +196,8 @@ export function stepDive(
   const pitchSpeed = Math.max(Math.abs(speedMps), cfg.minPitchSpeedMps);
   const pitchTarget = clamp(
     cfg.pitchCouplingGain * Math.atan2(verticalSpeedMps, pitchSpeed) * RAD_TO_DEG +
-      cfg.planePitchDeg * planeAngle * immersion,
+      cfg.planePitchDeg * planeAngle * immersion +
+      (phase === 'crashDiving' ? cfg.crashTrimDeg : 0),
     -cfg.maxRisePitchDeg,
     emergency ? cfg.maxCrashPitchDeg : cfg.maxDivePitchDeg,
   );

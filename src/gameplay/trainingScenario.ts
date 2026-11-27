@@ -1,4 +1,5 @@
 import { DEFAULT_SUBMARINE_CONFIG } from '../simulation/config.ts';
+import { createDiveDynamics } from '../simulation/diving.ts';
 import { createMerchantShip } from '../simulation/ships.ts';
 import type { NavalShipState, SubmarineState } from '../simulation/types.ts';
 
@@ -25,7 +26,7 @@ export const TRAINING_SCENARIO: Scenario = Object.freeze({
     positionM: Object.freeze({ x: 0, z: 0 }),
     headingDeg: 90,
     speedMps: 0,
-    depthM: 0,
+    depthM: DEFAULT_SUBMARINE_CONFIG.dive.surfacedDraughtM,
     targetHeadingDeg: 90,
     targetSpeedMps: 0,
     targetDepthM: 0,
@@ -35,6 +36,7 @@ export const TRAINING_SCENARIO: Scenario = Object.freeze({
     torpedoDoorProgress: 0,
     torpedoesRemaining: DEFAULT_SUBMARINE_CONFIG.initialTorpedoes,
     torpedoCooldownS: 0,
+    dive: createDiveDynamics(DEFAULT_SUBMARINE_CONFIG.dive.surfacedDraughtM, DEFAULT_SUBMARINE_CONFIG.dive),
   }),
   initialShips: Object.freeze([
     createMerchantShip({

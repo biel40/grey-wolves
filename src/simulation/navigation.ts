@@ -185,7 +185,6 @@ function stepHeading(
     : normalizeHeadingDeg(state.headingDeg + turn);
 }
 
->>>>
 function stepPeriscope(state: SubmarineState, config: SubmarineConfig, dtS: number): number {
   const target = state.periscopeRaised ? 1 : 0;
   if (state.periscopeExtension === target) return target;
@@ -243,15 +242,7 @@ export function stepSubmarine(
   };
 }
 
-/** Classifies the diving status for HUD/gameplay purposes. */
-export function getDiveState(state: SubmarineState, config: SubmarineConfig): DiveState {
-  const verticalError = state.targetDepthM - state.depthM;
-  const moving = Math.abs(verticalError) > 0.25;
-  if (moving && verticalError > 0) return 'diving';
-  if (moving && verticalError < 0) return 'surfacing';
-  if (!isSubmerged(state.depthM, config)) return 'surfaced';
-  if (state.depthM >= config.periscopeDepthMinM && state.depthM <= config.periscopeDepthMaxM) {
-    return 'periscope';
-  }
-  return 'submerged';
+/** Dive phase for HUD/gameplay (the state machine lives in `diving.ts`). */
+export function getDiveState(state: SubmarineState): DiveState {
+  return state.dive.phase;
 }

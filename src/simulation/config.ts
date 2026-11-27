@@ -147,6 +147,8 @@ export interface DiveConfig {
   readonly minPitchSpeedMps: number;
   /** Extra bow-down trim per unit of hydroplane order (planes lead the hull), degrees. */
   readonly planePitchDeg: number;
+  /** Bow-down trim added while alarm diving (forward tanks flooded first, planes hard to dive). */
+  readonly crashTrimDeg: number;
   readonly maxDivePitchDeg: number;
   readonly maxCrashPitchDeg: number;
   readonly maxRisePitchDeg: number;
@@ -164,22 +166,22 @@ export const DEFAULT_DIVE_CONFIG: DiveConfig = Object.freeze({
   reserveBuoyancyHeightM: 5,
   buoyancyAccelMps2: 0.35,
   surfaceHeaveDampingPerS: 0.5,
-  linearDragPerS: 0.04,
-  quadraticDragPerM: 0.3,
+  linearDragPerS: 0.03,
+  quadraticDragPerM: 0.15,
 
-  diveSetupS: 6,
-  floodRatePerS: 1 / 22,
-  crashFloodRatePerS: 1 / 9,
-  blowRatePerS: 1 / 18,
+  diveSetupS: 14,
+  floodRatePerS: 1 / 25,
+  crashFloodRatePerS: 1 / 10,
+  blowRatePerS: 1 / 40,
   blowStartDepthM: 14,
 
-  planeAccelMps2: 0.06,
-  crashPlaneAccelMps2: 0.1,
-  trimAccelMps2: 0.012,
+  planeAccelMps2: 0.1,
+  crashPlaneAccelMps2: 0.16,
+  trimAccelMps2: 0.015,
   fullPlaneSpeedMps: 2.5,
   surfacePlaneFactor: 0.25,
 
-  maxDiveRateMps: 0.7,
+  maxDiveRateMps: 0.75,
   maxCrashDiveRateMps: 1.3,
   maxRiseRateMps: 0.6,
   restRateFactor: 0.3,
@@ -193,9 +195,10 @@ export const DEFAULT_DIVE_CONFIG: DiveConfig = Object.freeze({
   minSubmergedDepthM: 13,
   crashDiveDepthM: 20,
 
-  pitchCouplingGain: 0.55,
+  pitchCouplingGain: 0.5,
   minPitchSpeedMps: 2.5,
   planePitchDeg: 1.5,
+  crashTrimDeg: 6,
   maxDivePitchDeg: 7,
   maxCrashPitchDeg: 12,
   maxRisePitchDeg: 6,
