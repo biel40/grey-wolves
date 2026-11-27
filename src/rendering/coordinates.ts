@@ -1,4 +1,4 @@
-import { DEG_TO_RAD, shortestHeadingDeltaDeg } from '../simulation/math.ts';
+import { DEG_TO_RAD, clamp, shortestHeadingDeltaDeg } from '../simulation/math.ts';
 import type { SubmarineState } from '../simulation/types.ts';
 
 /**
@@ -16,12 +16,23 @@ export interface MutableVec3 {
 export interface InterpolatedPose {
   x: number;
   z: number;
+  /** Keel depth (m, positive down), as in the simulation. */
   depthM: number;
   headingRad: number;
   /** Forward speed in m/s (used for propellers, wake and bow spray). */
   speedMps: number;
-  /** Vertical speed in m/s, positive when diving (used for pitch and planes). */
+  /** Vertical speed in m/s, positive when diving (from the simulation). */
   verticalSpeedMps: number;
+  /** Simulated trim, radians, Babylon convention (+rx = bow down). */
+  pitchRad: number;
+  /** Simulated heel, radians, Babylon convention (+rz = starboard up). */
+  rollRad: number;
+  /** Main ballast flood level in [0, 1]. */
+  ballast: number;
+  /** Ballast change rate, 1/s (positive = flooding / venting, negative = blowing). */
+  ballastRatePerS: number;
+  /** Normalized hydroplane order in [-1, 1] (positive = dive). */
+  planeAngle: number;
   /** Signed heading order delta in degrees (positive = turning starboard). */
   turnDeltaDeg: number;
   /** Signed depth order delta in metres (positive = diving deeper). */
@@ -40,6 +51,11 @@ export function createPose(): InterpolatedPose {
     headingRad: 0,
     speedMps: 0,
     verticalSpeedMps: 0,
+    pitchRad: 0,
+    rollRad: 0,
+    ballast: 0,
+    ballastRatePerS: 0,
+    planeAngle: 0,
     turnDeltaDeg: 0,
     depthDeltaM: 0,
     periscopeExtension: 0,
@@ -67,7 +83,14 @@ export function interpolatePose(
     previous.headingDeg + shortestHeadingDeltaDeg(previous.headingDeg, current.headingDeg) * alpha;
   out.headingRad = headingDeg * DEG_TO_RAD;
   out.speedMps = lerp(previous.speedMps, current.speedMps, alpha);
-  out.verticalSpeedMps = (current.depthM - previous.depthM) / fixedDtS;
+  const a = previous.dive;
+  const b = current.dive;
+  out.verticalSpeedMps = lerp(a.verticalSpeedMps, b.verticalSpeedMps, alpha);
+  out.pitchRad = lerp(a.pitchDeg, b.pitchDeg, alpha) * DEG_TO_RAD;
+  out.rollRad = -lerp(a.rollDeg, b.rollDeg, alpha) * DEG_TO_RAD; // sim: + = starboard down
+  out.ballast = lerp(a.ballast, b.ballast, alpha);
+  out.ballastRatePerS = clamp((b.ballast - a.ballast) / fixedDtS, -1, 1);
+  out.planeAngle = lerp(a.planeAngle, b.planeAngle, alpha);
   out.turnDeltaDeg = shortestHeadingDeltaDeg(headingDeg, current.targetHeadingDeg);
   out.depthDeltaM = current.targetDepthM - out.depthM;
   out.periscopeExtension = lerp(previous.periscopeExtension, current.periscopeExtension, alpha);
@@ -75,7 +98,7 @@ export function interpolatePose(
   return out;
 }
 
-/** Visual altitude (Y) for a given simulation depth. */
+/** Visual altitude (Y) for a given simulation depth (keel depth for the boat, axis for torpedoes). */
 export function depthToWorldY(depthM: number): number {
   return -depthM;
 }

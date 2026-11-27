@@ -22,6 +22,8 @@ import {
   sampleWaveHeight,
   WAVE_COUNT,
 } from '../../src/rendering/waves.ts';
+import { DEFAULT_SUBMARINE_CONFIG } from '../../src/simulation/config.ts';
+import { createDiveDynamics } from '../../src/simulation/diving.ts';
 import type { SubmarineState } from '../../src/simulation/types.ts';
 
 function sub(overrides: Partial<SubmarineState>): SubmarineState {
@@ -39,6 +41,7 @@ function sub(overrides: Partial<SubmarineState>): SubmarineState {
     torpedoDoorProgress: 0,
     torpedoesRemaining: 6,
     torpedoCooldownS: 0,
+    dive: createDiveDynamics(overrides.depthM ?? 0, DEFAULT_SUBMARINE_CONFIG.dive),
     ...overrides,
   };
 }
@@ -57,6 +60,7 @@ describe('coordinates', () => {
       headingDeg: 350,
       speedMps: 2,
       periscopeExtension: 0.2,
+      dive: { ...createDiveDynamics(10, DEFAULT_SUBMARINE_CONFIG.dive), verticalSpeedMps: 0.2, pitchDeg: 2, rollDeg: 1, ballast: 0.5 },
     });
     const b = sub({
       positionM: { x: 2, z: 4 },
@@ -67,6 +71,7 @@ describe('coordinates', () => {
       targetDepthM: 20,
       periscopeRaised: true,
       periscopeExtension: 0.6,
+      dive: { ...createDiveDynamics(11, DEFAULT_SUBMARINE_CONFIG.dive), verticalSpeedMps: 0.4, pitchDeg: 4, rollDeg: 3, ballast: 0.6 },
     });
     const result = interpolatePose(a, b, 0.5, 1 / 30, out);
     expect(result).toBe(out);
@@ -75,7 +80,11 @@ describe('coordinates', () => {
     expect(out.depthM).toBe(10.5);
     expect(out.speedMps).toBe(3);
     expect((out.headingRad * 180) / Math.PI).toBeCloseTo(360, 9); // 350 -> 10 passes through 360/0
-    expect(out.verticalSpeedMps).toBeCloseTo(30, 9);
+    expect(out.verticalSpeedMps).toBeCloseTo(0.3, 9);
+    expect(out.pitchRad).toBeCloseTo((3 * Math.PI) / 180, 9); // + = bow down
+    expect(out.rollRad).toBeCloseTo((-2 * Math.PI) / 180, 9); // starboard down -> -rz
+    expect(out.ballast).toBeCloseTo(0.55, 9);
+    expect(out.ballastRatePerS).toBeCloseTo(1, 9); // clamped 0.1 / (1/30)
     expect(out.turnDeltaDeg).toBeCloseTo(25, 9);
     expect(out.depthDeltaM).toBeCloseTo(9.5, 9);
     expect(out.periscopeExtension).toBeCloseTo(0.4, 9);

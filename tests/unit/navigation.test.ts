@@ -4,19 +4,22 @@ import {
   applyHelmCommand,
   currentMaxForwardSpeedMps,
   getDiveState,
+  isAtPeriscopeDepth,
   sanitizeState,
   stepSubmarine,
 } from '../../src/simulation/navigation.ts';
+import { createDiveDynamics } from '../../src/simulation/diving.ts';
 import type { SubmarineState } from '../../src/simulation/types.ts';
 
 const DT = 1 / 30;
+const DRAUGHT = CFG.dive.surfacedDraughtM;
 
 function state(overrides: Partial<SubmarineState> = {}): SubmarineState {
   return {
     positionM: { x: 0, z: 0 },
     headingDeg: 0,
     speedMps: 0,
-    depthM: 0,
+    depthM: DRAUGHT,
     targetHeadingDeg: 0,
     targetSpeedMps: 0,
     targetDepthM: 0,
@@ -26,6 +29,7 @@ function state(overrides: Partial<SubmarineState> = {}): SubmarineState {
     torpedoDoorProgress: 0,
     torpedoesRemaining: CFG.initialTorpedoes,
     torpedoCooldownS: 0,
+    dive: createDiveDynamics(overrides.depthM ?? DRAUGHT, CFG.dive),
     ...overrides,
   };
 }
@@ -81,8 +85,9 @@ describe('speed', () => {
   });
 
   it('is limited to the submerged maximum while submerged, decaying gradually', () => {
-    expect(currentMaxForwardSpeedMps(0, CFG)).toBe(CFG.maxSpeedSurfacedMps);
-    expect(currentMaxForwardSpeedMps(20, CFG)).toBe(CFG.maxSpeedSubmergedMps);
+    expect(currentMaxForwardSpeedMps('surfaced', CFG)).toBe(CFG.maxSpeedSurfacedMps);
+    expect(currentMaxForwardSpeedMps('preparingDive', CFG)).toBe(CFG.maxSpeedSubmergedMps);
+    expect(currentMaxForwardSpeedMps('submerged', CFG)).toBe(CFG.maxSpeedSubmergedMps);
     const submergedFast = state({ depthM: 30, targetDepthM: 30, speedMps: 8, targetSpeedMps: 9 });
     const after1 = stepSubmarine(submergedFast, CFG, DT);
     expect(after1.speedMps).toBeLessThan(8);
@@ -149,30 +154,33 @@ describe('heading', () => {
   });
 });
 
+// Dive dynamics, durations and reversals: tests/unit/diving.test.ts.
 describe('depth', () => {
-  it('dives gradually within the dive rate and settles on the ordered depth', () => {
-    const start = state({ targetDepthM: 40 });
-    let previous = 0;
-    const end = run(start, 200, (s) => {
-      expect(s.depthM - previous).toBeLessThanOrEqual(CFG.diveRateMps * DT + 1e-12);
-      expect(s.depthM).toBeLessThanOrEqual(40);
-      previous = s.depthM;
-    });
-    expect(end.depthM).toBe(40);
-  });
-
-  it('surfaces gradually', () => {
-    const start = state({ depthM: 30, targetDepthM: 0 });
+  it('dives gradually from rest and settles on the ordered depth', () => {
+    const start = state({ targetDepthM: 40, speedMps: 3, targetSpeedMps: 3 });
     const after1 = stepSubmarine(start, CFG, DT);
-    expect(30 - after1.depthM).toBeCloseTo(CFG.surfaceRateMps * DT, 10);
-    expect(run(start, 200).depthM).toBe(0);
+    expect(after1.depthM - DRAUGHT).toBeLessThan(0.001);
+    const end = run(start, 200, (s) => expect(s.depthM).toBeLessThanOrEqual(40.3));
+    expect(Math.abs(end.depthM - 40)).toBeLessThanOrEqual(CFG.dive.depthToleranceM);
+    expect(getDiveState(end)).toBe('submerged');
   });
 
-  it('clamps depth orders to [0, maxDepth]', () => {
+  it('clamps depth orders to [0, maxDepth] and snaps shallow ones to periscope depth', () => {
     expect(applyHelmCommand(state(), { type: 'setDepth', depthM: 5000 }, CFG).targetDepthM).toBe(
       CFG.maxDepthM,
     );
     expect(applyHelmCommand(state(), { type: 'setDepth', depthM: -10 }, CFG).targetDepthM).toBe(0);
+    expect(applyHelmCommand(state(), { type: 'setDepth', depthM: 5 }, CFG).targetDepthM).toBe(
+      CFG.dive.minSubmergedDepthM,
+    );
+  });
+
+  it('latches an alarm order until the boat settles; a surface order cancels it', () => {
+    const crash = applyHelmCommand(state(), { type: 'setDepth', depthM: 20, emergency: true }, CFG);
+    expect(crash.dive.emergency).toBe(true);
+    const deeper = applyHelmCommand(crash, { type: 'setDepth', depthM: 40 }, CFG);
+    expect(deeper.dive.emergency).toBe(true);
+    expect(applyHelmCommand(crash, { type: 'setDepth', depthM: 0 }, CFG).dive.emergency).toBe(false);
   });
 
   it('sanitizes out-of-range initial states', () => {
@@ -207,12 +215,17 @@ describe('position', () => {
 describe('getDiveState', () => {
   it.each([
     [state(), 'surfaced'],
-    [state({ targetDepthM: 20 }), 'diving'],
-    [state({ depthM: 20, targetDepthM: 0 }), 'surfacing'],
-    [state({ depthM: 12, targetDepthM: 12 }), 'periscope'],
+    [stepSubmarine(state({ targetDepthM: 20 }), CFG, DT), 'preparingDive'],
+    [stepSubmarine(state({ depthM: 20, targetDepthM: 0 }), CFG, DT), 'surfacing'],
     [state({ depthM: 60, targetDepthM: 60 }), 'submerged'],
   ] as const)('classifies %#', (s, expected) => {
-    expect(getDiveState(s, CFG)).toBe(expected);
+    expect(getDiveState(s)).toBe(expected);
+  });
+
+  it('reports periscope depth only inside the keel-depth band', () => {
+    expect(isAtPeriscopeDepth(state({ depthM: 13, targetDepthM: 13 }), CFG)).toBe(true);
+    expect(isAtPeriscopeDepth(state({ depthM: 30, targetDepthM: 30 }), CFG)).toBe(false);
+    expect(isAtPeriscopeDepth(state(), CFG)).toBe(false);
   });
 });
 

@@ -6,6 +6,7 @@ import {
   testSegmentShipCollision,
 } from '../../src/simulation/ships.ts';
 import { Simulation } from '../../src/simulation/simulation.ts';
+import { createDiveDynamics } from '../../src/simulation/diving.ts';
 import type { SubmarineState } from '../../src/simulation/types.ts';
 
 const DT = 1 / 30;
@@ -15,7 +16,7 @@ function baseSub(overrides: Partial<SubmarineState> = {}): SubmarineState {
     positionM: { x: 0, z: 0 },
     headingDeg: 90,
     speedMps: 0,
-    depthM: 0,
+    depthM: CFG.dive.surfacedDraughtM,
     targetHeadingDeg: 90,
     targetSpeedMps: 0,
     targetDepthM: 0,
@@ -25,6 +26,7 @@ function baseSub(overrides: Partial<SubmarineState> = {}): SubmarineState {
     torpedoDoorProgress: 0,
     torpedoesRemaining: CFG.initialTorpedoes,
     torpedoCooldownS: 0,
+    dive: createDiveDynamics(CFG.dive.surfacedDraughtM, CFG.dive),
     ...overrides,
   };
 }
