@@ -26,3 +26,7 @@ Template:
 - [2026-11-27 In-game audio](2026-11-27-in-game-audio.md)
 - [2026-11-27 Physical diving and surfacing](2026-11-27-diving-surfacing.md)
 - [2026-11-27 Camera-aware waterline audio](2026-11-27-camera-waterline-audio.md)
+- [2026-11-27 Type VIIC torpedo shutters](2026-11-27-type-viic-torpedo-shutters.md)
+- [2026-11-27 Type VIIC stern overhaul and Tube V launch](2026-11-27-stern-torpedo-overhaul.md)
+- [2026-11-28 Naval explosions and sinking](2026-11-28-naval-explosions-sinking.md)
+- [2026-11-28 Gameplay ship foundering](2026-11-28-ship-foundering.md)

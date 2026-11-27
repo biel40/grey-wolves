@@ -30,9 +30,12 @@ Observable behaviour per system. Numbers live in code: simulation limits and rat
 - The helm always answers, even at very low speed (accessibility aid).
 - The periscope mast is raised and lowered manually (`P`, HUD toggle chip, or touch `PER`) and
   eases smoothly at the configured rate (`periscopeExtendRatePerS`).
-- Outer bow torpedo doors toggle manually (`G`, HUD chip, or touch `TUB`) through `CLOSED`,
-  `OPENING`, `OPEN` and `CLOSING` without overlapping reversals; `T` launches a test torpedo
-  only while `OPEN`, spawning an underwater projectile with wake/impact effects against surface ships.
+- The five outer torpedo shutters open and close together in the sandbox (`G`, HUD chip or touch
+  `TUB`). Vertical hinges swing the bow shutters aft and the stern shutter to port, revealing
+  four recessed bow muzzles and one aft-facing stern muzzle in the two nearest LODs.
+- `T` launches test torpedoes from the upper bow pair and `R` (touch `STR`) launches the
+  dedicated stern Tube V torpedo astern once the shutters are fully open. The underwater
+  projectiles leave wakes and trigger impact effects against surface ships.
 - Pause freezes the simulation; a hidden tab pauses automatically.
 
 ## Controls
@@ -58,7 +61,7 @@ fallback; defaults in `src/core/input/keyBindings.ts`). Player-facing table: [RE
 
 ## HUD
 
-- Shows heading, speed (knots), depth, dive state, periscope toggle, torpedo door state/toggle,
+- Shows heading, speed (knots), depth, dive state, periscope toggle, torpedo shutter state/toggle,
   remaining test torpedoes, camera mode (plus Free Roam pace), pause, and contextual key hints.
 - Shows the ordered value with an `ORD` label while it differs from the actual value.
 - Never relies on colour alone; scales with `clamp()` and respects safe areas.
@@ -86,6 +89,35 @@ simulated depth, vertical speed and ballast rate plus the local wave height:
 - Air/underwater atmosphere blends over a thin band around the camera's local surface and darkens
   with camera depth; it depends on the camera, never on the boat's depth.
 
+## Naval effects
+
+Presentation only: gameplay damage (`NavalShipState.damageState`, list, sinkage) drives it and is
+never written back. Tuning: `src/rendering/naval/navalFxConfig.ts`; per-class look and timing:
+`shipProfiles.ts` (seven profiles; only the merchant model exists, the rest are sandbox-only).
+
+- A torpedo impact raises a layered explosion at the struck side: a brief flash (point light on
+  the hulls, warm glow on the sea), a shader water column (ballistic rise, ragged crown, curtain
+  collapse, noise erosion), a thrown-water fringe whose landings raise secondary splashes, hanging
+  mist, a short fireball and smoke from the breach, a few debris fragments, an underwater bubble
+  cloud, and foam with a shock ring and ripples drawn by the ocean shader on the displaced surface.
+- Sinking (`SinkingController`): AFLOAT → DAMAGED (gameplay `damaged`: lists, stays afloat) →
+  UNSTABLE (`heavilyDamaged`: list grows, the hull rolls, lights flicker out) → SINKING (bow first,
+  stern first, even keel or capsize, seeded per ship; flooding accelerates into a final plunge,
+  the hull pivots) → SUBMERGED (the wreck settles to its rest depth, visible underwater). Phases
+  only move forward; further hits shudder the hull and hurry flooding but never reset it.
+- Gameplay foundering (`src/simulation/ships.ts`, `DEFAULT_SHIP_DAMAGE_CONFIG`): a mortally
+  damaged (`heavilyDamaged`) ship stays afloat for `founderS`, then becomes `sunk`: stopped and no
+  longer a target, so torpedoes run over the wreck. Each further hit cuts the remaining time. The
+  presentation paces itself (bounded, smoothly) to go under just before the gameplay deadline.
+- Breaches above water smoke and burn (oil tankers black), steam when they go under; escaping air
+  bubbles and hull foam follow the flooding rate and linger over the wreck. Wave motion fades as
+  the hull floods. A mortally hit ship loses way gradually.
+- Effects live in world space (camera switches never reset them) and draw after the ocean while
+  sharing its depth. Budgets scale with graphics quality and camera distance.
+- Dev sandbox (`?navalfx`, development builds only): vessel profile, sinking variant, explosion
+  and replay, damage / sink / reset / follow gameplay, sinking speed, quality, and above /
+  waterline / below viewpoints. The debug overlay shows live explosions and particles.
+
 ## Audio
 
 - The first click, tap or key press unlocks audio. The opening theme gives way to a patrol track.
@@ -94,6 +126,11 @@ simulated depth, vertical speed and ballast rate plus the local wave height:
   camera's eye, not the boat: crossing the waterline swaps the bed (with hysteresis so wave bob
   does not flap it) and sweeps a low-pass over outside sounds (sea, diesel); music, klaxon and
   creak are unfiltered. The diesel is audible when the boat is moving on the surface. The sonar cue is reserved for future contact feedback.
+- Naval cues are spatial: explosion, falling water, secondary splashes, steam, final plunge and
+  metal groans (the hull creak, pitched down) play at their world position with inverse-distance
+  attenuation, air absorption, a speed-of-sound delay (faster with the camera underwater) and the
+  camera's underwater low-pass; fire crackle and escaping-air loops follow the strongest source.
+  They are synthesized at runtime (`src/audio/navalSynth.ts`); tuning in `NAVAL_AUDIO`.
 - **Audio** in the pause menu provides **Master volume** and **Mute audio**. Both preferences
   persist locally across restarts and reloads. Pausing or hiding the tab suspends playback.
 - The MP3s are [bundled locally](ASSETS.md#audio-library) and precached in production.

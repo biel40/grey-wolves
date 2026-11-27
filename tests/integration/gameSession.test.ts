@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import type { FreeCamera } from '@babylonjs/core/Cameras/freeCamera';
+import { Ray } from '@babylonjs/core/Culling/ray';
 import { NullEngine } from '@babylonjs/core/Engines/nullEngine';
+import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GameApp } from '../../src/app/gameApp.ts';
 import { FakeScheduler } from '../helpers/fakeScheduler.ts';
@@ -201,14 +203,88 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
     expect(hudText('[data-hud="camera"]')).toContain('chase');
   });
 
-  it('G animates the bow torpedo door, T launches a visible torpedo that impacts the merchant ship and cleans up', () => {
+  it('G animates all five torpedo doors through opening and closing', () => {
+    const session = app!.session!;
+    const scene = session.scene;
+    const doorDirections = [
+      ['torpedoDoorStarboard', 1],
+      ['torpedoDoorPort', -1],
+      ['torpedoDoorLowerStarboard', 1],
+      ['torpedoDoorLowerPort', -1],
+      ['torpedoDoorStern', 1],
+    ] as const;
+    const doors = doorDirections.map(([name, direction]) => ({
+      node: scene.getTransformNodeByName(`uboat_${name}`)!,
+      direction,
+    }));
+    for (const { node } of doors) expect(node.rotation.y).toBeCloseTo(0);
+
+    const views = [
+      new Ray(new Vector3(3, -1.35, 30.09), new Vector3(-1, 0, 0)),
+      new Ray(new Vector3(-3, -1.35, 30.09), new Vector3(1, 0, 0)),
+      new Ray(new Vector3(3, -2.7, 29.45), new Vector3(-1, 0, 0)),
+      new Ray(new Vector3(-3, -2.7, 29.45), new Vector3(1, 0, 0)),
+      new Ray(new Vector3(0, -1.77, -36), new Vector3(0, 0, 1)),
+    ];
+    const hull = scene.getMeshByName('submarine')!;
+    const visiblePart = (view: Ray) =>
+      scene.pickWithRay(
+        Ray.Transform(view, hull.computeWorldMatrix(true)),
+        (mesh) => mesh.name.startsWith('uboat') && mesh.isEnabled(),
+      )?.pickedMesh?.name;
+    for (const [i, view] of views.entries()) {
+      expect(visiblePart(view)).toBe(`${doors[i]!.node.name}_paint`);
+    }
+
+    tap('KeyC', scheduler);
+    tap('KeyG', scheduler);
+    scheduler.frames(60, FRAME_MS);
+    const openingAngles = doors.map(({ node, direction }) => node.rotation.y * direction);
+    expect(session.snapshot.submarine.torpedoDoorState).toBe('OPENING');
+    scheduler.frames(120, FRAME_MS);
+    const openAngles = doors.map(({ node, direction }) => node.rotation.y * direction);
+    for (const [i, angle] of openAngles.entries()) {
+      expect(openingAngles[i]).toBeGreaterThan(0);
+      expect(angle).toBeGreaterThan(openingAngles[i]!);
+      expect(angle).toBeGreaterThan(Math.PI / 2);
+    }
+    for (const view of views) expect(visiblePart(view)).toBe('uboatLod0_palette');
+
+    session.setQuality('medium');
+    scheduler.frames(2, FRAME_MS);
+    for (const [i, [name, direction]] of doorDirections.entries()) {
+      const distantDoor = scene.getTransformNodeByName(`uboatLod1_${name}`)!;
+      expect(distantDoor.isEnabled()).toBe(true);
+      expect(distantDoor.rotation.y * direction).toBeCloseTo(openAngles[i]!);
+    }
+    for (const view of views) expect(visiblePart(view)).toBe('uboatLod1_palette');
+    session.setQuality('high');
+    scheduler.frames(2, FRAME_MS);
+
+    tap('KeyG', scheduler);
+    scheduler.frames(60, FRAME_MS);
+    expect(session.snapshot.submarine.torpedoDoorState).toBe('CLOSING');
+    for (const [i, { node, direction }] of doors.entries()) {
+      expect(node.rotation.y * direction).toBeGreaterThan(0);
+      expect(node.rotation.y * direction).toBeLessThan(openAngles[i]!);
+    }
+    scheduler.frames(120, FRAME_MS);
+    expect(session.snapshot.submarine.torpedoDoorState).toBe('CLOSED');
+    for (const [i, { node }] of doors.entries()) {
+      expect(node.rotation.y).toBeCloseTo(0);
+      expect(visiblePart(views[i]!)).toBe(`${node.name}_paint`);
+    }
+  });
+
+  it('T launches a visible test torpedo through the opened bow doors, impacts the merchant ship and cleans up', () => {
     const session = app!.session!;
     const scene = session.scene;
     const doorStbd = scene.getTransformNodeByName('uboat_torpedoDoorStarboard')!;
     const doorPort = scene.getTransformNodeByName('uboat_torpedoDoorPort')!;
 
-    expect(hudText('[data-hud="torpedo-door"]')).toBe('Tube door · closed');
+    expect(hudText('[data-hud="torpedo-door"]')).toBe('Tube doors · closed');
     expect(hudText('[data-hud="torpedoes"]')).toBe('Torpedoes · 6/6');
+    expect(hudText('[data-hud="stern-torpedo"]')).toBe('Stern V · 1/1');
     expect(doorStbd.rotation.y).toBeCloseTo(0, 6);
 
     // Launch while closed is rejected.
@@ -216,14 +292,14 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
     expect(session.snapshot.torpedoes.length).toBe(0);
     expect(hudText('[data-hud="torpedoes"]')).toBe('Torpedoes · 6/6');
 
-    // Open torpedo door with G and wait for animation to complete.
+    // Open the torpedo doors with G and wait for animation to complete.
     tap('KeyG', scheduler);
     expect(session.snapshot.submarine.torpedoDoorState).toBe('OPENING');
-    expect(hudText('[data-hud="torpedo-door"]')).toBe('Tube door · opening');
+    expect(hudText('[data-hud="torpedo-door"]')).toBe('Tube doors · opening');
 
     scheduler.frames(60 * 3, FRAME_MS);
     expect(session.snapshot.submarine.torpedoDoorState).toBe('OPEN');
-    expect(hudText('[data-hud="torpedo-door"]')).toBe('Tube door · open');
+    expect(hudText('[data-hud="torpedo-door"]')).toBe('Tube doors · open');
     expect(doorStbd.rotation.y).toBeGreaterThan(1.2);
     expect(doorPort.rotation.y).toBeLessThan(-1.2);
 
@@ -242,11 +318,21 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
     expect(session.snapshot.impacts.length).toBe(1);
     expect(session.snapshot.ships[0]!.damageState).toBe('damaged');
     expect(scene.getTransformNodeByName('torpedo_1')).toBeNull(); // projectile mesh cleaned up
-    expect(scene.getTransformNodeByName('impactFx_1')).not.toBeNull(); // visual impact active
+    expect(session.navalExplosions).toBe(1); // layered explosion running
+    expect(session.shipPhase('merchant-1')).toBe('DAMAGED'); // one hit: listing, stays afloat
 
-    // Run past impact VFX lifetime (~6.5 s): visual effect is cleanly disposed.
-    scheduler.frames(60 * 8, FRAME_MS);
-    expect(scene.getTransformNodeByName('impactFx_1')).toBeNull();
+    // Run past the explosion slot lifetime (~16 s): the pooled slot is released.
+    scheduler.frames(60 * 18, FRAME_MS);
+    expect(session.navalExplosions).toBe(0);
+    expect(session.shipPhase('merchant-1')).toBe('DAMAGED');
+
+    // Launch stern Tube V torpedo with R (fires astern, toward -X while heading 090).
+    tap('KeyR', scheduler);
+    expect(session.snapshot.torpedoes.length).toBe(1);
+    expect(session.snapshot.torpedoes[0]!.tubeSide).toBe('stern');
+    expect(session.snapshot.torpedoes[0]!.headingDeg).toBe(270);
+    expect(hudText('[data-hud="stern-torpedo"]')).toBe('Stern V · 0/1');
+    expect(scene.getTransformNodeByName('torpedo_2')).not.toBeNull();
   });
 
   it('P and the HUD toggle raise and lower the periscope manually without depth auto-raise', () => {

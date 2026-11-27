@@ -28,6 +28,7 @@ export interface GameAppOptions {
   readonly lighting?: LightingPreset;
   readonly onQualityChange?: (quality: GraphicsQuality) => void;
   readonly debugVisible?: boolean;
+  readonly navalSandbox?: boolean;
   readonly webGLVersion?: number;
   readonly gpuDescription?: string;
   readonly onFatalError: (error: unknown) => void;
@@ -136,6 +137,7 @@ export class GameApp implements Disposable {
         this.#keyboard.setFreeCameraCapture(active);
       },
       debugVisible: this.#session === null ? (o.debugVisible ?? false) : false,
+      navalSandbox: o.navalSandbox ?? false,
       webGLVersion: o.webGLVersion ?? 0,
       gpuDescription: o.gpuDescription ?? 'unknown',
       onRestartRequested: () => this.restart(),

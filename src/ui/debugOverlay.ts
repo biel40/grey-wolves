@@ -8,6 +8,8 @@ export interface DebugStats {
   readonly renderWidth: number;
   readonly renderHeight: number;
   readonly hardwareScaling: number;
+  readonly navalParticles: number;
+  readonly navalExplosions: number;
 }
 
 export interface DebugEnvironment {
@@ -65,6 +67,7 @@ export class DebugOverlay implements Disposable {
         `render     ${stats.renderWidth}x${stats.renderHeight} @ scale ${stats.hardwareScaling.toFixed(2)}`,
         `dpr        ${window.devicePixelRatio.toFixed(2)}`,
         `meshes     ${stats.activeMeshes} active, ${stats.totalVertices} verts`,
+        `naval fx   ${stats.navalExplosions} explosions, ${stats.navalParticles} particles`,
         `dropped    ${droppedSteps} ticks`,
         `WebGL      ${this.#environment.webGLVersion}`,
         `GPU        ${this.#environment.gpu}`,

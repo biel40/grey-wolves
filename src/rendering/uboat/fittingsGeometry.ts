@@ -1,5 +1,5 @@
-import { ATLAS, boxUv, hullUv, swatchUv, type SwatchName } from './atlas.ts';
-import { arcLengthAt, surfaceHalfWidth, surfacePoint } from './hullGeometry.ts';
+import { ATLAS, boxUv, swatchUv, type SwatchName } from './atlas.ts';
+import { surfaceHalfWidth, type BowTorpedoOpening } from './hullGeometry.ts';
 import {
   bezier,
   box,
@@ -27,19 +27,19 @@ import {
   ANCHOR,
   BOW_PLANES,
   BOW_TIP_Z,
-  BOW_TORPEDO_DOORS,
   BRIDGE_TOP_Y,
   DECK_GUN_Z,
   deckPointAtWorldZ,
   HULL_BOW_STATION_Z,
+  hullStation,
   NET_CUTTER,
   PROPELLERS,
   rakeShift,
   RUDDERS,
   STERN_PLANES,
+  STERN_TORPEDO_SHUTTER,
   STERN_WIRE_POST_Z,
   TOWER,
-  type Side,
 } from './typeVIIC.ts';
 import { DECK_PLANK_THICKNESS_M } from './hullGeometry.ts';
 
@@ -568,162 +568,198 @@ function anchor(b: MaterialBuilders): void {
   swatch(b.palette, first, 'blackPaint');
 }
 
-/** Hinge pivot on the aft vertical edge of an upper bow torpedo door (model space). */
-function torpedoDoorPivot(side: Side): Vec3 {
-  const { stationZ, y, lengthM } = BOW_TORPEDO_DOORS;
-  const aftZ = stationZ - lengthM * 0.5;
-  const sp = surfacePoint(side, aftZ, y);
-  return vec3(sp.p.x + sp.n.x * 0.025, sp.p.y, sp.p.z + sp.n.z * 0.025);
+/** Ordered perimeter of a hull patch, starting at its lower aft corner. */
+function openingRim(rings: readonly (readonly Vec3[])[]): Vec3[] {
+  const rim = rings.map((ring) => ring[0]!);
+  rim.push(...rings.at(-1)!.slice(1));
+  for (let row = rings.length - 2; row >= 0; row--) rim.push(rings[row]!.at(-1)!);
+  const aft = rings[0]!;
+  for (let col = aft.length - 2; col > 0; col--) rim.push(aft[col]!);
+  return rim;
+}
+
+function muzzleRing(center: Vec3, normal: Vec3, radius: number, inset = 0): Vec3[] {
+  const ring: Vec3[] = [];
+  for (let i = 0; i < 20; i++) {
+    const a = (i / 20) * Math.PI * 2;
+    const across = Math.cos(a) * radius;
+    ring.push(
+      vec3(
+        center.x + normal.z * across - normal.x * inset,
+        center.y + Math.sin(a) * radius,
+        center.z - normal.x * across - normal.z * inset,
+      ),
+    );
+  }
+  return ring;
+}
+
+const MUZZLE_RADIUS_M = 0.25;
+const MUZZLE_RIM_RADIUS_M = 0.285;
+
+function torpedoMuzzle(b: MeshBuilder, center: Vec3, normal: Vec3, depthM: number): void {
+  const inner = muzzleRing(center, normal, MUZZLE_RADIUS_M);
+  const bottom = muzzleRing(center, normal, MUZZLE_RADIUS_M, depthM);
+  let first = loft(b, [muzzleRing(center, normal, MUZZLE_RIM_RADIUS_M), inner], { closed: true });
+  swatch(b, first, 'bareSteel');
+  first = loft(b, [inner, bottom], { closed: true });
+  swatch(b, first, 'gunSteel');
+  first = cap(b, bottom, normal);
+  swatch(b, first, 'blackPaint');
+}
+
+function buildBowTorpedoDoor(
+  opening: BowTorpedoOpening,
+  staticParts: MaterialBuilders,
+  group: (name: string, pivot: Vec3) => MaterialBuilders,
+): void {
+  const { rings, uv, center, normal, side, hinge } = opening;
+  const port = side === 'port';
+  const sign = port ? -1 : 1;
+  const rim = openingRim(rings);
+  const recess = rim.map((p) => vec3(p.x - sign * 0.27, p.y, p.z));
+  const acrossHull = vec3(sign, 0, 0);
+
+  // Seat a dark lining against the hole in the shell, with a circular muzzle inside.
+  const liner = staticParts.palette;
+  let first = loft(liner, [rim, recess], { closed: true, flip: !port });
+  swatch(liner, first, 'gunSteel');
+  first = cap(liner, recess, acrossHull);
+  swatch(liner, first, 'blackPaint');
+  torpedoMuzzle(
+    liner,
+    vec3(center.x - sign * 0.075, center.y, center.z + 0.1),
+    normalize(vec3(normal.x, 0, normal.z)),
+    0.14,
+  );
+
+  const door = group(opening.name, hinge);
+  const inner = rings.map((ring) => ring.map((p) => vec3(p.x - sign * 0.035, p.y, p.z)));
+  first = loft(door.paint, rings, { flip: port, uv: (row, col) => uv[row]![col]! });
+  door.paint.shade(() => 0.89, first);
+  const innerFirst = loft(door.palette, inner, { flip: !port });
+  swatch(door.palette, innerFirst, 'gunSteel');
+  const edgeFirst = loft(door.palette, [rim, openingRim(inner)], { closed: true, flip: port });
+  swatch(door.palette, edgeFirst, 'gunSteel');
+  const offset = { x: -hinge.x, y: -hinge.y, z: -hinge.z };
+  door.paint.place(offset, first);
+  door.palette.place(offset, innerFirst);
 }
 
 /**
- * Static recessed 533 mm muzzle housing + hinge knuckles seated on the bow casing.
- * Revealed clearly when the animated exterior shutter door swings open.
+ * Centerline Tube V (Hecktorpedorohr) fairing & vertical stern skeg emerging cleanly
+ * from the hull cut-up (z = -28.1 .. -32.96).
  */
-function bowTorpedoMuzzleFrame(side: Side, b: MaterialBuilders): void {
-  const { stationZ, y, lengthM, heightM } = BOW_TORPEDO_DOORS;
-  const sign = side === 'starboard' ? 1 : -1;
-  const center = surfacePoint(side, stationZ, y);
-  const yaw = Math.atan2(center.n.x, center.n.z);
-
-  // Dark inner muzzle collar rim (533 mm circular bore inside the oval outer shutter recess).
-  const ringPts: Vec3[] = [];
-  const segs = 16;
-  const r = 0.23;
-  for (let i = 0; i <= segs; i++) {
-    const a = (i / segs) * Math.PI * 2;
-    ringPts.push(vec3(Math.cos(a) * r, Math.sin(a) * r, 0));
-  }
-  let first = tube(b.palette, ringPts, 0.032, 6);
-  b.palette.place(
-    {
-      ry: yaw,
-      x: center.p.x + center.n.x * 0.02,
-      y: center.p.y,
-      z: center.p.z + center.n.z * 0.02,
-    },
-    first,
-  );
-  swatch(b.palette, first, 'gunSteel');
-
-  // Subtle machined brass inner seating ring for unmistakable underwater contrast.
-  const innerRing: Vec3[] = [];
-  for (let i = 0; i <= segs; i++) {
-    const a = (i / segs) * Math.PI * 2;
-    innerRing.push(vec3(Math.cos(a) * (r - 0.03), Math.sin(a) * (r - 0.03), 0));
-  }
-  first = tube(b.palette, innerRing, 0.015, 5);
-  b.palette.place(
-    {
-      ry: yaw,
-      x: center.p.x + center.n.x * 0.024,
-      y: center.p.y,
-      z: center.p.z + center.n.z * 0.024,
-    },
-    first,
-  );
-  swatch(b.palette, first, 'brass');
-
-  // Aft vertical hinge knuckles welded to the bow casing.
-  const pivot = torpedoDoorPivot(side);
-  for (const hy of [-heightM * 0.34, heightM * 0.34]) {
-    first = cylinder(b.palette, 0.026, -0.055, 0.055, 8);
-    b.palette.place({ x: pivot.x - sign * 0.008, y: pivot.y + hy, z: pivot.z }, first);
-    swatch(b.palette, first, 'bareSteel');
-  }
-
-  // Forward catch latch block.
-  const foreSp = surfacePoint(side, stationZ + lengthM * 0.5, y);
-  first = box(b.palette, 0.04, 0.12, 0.06, 0.01, 1);
-  b.palette.place(
-    { x: foreSp.p.x + foreSp.n.x * 0.015, y: foreSp.p.y, z: foreSp.p.z + foreSp.n.z * 0.015 },
-    first,
-  );
-  swatch(b.palette, first, 'gunSteel');
-}
-
-/**
- * Curved exterior bow torpedo shutter door contoured to the Type VIIC bow lines.
- * Built relative to its aft vertical hinge pivot so rotating around Y swings the
- * forward edge cleanly outward away from the hull without clipping.
- */
-function bowTorpedoShutter(side: Side, b: MaterialBuilders, pivot: Vec3, local: boolean): void {
-  const { stationZ, y, lengthM, heightM, thicknessM } = BOW_TORPEDO_DOORS;
-  const cols = 6;
-  const rows = 5;
-  const zStart = stationZ - lengthM * 0.5;
-  const yStart = y - heightM * 0.5;
-  const ox = local ? -pivot.x : 0;
-  const oy = local ? -pivot.y : 0;
-  const oz = local ? -pivot.z : 0;
-
-  // Build contoured outer and inner door skins matching the bow curvature.
-  const outerRings: Vec3[][] = [];
-  const innerRings: Vec3[][] = [];
-  const uvGrid: Array<Array<[number, number]>> = [];
-  for (let c = 0; c <= cols; c++) {
-    const z = zStart + (c / cols) * lengthM;
-    const outerCol: Vec3[] = [];
-    const innerCol: Vec3[] = [];
-    const uvCol: Array<[number, number]> = [];
-    for (let r = 0; r <= rows; r++) {
-      const py = yStart + (r / rows) * heightM;
-      const sp = surfacePoint(side, z, py);
-      const liftOuter = 0.022 + thicknessM;
-      const liftInner = 0.022;
-      outerCol.push(
-        vec3(
-          sp.p.x + sp.n.x * liftOuter + ox,
-          sp.p.y + sp.n.y * liftOuter + oy,
-          sp.p.z + sp.n.z * liftOuter + oz,
-        ),
-      );
-      innerCol.push(
-        vec3(
-          sp.p.x + sp.n.x * liftInner + ox,
-          sp.p.y + sp.n.y * liftInner + oy,
-          sp.p.z + sp.n.z * liftInner + oz,
-        ),
-      );
-      uvCol.push(hullUv(side, z, arcLengthAt(side, z, py)));
+function sternTubeHousingAndSkeg(detail: number, b: MaterialBuilders): void {
+  const { z, y, radiusM } = STERN_TORPEDO_SHUTTER;
+  const segs = detail === 0 ? 18 : 10;
+  const tubeRing = (rz: number, r: number): Vec3[] => {
+    const ring: Vec3[] = [];
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      ring.push(vec3(Math.cos(a) * r, y + Math.sin(a) * r, rz));
     }
-    outerRings.push(outerCol);
-    innerRings.push(innerCol);
-    uvGrid.push(uvCol);
-  }
+    return ring;
+  };
+  const rear = tubeRing(z, radiusM);
+  const midAft = tubeRing(z + 0.65, radiusM + 0.015);
+  const mid = tubeRing(z + 2.4, radiusM + 0.035);
+  const fore = tubeRing(-28.1, radiusM + 0.05);
+  const first = loft(b.paint, [rear, midAft, mid, fore], { closed: true, flip: true });
+  b.paint.mapUvs(weathered, first);
 
-  // Outer hull-painted face.
-  loft(b.paint, outerRings, {
-    flip: side === 'port',
-    uv: (row, col) => uvGrid[row]![col]!,
+  // Open muzzle bevel from outer tube rim (radiusM) inward to the bare-steel rim.
+  const rimInner: Vec3[] = [];
+  for (let i = 0; i < segs; i++) {
+    const a = (i / segs) * Math.PI * 2;
+    rimInner.push(
+      vec3(Math.cos(a) * MUZZLE_RIM_RADIUS_M, y + Math.sin(a) * MUZZLE_RIM_RADIUS_M, z),
+    );
+  }
+  const bevel = loft(b.paint, [rear, rimInner], { closed: true });
+  b.paint.mapUvs(weathered, bevel);
+
+  // Vertical upper stern skeg / deadwood web fairing the tube up into the overhanging hull keel.
+  const webStations = [-32.6, -31.4, -30.0, -28.4];
+  const webRings: Vec3[][] = webStations.map((sz) => {
+    const keelY = hullStation(sz).keelY;
+    const topY = Math.max(y + 0.2, keelY + 0.18);
+    const botY = y + 0.14;
+    const halfW = sz < -31.8 ? 0.065 : sz < -29.5 ? 0.085 : 0.12;
+    return [
+      vec3(-halfW, botY, sz),
+      vec3(halfW, botY, sz),
+      vec3(halfW * 0.85, topY, sz),
+      vec3(-halfW * 0.85, topY, sz),
+    ];
   });
-  // Inner steel face (dark gunmetal, visible when door swings open).
-  const innerFirst = loft(b.palette, innerRings, {
-    flip: side === 'starboard',
-  });
-  swatch(b.palette, innerFirst, 'gunSteel');
+  const webFirst = loft(b.paint, webRings, { closed: true, orientOutward: true });
+  b.paint.mapUvs(weathered, webFirst);
 
-  // Four perimeter edge strips closing the door into a solid watertight steel plate.
-  // Winding check (starboard, flip=false): cross(dRing, dLoft) must face outward.
-  const topEdge = [innerRings.map((col) => col[rows]!), outerRings.map((col) => col[rows]!)];
-  const botEdge = [outerRings.map((col) => col[0]!), innerRings.map((col) => col[0]!)];
-  const aftEdge = [outerRings[0]!, innerRings[0]!];
-  const foreEdge = [innerRings[cols]!, outerRings[cols]!];
-  for (const strip of [topEdge, botEdge, aftEdge, foreEdge]) {
-    const first = loft(b.palette, strip, { flip: side === 'port' });
-    swatch(b.palette, first, 'gunSteel');
+  // Reinforcing weld bands around the external stern tube casing.
+  if (detail <= 1) {
+    for (const bz of [-30.6, -32.25]) {
+      const band = tube(
+        b.paint,
+        [vec3(0, y, bz - 0.05), vec3(0, y, bz + 0.05)],
+        radiusM + 0.042,
+        segs,
+        false,
+      );
+      b.paint.mapUvs(weathered, band);
+    }
   }
+}
 
-  // Hinge barrel straps tying the door to its vertical hinge shaft.
-  for (const hy of [-heightM * 0.28, heightM * 0.28]) {
-    const first = cylinder(b.palette, 0.024, hy - 0.045, hy + 0.045, 8);
-    if (!local) b.palette.place({ x: pivot.x, y: pivot.y, z: pivot.z }, first);
-    swatch(b.palette, first, 'bareSteel');
+/** Single aft-facing muzzle & hinged outer shutter door on Tube V. */
+function buildSternTorpedoDoor(
+  staticParts: MaterialBuilders,
+  group: (name: string, pivot: Vec3) => MaterialBuilders,
+): void {
+  const { name, z, y, radiusM } = STERN_TORPEDO_SHUTTER;
+  const normal = vec3(0, 0, -1);
+  const center = vec3(0, y, z);
+  torpedoMuzzle(staticParts.palette, center, normal, 0.14);
+
+  // Subtle machined brass inner seating ring.
+  const brassRing: Vec3[] = [];
+  for (let i = 0; i <= 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    brassRing.push(vec3(Math.cos(a) * 0.245, y + Math.sin(a) * 0.245, z - 0.004));
   }
+  const brassFirst = tube(staticParts.palette, brassRing, 0.012, 5);
+  swatch(staticParts.palette, brassFirst, 'brass');
+
+  const coverRadius = radiusM - 0.012;
+  const pivot = vec3(-coverRadius, y, z - 0.008);
+
+  // Port vertical hinge knuckles & starboard catch block.
+  for (const hy of [-0.14, 0.14]) {
+    const k = cylinder(staticParts.palette, 0.02, y + hy - 0.035, y + hy + 0.035, 8);
+    staticParts.palette.place({ x: pivot.x - 0.012, z: pivot.z }, k);
+    swatch(staticParts.palette, k, 'bareSteel');
+  }
+  const latch = box(staticParts.palette, 0.045, 0.08, 0.05, 0.008, 1);
+  staticParts.palette.place({ x: coverRadius + 0.015, y, z }, latch);
+  swatch(staticParts.palette, latch, 'gunSteel');
+
+  const door = group(name, pivot);
+  const face = muzzleRing(vec3(0, y, pivot.z), normal, coverRadius);
+  const back = muzzleRing(center, normal, coverRadius, 0.024);
+  const paintUv = (p: Vec3): [number, number] =>
+    ATLAS.weatheredPaint.uv(0.5 + p.x, 0.5 + (p.y - y));
+  const first = cap(door.paint, face, normal, paintUv);
+  door.paint.shade(() => 0.92, first);
+  const edgeFirst = loft(door.palette, [face, back], { closed: true, flip: true });
+  cap(door.palette, back, vec3(0, 0, 1));
+  swatch(door.palette, edgeFirst, 'gunSteel');
+  const offset = { x: -pivot.x, y: -pivot.y, z: -pivot.z };
+  door.paint.place(offset, first);
+  door.palette.place(offset, edgeFirst);
 }
 
 // ---------------------------------------------------------------------------
-// Stern: shafts, propellers, planes, rudders.
+// Stern: shafts, V-struts, propeller guards, skeg frame, planes, rudders.
 // ---------------------------------------------------------------------------
 
 function shafts(detail: number, b: MaterialBuilders): void {
@@ -731,40 +767,128 @@ function shafts(detail: number, b: MaterialBuilders): void {
   for (const side of [1, -1]) {
     const sideName = side > 0 ? 'starboard' : 'port';
     const hub = vec3(side * PROPELLERS.x, PROPELLERS.y, PROPELLERS.z + 0.3);
-    // Shaft line converges forward into the hull; the bossing fairs it in (estimated).
-    const entryZ = -24.8;
-    const entryY = PROPELLERS.y + 0.35;
-    const entry = vec3(side * (surfaceHalfWidth(sideName, entryZ, entryY) - 0.35), entryY, entryZ);
+    // Streamlined shaft bossing emerging from the hull at z = -24.5, fairing cleanly to z = -28.6.
+    const entryZ = -24.5;
+    const entryY = PROPELLERS.y + 0.42;
+    const entry = vec3(side * (surfaceHalfWidth(sideName, entryZ, entryY) - 0.32), entryY, entryZ);
     const path = [
       entry,
-      lerpVec(entry, hub, 0.35),
-      lerpVec(entry, hub, 0.7),
-      lerpVec(entry, hub, 0.88),
+      lerpVec(entry, hub, 0.38),
+      lerpVec(entry, hub, 0.65),
+      lerpVec(entry, hub, 0.78),
     ];
-    let first = tube(b.paint, path, (i) => [0.34, 0.27, 0.17, 0.11][i]!, seg, true);
+    let first = tube(b.paint, path, (i) => [0.34, 0.25, 0.16, 0.11][i]!, seg, true);
     b.paint.mapUvs(weathered, first);
-    first = tube(b.palette, [lerpVec(entry, hub, 0.86), hub], 0.085, seg, false);
+    first = tube(b.palette, [lerpVec(entry, hub, 0.75), hub], 0.082, seg, false);
     swatch(b.palette, first, 'bareSteel');
-    // Shaft bracket (strut) from the hull bottom to the shaft just ahead of the propeller.
-    const strutAt = lerpVec(entry, hub, 0.82);
-    first = beam(b.paint, vec3(side * 0.25, strutAt.y + 0.55, strutAt.z), strutAt, 0.06, 0.28);
+    // V-strut (A-bracket) just ahead of the propeller: upper arm to hull skeg, lower arm to keel shoe.
+    const strutAt = lerpVec(entry, hub, 0.88);
+    first = beam(b.paint, vec3(side * 0.26, -1.85, strutAt.z + 0.25), strutAt, 0.065, 0.26, 0.02);
+    b.paint.mapUvs(weathered, first);
+    first = beam(b.paint, vec3(0, -3.32, strutAt.z + 0.1), strutAt, 0.06, 0.22, 0.02);
+    b.paint.mapUvs(weathered, first);
+    // Shaft bearing barrel around the V-strut junction.
+    first = cylinder(b.paint, 0.115, -0.22, 0.22, detail === 0 ? 10 : 6);
+    b.paint.place({ rx: Math.PI / 2, x: strutAt.x, y: strutAt.y, z: strutAt.z }, first);
+    b.paint.mapUvs(weathered, first);
+  }
+}
+
+/** Propeller guard rails (Schraubenschutz), lower keel skeg, sternpost and rudder support frame. */
+function sternFrameAndGuards(detail: number, b: MaterialBuilders): void {
+  const seg = detail === 0 ? 8 : 5;
+  const planeY = STERN_PLANES.y;
+  const planeZ = STERN_PLANES.z;
+  const guardX = STERN_PLANES.halfSpanM - 0.12;
+
+  // Centerline lower keel shoe / skeg bar running from the hull cut-up back beneath the rudders.
+  const keelPts = [
+    vec3(0, -3.05, -27.8),
+    vec3(0, -3.55, -29.2),
+    vec3(0, -3.66, -30.5),
+    vec3(0, -3.66, RUDDERS.z - 0.1),
+  ];
+  let first = tube(b.paint, keelPts, (i) => [0.11, 0.085, 0.075, 0.07][i]!, seg, true);
+  b.paint.mapUvs(weathered, first);
+
+  // Thin vertical centerline sternpost strut from keel shoe through stern plane center up to Tube V.
+  first = beam(
+    b.paint,
+    vec3(0, -3.66, planeZ - 0.1),
+    vec3(0, STERN_TORPEDO_SHUTTER.y - 0.25, planeZ - 0.1),
+    0.09,
+    0.42,
+    0.02,
+  );
+  b.paint.mapUvs(weathered, first);
+
+  // Lower horizontal rudder cross-tie bar joining the bottom heels of both rudders.
+  first = beam(
+    b.paint,
+    vec3(-RUDDERS.x - 0.08, -3.66, RUDDERS.z + 0.05),
+    vec3(RUDDERS.x + 0.08, -3.66, RUDDERS.z + 0.05),
+    0.16,
+    0.09,
+    0.02,
+  );
+  b.paint.mapUvs(weathered, first);
+
+  for (const side of [1, -1] as const) {
+    const sideName = side > 0 ? 'starboard' : 'port';
+    // Propeller guard rail sweeping from hull side out past the propeller tip to the stern plane tip.
+    const hullZ = -27.2;
+    const hullX = side * (surfaceHalfWidth(sideName, hullZ, planeY) - 0.05);
+    const guardPath = [
+      vec3(hullX, planeY, hullZ),
+      vec3(side * (guardX * 0.72), planeY, -28.45),
+      vec3(side * guardX, planeY, -29.65),
+      vec3(side * guardX, planeY, -31.1),
+      vec3(side * (STERN_PLANES.halfSpanM - 0.04), planeY, planeZ),
+    ];
+    first = tube(b.paint, guardPath, (i) => [0.09, 0.065, 0.055, 0.055, 0.07][i]!, seg, true);
+    b.paint.mapUvs(weathered, first);
+
+    if (detail <= 1) {
+      // Forward diagonal brace from shaft bossing area to outer guard bend.
+      first = beam(
+        b.paint,
+        vec3(side * 0.85, planeY + 0.08, -28.45),
+        vec3(side * guardX, planeY, -29.65),
+        0.055,
+        0.09,
+        0.015,
+      );
+      b.paint.mapUvs(weathered, first);
+    }
+
+    // Outer tip bearing pod housing the end of the stern hydroplane.
+    first = box(b.paint, 0.14, 0.2, 0.56, 0.04, 1);
+    b.paint.place({ x: side * (STERN_PLANES.halfSpanM - 0.02), y: planeY, z: planeZ }, first);
+    b.paint.mapUvs(weathered, first);
+
+    // Upper rudder horn bracket connecting top of rudder stock to the overhanging stern / Tube V.
+    first = beam(
+      b.paint,
+      vec3(side * RUDDERS.x, RUDDERS.topY + 0.02, RUDDERS.z + 0.08),
+      vec3(side * 0.22, STERN_TORPEDO_SHUTTER.y + 0.18, RUDDERS.z + 0.38),
+      0.085,
+      0.26,
+      0.02,
+    );
+    b.paint.mapUvs(weathered, first);
+
+    // Lower rudder heel bearing shoe.
+    first = cylinder(b.paint, 0.08, RUDDERS.bottomY - 0.05, RUDDERS.bottomY + 0.04, seg);
+    b.paint.place({ x: side * RUDDERS.x, z: RUDDERS.z }, first);
     b.paint.mapUvs(weathered, first);
   }
 }
 
 function sternPlanes(detail: number, b: MaterialBuilders, local: boolean): void {
   const { z, y, chordM, halfSpanM } = STERN_PLANES;
+  const span = halfSpanM - 0.06;
   const pts = detail === 0 ? 8 : 5;
-  const first = horizontalFoil(
-    b.paint,
-    -halfSpanM,
-    halfSpanM,
-    z + chordM / 2,
-    y,
-    chordM,
-    0.12,
-    pts,
-  );
+  const first = horizontalFoil(b.paint, -span, span, z + chordM / 2, y, chordM, 0.12, pts);
   if (local) b.paint.place({ y: -y, z: -z }, first);
   b.paint.mapUvs(weathered, first);
 }
@@ -775,6 +899,9 @@ function rudder(detail: number, b: MaterialBuilders, side: 1 | -1, local: boolea
   const first = verticalFoil(b.paint, side * x, bottomY, topY, z + chordM * 0.3, chordM, 0.13, pts);
   if (local) b.paint.place({ x: -side * x, z: -z }, first);
   b.paint.mapUvs(weathered, first);
+  const stock = cylinder(b.palette, 0.042, bottomY - 0.03, topY + 0.08, detail === 0 ? 8 : 5);
+  if (!local) b.palette.place({ x: side * x, z }, stock);
+  swatch(b.palette, stock, 'bareSteel');
 }
 
 // ---------------------------------------------------------------------------
@@ -875,12 +1002,23 @@ function jumpingWires(detail: number, b: MaterialBuilders): void {
     }
   }
 
-  // Stern post and the two aft jumping wires sweeping over the flared Wintergarten rail.
+  // Stern A-frame jumping-wire post and the two aft jumping wires sweeping over the Wintergarten rail.
   const post = deckTop(STERN_WIRE_POST_Z);
-  const postTop = vec3(0, post.y + 0.62, STERN_WIRE_POST_Z);
-  let first = cylinder(b.palette, 0.04, post.y, postTop.y, detail === 0 ? 8 : 5);
+  const postTop = vec3(0, post.y + 0.86, STERN_WIRE_POST_Z);
+  const legSeg = detail === 0 ? 8 : 5;
+  for (const side of [1, -1]) {
+    const foot = vec3(side * Math.max(0.18, post.halfWidth - 0.05), post.y, STERN_WIRE_POST_Z);
+    const leg = tube(b.palette, [foot, postTop], 0.028, legSeg, true);
+    swatch(b.palette, leg, 'greyPaint');
+  }
+  let first = cylinder(b.palette, 0.025, postTop.y - 0.05, postTop.y + 0.22, legSeg);
   b.palette.place({ z: STERN_WIRE_POST_Z }, first);
   swatch(b.palette, first, 'greyPaint');
+  if (detail === 0) {
+    const aftFoot = deckTop(-32.7);
+    const aftStay = tube(b.palette, [postTop, vec3(0, aftFoot.y, -32.7)], 0.012, 4);
+    swatch(b.palette, aftStay, 'wireRope');
+  }
   for (const side of [1, -1]) {
     const start = vec3(
       side * JUMPING_WIRE_TOWER_AFT_HALF_SPREAD,
@@ -963,6 +1101,7 @@ function deckHardware(detail: number, b: MaterialBuilders): void {
     [-0.75, DECK_GUN_Z - 1.6, 0.55, 0.45], // pressure-tight 8.8 cm ammunition container (port)
     [0, -7.6, 0.8, 0.8], // galley hatch
     [0, -15.2, 1.4, 0.8], // aft torpedo loading hatch
+    [0, -28.4, 0.72, 0.52], // aft steering-gear / stern tube access hatch
   ];
   for (const [x, z, len, w] of hatches) {
     const d = deckTop(z);
@@ -971,7 +1110,7 @@ function deckHardware(detail: number, b: MaterialBuilders): void {
     swatch(b.palette, first, 'blackPaint');
   }
   // Bollards, in pairs.
-  for (const z of [26.3, 7.6, -24.8]) {
+  for (const z of [26.3, 7.6, -24.8, -29.0]) {
     const d = deckTop(z);
     for (const side of [1, -1]) {
       for (const dz of [-0.16, 0.16]) {
@@ -991,6 +1130,13 @@ function deckHardware(detail: number, b: MaterialBuilders): void {
       }
     }
   }
+  // Stern mooring fairlead / chock on the steel aft deck tip.
+  if (detail === 0) {
+    const chockDeck = deckTop(-32.85);
+    const chock = box(b.palette, 0.22, 0.09, 0.14, 0.02, 1);
+    b.palette.place({ y: chockDeck.y + 0.04, z: -32.85 }, chock);
+    swatch(b.palette, chock, 'blackPaint');
+  }
   // KDB (rotating T on the forward deck, retractable): shown raised.
   const k = deckTop(21.4);
   let first = cylinder(b.palette, 0.2, k.y, k.y + 0.04, 12);
@@ -1008,15 +1154,23 @@ function deckHardware(detail: number, b: MaterialBuilders): void {
 // Assembly.
 // ---------------------------------------------------------------------------
 
-export function buildFittings(lod: FittingsLod): {
+export function buildFittings(
+  lod: FittingsLod,
+  bowTorpedoOpenings: readonly BowTorpedoOpening[],
+): {
   static: MaterialBuilders;
   animated: AnimatedBuild[];
 } {
   const s = builders();
   const animated: AnimatedBuild[] = [];
   const d = lod.detail;
-  const group = (name: string, pivot: Vec3, parent: string | null = null): MaterialBuilders => {
-    if (!lod.separateAnimated) return s;
+  const group = (
+    name: string,
+    pivot: Vec3,
+    parent: string | null = null,
+    separate = lod.separateAnimated,
+  ): MaterialBuilders => {
+    if (!separate) return s;
     const g: AnimatedBuild = { name, pivot, parent, ...builders() };
     animated.push(g);
     return g;
@@ -1130,14 +1284,12 @@ export function buildFittings(lod: FittingsLod): {
     moveBack(attack, atMark, vec3(0, attackBaseY, TOWER.attackPeriscopeZ));
   }
   if (d <= 2) netCutters(d, s);
-  // Bow torpedo tube outer shutter doors (independently animated at LOD0) & muzzle bezels.
-  if (d <= 1) {
-    for (const side of ['starboard', 'port'] as const) {
-      if (d === 0) bowTorpedoMuzzleFrame(side, s);
-      const pivot = torpedoDoorPivot(side);
-      const partName = side === 'starboard' ? 'torpedoDoorStarboard' : 'torpedoDoorPort';
-      bowTorpedoShutter(side, group(partName, pivot), pivot, lod.separateAnimated);
+  if (bowTorpedoOpenings.length > 0) {
+    const shutter = (name: string, pivot: Vec3) => group(name, pivot, null, true);
+    for (const opening of bowTorpedoOpenings) {
+      buildBowTorpedoDoor(opening, s, shutter);
     }
+    buildSternTorpedoDoor(s, shutter);
   }
   // Bow planes.
   {
@@ -1146,8 +1298,12 @@ export function buildFittings(lod: FittingsLod): {
     bowPlanes(d, g, lod.separateAnimated);
     if (d <= 1) bowPlaneGuards(d, s);
   }
-  // Stern: shafts, propellers, planes, rudders.
-  if (d <= 2) shafts(d, s);
+  // Stern: Tube V housing & skeg, shafts, V-struts, propeller guards, propellers, planes, rudders.
+  if (d <= 2) {
+    sternTubeHousingAndSkeg(d, s);
+    shafts(d, s);
+    sternFrameAndGuards(d, s);
+  }
   for (const side of [1, -1] as const) {
     const pivot = vec3(side * PROPELLERS.x, PROPELLERS.y, PROPELLERS.z);
     const g = group(side > 0 ? 'propellerStarboard' : 'propellerPort', pivot);

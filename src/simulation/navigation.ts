@@ -36,6 +36,9 @@ export function sanitizeState(state: SubmarineState, config: SubmarineConfig): S
   const rawAmmo = Number.isFinite(state.torpedoesRemaining)
     ? state.torpedoesRemaining
     : config.initialTorpedoes;
+  const rawSternAmmo = Number.isFinite(state.sternTorpedoesRemaining)
+    ? state.sternTorpedoesRemaining
+    : config.initialSternTorpedoes;
   const rawCooldown = Number.isFinite(state.torpedoCooldownS) ? state.torpedoCooldownS : 0;
   const depthM = clamp(Number.isFinite(state.depthM) ? state.depthM : 0, 0, config.maxDepthM);
 
@@ -56,6 +59,7 @@ export function sanitizeState(state: SubmarineState, config: SubmarineConfig): S
     torpedoDoorState: doorState,
     torpedoDoorProgress: doorProgress,
     torpedoesRemaining: Math.max(0, Math.round(rawAmmo)),
+    sternTorpedoesRemaining: Math.max(0, Math.round(rawSternAmmo)),
     torpedoCooldownS: Math.max(0, rawCooldown),
     dive: sanitizeDive(state.dive, depthM, config),
   };
@@ -122,6 +126,7 @@ export function applyHelmCommand(
     case 'toggleTorpedoDoor':
       return toggleTorpedoDoorState(state);
     case 'launchTorpedo':
+    case 'launchSternTorpedo':
     case 'pause':
       return state;
   }
@@ -233,6 +238,7 @@ export function stepSubmarine(
     torpedoDoorState: torpedo.torpedoDoorState,
     torpedoDoorProgress: torpedo.torpedoDoorProgress,
     torpedoesRemaining: state.torpedoesRemaining,
+    sternTorpedoesRemaining: state.sternTorpedoesRemaining,
     torpedoCooldownS: torpedo.torpedoCooldownS,
     dive: vertical.dive,
   };

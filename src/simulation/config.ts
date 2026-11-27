@@ -1,3 +1,5 @@
+import type { ShipClass } from './types.ts';
+
 /**
  * Provisional balance parameters (brief: "Los parametros de balance son provisionales y
  * deben ser configurables"). Values are loosely inspired by a mid-war ocean-going U-boat
@@ -44,10 +46,12 @@ export interface SubmarineConfig {
   /** Rate at which the periscope mast raises or retracts (fraction of full travel per second). */
   readonly periscopeExtendRatePerS: number;
 
-  /** Rate at which the outer bow torpedo door opens or closes (fraction of travel per second). */
+  /** Shared open/close rate of the torpedo shutters (fraction of travel per second). */
   readonly torpedoDoorRatePerS: number;
-  /** Initial number of test torpedoes loaded for the sandbox. */
+  /** Initial number of bow test torpedoes loaded for the sandbox. */
   readonly initialTorpedoes: number;
+  /** Initial number of stern (Tube V) test torpedoes loaded for the sandbox. */
+  readonly initialSternTorpedoes: number;
   /** Minimum delay between consecutive torpedo launches, seconds. */
   readonly torpedoLaunchCooldownS: number;
   /** Target cruise speed of a test torpedo underwater, m/s (~35 kn). */
@@ -70,6 +74,9 @@ export interface SubmarineConfig {
   readonly torpedoTubeLateralM: number;
   readonly torpedoTubeForwardM: number;
   readonly torpedoTubeDepthOffsetM: number;
+  /** Model-aligned stern torpedo tube (Tube V) muzzle offset in boat-local metres (+Z fore, +depth down). */
+  readonly sternTorpedoTubeForwardM: number;
+  readonly sternTorpedoTubeDepthOffsetM: number;
   /** Seconds to retain impact events in snapshots so rendering reliably consumes them. */
   readonly impactRetentionS: number;
 }
@@ -231,6 +238,7 @@ export const DEFAULT_SUBMARINE_CONFIG: SubmarineConfig = Object.freeze({
 
   torpedoDoorRatePerS: 0.45,
   initialTorpedoes: 6,
+  initialSternTorpedoes: 1,
   torpedoLaunchCooldownS: 1.4,
   torpedoCruiseSpeedMps: 18,
   torpedoEjectSpeedMps: 6,
@@ -243,7 +251,22 @@ export const DEFAULT_SUBMARINE_CONFIG: SubmarineConfig = Object.freeze({
   torpedoTubeLateralM: 0.42,
   torpedoTubeForwardM: 30.15,
   torpedoTubeDepthOffsetM: 1.35,
+  sternTorpedoTubeForwardM: -32.96,
+  sternTorpedoTubeDepthOffsetM: 1.77,
   impactRetentionS: 10,
+});
+
+/** Abstract gameplay damage rules for surface ships (presentation lives in `src/rendering/naval`). */
+export interface ShipDamageConfig {
+  /** Seconds a mortally damaged ship stays afloat (and targetable) before it founders, per class. */
+  readonly founderS: Readonly<Record<ShipClass, number>>;
+  /** Share of the remaining afloat time each further hit removes while the ship founders. */
+  readonly extraHitFounderCut: number;
+}
+
+export const DEFAULT_SHIP_DAMAGE_CONFIG: ShipDamageConfig = Object.freeze({
+  founderS: Object.freeze({ merchantCargo: 130 }),
+  extraHitFounderCut: 0.3,
 });
 
 /** Suggested fixed simulation tick (brief section 04). */

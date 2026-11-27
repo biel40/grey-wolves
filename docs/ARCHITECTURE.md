@@ -62,6 +62,17 @@ Simulation.step(dtSeconds, commands) -> SimulationSnapshot  // { tick, timeS, pa
 - Commands apply in order at the start of a step; non-finite values are ignored; values are clamped.
 - Snapshots are immutable and new per tick. The render path reuses pose/vector objects.
 - Same commands + ticks → same state (AC-04), regardless of frame timing.
+- Naval presentation reads gameplay damage only: `NavalShipState.damageState`/list/sinkage →
+  `SinkingController` (pure, `src/rendering/naval/`) → pose and emitter intensities →
+  `NavalEffects` (pooled particles, instanced water columns, ocean foam table, flash light).
+  Impacts reach it through `NavalFleetRenderer.notifyImpact`; nothing is written back.
+- Gameplay owns when a ship sinks: `heavilyDamaged` → `sunk` after `founderS` (`founderingS`
+  counts up in `stepShips`); sunk ships stay in the snapshot (the wreck view needs them) but are
+  skipped by torpedo collision. The presentation receives `founderS - founderingS` as a deadline.
+- Naval sound cues leave rendering as plain world-space events (`drainNavalSounds`, ambience
+  levels); `GameSession` forwards them with the camera pose to `GameAudio` (no layer imports).
+- Particles and water columns draw in rendering group 1 with the depth of group 0 kept, so they
+  sit on top of the alpha-blended ocean yet stay occluded by hulls and the sea surface.
 
 ## Lifecycle
 
@@ -96,5 +107,10 @@ Simulation.step(dtSeconds, commands) -> SimulationSnapshot  // { tick, timeS, pa
 - **New scenario:** a `Scenario` data object (see `src/gameplay/trainingScenario.ts`) passed to
   `GameApp` via its `scenario` option; `GameSession` runs it.
 - **New tunable:** add it to the relevant config object with a doc comment and units; never inline it.
+- **New ship presentation:** add a profile to `SHIP_CLASS_PROFILES` and map the gameplay
+  `ShipClass` in `shipProfiles.ts`; a new hull model implements `NavalEntityView`
+  (`src/rendering/ships/merchantShip.ts`) and reuses `SinkingController` and `NavalEffects`.
+- **Dev-only UI:** import it dynamically inside an `import.meta.env.DEV` branch (as the naval
+  sandbox in `GameSession` does) so production builds drop the code, CSS and precache entry.
 - **New station (periscope, chart):** a camera/view in `src/rendering/` plus its HUD in `src/ui/`;
   station availability rules (e.g. periscope depth band) come from simulation config.

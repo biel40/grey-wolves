@@ -28,6 +28,7 @@ function state(overrides: Partial<SubmarineState> = {}): SubmarineState {
     torpedoDoorState: 'CLOSED',
     torpedoDoorProgress: 0,
     torpedoesRemaining: CFG.initialTorpedoes,
+    sternTorpedoesRemaining: CFG.initialSternTorpedoes,
     torpedoCooldownS: 0,
     dive: createDiveDynamics(overrides.depthM ?? DRAUGHT, CFG.dive),
     ...overrides,

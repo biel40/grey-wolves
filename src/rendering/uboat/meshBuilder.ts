@@ -250,6 +250,8 @@ export function loft(
     /** Closed convex-ish sections: flip automatically so faces point away from each ring's centre. */
     orientOutward?: boolean;
     uv?: (row: number, col: number, p: Vec3) => [number, number];
+    /** Leaves an opening between this point and the next row/column. */
+    omitQuad?: (row: number, col: number) => boolean;
     smooth?: boolean;
   } = {},
 ): number {
@@ -279,6 +281,7 @@ export function loft(
   }
   for (let r = 0; r < ringCount - 1; r++) {
     for (let c = 0; c < colCount - 1; c++) {
+      if (options.omitQuad?.(r, c)) continue;
       const a = first + r * colCount + c;
       const bb = a + 1;
       const d = a + colCount;

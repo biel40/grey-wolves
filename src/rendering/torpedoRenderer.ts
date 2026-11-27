@@ -5,8 +5,6 @@ import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture';
 import { Texture } from '@babylonjs/core/Materials/Textures/texture';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
-import { CreateCylinder } from '@babylonjs/core/Meshes/Builders/cylinderBuilder';
-import { CreateDisc } from '@babylonjs/core/Meshes/Builders/discBuilder';
 import { CreateSphere } from '@babylonjs/core/Meshes/Builders/sphereBuilder';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
@@ -27,10 +25,7 @@ const TRAIL_NODES = 26;
 const TRAIL_NODE_SPACING_M = 3.4;
 const SURFACE_TRACK_MAX_DEPTH_M = 8.5;
 const BUBBLE_TEX_SIZE = 64;
-const IMPACT_DURATION_S = 6.5;
 const MUZZLE_BURST_DURATION_S = 1.6;
-const IMPACT_SMOKE_COUNT = 6;
-const IMPACT_BUBBLE_COUNT = 5;
 
 interface TrailSample {
   x: number;
@@ -69,25 +64,6 @@ interface MuzzleBurstEffect {
   readonly puffs: Mesh[];
   readonly offsetsX: Float32Array;
   readonly offsetsZ: Float32Array;
-  ageS: number;
-}
-
-interface ImpactVisualEffect {
-  readonly root: TransformNode;
-  readonly waterColumn: Mesh;
-  readonly sprayColumn: Mesh;
-  readonly flash: Mesh;
-  readonly shockRing: Mesh;
-  readonly smokePuffs: Mesh[];
-  readonly smokeVelX: Float32Array;
-  readonly smokeVelY: Float32Array;
-  readonly smokeVelZ: Float32Array;
-  readonly uwBubbles: Mesh[];
-  readonly uwOffsetsX: Float32Array;
-  readonly uwOffsetsZ: Float32Array;
-  readonly worldX: number;
-  readonly worldZ: number;
-  readonly impactDepthM: number;
   ageS: number;
 }
 
@@ -161,10 +137,10 @@ function getTorpedoGeometry(): TorpedoGeometryCache {
 }
 
 /**
- * Decoupled renderer for underwater test torpedoes, aerated bubble wakes,
- * muzzle launch bursts, and ship-impact visual effects (water column, flash,
- * smoke, shock ring and underwater bubbles). Reuses geometry and GPU materials,
- * avoids per-frame allocations in steady state, and disposes expired effects.
+ * Decoupled renderer for underwater test torpedoes, aerated bubble wakes and muzzle
+ * launch bursts. Impacts are handed to the fleet, whose naval effects draw the explosion.
+ * Reuses geometry and GPU materials, avoids per-frame allocations in steady state, and
+ * disposes expired effects.
  */
 export class TorpedoRenderer {
   readonly #scene: Scene;
@@ -175,18 +151,12 @@ export class TorpedoRenderer {
   readonly #bubbleTex: RawTexture;
   readonly #uwTrailMat: StandardMaterial;
   readonly #surfWakeMat: StandardMaterial;
-  readonly #plumeMat: StandardMaterial;
-  readonly #sprayMat: StandardMaterial;
-  readonly #flashMat: StandardMaterial;
-  readonly #smokeMat: StandardMaterial;
   readonly #bubbleMat: StandardMaterial;
-  readonly #ringMat: StandardMaterial;
 
   readonly #torpedoes = new Map<number, TorpedoVisual>();
   readonly #prevById = new Map<number, TorpedoState>();
   readonly #activeIds = new Set<number>();
   readonly #muzzleBursts: MuzzleBurstEffect[] = [];
-  readonly #impacts: ImpactVisualEffect[] = [];
   readonly #tmpMuzzlePos = new Vector3();
 
   #lastSeenImpactId = 0;
@@ -243,39 +213,18 @@ export class TorpedoRenderer {
     this.#surfWakeMat.disableDepthWrite = true;
     this.#surfWakeMat.alpha = 0.78;
 
-    // Impact VFX shared materials.
-    this.#plumeMat = createUnlitEffectMat('impactPlumeMat', scene, lighting.foamColor, 0.82);
-    this.#sprayMat = createUnlitEffectMat('impactSprayMat', scene, lighting.foamColor, 0.55);
-    this.#flashMat = createUnlitEffectMat(
-      'impactFlashMat',
-      scene,
-      new Color3(1.0, 0.62, 0.24),
-      0.92,
-    );
-    this.#smokeMat = createUnlitEffectMat(
-      'impactSmokeMat',
-      scene,
-      new Color3(0.15, 0.16, 0.17),
-      0.66,
-    );
+    // Muzzle-burst bubbles.
     this.#bubbleMat = createUnlitEffectMat(
-      'impactBubbleMat',
+      'muzzleBubbleMat',
       scene,
       new Color3(0.76, 0.9, 0.94),
       0.58,
     );
-    this.#ringMat = createUnlitEffectMat('impactRingMat', scene, lighting.foamColor, 0.68);
-    this.#ringMat.backFaceCulling = false;
-
     this.applyLighting(lighting);
   }
 
   get activeTorpedoCount(): number {
     return this.#torpedoes.size;
-  }
-
-  get activeImpactCount(): number {
-    return this.#impacts.length;
   }
 
   setQuality(profile: QualityProfile): void {
@@ -287,17 +236,12 @@ export class TorpedoRenderer {
 
   applyLighting(lighting: LightingConfig): void {
     this.#surfWakeMat.emissiveColor.copyFrom(lighting.foamColor);
-    this.#plumeMat.emissiveColor.copyFrom(lighting.foamColor);
-    this.#sprayMat.emissiveColor.copyFrom(lighting.foamColor);
-    this.#ringMat.emissiveColor.copyFrom(lighting.foamColor);
     const uwScale = lighting.id === 'night' ? 0.42 : 0.9;
     this.#uwTrailMat.emissiveColor.set(0.72 * uwScale, 0.86 * uwScale, 0.9 * uwScale);
     this.#bubbleMat.emissiveColor.set(0.74 * uwScale, 0.88 * uwScale, 0.92 * uwScale);
-    const smokeTone = lighting.id === 'night' ? 0.06 : 0.16;
-    this.#smokeMat.emissiveColor.set(smokeTone, smokeTone * 1.04, smokeTone * 1.08);
   }
 
-  /** Synchronizes active torpedoes, trails, launch bursts and impact VFX. */
+  /** Synchronizes active torpedoes, trails and launch bursts; hands new impacts to the fleet. */
   update(
     prevTorpedoes: readonly TorpedoState[],
     currTorpedoes: readonly TorpedoState[],
@@ -359,18 +303,16 @@ export class TorpedoRenderer {
       }
     }
 
-    // 4. Trigger new visual impact effects + ship damage scars for unseen impact events.
+    // 4. Hand unseen impact events to the fleet (explosion VFX, hull damage, sinking).
     for (let i = 0; i < impacts.length; i++) {
       const impact = impacts[i];
       if (!impact || impact.id <= this.#lastSeenImpactId) continue;
       this.#lastSeenImpactId = impact.id;
       fleet.notifyImpact(impact);
-      this.#spawnImpactEffect(impact, timeS);
     }
 
-    // 5. Step and clean up transient muzzle bursts and impact VFX.
+    // 5. Step and clean up transient muzzle bursts.
     this.#updateMuzzleBursts(simDt);
-    this.#updateImpactEffects(timeS, simDt);
   }
 
   dispose(): void {
@@ -380,8 +322,6 @@ export class TorpedoRenderer {
     this.#torpedoes.clear();
     for (const burst of this.#muzzleBursts) burst.root.dispose(false, false);
     this.#muzzleBursts.length = 0;
-    for (const fx of this.#impacts) fx.root.dispose(false, false);
-    this.#impacts.length = 0;
     this.#bubbleTex.dispose();
   }
 
@@ -656,210 +596,6 @@ export class TorpedoRenderer {
         puff.position.set((b.offsetsX[j] ?? 0) * t * 1.8, t * 2.4, (b.offsetsZ[j] ?? 0) * t * 1.8);
         const s = scale * (1 - t * 0.35);
         puff.scaling.set(s, s, s);
-      }
-    }
-  }
-
-  #spawnImpactEffect(impact: ImpactEvent, timeS: number): void {
-    const wx = impact.positionM.x;
-    const wz = impact.positionM.z;
-    const surfY = sampleWaveHeight(wx, wz, timeS, this.#waves);
-
-    const root = new TransformNode(`impactFx_${impact.id}`, this.#scene);
-    root.position.set(wx, surfY, wz);
-
-    // Tall Atlantic foaming water geyser column.
-    const waterColumn = CreateCylinder(
-      `impactColumn_${impact.id}`,
-      { diameterTop: 4.8, diameterBottom: 7.4, height: 1, tessellation: 12 },
-      this.#scene,
-    );
-    waterColumn.parent = root;
-    waterColumn.material = this.#plumeMat;
-    waterColumn.isPickable = false;
-
-    // Outer wider mist/spray skirt around the main water column.
-    const sprayColumn = CreateCylinder(
-      `impactSpray_${impact.id}`,
-      { diameterTop: 9.5, diameterBottom: 11.0, height: 1, tessellation: 12 },
-      this.#scene,
-    );
-    sprayColumn.parent = root;
-    sprayColumn.material = this.#sprayMat;
-    sprayColumn.isPickable = false;
-
-    // Brief warm orange-amber blast flash at hull waterline.
-    const flash = CreateSphere(
-      `impactFlash_${impact.id}`,
-      { diameter: 7.5, segments: 8 },
-      this.#scene,
-    );
-    flash.parent = root;
-    flash.material = this.#flashMat;
-    flash.isPickable = false;
-
-    // Expanding surface foam shock ring on the waves.
-    const shockRing = CreateDisc(
-      `impactRing_${impact.id}`,
-      { radius: 1, tessellation: 20 },
-      this.#scene,
-    );
-    shockRing.parent = root;
-    shockRing.rotation.x = Math.PI / 2;
-    shockRing.position.y = 0.14;
-    shockRing.material = this.#ringMat;
-    shockRing.isPickable = false;
-
-    // Dark cordite/oil smoke puffs drifting upward from the blast.
-    const smokePuffs: Mesh[] = [];
-    const smokeVelX = new Float32Array(IMPACT_SMOKE_COUNT);
-    const smokeVelY = new Float32Array(IMPACT_SMOKE_COUNT);
-    const smokeVelZ = new Float32Array(IMPACT_SMOKE_COUNT);
-    for (let i = 0; i < IMPACT_SMOKE_COUNT; i++) {
-      const a = (i / IMPACT_SMOKE_COUNT) * Math.PI * 2 + impact.id * 0.7;
-      smokeVelX[i] = Math.cos(a) * (1.2 + (i % 3) * 0.45) + 0.8;
-      smokeVelY[i] = 4.2 + (i % 3) * 1.1;
-      smokeVelZ[i] = Math.sin(a) * (1.2 + (i % 2) * 0.5);
-      const puff = CreateSphere(
-        `impactSmoke_${impact.id}_${i}`,
-        { diameter: 3.4, segments: 6 },
-        this.#scene,
-      );
-      puff.parent = root;
-      puff.material = this.#smokeMat;
-      puff.isPickable = false;
-      smokePuffs.push(puff);
-    }
-
-    // Underwater bubble cloud at breach depth (visible when observing underwater in Free Roam).
-    const uwBubbles: Mesh[] = [];
-    const uwOffsetsX = new Float32Array(IMPACT_BUBBLE_COUNT);
-    const uwOffsetsZ = new Float32Array(IMPACT_BUBBLE_COUNT);
-    for (let i = 0; i < IMPACT_BUBBLE_COUNT; i++) {
-      const a = (i / IMPACT_BUBBLE_COUNT) * Math.PI * 2;
-      uwOffsetsX[i] = Math.cos(a) * (1.6 + (i % 2) * 1.1);
-      uwOffsetsZ[i] = Math.sin(a) * (1.6 + (i % 2) * 1.1);
-      const b = CreateSphere(
-        `impactUwBubble_${impact.id}_${i}`,
-        { diameter: 2.8, segments: 6 },
-        this.#scene,
-      );
-      b.parent = root;
-      b.material = this.#bubbleMat;
-      b.isPickable = false;
-      uwBubbles.push(b);
-    }
-
-    this.#impacts.push({
-      root,
-      waterColumn,
-      sprayColumn,
-      flash,
-      shockRing,
-      smokePuffs,
-      smokeVelX,
-      smokeVelY,
-      smokeVelZ,
-      uwBubbles,
-      uwOffsetsX,
-      uwOffsetsZ,
-      worldX: wx,
-      worldZ: wz,
-      impactDepthM: impact.depthM,
-      ageS: 0,
-    });
-  }
-
-  #updateImpactEffects(timeS: number, dt: number): void {
-    for (let i = this.#impacts.length - 1; i >= 0; i--) {
-      const fx = this.#impacts[i];
-      if (!fx) continue;
-      fx.ageS += dt;
-      if (fx.ageS >= IMPACT_DURATION_S) {
-        fx.root.dispose(false, false);
-        this.#impacts.splice(i, 1);
-        continue;
-      }
-
-      const age = fx.ageS;
-      const surfY = sampleWaveHeight(fx.worldX, fx.worldZ, timeS, this.#waves);
-      fx.root.position.y = surfY;
-
-      // 1. Water column rises rapidly (0..0.9s), hangs briefly, collapses by ~4.4s.
-      const colT = age / 4.4;
-      if (colT < 1) {
-        const rise = Math.sin(Math.pow(colT, 0.55) * Math.PI);
-        const h = Math.max(0.5, rise * 26.0);
-        const w = 0.65 + colT * 1.35;
-        fx.waterColumn.setEnabled(true);
-        fx.waterColumn.scaling.set(w, h, w);
-        fx.waterColumn.position.y = h * 0.45;
-
-        const sprayH = Math.max(0.4, rise * 16.5);
-        const sprayW = 0.8 + colT * 1.9;
-        fx.sprayColumn.setEnabled(true);
-        fx.sprayColumn.scaling.set(sprayW, sprayH, sprayW);
-        fx.sprayColumn.position.y = sprayH * 0.35;
-      } else {
-        fx.waterColumn.setEnabled(false);
-        fx.sprayColumn.setEnabled(false);
-      }
-
-      // 2. Incandescent flash fades quickly (0..0.42s).
-      if (age < 0.42) {
-        const ft = age / 0.42;
-        const fs = (0.7 + ft * 1.45) * (1 - ft * 0.55);
-        fx.flash.setEnabled(true);
-        fx.flash.position.y = 1.6 + ft * 2.5;
-        fx.flash.scaling.set(fs, fs * 1.2, fs);
-      } else {
-        fx.flash.setEnabled(false);
-      }
-
-      // 3. Surface foam shock ring expands outward across the waves.
-      const ringT = age / 4.8;
-      if (ringT < 1) {
-        const r = 2.5 + Math.pow(ringT, 0.62) * 24.0;
-        fx.shockRing.setEnabled(true);
-        fx.shockRing.scaling.set(r, r, 1);
-      } else {
-        fx.shockRing.setEnabled(false);
-      }
-
-      // 4. Dark smoke puffs climb and expand, shrinking softly near end of lifetime.
-      const smokeT = age / IMPACT_DURATION_S;
-      const smokeScale = (0.65 + smokeT * 2.4) * (smokeT > 0.72 ? (1 - smokeT) / 0.28 : 1);
-      for (let s = 0; s < fx.smokePuffs.length; s++) {
-        const puff = fx.smokePuffs[s];
-        if (!puff) continue;
-        const active = smokeScale > 0.04;
-        puff.setEnabled(active);
-        if (!active) continue;
-        puff.position.set(
-          (fx.smokeVelX[s] ?? 0) * age,
-          2.0 + (fx.smokeVelY[s] ?? 4) * age * (1 - smokeT * 0.3),
-          (fx.smokeVelZ[s] ?? 0) * age,
-        );
-        puff.scaling.set(smokeScale, smokeScale * 0.9, smokeScale);
-      }
-
-      // 5. Underwater bubble plume expands at breach depth and rises to surface.
-      const uwT = age / 4.2;
-      const uwScale = uwT < 1 ? (0.75 + uwT * 2.2) * (1 - uwT * 0.65) : 0;
-      for (let b = 0; b < fx.uwBubbles.length; b++) {
-        const bubble = fx.uwBubbles[b];
-        if (!bubble) continue;
-        const active = uwScale > 0.05;
-        bubble.setEnabled(active);
-        if (!active) continue;
-        const spread = 1 + uwT * 2.6;
-        const riseY = Math.min(-0.3, -fx.impactDepthM + uwT * (fx.impactDepthM + 0.5));
-        bubble.position.set(
-          (fx.uwOffsetsX[b] ?? 0) * spread,
-          riseY,
-          (fx.uwOffsetsZ[b] ?? 0) * spread,
-        );
-        bubble.scaling.set(uwScale, uwScale, uwScale);
       }
     }
   }

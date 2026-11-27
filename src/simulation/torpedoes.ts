@@ -1,5 +1,5 @@
 import type { SubmarineConfig } from './config.ts';
-import { DEG_TO_RAD, clamp, moveToward } from './math.ts';
+import { DEG_TO_RAD, clamp, moveToward, normalizeHeadingDeg } from './math.ts';
 import { applyShipHit, testSegmentShipCollision } from './ships.ts';
 import type {
   ImpactEvent,
@@ -10,7 +10,7 @@ import type {
 } from './types.ts';
 
 /**
- * Initiates opening or closing the outer bow torpedo door.
+ * Initiates opening or closing the outer torpedo shutters.
  * Requests during OPENING or CLOSING are ignored to prevent overlapping or
  * contradictory animations.
  */
@@ -24,7 +24,7 @@ export function toggleTorpedoDoorState(state: SubmarineState): SubmarineState {
   return state;
 }
 
-/** Advances the outer bow torpedo door animation and launch cooldown by one step. */
+/** Advances the torpedo shutter animation and launch cooldown by one step. */
 export function stepTorpedoSystems(
   state: SubmarineState,
   config: SubmarineConfig,
@@ -60,50 +60,76 @@ export function stepTorpedoSystems(
   return { torpedoDoorState: doorState, torpedoDoorProgress: progress, torpedoCooldownS };
 }
 
-/** True only when the exterior torpedo door is fully OPEN, ammo remains, and cooldown elapsed. */
+/** True only when the exterior torpedo doors are fully OPEN, bow ammo remains, and cooldown elapsed. */
 export function canLaunchTorpedo(state: SubmarineState): boolean {
   return (
     state.torpedoDoorState === 'OPEN' && state.torpedoesRemaining > 0 && state.torpedoCooldownS <= 0
   );
 }
 
+/** True only when the exterior torpedo doors are fully OPEN, stern Tube V ammo remains, and cooldown elapsed. */
+export function canLaunchSternTorpedo(state: SubmarineState): boolean {
+  return (
+    state.torpedoDoorState === 'OPEN' &&
+    state.sternTorpedoesRemaining > 0 &&
+    state.torpedoCooldownS <= 0
+  );
+}
+
 /**
- * Computes world launch coordinates from the submarine's model-aligned bow tube
+ * Computes world launch coordinates from the submarine's model-aligned bow or stern tube
  * attachment point and creates a new underwater torpedo entity.
  */
 export function createLaunchedTorpedo(
   id: number,
   submarine: SubmarineState,
   config: SubmarineConfig,
+  tube: 'bow' | 'stern' = 'bow',
 ): { readonly submarine: SubmarineState; readonly torpedo: TorpedoState } {
-  const tubeSide: 'starboard' | 'port' =
-    submarine.torpedoesRemaining % 2 === 0 ? 'starboard' : 'port';
-  const sideSign = tubeSide === 'starboard' ? 1 : -1;
-  const headingRad = submarine.headingDeg * DEG_TO_RAD;
-  const sinH = Math.sin(headingRad);
-  const cosH = Math.cos(headingRad);
+  const isStern = tube === 'stern';
+  const tubeSide: TorpedoState['tubeSide'] = isStern
+    ? 'stern'
+    : submarine.torpedoesRemaining % 2 === 0
+      ? 'starboard'
+      : 'port';
+  const sideSign = tubeSide === 'starboard' ? 1 : tubeSide === 'port' ? -1 : 0;
+  const subHeadingRad = submarine.headingDeg * DEG_TO_RAD;
+  const sinH = Math.sin(subHeadingRad);
+  const cosH = Math.cos(subHeadingRad);
   // Forward = (sinH, cosH), Starboard = (cosH, -sinH).
   const lateral = sideSign * config.torpedoTubeLateralM;
-  const forward = config.torpedoTubeForwardM;
+  const forward = isStern ? config.sternTorpedoTubeForwardM : config.torpedoTubeForwardM;
+  const depthOffset = isStern
+    ? config.sternTorpedoTubeDepthOffsetM
+    : config.torpedoTubeDepthOffsetM;
   const spawnX = submarine.positionM.x + sinH * forward + cosH * lateral;
   const spawnZ = submarine.positionM.z + cosH * forward - sinH * lateral;
   const spawnDepthM = Math.max(
-    config.torpedoTubeDepthOffsetM,
+    depthOffset,
     // Tube offset is measured from the design waterline; submarine depth is keel depth.
-    submarine.depthM - config.dive.surfacedDraughtM + config.torpedoTubeDepthOffsetM,
+    submarine.depthM - config.dive.surfacedDraughtM + depthOffset,
   );
-  const initialSpeedMps = clamp(
-    Math.max(0, submarine.speedMps) + config.torpedoEjectSpeedMps,
-    config.torpedoEjectSpeedMps,
-    config.torpedoCruiseSpeedMps,
-  );
+  const headingDeg = isStern
+    ? normalizeHeadingDeg(submarine.headingDeg + 180)
+    : submarine.headingDeg;
+  const initialSpeedMps = isStern
+    ? clamp(
+        config.torpedoEjectSpeedMps - Math.max(0, submarine.speedMps) * 0.25,
+        3,
+        config.torpedoCruiseSpeedMps,
+      )
+    : clamp(
+        Math.max(0, submarine.speedMps) + config.torpedoEjectSpeedMps,
+        config.torpedoEjectSpeedMps,
+        config.torpedoCruiseSpeedMps,
+      );
 
   const torpedo: TorpedoState = {
     id,
     positionM: { x: spawnX, z: spawnZ },
     depthM: spawnDepthM,
     targetDepthM: config.torpedoRunDepthM,
-    headingDeg: submarine.headingDeg,
+    headingDeg,
     speedMps: initialSpeedMps,
     ageS: 0,
     maxLifetimeS: config.torpedoMaxLifetimeS,
@@ -114,7 +140,12 @@ export function createLaunchedTorpedo(
 
   const nextSubmarine: SubmarineState = {
     ...submarine,
-    torpedoesRemaining: Math.max(0, submarine.torpedoesRemaining - 1),
+    torpedoesRemaining: isStern
+      ? submarine.torpedoesRemaining
+      : Math.max(0, submarine.torpedoesRemaining - 1),
+    sternTorpedoesRemaining: isStern
+      ? Math.max(0, submarine.sternTorpedoesRemaining - 1)
+      : submarine.sternTorpedoesRemaining,
     torpedoCooldownS: config.torpedoLaunchCooldownS,
   };
 

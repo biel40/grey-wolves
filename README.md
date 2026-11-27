@@ -34,8 +34,9 @@ npm run preview    # http://localhost:4173, offline-capable after the first visi
 | `Q` / `E`        | Ordered depth shallower / deeper (or Free Roam descend / ascend)      |
 | `X`              | Alarm (crash) dive                                                    |
 | `P`              | Raise / lower periscope                                               |
-| `G`              | Open / close outer bow torpedo door                                   |
-| `T`              | Launch test torpedo (requires open torpedo door)                      |
+| `G`              | Open / close outer bow and stern torpedo doors                        |
+| `T`              | Launch bow test torpedo (requires open torpedo doors)                 |
+| `R`              | Launch stern Tube V torpedo astern (requires open torpedo doors)      |
 | `C`              | Toggle Free Roam observation camera (restores previous external mode) |
 | `V`              | Switch external follow camera (`orbit` / `chase`)                     |
 | `Shift` / `Ctrl` | Free Roam accelerated / precision movement                            |

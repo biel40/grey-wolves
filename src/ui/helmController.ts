@@ -75,6 +75,7 @@ export class HelmController {
     const periscopePresses = input.consumePresses('togglePeriscope');
     const torpedoDoorPresses = input.consumePresses('toggleTorpedoDoor');
     const launchPresses = input.consumePresses('launchTorpedo');
+    const launchSternPresses = input.consumePresses('launchSternTorpedo');
     const crashPresses = input.consumePresses('crashDive');
     if (snapshot.paused) return this.#commands;
 
@@ -127,6 +128,9 @@ export class HelmController {
     }
     if (launchPresses > 0) {
       this.#commands.push({ type: 'launchTorpedo' });
+    }
+    if (launchSternPresses > 0) {
+      this.#commands.push({ type: 'launchSternTorpedo' });
     }
     return this.#commands;
   }

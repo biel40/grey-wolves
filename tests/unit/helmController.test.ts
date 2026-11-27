@@ -47,7 +47,7 @@ describe('HelmController', () => {
       1 +
       Math.floor(
         (seconds - DEFAULT_HELM_SETTINGS.repeatDelayS) / DEFAULT_HELM_SETTINGS.repeatIntervalS +
-          1e-9,
+        1e-9,
       );
     expect(sim.snapshot.submarine.targetHeadingDeg).toBe(
       (startHeading + steps * DEFAULT_HELM_SETTINGS.headingStepDeg) % 360,
@@ -124,9 +124,14 @@ describe('HelmController', () => {
     actions.press('depthDown', 'k');
     actions.press('toggleTorpedoDoor', 'k');
     actions.press('launchTorpedo', 'k');
+    actions.press('launchSternTorpedo', 'k');
 
     const commands = [...helm.update(actions, sim.snapshot, DT, { suppressHelm: true })];
-    expect(commands).toEqual([{ type: 'toggleTorpedoDoor' }, { type: 'launchTorpedo' }]);
+    expect(commands).toEqual([
+      { type: 'toggleTorpedoDoor' },
+      { type: 'launchTorpedo' },
+      { type: 'launchSternTorpedo' },
+    ]);
 
     // Releasing keys after exiting Free Roam must not leak queued helm orders.
     actions.release('speedUp', 'k');
@@ -134,6 +139,7 @@ describe('HelmController', () => {
     actions.release('depthDown', 'k');
     actions.release('toggleTorpedoDoor', 'k');
     actions.release('launchTorpedo', 'k');
+    actions.release('launchSternTorpedo', 'k');
     expect([...helm.update(actions, sim.snapshot, DT, { suppressHelm: false })]).toEqual([]);
   });
 });

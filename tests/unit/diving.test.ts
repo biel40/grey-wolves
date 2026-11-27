@@ -33,6 +33,7 @@ function boat(depthM: number, speedKn = 6, config: SubmarineConfig = CFG): Subma
     torpedoDoorState: 'CLOSED',
     torpedoDoorProgress: 0,
     torpedoesRemaining: 0,
+    sternTorpedoesRemaining: 0,
     torpedoCooldownS: 0,
     dive: createDiveDynamics(depthM, config.dive),
   };

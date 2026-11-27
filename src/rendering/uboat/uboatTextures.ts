@@ -325,7 +325,6 @@ function paintHullBand(c: Canvas, side: Side, region: AtlasRegion, seed: number)
   const doors: Vent[] = [
     { side, z: 29.95, y: -1.35, length: 1.05, height: 0.58, shape: 'oval' },
     { side, z: 29.75, y: -2.55, length: 1.0, height: 0.55, shape: 'oval' },
-    { side, z: -32.25, y: -1.85, length: 0.42, height: 0.48, shape: 'oval' },
   ];
   const drain = DRAINAGE_AREA[side];
   let si = 0;
@@ -669,6 +668,19 @@ function buildWood(size: number): TextureSet {
       if (dj < 0.003) {
         c.scale(i, 0.35);
         h -= 0.6;
+      }
+      // Characteristic Type VIIC casing flooding slots/grating strips along outer planks & centreline.
+      const slotZ = (v * 6) % 1;
+      const inOuterSlotBand = plank === 1 || plank === 2 || plank === 11 || plank === 12;
+      const inCenterSlotBand = plank === 6 || plank === 7;
+      if (
+        (inOuterSlotBand && slotZ > 0.16 && slotZ < 0.84 && edge > 0.12 && edge < 0.36) ||
+        (inCenterSlotBand && slotZ > 0.28 && slotZ < 0.72 && edge > 0.22)
+      ) {
+        c.set(i, [0.022, 0.022, 0.02]);
+        c.ao[i] = 0.18;
+        c.rough[i] = 0.92;
+        h = -1.2;
       }
       c.height[i] = h;
     }

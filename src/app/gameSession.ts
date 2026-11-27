@@ -7,6 +7,15 @@ import { DisposableBag, type Disposable } from '../core/lifecycle.ts';
 import type { GraphicsQuality, LightingPreset } from '../core/visualSettings.ts';
 import type { Scenario } from '../gameplay/trainingScenario.ts';
 import { GameRenderer } from '../rendering/gameRenderer.ts';
+import type { NavalSoundSink } from '../rendering/naval/navalEffects.ts';
+import {
+  SHIP_CLASS_PROFILES,
+  SHIP_PROFILE_IDS,
+  SINKING_VARIANTS,
+  isShipProfileId,
+  isSinkingVariant,
+} from '../rendering/naval/shipProfiles.ts';
+import type { SinkingPhase } from '../rendering/naval/sinkingController.ts';
 import {
   DEFAULT_FIXED_DT_S,
   DEFAULT_SUBMARINE_CONFIG,
@@ -17,6 +26,7 @@ import type { Command, SimulationSnapshot } from '../simulation/types.ts';
 import { DebugOverlay } from '../ui/debugOverlay.ts';
 import { HelmController } from '../ui/helmController.ts';
 import { Hud } from '../ui/hud.ts';
+import type { NavalSandboxControls, NavalSandboxPanel } from '../ui/navalSandboxPanel.ts';
 import { PauseMenu, type PauseMenuChoice } from '../ui/pauseMenu.ts';
 import { controlsReference, freeRoamKeyHints, keyHints } from './controls.ts';
 
@@ -37,6 +47,8 @@ export interface GameSessionDeps {
   readonly onLightingChange?: (lighting: LightingPreset) => void;
   readonly onFreeRoamChange?: (active: boolean) => void;
   readonly debugVisible?: boolean;
+  /** Development builds only: show the naval VFX sandbox panel (`?navalfx`). */
+  readonly navalSandbox?: boolean;
   readonly webGLVersion?: number;
   readonly gpuDescription?: string;
   /** Element to focus after menus close so the keyboard reaches the game again. */
@@ -66,6 +78,7 @@ export class GameSession implements Disposable {
   #current: SimulationSnapshot;
   /** Menu was dismissed; ignore `paused` snapshots until the resume order lands. */
   #awaitingResume = false;
+  #sandboxPanel: NavalSandboxPanel | null = null;
   #disposed = false;
 
   constructor(deps: GameSessionDeps) {
@@ -98,6 +111,7 @@ export class GameSession implements Disposable {
           scenarioTitle: deps.scenario.title,
           maxDepthM: config.maxDepthM,
           totalTorpedoes: deps.scenario.initialSubmarine.torpedoesRemaining,
+          totalSternTorpedoes: deps.scenario.initialSubmarine.sternTorpedoesRemaining,
           keyHints: keyHints(bindings),
           freeRoamHints: freeRoamKeyHints(bindings),
           onPauseRequested: () => this.setPaused(true),
@@ -149,8 +163,25 @@ export class GameSession implements Disposable {
       throw error;
     }
 
+    // The sandbox UI and its import are compiled out of production builds.
+    if (import.meta.env.DEV && deps.navalSandbox) {
+      void import('../ui/navalSandboxPanel.ts').then(({ NavalSandboxPanel }) =>
+        this.#mountNavalSandbox(NavalSandboxPanel),
+      );
+    }
+
     this.#hud.update(this.#current, this.#renderer.cameraMode, this.#renderer.freeRoamSpeedMps);
     this.loop.start();
+  }
+
+  /** Live naval explosions (diagnostics and tests). */
+  get navalExplosions(): number {
+    return this.#renderer.navalExplosions;
+  }
+
+  /** Sinking presentation phase of a ship (null if unknown). */
+  shipPhase(id: string): SinkingPhase | null {
+    return this.#renderer.shipPhase(id);
   }
 
   get snapshot(): SimulationSnapshot {
@@ -206,16 +237,22 @@ export class GameSession implements Disposable {
     this.#pending.push({ type: 'setPeriscope', raised: !currentRaised });
   }
 
-  /** Queues an outer bow torpedo door open/close toggle for the next simulation tick. */
+  /** Queues a torpedo shutter open/close toggle for the next simulation tick. */
   toggleTorpedoDoor(): void {
     if (this.#disposed || this.#current.paused) return;
     this.#pending.push({ type: 'toggleTorpedoDoor' });
   }
 
-  /** Queues a test torpedo launch order for the next simulation tick. */
+  /** Queues a bow test torpedo launch order for the next simulation tick. */
   launchTorpedo(): void {
     if (this.#disposed || this.#current.paused) return;
     this.#pending.push({ type: 'launchTorpedo' });
+  }
+
+  /** Queues a stern (Tube V) test torpedo launch order for the next simulation tick. */
+  launchSternTorpedo(): void {
+    if (this.#disposed || this.#current.paused) return;
+    this.#pending.push({ type: 'launchSternTorpedo' });
   }
 
   dispose(): void {
@@ -264,10 +301,66 @@ export class GameSession implements Disposable {
     }
 
     this.#renderer.render(this.#previous, this.#current, alpha, frameDtS, input);
-    this.#deps.audio?.setListenerWater(this.#renderer.cameraWaterBlend);
+    const audio = this.#deps.audio;
+    audio?.setListenerWater(this.#renderer.cameraWaterBlend);
+    if (audio) {
+      const pose = this.#renderer.listenerPose;
+      audio.setListenerPose(pose.x, pose.y, pose.z, pose.forwardX, pose.forwardY, pose.forwardZ);
+    }
+    this.#renderer.drainNavalSounds(this.#onNavalSound);
+    if (audio) {
+      const a = this.#renderer.navalAmbience;
+      audio.setNavalAmbience(
+        a.fire,
+        a.fireX,
+        a.fireY,
+        a.fireZ,
+        a.bubbles,
+        a.bubblesX,
+        a.bubblesY,
+        a.bubblesZ,
+      );
+    }
+    this.#sandboxPanel?.update(frameDtS);
     this.#hud.update(this.#current, this.#renderer.cameraMode, this.#renderer.freeRoamSpeedMps);
     this.#debug.update(frameDtS, () => this.#renderer.getStats(), this.loop.droppedSteps);
   };
+
+  readonly #onNavalSound: NavalSoundSink = (kind, x, y, z, intensity) => {
+    this.#deps.audio?.playNaval(kind, x, y, z, intensity);
+  };
+
+  #mountNavalSandbox(Panel: typeof NavalSandboxPanel): void {
+    if (this.#disposed) return;
+    const sandbox = this.#renderer.navalSandbox;
+    const controls: NavalSandboxControls = {
+      profiles: SHIP_PROFILE_IDS.map((id) => ({ id, label: SHIP_CLASS_PROFILES[id].label })),
+      variants: SINKING_VARIANTS,
+      quality: () => this.quality,
+      setQuality: (quality) => this.setQuality(quality),
+      setProfile: (id, variant) => {
+        if (!isShipProfileId(id)) return;
+        sandbox.setProfile(id, variant && isSinkingVariant(variant) ? variant : undefined);
+      },
+      setDamage: (damage) => sandbox.setDamage(damage === 'gameplay' ? null : damage),
+      setTimeScale: (scale) => sandbox.setTimeScale(scale),
+      explode: () => sandbox.explode(),
+      replay: () => sandbox.replay(),
+      reset: () => sandbox.reset(),
+      inspect: (view) => {
+        if (!sandbox.inspect(view)) return;
+        this.#helm.reset();
+        this.#deps.onFreeRoamChange?.(true);
+      },
+      status: () =>
+        `${sandbox.phase ?? '—'} · ${sandbox.variant ?? ''} · ${Math.round(sandbox.progress * 100)}%`,
+    };
+    this.#sandboxPanel = this.#bag.use(
+      new Panel(this.#deps.uiRoot, controls, () =>
+        this.#deps.focusTarget?.focus({ preventScroll: true }),
+      ),
+    );
+  }
 
   readonly #onMenuClosed = (choice: PauseMenuChoice): void => {
     if (this.#disposed) return;

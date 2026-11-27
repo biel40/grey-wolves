@@ -32,3 +32,70 @@ export const AUDIO_CUES = {
 } as const;
 
 export type AudioCue = keyof typeof AUDIO_CUES;
+
+/** Spatial naval sound cues (explosions, falling water, creaking, fire and bubbles). */
+export const NAVAL_SOUNDS = [
+  'explosion',
+  'waterFall',
+  'splash',
+  'creak',
+  'plunge',
+  'steam',
+] as const;
+export type NavalSound = (typeof NAVAL_SOUNDS)[number];
+
+export const NAVAL_AUDIO = {
+  /** Per-cue level and distance where attenuation starts, metres (inverse distance model). */
+  cues: {
+    explosion: { level: 1, refDistanceM: 70 },
+    waterFall: { level: 0.75, refDistanceM: 40 },
+    splash: { level: 0.32, refDistanceM: 14 },
+    creak: { level: 0.8, refDistanceM: 45 },
+    plunge: { level: 0.9, refDistanceM: 50 },
+    steam: { level: 0.45, refDistanceM: 18 },
+  },
+  rolloff: 1,
+  maxDistanceM: 8000,
+  /** Concurrent spatial one-shots; extra cues are dropped (splashes first). */
+  maxVoices: 12,
+  /** Speed of sound in air and sea water, m/s (delays the cue by distance). */
+  airSoundSpeedMps: 343,
+  waterSoundSpeedMps: 1480,
+  /** Air absorption: low-pass cutoff falls with distance, never below `minCutoffHz`. */
+  airAbsorptionM: 900,
+  maxCutoffHz: 16_000,
+  minCutoffHz: 700,
+  /** Explosions are felt more than heard underwater. */
+  underwaterExplosionBoost: 0.8,
+  /** Metal groans reuse the hull creak at a lower pitch for a larger structure. */
+  creakPlaybackRate: [0.5, 0.75] as readonly [number, number],
+  /** Ambience loops: fire and escaping air (bubbles are mostly heard underwater). */
+  fireLevel: 0.55,
+  fireRefDistanceM: 25,
+  bubbleLevel: 0.6,
+  bubbleRefDistanceM: 30,
+  bubbleInAirShare: 0.25,
+  ambienceTimeS: 0.4,
+} as const;
+
+/** Inverse-distance gain (Web Audio `inverse` model) for a cue at `distanceM`. */
+export function navalDistanceGain(distanceM: number, refDistanceM: number): number {
+  const d = Math.max(refDistanceM, Math.min(NAVAL_AUDIO.maxDistanceM, distanceM));
+  return refDistanceM / (refDistanceM + NAVAL_AUDIO.rolloff * (d - refDistanceM));
+}
+
+/** Air-absorption cutoff for a cue at `distanceM`. */
+export function navalAbsorptionHz(distanceM: number): number {
+  const hz =
+    NAVAL_AUDIO.maxCutoffHz * Math.exp(-Math.max(0, distanceM) / NAVAL_AUDIO.airAbsorptionM);
+  return Math.max(NAVAL_AUDIO.minCutoffHz, hz);
+}
+
+/** Seconds before a cue `distanceM` away is heard, for a listener `waterBlend` under water. */
+export function navalArrivalDelayS(distanceM: number, waterBlend: number): number {
+  const w = Math.min(1, Math.max(0, waterBlend));
+  const speed =
+    NAVAL_AUDIO.airSoundSpeedMps +
+    (NAVAL_AUDIO.waterSoundSpeedMps - NAVAL_AUDIO.airSoundSpeedMps) * w;
+  return Math.max(0, distanceM) / speed;
+}

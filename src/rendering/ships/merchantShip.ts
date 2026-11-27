@@ -4,13 +4,21 @@ import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture';
 import { Texture } from '@babylonjs/core/Materials/Textures/texture';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { CreateBox } from '@babylonjs/core/Meshes/Builders/boxBuilder';
-import { CreateSphere } from '@babylonjs/core/Meshes/Builders/sphereBuilder';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import type { Scene } from '@babylonjs/core/scene';
 import { DEG_TO_RAD, clamp } from '../../simulation/math.ts';
-import type { NavalShipState } from '../../simulation/types.ts';
+import type { NavalShipState, ShipDamageState } from '../../simulation/types.ts';
 import type { LightingConfig } from '../lighting.ts';
+import type { NavalEffects, ShipEffectsEmitter } from '../naval/navalEffects.ts';
+import type { ShipClassProfile, SinkingVariant } from '../naval/shipProfiles.ts';
+import {
+  SinkingController,
+  hashSeed,
+  pivotRootOffset,
+  type SinkingInput,
+  type SinkingPhase,
+} from '../naval/sinkingController.ts';
 import type { QualityProfile } from '../quality.ts';
 import type { MeshData } from '../uboat/meshBuilder.ts';
 import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight, type WaveComponent } from '../waves.ts';
@@ -26,15 +34,27 @@ const BUOYANCY_HALF_LENGTH_M = 42;
 const BUOYANCY_HALF_BEAM_M = 7.2;
 const MAX_WAVE_PITCH_RAD = 0.04;
 const MAX_WAVE_ROLL_RAD = 0.065;
-const SMOKE_PUFF_COUNT = 12;
 const MAX_IMPACT_SCARS = 4;
+/** Dev preview damage stand-ins for gameplay list (degrees) and sinkage (metres). */
+const PREVIEW_DAMAGE: Readonly<Record<ShipDamageState, readonly [number, number]>> = {
+  intact: [0, 0],
+  damaged: [9, 1.7],
+  heavilyDamaged: [13, 2.6],
+  sunk: [13, 2.6],
+};
+
+/** Presentation damage a developer can force on a vessel (null = follow gameplay). */
+export type PreviewDamage = ShipDamageState | null;
 
 /** Shared contract for any renderable naval surface vessel (reusable for future traffic). */
 export interface NavalEntityView {
   readonly id: string;
   readonly root: Mesh;
+  readonly profile: ShipClassProfile;
+  readonly phase: SinkingPhase;
   update(state: NavalShipState, timeS: number, dtS: number): void;
-  addImpactScar(localX: number, localZ: number, depthM: number): void;
+  /** Hull hit: scar, fire/smoke source and a shudder. Never resets sinking progress. */
+  registerImpact(localX: number, localZ: number, depthM: number): void;
   applyLighting(lighting: LightingConfig): void;
   setQuality(profile: QualityProfile): void;
   dispose(): void;
@@ -44,8 +64,6 @@ export interface NavalEntityView {
 export class MerchantMaterialSet {
   readonly bySlot: Readonly<Record<MerchantMaterialSlot, PBRMaterial>>;
   readonly scarMaterial: StandardMaterial;
-  readonly smokeMaterial: StandardMaterial;
-  readonly fireMaterial: StandardMaterial;
   readonly #textures: RawTexture[] = [];
   #disposed = false;
 
@@ -75,36 +93,12 @@ export class MerchantMaterialSet {
     scar.specularColor = Color3.Black();
     scar.emissiveColor = new Color3(0.02, 0.012, 0.008);
     this.scarMaterial = scar;
-
-    const smoke = new StandardMaterial('merchantSmokeMat', scene);
-    smoke.disableLighting = true;
-    smoke.diffuseColor = Color3.Black();
-    smoke.specularColor = Color3.Black();
-    smoke.emissiveColor = new Color3(0.14, 0.15, 0.16);
-    smoke.alpha = 0.56;
-    smoke.disableDepthWrite = true;
-    this.smokeMaterial = smoke;
-
-    const fire = new StandardMaterial('merchantFireMat', scene);
-    fire.disableLighting = true;
-    fire.diffuseColor = Color3.Black();
-    fire.specularColor = Color3.Black();
-    fire.emissiveColor = new Color3(0.92, 0.42, 0.12);
-    fire.alpha = 0.78;
-    fire.disableDepthWrite = true;
-    this.fireMaterial = fire;
   }
 
   setQuality(profile: QualityProfile): void {
     for (const tex of this.#textures) {
       tex.anisotropicFilteringLevel = profile.anisotropy;
     }
-  }
-
-  applyLighting(lighting: LightingConfig): void {
-    // Subdue oil-smoke brightness at night so it matches the North Atlantic ambient sky.
-    const smokeTone = lighting.id === 'night' ? 0.05 : lighting.id === 'sunset' ? 0.13 : 0.16;
-    this.smokeMaterial.emissiveColor.set(smokeTone, smokeTone * 1.03, smokeTone * 1.08);
   }
 
   dispose(): void {
@@ -131,7 +125,8 @@ export class MerchantMaterialSet {
     mat.useRoughnessFromMetallicTextureAlpha = false;
     mat.ambientTextureStrength = 0.85;
     mat.environmentIntensity = 0.85;
-    mat.maxSimultaneousLights = 2;
+    // Sky, sun and the explosion flash light.
+    mat.maxSimultaneousLights = 3;
 
     const addr = wrap ? Texture.WRAP_ADDRESSMODE : Texture.CLAMP_ADDRESSMODE;
     const albedo = this.#makeTex(
@@ -190,39 +185,45 @@ export class MerchantMaterialSet {
   }
 }
 
-interface SmokePuff {
-  readonly mesh: Mesh;
-  ageS: number;
-  readonly lifeS: number;
-  readonly driftX: number;
-  readonly driftZ: number;
-  readonly riseMps: number;
-}
-
 /**
- * Rendered WWII merchant cargo ship with ocean-driven bobbing/pitch/roll,
- * bridge navigation lights, hull impact scars and progressive damage smoke.
+ * Rendered WWII merchant cargo ship. Ocean-driven heave/pitch/roll plus a procedural
+ * sinking presentation (`SinkingController`) driven by gameplay damage; persistent smoke,
+ * fire, bubbles and hull foam go through the scene's `NavalEffects`.
  */
 export class MerchantShip implements NavalEntityView {
   readonly id: string;
   readonly root: Mesh;
   readonly #scene: Scene;
   readonly #materials: MerchantMaterialSet;
+  readonly #naval: NavalEffects;
   readonly #waves: readonly WaveComponent[];
+  readonly #emitter: ShipEffectsEmitter;
   readonly #navLightMats: StandardMaterial[] = [];
   readonly #navLightMeshes: Mesh[] = [];
   readonly #scars: Mesh[] = [];
-  readonly #smokePuffs: SmokePuff[] = [];
-  readonly #fireCore: Mesh;
+  readonly #offset = { x: 0, y: 0, z: 0 };
+  readonly #input: {
+    damage: ShipDamageState;
+    listDeg: number;
+    sinkM: number;
+    founderRemainingS: number | undefined;
+  } = { damage: 'intact', listDeg: 0, sinkM: 0, founderRemainingS: undefined };
 
+  #profile: ShipClassProfile;
+  #controller: SinkingController;
+  #seedSalt = 0;
+  #forcedVariant: SinkingVariant | undefined;
+  #preview: PreviewDamage = null;
+  #previewSide = 1;
+  #timeScale = 1;
+  #navLightsLit = false;
   #scarCount = 0;
   #heaveM = 0;
   #pitchRad = 0;
   #rollRad = 0;
-  #damageListRad = 0;
-  #damageSinkM = 0;
-  #smokeOriginX = 0;
-  #smokeOriginZ = 0;
+  #anchored = false;
+  #anchorX = 0;
+  #anchorZ = 0;
   #disposed = false;
 
   constructor(
@@ -230,13 +231,19 @@ export class MerchantShip implements NavalEntityView {
     state: NavalShipState,
     materials: MerchantMaterialSet,
     lighting: LightingConfig,
+    naval: NavalEffects,
+    profile: ShipClassProfile,
     meshName = 'merchantShip',
     waves: readonly WaveComponent[] = DEFAULT_WAVE_COMPONENTS,
   ) {
     this.id = state.id;
     this.#scene = scene;
     this.#materials = materials;
+    this.#naval = naval;
     this.#waves = waves;
+    this.#profile = profile;
+    this.#controller = new SinkingController(profile, hashSeed(state.id));
+    this.#emitter = naval.createShipEmitter(profile);
 
     const root = new Mesh(meshName, scene);
     root.isPickable = false;
@@ -254,62 +261,113 @@ export class MerchantShip implements NavalEntityView {
     }
 
     this.#buildNavLights(root);
-    this.#buildDamageVfx(root);
-    this.#fireCore = CreateSphere(`${meshName}_fireCore`, { diameter: 3.4, segments: 6 }, scene);
-    this.#fireCore.parent = root;
-    this.#fireCore.material = materials.fireMaterial;
-    this.#fireCore.isPickable = false;
-    this.#fireCore.setEnabled(false);
-
+    this.#buildScars(root);
     this.applyLighting(lighting);
     this.update(state, 0, 0);
   }
 
+  get profile(): ShipClassProfile {
+    return this.#profile;
+  }
+
+  get phase(): SinkingPhase {
+    return this.#controller.phase;
+  }
+
+  /** Read-only view of the presentation state (diagnostics, dev sandbox, tests). */
+  get presentation(): SinkingController {
+    return this.#controller;
+  }
+
   applyLighting(lighting: LightingConfig): void {
-    const navOn = lighting.navLightIntensity > 0.01;
-    for (let i = 0; i < this.#navLightMeshes.length; i++) {
-      this.#navLightMeshes[i]?.setEnabled(navOn);
-    }
-    if (navOn) {
-      const s = lighting.navLightIntensity;
-      this.#navLightMats[0]?.emissiveColor.set(0.15 * s, 0.92 * s, 0.32 * s); // starboard green
-      this.#navLightMats[1]?.emissiveColor.set(0.98 * s, 0.16 * s, 0.12 * s); // port red
-      this.#navLightMats[2]?.emissiveColor.set(0.95 * s, 0.9 * s, 0.72 * s); // masthead white
-    }
+    this.#navLightsLit = lighting.navLightIntensity > 0.01;
+    const s = lighting.navLightIntensity;
+    this.#navLightMats[0]?.emissiveColor.set(0.15 * s, 0.92 * s, 0.32 * s); // starboard green
+    this.#navLightMats[1]?.emissiveColor.set(0.98 * s, 0.16 * s, 0.12 * s); // port red
+    this.#navLightMats[2]?.emissiveColor.set(0.95 * s, 0.9 * s, 0.72 * s); // masthead white
+    this.#syncNavLights();
   }
 
   setQuality(_profile: QualityProfile): void {
     // Shared materials handle anisotropy via MerchantMaterialSet.
   }
 
-  /** Attaches a persistent dark breach/scorch mark at the struck hull coordinate. */
-  addImpactScar(localX: number, localZ: number, depthM: number): void {
+  registerImpact(localX: number, localZ: number, depthM: number): void {
     if (this.#disposed) return;
     const scar = this.#scars[this.#scarCount % MAX_IMPACT_SCARS];
     this.#scarCount++;
-    if (!scar) return;
-
     const clampedZ = clamp(localZ, -52, 52);
-    const scarY = clamp(-depthM * 0.35 + 0.6, -2.5, 3.2);
     const side = localX >= 0 ? 1 : -1;
-    const hullX = side * (merchantHalfWidth(clampedZ, scarY) + 0.08);
-    scar.position.set(hullX, scarY, clampedZ);
-    scar.setEnabled(true);
-
-    // Anchor smoke plume near the latest torpedo strike.
-    this.#smokeOriginX = side * Math.min(4.5, Math.abs(hullX) * 0.5);
-    this.#smokeOriginZ = clampedZ;
+    if (scar) {
+      const scarY = clamp(-depthM * 0.35 + 0.6, -2.5, 3.2);
+      const hullX = side * (merchantHalfWidth(clampedZ, scarY) + 0.08);
+      scar.position.set(hullX, scarY, clampedZ);
+      scar.setEnabled(true);
+    }
+    // Fire and smoke break out on deck above the breach.
+    this.#emitter.addDamagePoint(side * 3.2, this.#profile.hull.deckM + 0.5, clampedZ);
+    this.#controller.applyImpact(localX, localZ, 1);
+    this.#previewSide = side;
   }
 
-  /** Updates static-world wave buoyancy, battle-damage list/sinkage and smoke. Allocation-free. */
+  /**
+   * Dev sandbox: presentation profile and sinking variant (undefined = seeded). Restarts the
+   * presentation from scratch with a fresh seed; gameplay state is untouched.
+   */
+  setPresentation(profile: ShipClassProfile, variant: SinkingVariant | undefined): void {
+    this.#profile = profile;
+    this.#forcedVariant = variant;
+    this.#emitter.profile = profile;
+    this.resetPresentation();
+  }
+
+  /** Dev sandbox: forces a damage state for the presentation (null = follow gameplay). */
+  setPreviewDamage(damage: PreviewDamage): void {
+    this.#preview = damage;
+  }
+
+  /** Dev sandbox: speeds the sinking presentation up (1 = real time). */
+  setTimeScale(scale: number): void {
+    this.#timeScale = clamp(scale, 0.1, 50);
+  }
+
+  /** Dev sandbox: a fresh, intact-looking vessel (scars, smoke sources and pose cleared). */
+  resetPresentation(): void {
+    this.#seedSalt++;
+    this.#controller = new SinkingController(
+      this.#profile,
+      hashSeed(this.id, this.#seedSalt),
+      this.#forcedVariant,
+    );
+    this.#emitter.resetDamage();
+    for (const scar of this.#scars) scar.setEnabled(false);
+    this.#scarCount = 0;
+    this.#anchored = false;
+  }
+
+  /** Updates wave buoyancy and the sinking presentation. Allocation-free. */
   update(state: NavalShipState, timeS: number, dtS: number): void {
     if (this.#disposed) return;
     const dt = Math.max(0, dtS);
+    const c = this.#controller;
+    c.update(this.#sinkingInput(state), dt * this.#timeScale);
+
+    // Mortally hit ships lose way gradually instead of following gameplay speed.
     const headingRad = state.headingDeg * DEG_TO_RAD;
     const sinH = Math.sin(headingRad);
     const cosH = Math.cos(headingRad);
-    const x = state.positionM.x;
-    const z = state.positionM.z;
+    const fatal = c.phase === 'UNSTABLE' || c.phase === 'SINKING' || c.phase === 'SUBMERGED';
+    if (!fatal || !this.#anchored) {
+      this.#anchorX = state.positionM.x;
+      this.#anchorZ = state.positionM.z;
+      this.#anchored = fatal;
+    } else {
+      const coast = state.speedMps * c.speedFactor * dt;
+      this.#anchorX += sinH * coast;
+      this.#anchorZ += cosH * coast;
+    }
+    const x = this.#anchorX;
+    const z = this.#anchorZ;
 
     const hBow = sampleWaveHeight(
       x + sinH * BUOYANCY_HALF_LENGTH_M,
@@ -350,59 +408,69 @@ export class MerchantShip implements NavalEntityView {
 
     const heaveBlend = dt > 0 ? 1 - Math.exp(-dt * 1.4) : 1;
     const rotBlend = dt > 0 ? 1 - Math.exp(-dt * 1.1) : 1;
-    const dmgBlend = dt > 0 ? 1 - Math.exp(-dt * 0.55) : 1;
-
     this.#heaveM += (targetHeave - this.#heaveM) * heaveBlend;
     this.#pitchRad += (targetPitch - this.#pitchRad) * rotBlend;
     this.#rollRad += (targetRoll - this.#rollRad) * rotBlend;
 
-    // Positive damageListDeg lists starboard down -> negative rz in Babylon left-handed Y-up.
-    const targetDmgListRad = -state.damageListDeg * DEG_TO_RAD;
-    this.#damageListRad += (targetDmgListRad - this.#damageListRad) * dmgBlend;
-    this.#damageSinkM += (state.damageSinkM - this.#damageSinkM) * dmgBlend;
+    // Waves move the hull less and less as it floods; the sinking pose takes over.
+    const coupling = c.waveCoupling;
+    const pitch = this.#pitchRad * coupling + c.pitchRad;
+    // Presentation roll is positive starboard down; Babylon +rz lifts starboard.
+    const roll = this.#rollRad * coupling - c.rollRad;
+    pivotRootOffset(pitch, headingRad, c.pivotZ, this.#offset);
+    this.root.position.set(
+      x + this.#offset.x,
+      this.#heaveM * coupling - c.sinkM + this.#offset.y,
+      z + this.#offset.z,
+    );
+    this.root.rotation.set(pitch, headingRad, roll);
+    this.root.computeWorldMatrix(true);
 
-    this.root.position.set(x, this.#heaveM - this.#damageSinkM, z);
-    this.root.rotation.set(this.#pitchRad, headingRad, this.#rollRad + this.#damageListRad);
-
-    this.#updateDamageSmoke(state, timeS, dt);
+    const e = this.#emitter;
+    e.world.copyFrom(this.root.getWorldMatrix());
+    e.smoke = c.smoke;
+    e.fire = c.fire;
+    e.bubbles = c.bubbles;
+    e.foam = c.foam;
+    e.foamX = x + sinH * c.pivotZ;
+    e.foamZ = z + cosH * c.pivotZ;
+    e.headingRad = headingRad;
+    e.creaks = c.creakCount;
+    e.plunges = c.plungeCount;
+    this.#syncNavLights();
   }
 
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
+    this.#naval.releaseShipEmitter(this.#emitter);
     for (const mat of this.#navLightMats) mat.dispose();
     this.#navLightMats.length = 0;
     this.root.dispose(false, false);
   }
 
-  #updateDamageSmoke(state: NavalShipState, timeS: number, dt: number): void {
-    const damaged = state.damageState !== 'intact';
-    const heavy = state.damageState === 'heavilyDamaged';
-
-    this.#fireCore.setEnabled(heavy);
-    if (heavy) {
-      const pulse = 0.85 + 0.25 * Math.sin(timeS * 9.5);
-      this.#fireCore.position.set(this.#smokeOriginX, 5.2, this.#smokeOriginZ);
-      this.#fireCore.scaling.set(pulse, 1.25 * pulse, pulse);
+  #sinkingInput(state: NavalShipState): SinkingInput {
+    const input = this.#input;
+    if (this.#preview === null) {
+      input.damage = state.damageState;
+      input.listDeg = state.damageListDeg;
+      input.sinkM = state.damageSinkM;
+      // Gameplay decides when the ship founders; the presentation paces itself to it.
+      const mortal = state.damageState === 'heavilyDamaged' || state.damageState === 'sunk';
+      input.founderRemainingS = mortal ? state.founderS - state.founderingS : undefined;
+    } else {
+      const [list, sink] = PREVIEW_DAMAGE[this.#preview];
+      input.damage = this.#preview;
+      input.listDeg = list * this.#previewSide;
+      input.sinkM = sink;
+      input.founderRemainingS = undefined;
     }
+    return input;
+  }
 
-    for (let i = 0; i < this.#smokePuffs.length; i++) {
-      const puff = this.#smokePuffs[i];
-      if (!puff) continue;
-      const active = damaged && (heavy || i < 7);
-      puff.mesh.setEnabled(active);
-      if (!active) continue;
-
-      puff.ageS = (puff.ageS + dt) % puff.lifeS;
-      const t = puff.ageS / puff.lifeS;
-      const scale = (heavy ? 2.4 : 1.7) + t * (heavy ? 6.8 : 4.6);
-      puff.mesh.position.set(
-        this.#smokeOriginX + puff.driftX * puff.ageS,
-        5.0 + puff.riseMps * puff.ageS,
-        this.#smokeOriginZ + puff.driftZ * puff.ageS,
-      );
-      puff.mesh.scaling.set(scale, scale * 0.85, scale);
-    }
+  #syncNavLights(): void {
+    const on = this.#navLightsLit && this.#controller.lightsOn;
+    for (const mesh of this.#navLightMeshes) mesh.setEnabled(on);
   }
 
   #buildNavLights(parent: Mesh): void {
@@ -427,7 +495,7 @@ export class MerchantShip implements NavalEntityView {
     }
   }
 
-  #buildDamageVfx(parent: Mesh): void {
+  #buildScars(parent: Mesh): void {
     // Pre-pooled impact hull scars (enabled on torpedo impact).
     for (let i = 0; i < MAX_IMPACT_SCARS; i++) {
       const scar = CreateBox(
@@ -440,28 +508,6 @@ export class MerchantShip implements NavalEntityView {
       scar.isPickable = false;
       scar.setEnabled(false);
       this.#scars.push(scar);
-    }
-
-    // Pre-pooled billowing smoke puffs (allocation-free update).
-    for (let i = 0; i < SMOKE_PUFF_COUNT; i++) {
-      const mesh = CreateSphere(
-        `${this.id}_smoke_${i}`,
-        { diameter: 1.5, segments: 6 },
-        this.#scene,
-      );
-      mesh.parent = parent;
-      mesh.material = this.#materials.smokeMaterial;
-      mesh.isPickable = false;
-      mesh.setEnabled(false);
-      const lifeS = 6.5 + (i % 4) * 0.9;
-      this.#smokePuffs.push({
-        mesh,
-        ageS: (i / SMOKE_PUFF_COUNT) * lifeS,
-        lifeS,
-        driftX: 1.35 + (i % 3) * 0.35,
-        driftZ: -0.6 + ((i + 1) % 3) * 0.4,
-        riseMps: 3.4 + (i % 3) * 0.45,
-      });
     }
   }
 }

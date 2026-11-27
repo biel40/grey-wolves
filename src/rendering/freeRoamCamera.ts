@@ -297,8 +297,11 @@ export class FreeRoamCameraController implements Disposable {
     return this.#state.baseSpeedMps;
   }
 
-  /** Enters Free Roam seamlessly from the current external camera pose. */
-  activateFrom(eye: Vector3, target: Vector3): void {
+  /**
+   * Enters Free Roam seamlessly from the current external camera pose. `lockPointer` = false
+   * keeps the cursor free (e.g. when entered from an on-screen dev control).
+   */
+  activateFrom(eye: Vector3, target: Vector3, lockPointer = true): void {
     if (this.#disposed) return;
     initFreeRoamFromLook(
       this.#state,
@@ -313,7 +316,7 @@ export class FreeRoamCameraController implements Disposable {
     this.#syncCamera();
     this.#active = true;
     this.#dragging = false;
-    if (this.#attachControls && !this.#paused) {
+    if (lockPointer && this.#attachControls && !this.#paused) {
       this.#requestPointerLock();
     }
   }

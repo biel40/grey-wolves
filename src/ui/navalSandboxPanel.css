@@ -1,0 +1,72 @@
+/* Development-only naval VFX sandbox. Imported by the lazily loaded panel module, so it is
+   compiled out of production builds together with it. */
+.naval-sandbox {
+  position: absolute;
+  top: calc(max(var(--gap), env(safe-area-inset-top)) + 4.5rem);
+  right: max(var(--gap), env(safe-area-inset-right));
+  display: grid;
+  gap: 0.4rem;
+  width: 15.5rem;
+  padding: 0.6rem 0.7rem 0.7rem;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  backdrop-filter: blur(6px);
+  font-size: 0.78rem;
+  pointer-events: auto;
+}
+
+.naval-sandbox header {
+  display: flex;
+  justify-content: space-between;
+  color: var(--brass);
+  font: 600 0.72rem/1.2 var(--font-instrument);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.naval-sandbox header span {
+  color: var(--signal);
+}
+
+.naval-sandbox label {
+  display: grid;
+  grid-template-columns: 6.2rem 1fr;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--steel-300);
+}
+
+.naval-sandbox select,
+.naval-sandbox button {
+  min-height: 1.75rem;
+  border: 1px solid var(--panel-border);
+  border-radius: 4px;
+  background: var(--steel-800);
+  color: var(--fog-100);
+  font: inherit;
+}
+
+.naval-sandbox button {
+  padding: 0 0.5rem;
+  cursor: pointer;
+}
+
+.naval-sandbox button:hover,
+.naval-sandbox button:focus-visible {
+  border-color: var(--brass);
+}
+
+.naval-sandbox__row {
+  display: grid;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+  gap: 0.35rem;
+}
+
+.naval-sandbox output {
+  padding-top: 0.2rem;
+  border-top: 1px solid var(--panel-border);
+  color: #b9f5c8;
+  font: 0.72rem/1.4 var(--font-instrument);
+}

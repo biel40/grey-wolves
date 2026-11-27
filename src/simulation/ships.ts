@@ -1,3 +1,4 @@
+import { DEFAULT_SHIP_DAMAGE_CONFIG, type ShipDamageConfig } from './config.ts';
 import { DEG_TO_RAD, clamp, normalizeHeadingDeg } from './math.ts';
 import type { NavalShipState, ShipCollisionHull, ShipDamageState, Vec2 } from './types.ts';
 
@@ -16,6 +17,8 @@ export interface MerchantShipInit {
   readonly headingDeg?: number;
   readonly speedMps?: number;
   readonly maxHits?: number;
+  /** Seconds the ship stays afloat once mortally damaged (default: ship damage config). */
+  readonly founderS?: number;
 }
 
 /** Creates a reusable static (or moving) WWII merchant cargo ship entity. */
@@ -34,12 +37,30 @@ export function createMerchantShip(init: MerchantShipInit): NavalShipState {
     damageState: 'intact',
     damageListDeg: 0,
     damageSinkM: 0,
+    founderS: validFounderS(init.founderS, DEFAULT_SHIP_DAMAGE_CONFIG.founderS.merchantCargo),
+    founderingS: 0,
   });
+}
+
+function validFounderS(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
 export function sanitizeShip(ship: NavalShipState): NavalShipState {
   const maxHits = Math.max(1, Math.round(ship.maxHits));
   const hitCount = clamp(Math.round(ship.hitCount), 0, maxHits);
+  const founderS = validFounderS(
+    ship.founderS,
+    DEFAULT_SHIP_DAMAGE_CONFIG.founderS[ship.shipClass],
+  );
+  const classified = classifyDamageState(hitCount, maxHits);
+  const sunk = ship.damageState === 'sunk';
+  const founderingS =
+    classified === 'heavilyDamaged' || sunk
+      ? sunk
+        ? founderS
+        : clamp(Number.isFinite(ship.founderingS) ? ship.founderingS : 0, 0, founderS)
+      : 0;
   return {
     id: ship.id,
     name: ship.name,
@@ -49,13 +70,15 @@ export function sanitizeShip(ship: NavalShipState): NavalShipState {
       z: Number.isFinite(ship.positionM.z) ? ship.positionM.z : 0,
     },
     headingDeg: normalizeHeadingDeg(Number.isFinite(ship.headingDeg) ? ship.headingDeg : 0),
-    speedMps: Number.isFinite(ship.speedMps) ? Math.max(0, ship.speedMps) : 0,
+    speedMps: sunk ? 0 : Number.isFinite(ship.speedMps) ? Math.max(0, ship.speedMps) : 0,
     hull: ship.hull,
     hitCount,
     maxHits,
-    damageState: classifyDamageState(hitCount, maxHits),
+    damageState: sunk || founderingS >= founderS ? 'sunk' : classified,
     damageListDeg: Number.isFinite(ship.damageListDeg) ? ship.damageListDeg : 0,
     damageSinkM: Number.isFinite(ship.damageSinkM) ? Math.max(0, ship.damageSinkM) : 0,
+    founderS,
+    founderingS,
   };
 }
 
@@ -65,8 +88,24 @@ export function classifyDamageState(hitCount: number, maxHits: number): ShipDama
   return 'damaged';
 }
 
-/** Applies a torpedo hit to a naval entity, updating its damage state, list and sinkage. */
-export function applyShipHit(ship: NavalShipState, localImpactX: number): NavalShipState {
+/**
+ * Applies a torpedo hit to a naval entity, updating its damage state, list and sinkage.
+ * A hit on a foundering ship cuts its remaining afloat time; a sunk ship is unaffected.
+ */
+export function applyShipHit(
+  ship: NavalShipState,
+  localImpactX: number,
+  config: ShipDamageConfig = DEFAULT_SHIP_DAMAGE_CONFIG,
+): NavalShipState {
+  if (ship.damageState === 'sunk') return ship;
+  if (ship.damageState === 'heavilyDamaged') {
+    const remaining = Math.max(0, ship.founderS - ship.founderingS);
+    return {
+      ...ship,
+      hitCount: ship.hitCount + 1,
+      founderingS: ship.founderingS + remaining * clamp(config.extraHitFounderCut, 0, 1),
+    };
+  }
   const hitCount = ship.hitCount + 1;
   const damageState = classifyDamageState(hitCount, ship.maxHits);
   const sideSign = localImpactX >= 0 ? 1 : -1;
@@ -82,30 +121,46 @@ export function applyShipHit(ship: NavalShipState, localImpactX: number): NavalS
   };
 }
 
-/** Advances surface ships (static ships keep position; future traffic moves smoothly). */
+/**
+ * Advances surface ships: moving ships keep their course and speed; mortally damaged ships
+ * founder and become `sunk` (stopped, no longer a target) once `founderS` has elapsed.
+ */
 export function stepShips(
   ships: readonly NavalShipState[],
   dtS: number,
 ): readonly NavalShipState[] {
-  let anyMoved = false;
+  let anyChange = false;
   for (let i = 0; i < ships.length; i++) {
-    if ((ships[i]?.speedMps ?? 0) !== 0) {
-      anyMoved = true;
+    const ship = ships[i];
+    if (ship && (ship.speedMps !== 0 || ship.damageState === 'heavilyDamaged')) {
+      anyChange = true;
       break;
     }
   }
-  if (!anyMoved) return ships;
+  if (!anyChange) return ships;
   return ships.map((ship) => {
-    if (ship.speedMps === 0) return ship;
-    const rad = ship.headingDeg * DEG_TO_RAD;
-    const dist = ship.speedMps * dtS;
-    return {
-      ...ship,
-      positionM: {
-        x: ship.positionM.x + Math.sin(rad) * dist,
-        z: ship.positionM.z + Math.cos(rad) * dist,
-      },
-    };
+    let next = ship;
+    if (ship.speedMps !== 0) {
+      const rad = ship.headingDeg * DEG_TO_RAD;
+      const dist = ship.speedMps * dtS;
+      next = {
+        ...ship,
+        positionM: {
+          x: ship.positionM.x + Math.sin(rad) * dist,
+          z: ship.positionM.z + Math.cos(rad) * dist,
+        },
+      };
+    }
+    if (ship.damageState === 'heavilyDamaged') {
+      const founderingS = Math.min(ship.founderS, ship.founderingS + dtS);
+      const sunk = founderingS >= ship.founderS;
+      next = {
+        ...next,
+        founderingS,
+        ...(sunk ? { damageState: 'sunk' as const, speedMps: 0 } : {}),
+      };
+    }
+    return next;
   });
 }
 
@@ -131,6 +186,8 @@ export function testSegmentShipCollision(
   radiusM: number,
   ship: NavalShipState,
 ): ShipHitResult | null {
+  // A sunk ship has gone down: torpedoes run over the wreck.
+  if (ship.damageState === 'sunk') return null;
   const maxHullDepth = ship.hull.draughtM + ship.damageSinkM + radiusM + 0.6;
   const minHullDepth = -ship.hull.freeboardM + ship.damageSinkM - radiusM;
   if (depthM > maxHullDepth || depthM < minHullDepth) return null;

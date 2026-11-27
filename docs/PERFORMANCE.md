@@ -14,7 +14,12 @@
 - Displaced ocean is 1 draw call (`ShaderMaterial` on a non-uniform grid: 48 / 80 / 112 subdivisions
   per side). Sky dome is 1 draw call. Bow foam and curved stern wake add at most 2 draw calls when
   moving on the surface (disabled on `low` quality or when submerged).
-- No real-time shadow maps or particle systems; allocation-free per-frame render and wave paths.
+- No real-time shadow maps or GPU particle systems; allocation-free per-frame render and wave paths.
+- Naval effects: 7 pooled CPU particle systems with fixed capacities (`NAVAL_FX_CONFIG.capacity`,
+  ~5.1k particles in total), emission scaled by `navalFxScale` and camera distance; at most 6
+  concurrent explosions (oldest recycled). Water columns are 1 thin-instanced draw call; foam and
+  ripples cost no draw call (10 patches inside the ocean shader); the flash light stays enabled at
+  intensity 0 so lit materials never recompile. The debug overlay shows live explosions/particles.
 
 ## How to measure
 

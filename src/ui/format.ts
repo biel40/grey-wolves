@@ -72,10 +72,10 @@ export function formatPeriscopeStatus(status: PeriscopeStatus): string {
 }
 
 const TORPEDO_DOOR_LABELS: Readonly<Record<TorpedoDoorState, string>> = {
-  CLOSED: 'Tube door · closed',
-  OPENING: 'Tube door · opening',
-  OPEN: 'Tube door · open',
-  CLOSING: 'Tube door · closing',
+  CLOSED: 'Tube doors · closed',
+  OPENING: 'Tube doors · opening',
+  OPEN: 'Tube doors · open',
+  CLOSING: 'Tube doors · closing',
 };
 
 export function formatTorpedoDoorState(state: TorpedoDoorState): string {
@@ -84,4 +84,8 @@ export function formatTorpedoDoorState(state: TorpedoDoorState): string {
 
 export function formatTorpedoCount(remaining: number, total: number): string {
   return `Torpedoes · ${remaining}/${total}`;
+}
+
+export function formatSternTorpedoCount(remaining: number, total: number): string {
+  return `Stern V · ${remaining}/${total}`;
 }

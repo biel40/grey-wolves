@@ -1,7 +1,12 @@
 import { DEFAULT_SUBMARINE_CONFIG, type SubmarineConfig } from './config.ts';
 import { applyHelmCommand, getDiveState, sanitizeState, stepSubmarine } from './navigation.ts';
 import { sanitizeShip, stepShips } from './ships.ts';
-import { canLaunchTorpedo, createLaunchedTorpedo, stepTorpedoes } from './torpedoes.ts';
+import {
+  canLaunchSternTorpedo,
+  canLaunchTorpedo,
+  createLaunchedTorpedo,
+  stepTorpedoes,
+} from './torpedoes.ts';
 import type {
   Command,
   NavalShipState,
@@ -65,9 +70,16 @@ export class Simulation {
     for (const command of commands) {
       if (command.type === 'pause') {
         paused = command.paused;
-      } else if (command.type === 'launchTorpedo') {
-        if (!paused && canLaunchTorpedo(submarine)) {
-          const launched = createLaunchedTorpedo(this.#nextTorpedoId++, submarine, this.config);
+      } else if (command.type === 'launchTorpedo' || command.type === 'launchSternTorpedo') {
+        const isStern = command.type === 'launchSternTorpedo';
+        const allowed = isStern ? canLaunchSternTorpedo(submarine) : canLaunchTorpedo(submarine);
+        if (!paused && allowed) {
+          const launched = createLaunchedTorpedo(
+            this.#nextTorpedoId++,
+            submarine,
+            this.config,
+            isStern ? 'stern' : 'bow',
+          );
           submarine = launched.submarine;
           if (!mutableTorpedoes) {
             mutableTorpedoes = [...torpedoes];

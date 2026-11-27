@@ -39,6 +39,11 @@ round vents in place of breakwaters).
 
 ## Estimated, not verified
 
+The [period Type VII C manual](https://www.uboatarchive.net/Manual/Manual.htm) documents four
+forward tubes, one aft tube and outer doors swinging on a vertical axis towards amidships.
+The game uses that layout and vertical-axis motion for the exterior shutters. Their outlines,
+hinge placement and travel are approximations fitted to the procedural hull.
+
 - Station-by-station hull lines (keel, sheer, deck width, saddle-tank extent), tower plan
   shape, and the positions of the gun, hatches, bollards, KDB, planes, rudders and propellers.
   These are proportioned from photographs, not from a lines plan.

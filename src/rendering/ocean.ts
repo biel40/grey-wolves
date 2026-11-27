@@ -2,11 +2,13 @@ import { Effect } from '@babylonjs/core/Materials/effect';
 import { ShaderMaterial } from '@babylonjs/core/Materials/shaderMaterial';
 import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture';
 import { Texture } from '@babylonjs/core/Materials/Textures/texture';
-import { Vector2, Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { Color3 } from '@babylonjs/core/Maths/math.color';
+import { Vector2, Vector3, Vector4 } from '@babylonjs/core/Maths/math.vector';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import type { Scene } from '@babylonjs/core/scene';
 import type { LightingConfig } from './lighting.ts';
+import { NAVAL_FX_CONFIG } from './naval/navalFxConfig.ts';
 import { generateTileableHeightField, heightFieldToNormalMap } from './proceduralTextures.ts';
 import type { QualityProfile } from './quality.ts';
 import {
@@ -36,6 +38,7 @@ export const DEFAULT_OCEAN_OPTIONS: OceanOptions = Object.freeze({
 });
 
 const SHADER_NAME = 'greyWolvesOcean';
+const NAVAL_PATCHES = NAVAL_FX_CONFIG.maxFoamPatches;
 
 const VERTEX_SHADER = /* glsl */ `
 precision highp float;
@@ -137,6 +140,14 @@ uniform vec3 uFogColor;
 uniform float uFogDensity;
 uniform float uBaseAlpha;
 uniform float uUnderwater;
+// Naval foam/ripple patches: A = (x, z, radius, foam), B = (ring radius, ring width,
+// ripple radius, ripple amplitude), C = (cos heading, sin heading, aspect, ring strength).
+uniform vec4 uNavalA[${NAVAL_PATCHES}];
+uniform vec4 uNavalB[${NAVAL_PATCHES}];
+uniform vec4 uNavalC[${NAVAL_PATCHES}];
+// Explosion flash lighting the sea: (x, y, z, intensity).
+uniform vec4 uNavalFlash;
+uniform vec3 uFlashColor;
 
 varying vec3 vWorldPos;
 varying vec3 vNormal;
@@ -173,6 +184,28 @@ void main(void) {
   vec3 N = normalize(vNormal);
   vec2 rippleSlope = (n1 * 0.20 + n2 * 0.16) * midFade + (n3 * 0.12 + n4 * 0.08) * nearFade;
   N = normalize(vec3(N.x + rippleSlope.x, N.y, N.z + rippleSlope.y));
+
+  // Explosion foam, shock rings and capillary ripples, and foam around flooding hulls,
+  // drawn on the displaced surface itself so they always follow the waves.
+  float navalFoam = 0.0;
+  vec2 navalSlope = vec2(0.0);
+  for (int i = 0; i < ${NAVAL_PATCHES}; i++) {
+    vec4 na = uNavalA[i];
+    vec4 nb = uNavalB[i];
+    vec4 nc = uNavalC[i];
+    if (na.w + nb.w + nc.w <= 0.001) continue;
+    vec2 d = vWorldPos.xz - na.xy;
+    vec2 lp = vec2(nc.x * d.x - nc.y * d.y, (nc.y * d.x + nc.x * d.y) / max(nc.z, 1.0));
+    float r = length(lp);
+    float body = (1.0 - smoothstep(na.z * 0.3, na.z, r)) * na.w;
+    float ringDist = (r - nb.x) / max(nb.y, 0.5);
+    float ring = exp(-ringDist * ringDist) * nc.w;
+    navalFoam = max(navalFoam, max(body, ring));
+    float rr = r - nb.z;
+    float envelope = exp(-rr * rr / 70.0) * nb.w;
+    navalSlope += d / max(length(d), 0.5) * sin(rr * 1.25) * envelope * 0.32;
+  }
+  N = normalize(vec3(N.x + navalSlope.x, N.y, N.z + navalSlope.y));
 
   if (uUnderwater > 0.5) {
     N = -N;
@@ -218,6 +251,17 @@ void main(void) {
     * 0.72;
   color = mix(color, uFoamColor, foamMask * (1.0 - uUnderwater));
 
+  // Aerated naval foam: strength is coverage, thresholded against the ripple heightfield so
+  // it tears into lace and streaks instead of a flat disc (never fully solid).
+  float lace = s1.a * 0.5 + s3.a * 0.3 + s4.a * 0.2;
+  float coverage = navalFoam * 0.82;
+  float navalMask = smoothstep(1.0 - coverage, 1.18 - coverage, lace + 0.08) * min(1.0, navalFoam * 1.6);
+  color = mix(color, uFoamColor * 0.95, navalMask * 0.9 * (1.0 - uUnderwater * 0.45));
+
+  // Explosion flash reflected and scattered by the surrounding sea.
+  vec3 toFlash = uNavalFlash.xyz - vWorldPos;
+  color += uFlashColor * uNavalFlash.w * 1.6 / (1.0 + dot(toFlash, toFlash) / 1600.0);
+
   // Exponential-squared fog matching Babylon Scene.FOGMODE_EXP2.
   float fogArg = dist * uFogDensity;
   float fogFactor = clamp(exp(-(fogArg * fogArg)), 0.0, 1.0);
@@ -225,7 +269,7 @@ void main(void) {
 
   float alpha = uUnderwater > 0.5
     ? 0.72
-    : mix(uBaseAlpha, 0.98, clamp(fresnel * 0.85 + foamMask, 0.0, 1.0));
+    : mix(uBaseAlpha, 0.98, clamp(fresnel * 0.85 + foamMask + navalMask, 0.0, 1.0));
   gl_FragColor = vec4(color, alpha);
 }
 `;
@@ -251,6 +295,7 @@ export class Ocean {
   readonly #ripples: RawTexture;
   readonly #cameraPos = new Vector3();
   readonly #focusPos = new Vector2();
+  readonly #flash = new Vector4(0, 0, 0, 0);
   #subdivisions: number;
   #snapStepM = 4;
   #lighting: LightingConfig;
@@ -313,6 +358,11 @@ export class Ocean {
           'uFogDensity',
           'uBaseAlpha',
           'uUnderwater',
+          'uNavalA',
+          'uNavalB',
+          'uNavalC',
+          'uNavalFlash',
+          'uFlashColor',
         ],
         samplers: ['uRippleNormal'],
         needAlphaBlending: true,
@@ -326,8 +376,12 @@ export class Ocean {
     const packed = packWaveUniforms(waves);
     mat.setArray4('uWaveDirAmp', Array.from(packed.dirAmp));
     mat.setArray4('uWaveFreq', Array.from(packed.freqData));
-
+    const noPatches = Array.from({ length: NAVAL_PATCHES * 4 }, () => 0);
     this.#material = mat;
+    this.bindNavalPatches(noPatches, noPatches, noPatches);
+    mat.setVector4('uNavalFlash', this.#flash);
+    mat.setColor3('uFlashColor', new Color3(1, 0.58, 0.26));
+
     this.mesh = this.#buildGrid(this.#subdivisions);
     this.applyLighting(lighting);
   }
@@ -357,6 +411,21 @@ export class Ocean {
     mat.setColor3('uSkyZenith', lighting.skyZenith);
     mat.setColor3('uFoamColor', lighting.foamColor);
     this.#applyFogUniforms();
+  }
+
+  /**
+   * Binds the naval foam/ripple patch tables (`NAVAL_PATCHES` vec4 each, see the fragment
+   * shader). The arrays are read by reference every frame, so callers mutate them in place.
+   */
+  bindNavalPatches(a: number[], b: number[], c: number[]): void {
+    this.#material.setArray4('uNavalA', a);
+    this.#material.setArray4('uNavalB', b);
+    this.#material.setArray4('uNavalC', c);
+  }
+
+  /** Lights the sea around an explosion flash (intensity 0 = off). Allocation-free. */
+  setNavalFlash(x: number, y: number, z: number, intensity: number): void {
+    this.#flash.set(x, y, z, intensity);
   }
 
   setUnderwater(underwater: boolean): void {

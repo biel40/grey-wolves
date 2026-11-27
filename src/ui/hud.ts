@@ -9,6 +9,7 @@ import {
   formatHeading,
   formatPeriscopeStatus,
   formatSpeed,
+  formatSternTorpedoCount,
   formatTorpedoCount,
   formatTorpedoDoorState,
   getPeriscopeStatus,
@@ -24,6 +25,7 @@ export interface HudOptions {
   readonly periscopeDepthMinM?: number;
   readonly periscopeDepthMaxM?: number;
   readonly totalTorpedoes: number;
+  readonly totalSternTorpedoes?: number;
   /** Short key hints for submarine control, e.g. [['W/S', 'Speed'], ...]. */
   readonly keyHints: ReadonlyArray<readonly [string, string]>;
   /** Contextual hints shown while Free Roam camera is active. */
@@ -68,9 +70,10 @@ const TEMPLATE = /* html */ `
         class="chip chip-toggle"
         data-hud="torpedo-door"
         aria-pressed="false"
-        aria-label="Toggle bow torpedo door"
+        aria-label="Toggle outer torpedo doors"
       ></button>
       <span class="chip chip-muted" data-hud="torpedoes"></span>
+      <span class="chip chip-muted" data-hud="stern-torpedo"></span>
       <span class="chip chip-muted" data-hud="camera"></span>
       <span class="chip chip-alert" data-hud="paused" hidden>Paused</span>
     </div>
@@ -124,6 +127,7 @@ export class Hud implements Disposable {
   readonly #periscope: HTMLButtonElement;
   readonly #torpedoDoor: HTMLButtonElement;
   readonly #torpedoes: HTMLElement;
+  readonly #sternTorpedo: HTMLElement;
   readonly #camera: HTMLElement;
   readonly #paused: HTMLElement;
   readonly #hints: HTMLElement;
@@ -133,6 +137,7 @@ export class Hud implements Disposable {
   readonly #depthOrder: HTMLElement;
   readonly #maxDepthM: number;
   readonly #totalTorpedoes: number;
+  readonly #totalSternTorpedoes: number;
   readonly #helmHints: ReadonlyArray<readonly [string, string]>;
   readonly #freeRoamHints: ReadonlyArray<readonly [string, string]>;
 
@@ -143,6 +148,7 @@ export class Hud implements Disposable {
   #lastPeriscopeStatus: PeriscopeStatus | null = null;
   #lastTorpedoDoor: TorpedoDoorState | null = null;
   #lastTorpedoes = -1;
+  #lastSternTorpedoes = -1;
   #lastCameraLabel = '';
   #lastFreeRoam: boolean | null = null;
   #lastPaused: boolean | null = null;
@@ -152,6 +158,8 @@ export class Hud implements Disposable {
     this.#periscopeMinM = options.periscopeDepthMinM ?? DEFAULT_SUBMARINE_CONFIG.periscopeDepthMinM;
     this.#periscopeMaxM = options.periscopeDepthMaxM ?? DEFAULT_SUBMARINE_CONFIG.periscopeDepthMaxM;
     this.#totalTorpedoes = options.totalTorpedoes;
+    this.#totalSternTorpedoes =
+      options.totalSternTorpedoes ?? DEFAULT_SUBMARINE_CONFIG.initialSternTorpedoes;
     this.#helmHints = options.keyHints;
     this.#freeRoamHints = options.freeRoamHints ?? options.keyHints;
     const root = fromTemplate<HTMLElement>(TEMPLATE);
@@ -168,6 +176,7 @@ export class Hud implements Disposable {
     this.#periscope = requireElement(root, '[data-hud="periscope"]', HTMLButtonElement);
     this.#torpedoDoor = requireElement(root, '[data-hud="torpedo-door"]', HTMLButtonElement);
     this.#torpedoes = requireElement(root, '[data-hud="torpedoes"]', HTMLElement);
+    this.#sternTorpedo = requireElement(root, '[data-hud="stern-torpedo"]', HTMLElement);
     this.#camera = requireElement(root, '[data-hud="camera"]', HTMLElement);
     this.#paused = requireElement(root, '[data-hud="paused"]', HTMLElement);
     this.#compassNeedle = requireElement(root, '[data-hud="compass-needle"]', HTMLElement);
@@ -255,6 +264,15 @@ export class Hud implements Disposable {
       this.#lastTorpedoes = sub.torpedoesRemaining;
       setText(this.#torpedoes, formatTorpedoCount(sub.torpedoesRemaining, this.#totalTorpedoes));
       this.#torpedoes.dataset['empty'] = String(sub.torpedoesRemaining === 0);
+    }
+
+    if (sub.sternTorpedoesRemaining !== this.#lastSternTorpedoes) {
+      this.#lastSternTorpedoes = sub.sternTorpedoesRemaining;
+      setText(
+        this.#sternTorpedo,
+        formatSternTorpedoCount(sub.sternTorpedoesRemaining, this.#totalSternTorpedoes),
+      );
+      this.#sternTorpedo.dataset['empty'] = String(sub.sternTorpedoesRemaining === 0);
     }
 
     const isFreeRoam = cameraMode === 'freeRoam';

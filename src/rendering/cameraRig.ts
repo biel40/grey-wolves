@@ -116,6 +116,17 @@ export class CameraRig {
     return this.#mode;
   }
 
+  /**
+   * Switches to Free Roam looking from `eye` at `target` (dev inspection presets).
+   * Returns true when Free Roam was entered by this call.
+   */
+  inspectFrom(eye: Vector3, target: Vector3): boolean {
+    const entered = this.#mode !== 'freeRoam';
+    if (entered) this.#enterFreeRoam(false);
+    this.freeRoam.activateFrom(eye, target, false);
+    return entered;
+  }
+
   /** Press V: switches between orbit and chase external follow modes. */
   cycleMode(): CameraMode {
     const nextFollow: FollowCameraMode = this.#previousFollowMode === 'orbit' ? 'chase' : 'orbit';
@@ -154,7 +165,7 @@ export class CameraRig {
     this.camera.detachControl();
   }
 
-  #enterFreeRoam(): void {
+  #enterFreeRoam(lockPointer = true): void {
     if (this.#mode !== 'freeRoam') {
       this.#previousFollowMode = this.#mode;
     }
@@ -163,7 +174,7 @@ export class CameraRig {
     this.#savedTarget.copyFrom(this.camera.getTarget());
     this.camera.detachControl();
     this.#mode = 'freeRoam';
-    this.freeRoam.activateFrom(this.camera.globalPosition, this.#savedTarget);
+    this.freeRoam.activateFrom(this.camera.globalPosition, this.#savedTarget, lockPointer);
     this.#scene.activeCamera = this.freeRoam.camera;
   }
 

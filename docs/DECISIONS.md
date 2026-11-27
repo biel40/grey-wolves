@@ -38,6 +38,25 @@ superseded context in [changes](changes/), not here.
 - **Performance guard rails.** DPR capped by quality profile (max 1.5), no real-time shadow maps
   or GPU particle systems, cached procedural geometry/textures, allocation-free render loop.
   Targets are not results until [measured](PERFORMANCE.md).
+- **Naval damage presentation is separate from gameplay.** Explosions and sinking poses live in
+  `src/rendering/naval/`, driven only by the gameplay damage state; phases only advance, so hits
+  never reset a sinking. Sinking variants and timing are seeded per ship, artistic, not naval
+  engineering. Why: combat rules stay small and testable while visuals can grow per ship class.
+- **Gameplay decides when a ship sinks; the presentation follows.** A mortally damaged ship
+  founders after a per-class `founderS` (further hits cut the remainder) and is then no longer a
+  target. The sinking presentation keeps its seeded look but adjusts its pace (0.5×–4×, smoothed)
+  to go under just before that deadline, so wrecks never take hits and afloat hulls never pass
+  torpedoes through. Dev previews have no deadline and use the profile timing.
+- **Naval VFX: pooled CPU particles, one instanced shader column, foam in the ocean shader.**
+  Seven Babylon `ParticleSystem` pools with fixed capacities fed by per-frame spawn queues, one
+  thin-instanced `ShaderMaterial` for every water column, and foam/ripples as uniform patches in
+  the ocean fragment shader (always on the displaced surface, no decal clipping). No fluid
+  simulation or per-particle physics; thrown water lands analytically (ballistic time).
+- **Naval sounds synthesized at runtime.** Deterministic, project-owned synthesis
+  (`src/audio/navalSynth.ts`) instead of downloading recordings with unverified licences; the
+  cue table can switch to licensed recordings once the owner supplies them (CC0 preferred).
+- **Dev sandbox compiled out.** Development panels load through a dynamic import inside an
+  `import.meta.env.DEV` branch, so production bundles, CSS and the offline precache never contain them.
 - **Known `npm audit` advisories accepted.** Moderate `glob`/`minimatch` advisories come through
   `workbox-build` (build-time only, not shipped); the suggested fix downgrades vite-plugin-pwa.
 - **Agent-first docs.** `AGENTS.md` routes each area to one doc, one entry point and its tests;

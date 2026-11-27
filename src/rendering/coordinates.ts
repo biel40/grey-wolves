@@ -39,7 +39,7 @@ export interface InterpolatedPose {
   depthDeltaM: number;
   /** Interpolated periscope extension in [0, 1] (0 = retracted, 1 = raised). */
   periscopeExtension: number;
-  /** Interpolated outer bow torpedo door opening in [0, 1] (0 = closed, 1 = open). */
+  /** Interpolated torpedo shutter opening in [0, 1] (0 = closed, 1 = open). */
   torpedoDoorProgress: number;
 }
 

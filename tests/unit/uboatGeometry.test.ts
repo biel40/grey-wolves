@@ -171,7 +171,8 @@ describe('Type VIIC (U 96) model assembly', () => {
 
   it('exposes all pivoted animated fittings and the U 96 vent count', () => {
     const model = buildUboatModel();
-    const names = model.animated.map((a) => a.name);
+    const { animated } = model.lods[0]!;
+    const names = animated.map((a) => a.name);
     expect(names).toEqual(
       expect.arrayContaining([
         'deckGunTraverse',
@@ -188,14 +189,17 @@ describe('Type VIIC (U 96) model assembly', () => {
         'rudderStarboard',
         'torpedoDoorStarboard',
         'torpedoDoorPort',
+        'torpedoDoorLowerStarboard',
+        'torpedoDoorLowerPort',
+        'torpedoDoorStern',
       ]),
     );
-    const gunElev = model.animated.find((a) => a.name === 'deckGunElevation')!;
+    const gunElev = animated.find((a) => a.name === 'deckGunElevation')!;
     expect(gunElev.parent).toBe('deckGunTraverse');
-    const flakElev = model.animated.find((a) => a.name === 'flakElevation')!;
+    const flakElev = animated.find((a) => a.name === 'flakElevation')!;
     expect(flakElev.parent).toBe('flakTraverse');
     expect(flakElev.restRotationX).toBeLessThan(-0.5);
-    const flakTrav = model.animated.find((a) => a.name === 'flakTraverse')!;
+    const flakTrav = animated.find((a) => a.name === 'flakTraverse')!;
     expect(flakTrav.restRotationY).toBeCloseTo(Math.PI, 6);
     const allVents = vents();
     expect(allVents.filter((v) => v.side === 'port').length).toBe(192);
@@ -221,13 +225,13 @@ describe('Type VIIC (U 96) model assembly', () => {
   });
 
   it('keeps both periscope shafts seated inside their tower standards across full travel', () => {
-    const model = buildUboatModel();
+    const { animated } = buildUboatModel().lods[0]!;
     const specs = [
       { name: 'attackPeriscope', standardTopY: 5.06, travelM: PERISCOPE_TRAVEL_M.attack },
       { name: 'skyPeriscope', standardTopY: 4.46, travelM: PERISCOPE_TRAVEL_M.sky },
     ] as const;
     for (const spec of specs) {
-      const part = model.animated.find((a) => a.name === spec.name)!;
+      const part = animated.find((a) => a.name === spec.name)!;
       let minLocalY = Infinity;
       let maxLocalY = -Infinity;
       for (const m of part.meshes) {

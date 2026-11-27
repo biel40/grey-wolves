@@ -40,6 +40,7 @@ function sub(overrides: Partial<SubmarineState>): SubmarineState {
     torpedoDoorState: 'CLOSED',
     torpedoDoorProgress: 0,
     torpedoesRemaining: 6,
+    sternTorpedoesRemaining: 1,
     torpedoCooldownS: 0,
     dive: createDiveDynamics(overrides.depthM ?? 0, DEFAULT_SUBMARINE_CONFIG.dive),
     ...overrides,

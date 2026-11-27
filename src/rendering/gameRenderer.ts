@@ -1,4 +1,5 @@
 import type { AbstractEngine } from '@babylonjs/core/Engines/abstractEngine';
+import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { Scene } from '@babylonjs/core/scene';
 import type { ActionSource } from '../core/input/actions.ts';
 import type { Disposable } from '../core/lifecycle.ts';
@@ -13,6 +14,9 @@ import { CameraRig, type CameraMode } from './cameraRig.ts';
 import { createPose, interpolatePose } from './coordinates.ts';
 import { Environment } from './environment.ts';
 import { getLightingConfig } from './lighting.ts';
+import { NavalEffects, type NavalAmbience, type NavalSoundSink } from './naval/navalEffects.ts';
+import { NavalSandbox } from './naval/navalSandbox.ts';
+import type { SinkingPhase } from './naval/sinkingController.ts';
 import { Ocean } from './ocean.ts';
 import { getQualityProfile } from './quality.ts';
 import { NavalFleetRenderer } from './ships/fleetRenderer.ts';
@@ -27,11 +31,23 @@ import {
 import { SurfaceWake } from './wake.ts';
 import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight } from './waves.ts';
 
+const FORWARD = new Vector3(0, 0, 1);
+
 export interface GameRendererOptions {
   readonly fixedDtS: number;
   readonly attachCameraControls: boolean;
   readonly quality?: GraphicsQuality;
   readonly lighting?: LightingPreset;
+}
+
+/** Active camera eye and view direction (world space), refreshed every rendered frame. */
+export interface ListenerPose {
+  x: number;
+  y: number;
+  z: number;
+  forwardX: number;
+  forwardY: number;
+  forwardZ: number;
 }
 
 export interface RenderStats {
@@ -41,6 +57,8 @@ export interface RenderStats {
   readonly renderWidth: number;
   readonly renderHeight: number;
   readonly hardwareScaling: number;
+  readonly navalParticles: number;
+  readonly navalExplosions: number;
 }
 
 /**
@@ -59,10 +77,14 @@ export class GameRenderer implements Disposable {
   readonly #wake: SurfaceWake;
   readonly #diveEffects: DiveEffects;
   readonly #waterBlend: UnderwaterBlend = { water: 0, light: 1 };
+  readonly #naval: NavalEffects;
   readonly #fleet: NavalFleetRenderer;
   readonly #torpedoes: TorpedoRenderer;
   readonly #cameraRig: CameraRig;
   readonly #pose = createPose();
+  readonly #listener: ListenerPose = { x: 0, y: 0, z: 0, forwardX: 0, forwardY: 0, forwardZ: 1 };
+  readonly #forward = new Vector3();
+  #sandbox: NavalSandbox | null = null;
   #quality: GraphicsQuality;
   #lighting: LightingPreset;
   #disposed = false;
@@ -87,7 +109,8 @@ export class GameRenderer implements Disposable {
     this.#submarine = new Uboat(scene, profile, lighting, this.#isHeadless);
     this.#wake = new SurfaceWake(scene, profile, lighting);
     this.#diveEffects = new DiveEffects(scene, this.#submarine.mesh, profile, lighting);
-    this.#fleet = new NavalFleetRenderer(scene, profile, lighting, this.#isHeadless);
+    this.#naval = new NavalEffects(scene, this.#ocean, profile, lighting);
+    this.#fleet = new NavalFleetRenderer(scene, profile, lighting, this.#isHeadless, this.#naval);
     this.#torpedoes = new TorpedoRenderer(scene, profile, lighting);
     this.#cameraRig = new CameraRig(scene, this.#submarine.mesh, {
       attachControls: options.attachCameraControls,
@@ -108,6 +131,37 @@ export class GameRenderer implements Disposable {
   /** Camera eye water blend (0 = air, 1 = underwater), smoothed across the waterline band. */
   get cameraWaterBlend(): number {
     return this.#waterBlend.water;
+  }
+
+  /** Active camera position and direction for spatial audio. */
+  get listenerPose(): Readonly<ListenerPose> {
+    return this.#listener;
+  }
+
+  /** Strongest fire and bubble sources for ambience audio. */
+  get navalAmbience(): Readonly<NavalAmbience> {
+    return this.#naval.ambience;
+  }
+
+  /** Live naval explosions (diagnostics and tests). */
+  get navalExplosions(): number {
+    return this.#naval.activeExplosions;
+  }
+
+  /** Sinking presentation phase of a ship (null if unknown). */
+  shipPhase(id: string): SinkingPhase | null {
+    return this.#fleet.phaseOf(id);
+  }
+
+  /** Development-only naval VFX sandbox controls (cosmetic; never touches gameplay). */
+  get navalSandbox(): NavalSandbox {
+    this.#sandbox ??= new NavalSandbox(this.#fleet, this.#cameraRig);
+    return this.#sandbox;
+  }
+
+  /** Hands this frame's naval sound cues (world positions) to `sink`. */
+  drainNavalSounds(sink: NavalSoundSink): void {
+    this.#naval.drainSounds(sink);
   }
 
   get cameraMode(): CameraMode {
@@ -146,6 +200,7 @@ export class GameRenderer implements Disposable {
     this.#ocean.setQuality(profile);
     this.#wake.setQuality(profile);
     this.#diveEffects.setQuality(profile);
+    this.#naval.setQuality(profile);
     this.#fleet.setQuality(profile);
     this.#torpedoes.setQuality(profile);
   }
@@ -159,6 +214,7 @@ export class GameRenderer implements Disposable {
     this.#submarine.applyLighting(lighting);
     this.#wake.applyLighting(lighting);
     this.#diveEffects.applyLighting(lighting);
+    this.#naval.applyLighting(lighting);
     this.#fleet.applyLighting(lighting);
     this.#torpedoes.applyLighting(lighting);
   }
@@ -207,6 +263,8 @@ export class GameRenderer implements Disposable {
       this.#submarine,
       this.#fleet,
     );
+    // Explosions, splashes, smoke, fire, bubbles and foam for everything updated above.
+    this.#naval.update(timeS, simDt, camPos);
 
     // 5. Transition surface <-> underwater atmosphere cleanly for whichever camera is active.
     //    Depends only on the camera eye vs. the local wave height, never on the boat's depth.
@@ -219,6 +277,15 @@ export class GameRenderer implements Disposable {
       Math.max(0, cameraDepthM) * DEFAULT_DIVE_VISUAL_CONFIG.underwaterFogPerM,
     );
     this.#ocean.setUnderwater(this.#cameraRig.isUnderwater(surfaceAtCam));
+
+    const listener = this.#listener;
+    listener.x = camPos.x;
+    listener.y = camPos.y;
+    listener.z = camPos.z;
+    this.scene.activeCamera?.getDirectionToRef(FORWARD, this.#forward);
+    listener.forwardX = this.#forward.x;
+    listener.forwardY = this.#forward.y;
+    listener.forwardZ = this.#forward.z;
 
     this.#engine.beginFrame();
     this.scene.render();
@@ -234,6 +301,8 @@ export class GameRenderer implements Disposable {
       renderWidth: engine.getRenderWidth(),
       renderHeight: engine.getRenderHeight(),
       hardwareScaling: engine.getHardwareScalingLevel(),
+      navalParticles: this.#naval.activeParticles,
+      navalExplosions: this.#naval.activeExplosions,
     };
   }
 
@@ -243,6 +312,7 @@ export class GameRenderer implements Disposable {
     this.#diveEffects.dispose();
     this.#torpedoes.dispose();
     this.#fleet.dispose();
+    this.#naval.dispose();
     this.#submarine.dispose();
     this.#environment.dispose();
     this.#cameraRig.dispose();

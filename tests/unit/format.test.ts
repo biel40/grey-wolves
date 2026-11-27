@@ -6,6 +6,7 @@ import {
   formatHeading,
   formatPeriscopeStatus,
   formatSpeed,
+  formatSternTorpedoCount,
   formatTorpedoCount,
   formatTorpedoDoorState,
   getPeriscopeStatus,
@@ -55,10 +56,11 @@ describe('HUD formatting', () => {
   });
 
   it('formats torpedo door states and remaining count', () => {
-    expect(formatTorpedoDoorState('CLOSED')).toBe('Tube door · closed');
-    expect(formatTorpedoDoorState('OPENING')).toBe('Tube door · opening');
-    expect(formatTorpedoDoorState('OPEN')).toBe('Tube door · open');
-    expect(formatTorpedoDoorState('CLOSING')).toBe('Tube door · closing');
+    expect(formatTorpedoDoorState('CLOSED')).toBe('Tube doors · closed');
+    expect(formatTorpedoDoorState('OPENING')).toBe('Tube doors · opening');
+    expect(formatTorpedoDoorState('OPEN')).toBe('Tube doors · open');
+    expect(formatTorpedoDoorState('CLOSING')).toBe('Tube doors · closing');
     expect(formatTorpedoCount(4, 6)).toBe('Torpedoes · 4/6');
+    expect(formatSternTorpedoCount(1, 1)).toBe('Stern V · 1/1');
   });
 });

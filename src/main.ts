@@ -44,6 +44,8 @@ function start(): () => void {
   const uiRoot = byId('ui', HTMLElement);
   const params = new URLSearchParams(location.search);
   const debugVisible = params.has('debug');
+  // Dev builds: `?navalfx` shows the naval VFX sandbox panel (compiled out of production).
+  const navalSandbox = import.meta.env.DEV && params.has('navalfx');
   const qualityParam = params.get('quality') ?? '';
   const lightingParam = params.get('lighting') ?? '';
   const quality = isGraphicsQuality(qualityParam) ? qualityParam : DEFAULT_GRAPHICS_QUALITY;
@@ -65,6 +67,7 @@ function start(): () => void {
         renderEngine.setMaxPixelRatio(getQualityProfile(nextQuality).maxPixelRatio);
       },
       debugVisible,
+      navalSandbox,
       webGLVersion: renderEngine.webGLVersion,
       gpuDescription: renderEngine.gpuDescription,
       onFatalError: (error) => {

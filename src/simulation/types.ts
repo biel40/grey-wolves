@@ -15,7 +15,7 @@ export interface Vec2 {
   readonly z: number;
 }
 
-/** Explicit outer bow torpedo door states (prevents overlapping or contradictory animations). */
+/** Shared torpedo shutter state for the sandbox control. */
 export type TorpedoDoorState = 'CLOSED' | 'OPENING' | 'OPEN' | 'CLOSING';
 
 export interface SubmarineState {
@@ -29,12 +29,14 @@ export interface SubmarineState {
   readonly periscopeRaised: boolean;
   /** Current periscope mast extension in [0, 1] (0 = retracted, 1 = fully raised). */
   readonly periscopeExtension: number;
-  /** Current outer bow torpedo door state. */
+  /** Current outer torpedo shutter state. */
   readonly torpedoDoorState: TorpedoDoorState;
-  /** Outer bow torpedo door opening progress in [0, 1] (0 = closed, 1 = fully open). */
+  /** Torpedo shutter opening progress in [0, 1] (0 = closed, 1 = fully open). */
   readonly torpedoDoorProgress: number;
-  /** Remaining test torpedoes available to fire in the current scenario. */
+  /** Remaining bow test torpedoes available to fire in the current scenario. */
   readonly torpedoesRemaining: number;
+  /** Remaining stern (Tube V) test torpedoes available to fire in the current scenario. */
+  readonly sternTorpedoesRemaining: number;
   /** Remaining launch cooldown in seconds (0 = ready). */
   readonly torpedoCooldownS: number;
   /** Vertical dynamics: ballast, inertia, attitude and the dive state machine. */
@@ -79,8 +81,11 @@ export interface DiveDynamics {
 /** Reusable ship archetypes for static targets and future naval traffic. */
 export type ShipClass = 'merchantCargo';
 
-/** Progressive visual damage states for surface vessels. */
-export type ShipDamageState = 'intact' | 'damaged' | 'heavilyDamaged';
+/**
+ * Gameplay damage states for surface vessels. `heavilyDamaged` is mortal: the ship founders
+ * and becomes `sunk` after `founderS`; a sunk ship is no longer a target.
+ */
+export type ShipDamageState = 'intact' | 'damaged' | 'heavilyDamaged' | 'sunk';
 
 /** Simplified oriented bounding box hull dimensions in ship-local coordinates. */
 export interface ShipCollisionHull {
@@ -110,6 +115,10 @@ export interface NavalShipState {
   readonly damageListDeg: number;
   /** Extra hull sinkage induced by flooding (positive downward), metres. */
   readonly damageSinkM: number;
+  /** Seconds a mortally damaged ship stays afloat before it founders. */
+  readonly founderS: number;
+  /** Seconds since mortal damage (0 before; reaches `founderS` when sunk). */
+  readonly founderingS: number;
 }
 
 /** Active underwater test torpedo projectile state. */
@@ -124,8 +133,8 @@ export interface TorpedoState {
   readonly maxLifetimeS: number;
   readonly distanceTravelledM: number;
   readonly maxRangeM: number;
-  /** Which bow tube fired this projectile (for model-aligned muzzle FX). */
-  readonly tubeSide: 'starboard' | 'port';
+  /** Which tube fired this projectile (for model-aligned muzzle FX). */
+  readonly tubeSide: 'starboard' | 'port' | 'stern';
 }
 
 /** Recorded torpedo hit against a naval entity, retained briefly so renderers never miss a tick. */
@@ -149,6 +158,7 @@ export type Command =
   | { readonly type: 'setPeriscope'; readonly raised: boolean }
   | { readonly type: 'toggleTorpedoDoor' }
   | { readonly type: 'launchTorpedo' }
+  | { readonly type: 'launchSternTorpedo' }
   | { readonly type: 'pause'; readonly paused: boolean };
 
 export type CommandType = Command['type'];

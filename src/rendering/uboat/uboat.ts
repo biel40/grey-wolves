@@ -21,7 +21,14 @@ import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight, type WaveComponent } from '.
 import { PERISCOPE_TRAVEL_M } from './fittingsGeometry.ts';
 import type { MeshData } from './meshBuilder.ts';
 import { towerNavLightPositions } from './towerGeometry.ts';
-import { BOW_TORPEDO_DOORS, KEEL_Y, smoothstep } from './typeVIIC.ts';
+import {
+  BOW_TORPEDO_DOORS,
+  BOW_TORPEDO_ROWS,
+  KEEL_Y,
+  smoothstep,
+  STERN_TORPEDO_SHUTTER,
+  TORPEDO_SHUTTER_TRAVEL_RAD,
+} from './typeVIIC.ts';
 import { UboatMaterials } from './uboatMaterials.ts';
 import { buildUboatModel, type ModelMesh } from './uboatModel.ts';
 
@@ -43,11 +50,13 @@ export class Uboat {
   readonly #lodRoots: TransformNode[] = [];
   readonly #lodDistances: number[] = [];
   readonly #parts = new Map<string, TransformNode>();
+  readonly #lod1Parts = new Map<string, TransformNode>();
   readonly #partRestY = new Map<string, number>();
   readonly #navLightMats: StandardMaterial[] = [];
   readonly #navLightMeshes: Mesh[] = [];
   readonly #muzzleStarboard: TransformNode;
   readonly #muzzlePort: TransformNode;
+  readonly #muzzleStern: TransformNode;
   readonly #waves: readonly WaveComponent[];
   readonly #visual: DiveVisualConfig;
 
@@ -98,6 +107,9 @@ export class Uboat {
       -BOW_TORPEDO_DOORS.muzzleDepthOffsetM,
       BOW_TORPEDO_DOORS.muzzleForwardM,
     );
+    this.#muzzleStern = new TransformNode('uboat_torpedoMuzzleStern', scene);
+    this.#muzzleStern.parent = root;
+    this.#muzzleStern.position.set(0, STERN_TORPEDO_SHUTTER.y, STERN_TORPEDO_SHUTTER.z);
 
     const model = buildUboatModel();
     for (let i = 0; i < model.lods.length; i++) {
@@ -110,19 +122,17 @@ export class Uboat {
       }
       this.#lodRoots.push(lodRoot);
       this.#lodDistances.push(lod.maxDistanceM);
-    }
 
-    // Build LOD0 pivoted animated hierarchy.
-    const lod0Root = this.#lodRoots[0];
-    if (lod0Root) {
+      const parts = i === 0 ? this.#parts : this.#lod1Parts;
+      const prefix = i === 0 ? 'uboat' : 'uboatLod1';
       const pivotsByName = new Map<string, { x: number; y: number; z: number }>();
-      for (const part of model.animated) {
+      for (const part of lod.animated) {
         pivotsByName.set(part.name, part.pivot);
       }
-      for (const part of model.animated) {
-        const node = new TransformNode(`uboat_${part.name}`, scene);
+      for (const part of lod.animated) {
+        const node = new TransformNode(`${prefix}_${part.name}`, scene);
         node.rotationQuaternion = null;
-        const parentNode = part.parent ? this.#parts.get(part.parent) : undefined;
+        const parentNode = part.parent ? parts.get(part.parent) : undefined;
         const parentPivot = part.parent ? pivotsByName.get(part.parent) : undefined;
         if (parentNode && parentPivot) {
           node.parent = parentNode;
@@ -132,19 +142,19 @@ export class Uboat {
             part.pivot.z - parentPivot.z,
           );
         } else {
-          node.parent = lod0Root;
+          node.parent = lodRoot;
           node.position.set(part.pivot.x, part.pivot.y, part.pivot.z);
         }
         node.rotation.x = part.restRotationX;
         node.rotation.y = part.restRotationY;
         for (const pm of part.meshes) {
-          this.#buildBabylonMesh(`uboat_${part.name}_${pm.material}`, pm, node);
+          this.#buildBabylonMesh(`${prefix}_${part.name}_${pm.material}`, pm, node);
         }
-        this.#parts.set(part.name, node);
-        this.#partRestY.set(part.name, node.position.y);
+        parts.set(part.name, node);
+        if (i === 0) this.#partRestY.set(part.name, node.position.y);
       }
 
-      this.#buildNavLights(lod0Root);
+      if (i === 0) this.#buildNavLights(lodRoot);
     }
 
     this.applyLighting(lighting);
@@ -166,9 +176,14 @@ export class Uboat {
     return this.#wetness;
   }
 
-  /** Copies the model-aligned bow torpedo tube world position into `out` (allocation-free). */
-  getTorpedoMuzzleWorldPosition(side: 'starboard' | 'port', out: Vector3): Vector3 {
-    const node = side === 'starboard' ? this.#muzzleStarboard : this.#muzzlePort;
+  /** Copies the model-aligned bow or stern torpedo tube world position into `out` (allocation-free). */
+  getTorpedoMuzzleWorldPosition(side: 'starboard' | 'port' | 'stern', out: Vector3): Vector3 {
+    const node =
+      side === 'starboard'
+        ? this.#muzzleStarboard
+        : side === 'port'
+          ? this.#muzzlePort
+          : this.#muzzleStern;
     this.mesh.computeWorldMatrix(true);
     node.computeWorldMatrix(true);
     out.copyFrom(node.getAbsolutePosition());
@@ -272,9 +287,12 @@ export class Uboat {
       this.#setActiveLod(lodIndex);
     }
 
-    // 3. Animate movable fittings when LOD0 is active.
+    // 3. Animate fittings at close range and keep the outer shutters moving at LOD1.
     if (this.#activeLod === 0) {
       this.#animateFittings(pose, dt);
+    }
+    if (this.#activeLod <= 1) {
+      this.#animateTorpedoShutters(pose.torpedoDoorProgress);
     }
 
     // 4. Hull wetness (soaking when submerged, drying gradually after surfacing, spray at speed).
@@ -332,14 +350,20 @@ export class Uboat {
       skyScope.position.y =
         (this.#partRestY.get('skyPeriscope') ?? 0) + scopeFactor * PERISCOPE_TRAVEL_M.sky;
     }
+  }
 
-    // Outer bow torpedo shutter doors swing cleanly outward around their aft vertical hinges.
-    const doorAngle =
-      smoothstep(0, 1, pose.torpedoDoorProgress) * BOW_TORPEDO_DOORS.maxOpenAngleRad;
-    const doorStbd = this.#parts.get('torpedoDoorStarboard');
-    const doorPort = this.#parts.get('torpedoDoorPort');
-    if (doorStbd) doorStbd.rotation.y = doorAngle;
-    if (doorPort) doorPort.rotation.y = -doorAngle;
+  #animateTorpedoShutters(progress: number): void {
+    const parts = this.#activeLod === 0 ? this.#parts : this.#lod1Parts;
+    const doorAngle = smoothstep(0, 1, progress) * TORPEDO_SHUTTER_TRAVEL_RAD;
+    for (let row = 0; row < BOW_TORPEDO_ROWS.length; row++) {
+      const { names } = BOW_TORPEDO_ROWS[row]!;
+      const starboard = parts.get(names.starboard);
+      const port = parts.get(names.port);
+      if (starboard) starboard.rotation.y = doorAngle;
+      if (port) port.rotation.y = -doorAngle;
+    }
+    const stern = parts.get(STERN_TORPEDO_SHUTTER.name);
+    if (stern) stern.rotation.y = doorAngle;
   }
 
   #setActiveLod(index: number): void {

@@ -21,7 +21,7 @@ export const TRAINING_SCENARIO: Scenario = Object.freeze({
   id: 'training-m1',
   title: 'Naval Sandbox — North Atlantic',
   summary:
-    'Free navigation and naval testing sandbox. Inspect the Type VIIC and merchant freighter with Free Roam (C), operate the bow torpedo door (G) and fire test torpedoes (T).',
+    'Free navigation and naval testing sandbox. Inspect the Type VIIC and merchant freighter with Free Roam (C), open the outer torpedo doors (G), fire bow test torpedoes (T) or stern Tube V (R).',
   initialSubmarine: Object.freeze({
     positionM: Object.freeze({ x: 0, z: 0 }),
     headingDeg: 90,
@@ -35,6 +35,7 @@ export const TRAINING_SCENARIO: Scenario = Object.freeze({
     torpedoDoorState: 'CLOSED',
     torpedoDoorProgress: 0,
     torpedoesRemaining: DEFAULT_SUBMARINE_CONFIG.initialTorpedoes,
+    sternTorpedoesRemaining: DEFAULT_SUBMARINE_CONFIG.initialSternTorpedoes,
     torpedoCooldownS: 0,
     dive: createDiveDynamics(
       DEFAULT_SUBMARINE_CONFIG.dive.surfacedDraughtM,

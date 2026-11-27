@@ -6,8 +6,7 @@ import { buildTower, TOWER_LODS } from './towerGeometry.ts';
 /**
  * Assembles the Type VIIC exterior into renderable data, framework-free:
  * - four static LODs, each at most one mesh per material (3 draw calls);
- * - at LOD0 the movable parts (planes, rudders, propellers, periscopes, guns) are
- *   separate meshes under pivots so they can be animated; farther LODs bake them in.
+ * - LOD0 animates all movable parts; LOD1 also keeps the torpedo shutters separate.
  * Built once per page and cached: generation is deterministic.
  */
 
@@ -23,6 +22,7 @@ export interface ModelLod {
   /** This LOD is used from the previous LOD's distance up to this camera distance. */
   readonly maxDistanceM: number;
   readonly meshes: readonly ModelMesh[];
+  readonly animated: readonly AnimatedPartData[];
   readonly triangles: number;
 }
 
@@ -39,7 +39,6 @@ export interface AnimatedPartData {
 
 export interface UboatModelData {
   readonly lods: readonly ModelLod[];
-  readonly animated: readonly AnimatedPartData[];
   /** LOD0 including the separate animated parts. */
   readonly lod0Triangles: number;
 }
@@ -65,30 +64,36 @@ let cache: UboatModelData | null = null;
 export function buildUboatModel(): UboatModelData {
   if (cache) return cache;
   const lods: ModelLod[] = [];
-  let animated: AnimatedPartData[] = [];
   for (let i = 0; i < 4; i++) {
     const hull = buildHull(HULL_LODS[i]!);
     const tower = buildTower(TOWER_LODS[i]!);
-    const fittings = buildFittings({ detail: i as 0 | 1 | 2 | 3, separateAnimated: i === 0 });
+    const fittings = buildFittings(
+      { detail: i as 0 | 1 | 2 | 3, separateAnimated: i === 0 },
+      hull.bowTorpedoOpenings,
+    );
     const meshes = toMeshes({
       paint: [hull.paint, tower.paint, fittings.static.paint],
       wood: [hull.wood, tower.wood, fittings.static.wood],
       palette: [tower.palette, fittings.static.palette],
     });
-    lods.push({ maxDistanceM: LOD_DISTANCES_M[i]!, meshes, triangles: triangleCount(meshes) });
-    if (i === 0) {
-      animated = fittings.animated.map((a) => ({
-        name: a.name,
-        pivot: a.pivot,
-        parent: a.parent,
-        meshes: toMeshes({ paint: [a.paint], wood: [a.wood], palette: [a.palette] }),
-        restRotationX: a.name === 'flakElevation' ? -FLAK_DEFAULT_ELEVATION : 0,
-        restRotationY: a.name === 'flakTraverse' ? Math.PI : 0,
-      }));
-    }
+    const animated = fittings.animated.map((a) => ({
+      name: a.name,
+      pivot: a.pivot,
+      parent: a.parent,
+      meshes: toMeshes({ paint: [a.paint], wood: [a.wood], palette: [a.palette] }),
+      restRotationX: a.name === 'flakElevation' ? -FLAK_DEFAULT_ELEVATION : 0,
+      restRotationY: a.name === 'flakTraverse' ? Math.PI : 0,
+    }));
+    lods.push({
+      maxDistanceM: LOD_DISTANCES_M[i]!,
+      meshes,
+      animated,
+      triangles: triangleCount(meshes),
+    });
   }
+  const lod0 = lods[0]!;
   const lod0Triangles =
-    lods[0]!.triangles + animated.reduce((n, a) => n + triangleCount(a.meshes), 0);
-  cache = { lods, animated, lod0Triangles };
+    lod0.triangles + lod0.animated.reduce((n, a) => n + triangleCount(a.meshes), 0);
+  cache = { lods, lod0Triangles };
   return cache;
 }

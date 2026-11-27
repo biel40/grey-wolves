@@ -15,6 +15,7 @@ export const BOAT_ACTIONS = [
   'togglePeriscope',
   'toggleTorpedoDoor',
   'launchTorpedo',
+  'launchSternTorpedo',
   'crashDive',
 ] as const;
 

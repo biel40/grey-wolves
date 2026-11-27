@@ -25,6 +25,7 @@ function baseSub(overrides: Partial<SubmarineState> = {}): SubmarineState {
     torpedoDoorState: 'CLOSED',
     torpedoDoorProgress: 0,
     torpedoesRemaining: CFG.initialTorpedoes,
+    sternTorpedoesRemaining: CFG.initialSternTorpedoes,
     torpedoCooldownS: 0,
     dive: createDiveDynamics(CFG.dive.surfacedDraughtM, CFG.dive),
     ...overrides,
@@ -176,5 +177,48 @@ describe('torpedo movement, collision, ship damage and expiration', () => {
     const damaged = applyShipHit(ship, -4);
     expect(damaged.damageListDeg).toBeLessThan(0);
     expect(damaged.damageState).toBe('damaged');
+  });
+
+  it('launches stern Tube V torpedoes astern when doors are open and respects dedicated stern ammo', () => {
+    const targetAstern = createMerchantShip({
+      id: 'merchant-stern',
+      positionM: { x: -240, z: 0 },
+      headingDeg: 0,
+      maxHits: 2,
+    });
+    const sim = new Simulation(baseSub(), CFG, [targetAstern]);
+
+    // Rejected while closed.
+    sim.step(DT, [{ type: 'launchSternTorpedo' }]);
+    expect(sim.snapshot.torpedoes.length).toBe(0);
+    expect(sim.snapshot.submarine.sternTorpedoesRemaining).toBe(CFG.initialSternTorpedoes);
+
+    // Open outer doors.
+    sim.step(DT, [{ type: 'toggleTorpedoDoor' }]);
+    for (let i = 0; i < 100; i++) sim.step(DT);
+    expect(sim.snapshot.submarine.torpedoDoorState).toBe('OPEN');
+
+    // Launch Tube V: heading is opposite submarine heading (90 -> 270 deg), spawned at stern muzzle.
+    const after = sim.step(DT, [{ type: 'launchSternTorpedo' }]);
+    expect(after.torpedoes.length).toBe(1);
+    const torp = after.torpedoes[0]!;
+    expect(torp.tubeSide).toBe('stern');
+    expect(torp.headingDeg).toBe(270);
+    expect(torp.positionM.x).toBeLessThan(CFG.sternTorpedoTubeForwardM);
+    expect(after.submarine.sternTorpedoesRemaining).toBe(CFG.initialSternTorpedoes - 1);
+    expect(after.submarine.torpedoesRemaining).toBe(CFG.initialTorpedoes);
+
+    // Wait past cooldown: second stern launch rejected because stern ammo is exhausted, bow still works.
+    for (let i = 0; i < 60; i++) sim.step(DT);
+    sim.step(DT, [{ type: 'launchSternTorpedo' }]);
+    expect(sim.snapshot.torpedoes.length).toBe(1);
+    sim.step(DT, [{ type: 'launchTorpedo' }]);
+    expect(sim.snapshot.torpedoes.length).toBe(2);
+
+    // Stern torpedo travels astern and hits the target ship behind the submarine.
+    let hitSnap = sim.snapshot;
+    for (let i = 0; i < 600 && hitSnap.impacts.length === 0; i++) hitSnap = sim.step(DT);
+    expect(hitSnap.impacts.length).toBe(1);
+    expect(hitSnap.ships[0]!.hitCount).toBe(1);
   });
 });

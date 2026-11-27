@@ -27,6 +27,8 @@ export interface QualityProfile {
   readonly wetnessClearCoat: boolean;
   /** Emission scale for dive foam, bubbles, vent spray and runoff (0 disables them). */
   readonly diveEffectsScale: number;
+  /** Particle emission scale for naval explosions, smoke, fire and bubbles (budgets stay fixed). */
+  readonly navalFxScale: number;
 }
 
 export const QUALITY_PROFILES: Readonly<Record<GraphicsQuality, QualityProfile>> = Object.freeze({
@@ -42,6 +44,7 @@ export const QUALITY_PROFILES: Readonly<Record<GraphicsQuality, QualityProfile>>
     wakeAndFoam: false,
     wetnessClearCoat: false,
     diveEffectsScale: 0.35,
+    navalFxScale: 0.4,
   }),
   medium: Object.freeze({
     id: 'medium',
@@ -55,6 +58,7 @@ export const QUALITY_PROFILES: Readonly<Record<GraphicsQuality, QualityProfile>>
     wakeAndFoam: true,
     wetnessClearCoat: true,
     diveEffectsScale: 0.65,
+    navalFxScale: 0.7,
   }),
   high: Object.freeze({
     id: 'high',
@@ -68,6 +72,7 @@ export const QUALITY_PROFILES: Readonly<Record<GraphicsQuality, QualityProfile>>
     wakeAndFoam: true,
     wetnessClearCoat: true,
     diveEffectsScale: 1,
+    navalFxScale: 1,
   }),
 });
 

@@ -4,6 +4,7 @@ import {
   ANCHOR,
   bodyHalfWidth,
   BOW_TIP_Z,
+  BOW_TORPEDO_ROWS,
   deckHalfWidthAtZ,
   deckYAt,
   DRAINAGE_AREA,
@@ -30,13 +31,42 @@ export interface HullLod {
   readonly endStepM: number;
   readonly vents: boolean;
   readonly ribs: boolean;
+  readonly torpedoShutters: boolean;
 }
 
 export const HULL_LODS: readonly HullLod[] = [
-  { segments: [16, 13, 3, 6], maxStepM: 0.42, endStepM: 0.18, vents: true, ribs: true },
-  { segments: [9, 7, 2, 3], maxStepM: 0.9, endStepM: 0.38, vents: false, ribs: true },
-  { segments: [5, 4, 1, 2], maxStepM: 2.1, endStepM: 0.8, vents: false, ribs: false },
-  { segments: [3, 3, 1, 1], maxStepM: 4.6, endStepM: 1.7, vents: false, ribs: false },
+  {
+    segments: [16, 13, 3, 6],
+    maxStepM: 0.42,
+    endStepM: 0.18,
+    vents: true,
+    ribs: true,
+    torpedoShutters: true,
+  },
+  {
+    segments: [9, 7, 2, 3],
+    maxStepM: 0.9,
+    endStepM: 0.38,
+    vents: false,
+    ribs: true,
+    torpedoShutters: true,
+  },
+  {
+    segments: [5, 4, 1, 2],
+    maxStepM: 2.1,
+    endStepM: 0.8,
+    vents: false,
+    ribs: false,
+    torpedoShutters: false,
+  },
+  {
+    segments: [3, 3, 1, 1],
+    maxStepM: 4.6,
+    endStepM: 1.7,
+    vents: false,
+    ribs: false,
+    torpedoShutters: false,
+  },
 ];
 
 /** Inset of the wooden deck from the hull edge (steel margin). */
@@ -185,9 +215,36 @@ export function hullStations(side: Side, lod: HullLod): number[] {
     drain.foreZ + 0.012,
   ];
   for (const f of features) zs.push(f);
+  if (lod.torpedoShutters) {
+    for (const { aftZ, foreZ } of BOW_TORPEDO_ROWS) {
+      for (const edge of [aftZ, foreZ]) {
+        const near = zs.findIndex((station) => Math.abs(station - edge) <= 0.005);
+        if (near >= 0) zs[near] = edge;
+        else zs.push(edge);
+      }
+    }
+  }
   zs.sort((a, b) => a - b);
   // Drop near-duplicates except the deliberate recess wall pairs.
   return zs.filter((v, i) => i === 0 || v - zs[i - 1]! > 0.005);
+}
+
+export interface BowTorpedoOpening {
+  readonly name: string;
+  readonly side: Side;
+  readonly rings: readonly (readonly Vec3[])[];
+  readonly uv: readonly (readonly [number, number][])[];
+  readonly center: Vec3;
+  readonly normal: Vec3;
+  readonly hinge: Vec3;
+}
+
+function closestRow(section: readonly RingPoint[], y: number): number {
+  let closest = 0;
+  for (let i = 1; i < section.length; i++) {
+    if (Math.abs(section[i]!.y - y) < Math.abs(section[closest]!.y - y)) closest = i;
+  }
+  return closest;
 }
 
 const sideSign = (side: Side): number => (side === 'starboard' ? 1 : -1);
@@ -201,9 +258,14 @@ function toWorld(side: Side, z: number, p: { x: number; y: number }): Vec3 {
  * Builds the painted hull (both sides, steel deck ends, stem/stern closures and, at
  * close LODs, vents and drainage ribs) and the wooden deck strip.
  */
-export function buildHull(lod: HullLod): { paint: MeshBuilder; wood: MeshBuilder } {
+export function buildHull(lod: HullLod): {
+  paint: MeshBuilder;
+  wood: MeshBuilder;
+  bowTorpedoOpenings: BowTorpedoOpening[];
+} {
   const paint = new MeshBuilder();
   const wood = new MeshBuilder();
+  const bowTorpedoOpenings: BowTorpedoOpening[] = [];
   const endRings: Record<Side, { aft: Vec3[]; fore: Vec3[] }> = {
     port: { aft: [], fore: [] },
     starboard: { aft: [], fore: [] },
@@ -219,10 +281,40 @@ export function buildHull(lod: HullLod): { paint: MeshBuilder; wood: MeshBuilder
     }
     endRings[side].aft = rings[0]!;
     endRings[side].fore = rings[rings.length - 1]!;
+
+    // Pull the shutter skins from the hull's own grid so they sit flush when shut.
+    const cutouts: { aft: number; fore: number; bottom: number; top: number }[] = [];
+    if (lod.torpedoShutters) {
+      for (const spec of BOW_TORPEDO_ROWS) {
+        const centerZ = (spec.aftZ + spec.foreZ) / 2;
+        const section = halfSection(side, centerZ, lod.segments);
+        const aft = zs.indexOf(spec.aftZ);
+        const fore = zs.indexOf(spec.foreZ);
+        const bottom = closestRow(section, spec.y - spec.heightM / 2);
+        const top = closestRow(section, spec.y + spec.heightM / 2);
+        const center = surfacePoint(side, centerZ, spec.y);
+        cutouts.push({ aft, fore, bottom, top });
+        bowTorpedoOpenings.push({
+          name: spec.names[side],
+          side,
+          rings: rings.slice(aft, fore + 1).map((ring) => ring.slice(bottom, top + 1)),
+          uv: ringUv.slice(aft, fore + 1).map((uv) => uv.slice(bottom, top + 1)),
+          center: center.p,
+          normal: center.n,
+          hinge: surfacePoint(side, spec.aftZ, spec.y).p,
+        });
+      }
+    }
     // Rows run aft -> fore; columns run keel -> deck. Starboard: cross(up, fore) = +X.
     const first = loft(paint, rings, {
       flip: side === 'port',
       uv: (row, col) => ringUv[row]![col]!,
+      omitQuad: (row, col) => {
+        for (const { aft, fore, bottom, top } of cutouts) {
+          if (row >= aft && row < fore && col >= bottom && col < top) return true;
+        }
+        return false;
+      },
     });
     // Keep the keel seam continuous between the two halves.
     paint.shade((_x, y) => cavityShade(y), first);
@@ -232,7 +324,7 @@ export function buildHull(lod: HullLod): { paint: MeshBuilder; wood: MeshBuilder
   buildWoodDeck(wood, lod);
   if (lod.ribs) buildDrainageRibs(paint, lod.vents);
   if (lod.vents) buildVentDecals(paint);
-  return { paint, wood };
+  return { paint, wood, bowTorpedoOpenings };
 }
 
 /** Slight baked occlusion under the deck edge and in the recess band. */
@@ -383,27 +475,6 @@ function buildVentDecals(paint: MeshBuilder): void {
       height: EXHAUST.height,
       round: false,
       shade: 0.08,
-    });
-    // Upper bow torpedo tube cavities (dark recesses revealed when the animated shutters open)
-    // plus faint flush panel outlines for the lower bow and stern doors.
-    decals.push({
-      side,
-      z: 29.95,
-      y: -1.35,
-      length: 0.96,
-      height: 0.52,
-      round: false,
-      shade: 0.06,
-    });
-    decals.push({ side, z: 29.75, y: -2.55, length: 1.0, height: 0.55, round: false, shade: 0.7 });
-    decals.push({
-      side,
-      z: -32.25,
-      y: -1.85,
-      length: 0.42,
-      height: 0.48,
-      round: false,
-      shade: 0.7,
     });
     if (side === ANCHOR.side)
       decals.push({
