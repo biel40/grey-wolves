@@ -1,0 +1,208 @@
+import { describe, expect, it } from 'vitest';
+import {
+  box,
+  cylinder,
+  extrude,
+  MeshBuilder,
+  tube,
+  vec3,
+  type MeshData,
+} from '../../src/rendering/uboat/meshBuilder.ts';
+import { TYPE_VIIC_DIMENSIONS, vents } from '../../src/rendering/uboat/typeVIIC.ts';
+import { buildUboatModel, MATERIAL_SLOTS } from '../../src/rendering/uboat/uboatModel.ts';
+import { generateUboatTextures } from '../../src/rendering/uboat/uboatTextures.ts';
+
+/**
+ * For a convex closed shape centred at `center`: counts triangles whose Babylon
+ * winding (-cross(b - a, c - a)) points inward and vertex normals pointing inward.
+ */
+function countInward(
+  data: MeshData,
+  center = vec3(0, 0, 0),
+): { badFaces: number; badNormals: number } {
+  const p = data.positions;
+  const idx = data.indices;
+  let badFaces = 0;
+  for (let t = 0; t < idx.length; t += 3) {
+    const a = idx[t]! * 3;
+    const b = idx[t + 1]! * 3;
+    const c = idx[t + 2]! * 3;
+    const e1 = [p[b]! - p[a]!, p[b + 1]! - p[a + 1]!, p[b + 2]! - p[a + 2]!];
+    const e2 = [p[c]! - p[a]!, p[c + 1]! - p[a + 1]!, p[c + 2]! - p[a + 2]!];
+    const n = [
+      -(e1[1]! * e2[2]! - e1[2]! * e2[1]!),
+      -(e1[2]! * e2[0]! - e1[0]! * e2[2]!),
+      -(e1[0]! * e2[1]! - e1[1]! * e2[0]!),
+    ];
+    const area = Math.hypot(n[0]!, n[1]!, n[2]!);
+    if (area < 1e-9) continue;
+    const cx = (p[a]! + p[b]! + p[c]!) / 3 - center.x;
+    const cy = (p[a + 1]! + p[b + 1]! + p[c + 1]!) / 3 - center.y;
+    const cz = (p[a + 2]! + p[b + 2]! + p[c + 2]!) / 3 - center.z;
+    if (n[0]! * cx + n[1]! * cy + n[2]! * cz <= 0) badFaces++;
+  }
+  let badNormals = 0;
+  for (let v = 0; v < p.length; v += 3) {
+    const d =
+      data.normals[v]! * (p[v]! - center.x) +
+      data.normals[v + 1]! * (p[v + 1]! - center.y) +
+      data.normals[v + 2]! * (p[v + 2]! - center.z);
+    if (d <= 0) badNormals++;
+  }
+  return { badFaces, badNormals };
+}
+
+describe('mesh builder primitives', () => {
+  it('builds outward-facing sharp and rounded boxes', () => {
+    const sharp = new MeshBuilder();
+    box(sharp, 2, 1, 3);
+    expect(countInward(sharp.toMeshData())).toEqual({ badFaces: 0, badNormals: 0 });
+    const rounded = new MeshBuilder();
+    box(rounded, 2, 1, 3, 0.2, 3);
+    expect(countInward(rounded.toMeshData())).toEqual({ badFaces: 0, badNormals: 0 });
+  });
+
+  it('builds outward-facing capped cylinders and lathes', () => {
+    const b = new MeshBuilder();
+    cylinder(b, 0.5, -1, 1, 16);
+    expect(countInward(b.toMeshData())).toEqual({ badFaces: 0, badNormals: 0 });
+  });
+
+  it('builds outward-facing tubes with caps', () => {
+    const b = new MeshBuilder();
+    tube(b, [vec3(0, 0, -2), vec3(0, 0, 0), vec3(0, 0, 2)], 0.3, 12, true);
+    expect(countInward(b.toMeshData())).toEqual({ badFaces: 0, badNormals: 0 });
+  });
+
+  it('builds outward-facing extrusions for either outline orientation', () => {
+    const square: Array<[number, number]> = [
+      [-1, -1],
+      [1, -1],
+      [1, 1],
+      [-1, 1],
+    ];
+    for (const outline of [square, square.toReversed()]) {
+      const b = new MeshBuilder();
+      extrude(b, outline, 1);
+      expect(countInward(b.toMeshData())).toEqual({ badFaces: 0, badNormals: 0 });
+    }
+  });
+
+  it('places geometry with Babylon-compatible rotations', () => {
+    const b = new MeshBuilder();
+    b.vertex(0, 0, 1);
+    b.setNormal(0, 0, 0, 1);
+    b.place({ ry: Math.PI / 2 });
+    expect(b.positions[0]).toBeCloseTo(1, 9); // +Z turns toward +X (heading)
+    const pitch = new MeshBuilder();
+    pitch.vertex(0, 0, 1);
+    pitch.place({ rx: 0.3 });
+    expect(pitch.positions[1]).toBeLessThan(0); // positive pitch puts the bow down
+  });
+});
+
+describe('Type VIIC (U 96) model assembly', () => {
+  it('matches historical dimensions (length 67.10 m, beam 6.20 m, draught 4.74 m)', () => {
+    const model = buildUboatModel();
+    const lod0 = model.lods[0]!;
+    // Measure hull + tower static meshes (excluding protruding hydroplanes/antennas).
+    const paint = lod0.meshes.find((m) => m.material === 'paint')!;
+    const p = paint.data.positions;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (let i = 0; i < p.length; i += 3) {
+      const x = p[i]!;
+      const y = p[i + 1]!;
+      const z = p[i + 2]!;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    }
+    const lengthM = maxZ - minZ;
+    const beamM = maxX - minX;
+    const draughtM = -minY;
+    // Allow 5 cm tolerance on hull envelope; maxY includes tower wind deflector / fitting.
+    expect(lengthM).toBeCloseTo(TYPE_VIIC_DIMENSIONS.lengthOverallM, 1);
+    expect(beamM).toBeGreaterThanOrEqual(TYPE_VIIC_DIMENSIONS.beamM - 0.05);
+    expect(draughtM).toBeCloseTo(TYPE_VIIC_DIMENSIONS.draughtM, 2);
+    expect(maxY - minY).toBeGreaterThanOrEqual(TYPE_VIIC_DIMENSIONS.heightM);
+  });
+
+  it('produces four monotonically simpler LODs with at most 3 draw calls each and finite geometry', () => {
+    const model = buildUboatModel();
+    expect(model.lods.length).toBe(4);
+    for (const lod of model.lods) {
+      expect(lod.meshes.length).toBeLessThanOrEqual(MATERIAL_SLOTS.length);
+      expect(lod.triangles).toBeGreaterThan(0);
+      for (const m of lod.meshes) {
+        const vertCount = m.data.positions.length / 3;
+        expect(m.data.normals.length).toBe(m.data.positions.length);
+        expect(m.data.uvs.length).toBe(vertCount * 2);
+        expect(m.data.colors.length).toBe(vertCount * 4);
+        for (let k = 0; k < m.data.positions.length; k += 19) {
+          expect(Number.isFinite(m.data.positions[k])).toBe(true);
+        }
+        for (let k = 0; k < m.data.indices.length; k += 37) {
+          expect(m.data.indices[k]!).toBeLessThan(vertCount);
+        }
+      }
+    }
+    for (let i = 1; i < model.lods.length; i++) {
+      expect(model.lods[i]!.triangles).toBeLessThan(model.lods[i - 1]!.triangles);
+      expect(model.lods[i]!.maxDistanceM).toBeGreaterThan(model.lods[i - 1]!.maxDistanceM);
+    }
+    expect(model.lod0Triangles).toBeGreaterThan(50_000);
+    expect(model.lods[3]!.triangles).toBeLessThan(4_000);
+  });
+
+  it('exposes all pivoted animated fittings and the U 96 vent count', () => {
+    const model = buildUboatModel();
+    const names = model.animated.map((a) => a.name);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        'deckGunTraverse',
+        'deckGunElevation',
+        'flakTraverse',
+        'flakElevation',
+        'skyPeriscope',
+        'attackPeriscope',
+        'bowPlanes',
+        'sternPlanes',
+        'propellerPort',
+        'propellerStarboard',
+        'rudderPort',
+        'rudderStarboard',
+      ]),
+    );
+    const gunElev = model.animated.find((a) => a.name === 'deckGunElevation')!;
+    expect(gunElev.parent).toBe('deckGunTraverse');
+    const flakElev = model.animated.find((a) => a.name === 'flakElevation')!;
+    expect(flakElev.parent).toBe('flakTraverse');
+    expect(flakElev.restRotationX).toBeLessThan(0);
+    const allVents = vents();
+    expect(allVents.filter((v) => v.side === 'port').length).toBe(192);
+    expect(allVents.filter((v) => v.side === 'starboard').length).toBe(191);
+    expect(allVents.length).toBe(383);
+  });
+
+  it('generates deterministic procedural PBR texture buffers', () => {
+    const a = generateUboatTextures(64, false);
+    const b = generateUboatTextures(64, false);
+    expect(a.paint.size).toBe(64);
+    expect(a.paint.albedo.length).toBe(64 * 64 * 4);
+    expect(a.paint.normal.length).toBe(64 * 64 * 4);
+    expect(a.paint.orm.length).toBe(64 * 64 * 4);
+    expect(a.wood.size).toBe(256);
+    expect(a.palette.size).toBe(128);
+    expect(a.detail.size).toBe(256);
+    expect(a.paint.albedo[100]).toBe(b.paint.albedo[100]);
+    expect(a.paint.orm[101]).toBe(b.paint.orm[101]);
+  });
+});

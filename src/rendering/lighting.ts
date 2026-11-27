@@ -1,0 +1,135 @@
+import { Color3 } from '@babylonjs/core/Maths/math.color';
+import { Vector3 } from '@babylonjs/core/Maths/math.vector';
+import type { LightingPreset } from '../core/visualSettings.ts';
+
+/**
+ * Sober North Atlantic lighting presets: day, overcast, sunset and night.
+ * Each preset coordinates sky dome colours, exponential fog, directional sun/moon,
+ * hemispheric fill, ocean shading, PBR environment reflection and nav-light glow.
+ */
+export interface LightingConfig {
+  readonly id: LightingPreset;
+  /** Direction the sun or moon rays travel (pointing downward into the scene). */
+  readonly sunDirection: Vector3;
+  readonly sunColor: Color3;
+  readonly sunIntensity: number;
+  readonly skyLightColor: Color3;
+  readonly groundBounceColor: Color3;
+  readonly skyLightIntensity: number;
+  readonly ambientColor: Color3;
+  readonly environmentIntensity: number;
+  readonly skyZenith: Color3;
+  readonly skyLowerBand: Color3;
+  readonly horizonHaze: Color3;
+  readonly abyss: Color3;
+  readonly fogDensityAir: number;
+  readonly underwaterFog: Color3;
+  readonly fogDensityUnderwater: number;
+  readonly seaDeep: Color3;
+  readonly seaShallow: Color3;
+  readonly seaSpecular: Color3;
+  readonly foamColor: Color3;
+  /** 0 by day; >0 makes bridge navigation lenses softly emissive at dusk/night. */
+  readonly navLightIntensity: number;
+}
+
+const dir = (x: number, y: number, z: number): Vector3 => new Vector3(x, y, z).normalize();
+
+export const LIGHTING_CONFIGS: Readonly<Record<LightingPreset, LightingConfig>> = Object.freeze({
+  day: Object.freeze({
+    id: 'day',
+    sunDirection: dir(-0.35, -0.58, 0.73),
+    sunColor: new Color3(1.0, 0.96, 0.88),
+    sunIntensity: 1.55,
+    skyLightColor: new Color3(0.72, 0.79, 0.85),
+    groundBounceColor: new Color3(0.15, 0.2, 0.23),
+    skyLightIntensity: 0.65,
+    ambientColor: new Color3(0.24, 0.27, 0.29),
+    environmentIntensity: 0.9,
+    skyZenith: new Color3(0.32, 0.43, 0.54),
+    skyLowerBand: new Color3(0.54, 0.61, 0.66),
+    horizonHaze: new Color3(0.64, 0.7, 0.73),
+    abyss: new Color3(0.03, 0.065, 0.08),
+    fogDensityAir: 0.00038,
+    underwaterFog: new Color3(0.05, 0.13, 0.15),
+    fogDensityUnderwater: 0.0065,
+    seaDeep: new Color3(0.04, 0.09, 0.12),
+    seaShallow: new Color3(0.12, 0.21, 0.25),
+    seaSpecular: new Color3(0.85, 0.82, 0.74),
+    foamColor: new Color3(0.84, 0.88, 0.9),
+    navLightIntensity: 0,
+  }),
+  overcast: Object.freeze({
+    id: 'overcast',
+    sunDirection: dir(-0.2, -0.82, 0.54),
+    sunColor: new Color3(0.78, 0.82, 0.85),
+    sunIntensity: 0.62,
+    skyLightColor: new Color3(0.66, 0.7, 0.73),
+    groundBounceColor: new Color3(0.18, 0.21, 0.22),
+    skyLightIntensity: 0.92,
+    ambientColor: new Color3(0.26, 0.28, 0.29),
+    environmentIntensity: 0.78,
+    skyZenith: new Color3(0.4, 0.44, 0.47),
+    skyLowerBand: new Color3(0.52, 0.55, 0.57),
+    horizonHaze: new Color3(0.57, 0.6, 0.62),
+    abyss: new Color3(0.03, 0.05, 0.06),
+    fogDensityAir: 0.00062,
+    underwaterFog: new Color3(0.04, 0.095, 0.11),
+    fogDensityUnderwater: 0.0072,
+    seaDeep: new Color3(0.055, 0.085, 0.1),
+    seaShallow: new Color3(0.13, 0.175, 0.195),
+    seaSpecular: new Color3(0.42, 0.45, 0.47),
+    foamColor: new Color3(0.76, 0.79, 0.81),
+    navLightIntensity: 0.15,
+  }),
+  sunset: Object.freeze({
+    id: 'sunset',
+    sunDirection: dir(-0.82, -0.19, 0.54),
+    sunColor: new Color3(1.0, 0.64, 0.36),
+    sunIntensity: 1.75,
+    skyLightColor: new Color3(0.56, 0.52, 0.6),
+    groundBounceColor: new Color3(0.15, 0.13, 0.15),
+    skyLightIntensity: 0.55,
+    ambientColor: new Color3(0.22, 0.18, 0.2),
+    environmentIntensity: 0.82,
+    skyZenith: new Color3(0.19, 0.24, 0.36),
+    skyLowerBand: new Color3(0.56, 0.45, 0.43),
+    horizonHaze: new Color3(0.76, 0.54, 0.4),
+    abyss: new Color3(0.03, 0.04, 0.06),
+    fogDensityAir: 0.00046,
+    underwaterFog: new Color3(0.045, 0.085, 0.11),
+    fogDensityUnderwater: 0.007,
+    seaDeep: new Color3(0.035, 0.06, 0.09),
+    seaShallow: new Color3(0.13, 0.15, 0.18),
+    seaSpecular: new Color3(1.0, 0.62, 0.34),
+    foamColor: new Color3(0.82, 0.72, 0.66),
+    navLightIntensity: 0.55,
+  }),
+  night: Object.freeze({
+    id: 'night',
+    sunDirection: dir(0.42, -0.46, 0.78),
+    sunColor: new Color3(0.45, 0.58, 0.78),
+    sunIntensity: 0.52,
+    skyLightColor: new Color3(0.16, 0.22, 0.3),
+    groundBounceColor: new Color3(0.04, 0.06, 0.08),
+    skyLightIntensity: 0.42,
+    ambientColor: new Color3(0.06, 0.08, 0.11),
+    environmentIntensity: 0.45,
+    skyZenith: new Color3(0.025, 0.04, 0.075),
+    skyLowerBand: new Color3(0.055, 0.08, 0.12),
+    horizonHaze: new Color3(0.085, 0.115, 0.155),
+    abyss: new Color3(0.01, 0.02, 0.03),
+    fogDensityAir: 0.00052,
+    underwaterFog: new Color3(0.015, 0.04, 0.055),
+    fogDensityUnderwater: 0.0085,
+    seaDeep: new Color3(0.012, 0.025, 0.04),
+    seaShallow: new Color3(0.035, 0.065, 0.09),
+    seaSpecular: new Color3(0.42, 0.54, 0.72),
+    foamColor: new Color3(0.32, 0.39, 0.46),
+    navLightIntensity: 1.0,
+  }),
+});
+
+export function getLightingConfig(preset: LightingPreset): LightingConfig {
+  return LIGHTING_CONFIGS[preset];
+}

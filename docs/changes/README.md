@@ -1,0 +1,22 @@
+# Change notes
+
+One short file per meaningful change: `YYYY-MM-DD-<slug>.md`, at most ~25 lines. Notes keep the
+context of their date; never rewrite them as current state (that goes in
+[PROJECT_STATE](../PROJECT_STATE.md)). Skip a note for trivial fixes.
+
+Template:
+
+```md
+# <Title>
+
+- What: the observable change, in one or two sentences.
+- Why: the reason or request.
+- Where: main files / symbols touched.
+- Verified: commands run and their result; what is left for manual review.
+- Learned: (optional) anything non-obvious the next agent should know.
+```
+
+## Index
+
+- [2026-11-27 Agent-first docs](2026-11-27-agent-docs.md)
+- [2026-11-27 Type VIIC, displaced ocean and lighting](2026-11-27-type-viic-ocean-lighting.md)

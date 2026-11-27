@@ -1,0 +1,81 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["eslint", "typescript", "unicorn", "oxc", "import", "vitest"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "warn",
+    "perf": "warn"
+  },
+  "env": {
+    "browser": true,
+    "es2024": true
+  },
+  "rules": {
+    "eqeqeq": "error",
+    "no-console": ["warn", { "allow": ["info", "warn", "error"] }],
+    "no-var": "error",
+    "prefer-const": "error",
+    "import/no-cycle": "error",
+    "import/no-self-import": "error",
+    "import/no-unassigned-import": ["warn", { "allow": ["**/*.css"] }],
+    "typescript/no-explicit-any": "error",
+    "typescript/consistent-type-imports": "error",
+    "typescript/no-non-null-assertion": "warn",
+    "unicorn/prefer-add-event-listener": "error"
+  },
+  "overrides": [
+    {
+      "files": ["src/simulation/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "@babylonjs/*",
+                  "**/rendering/**",
+                  "**/ui/**",
+                  "**/core/**",
+                  "**/app/**",
+                  "**/audio/**",
+                  "**/persistence/**",
+                  "**/gameplay/**"
+                ],
+                "message": "src/simulation is pure TypeScript: it must not depend on Babylon.js, DOM, UI, audio or composition layers."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/core/**", "src/ui/**", "src/gameplay/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@babylonjs/*", "**/rendering/**", "**/app/**"],
+                "message": "Only src/rendering talks to Babylon.js; only src/app and main.ts compose layers."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["tests/**"],
+      "rules": {
+        "typescript/no-non-null-assertion": "off",
+        "unicorn/consistent-function-scoping": "off"
+      }
+    },
+    {
+      "files": ["scripts/**"],
+      "env": { "node": true, "browser": false }
+    }
+  ],
+  "ignorePatterns": ["dist", "dev-dist", "coverage", "node_modules", "public"]
+}

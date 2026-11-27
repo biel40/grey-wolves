@@ -1,0 +1,424 @@
+import { VertexBuffer } from '@babylonjs/core/Buffers/buffer';
+import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
+import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture';
+import { Texture } from '@babylonjs/core/Materials/Textures/texture';
+import { Color3 } from '@babylonjs/core/Maths/math.color';
+import { Mesh } from '@babylonjs/core/Meshes/mesh';
+import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
+import type { Scene } from '@babylonjs/core/scene';
+import { clamp } from '../simulation/math.ts';
+import type { InterpolatedPose } from './coordinates.ts';
+import type { LightingConfig } from './lighting.ts';
+import { generateTileableHeightField } from './proceduralTextures.ts';
+import type { QualityProfile } from './quality.ts';
+import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight, type WaveComponent } from './waves.ts';
+
+const FOAM_TEX_SIZE = 128;
+const WAKE_NODES = 34;
+const WAKE_NODE_SPACING_M = 4.6;
+const STERN_WAKE_OFFSET_M = -30.5;
+const BOW_SEGMENTS = 14;
+const BOW_START_Z = 33.4;
+const BOW_END_Z = 4.0;
+const MIN_SPEED_MPS = 0.2;
+const FULL_EFFECT_SPEED_MPS = 6.5;
+
+interface TrailNode {
+  x: number;
+  z: number;
+  rightX: number;
+  rightZ: number;
+  strength: number;
+  ageS: number;
+}
+
+/**
+ * Dynamic bow foam collar and curved stern wake ribbon conforming to the shared
+ * ocean wave surface. Uses pre-allocated vertex buffers and a fixed ring buffer
+ * so per-frame updates perform zero heap allocations.
+ */
+export class SurfaceWake {
+  readonly bowMesh: Mesh;
+  readonly sternMesh: Mesh;
+
+  readonly #waves: readonly WaveComponent[];
+  readonly #material: StandardMaterial;
+  readonly #foamTex: RawTexture;
+  readonly #bowPositions: Float32Array;
+  readonly #bowUvs: Float32Array;
+  readonly #bowColors: Float32Array;
+  readonly #sternPositions: Float32Array;
+  readonly #sternUvs: Float32Array;
+  readonly #sternColors: Float32Array;
+  readonly #trail: TrailNode[];
+
+  #enabled: boolean;
+  #initialized = false;
+  #headIndex = 0;
+  #lastRecordX = 0;
+  #lastRecordZ = 0;
+  #uvScroll = 0;
+
+  constructor(
+    scene: Scene,
+    profile: QualityProfile,
+    lighting: LightingConfig,
+    waves: readonly WaveComponent[] = DEFAULT_WAVE_COMPONENTS,
+  ) {
+    this.#waves = waves;
+    this.#enabled = profile.wakeAndFoam;
+
+    this.#foamTex = createFoamTexture(scene);
+    const mat = new StandardMaterial('wakeFoamMaterial', scene);
+    mat.disableLighting = true;
+    mat.diffuseColor = Color3.Black();
+    mat.specularColor = Color3.Black();
+    mat.emissiveColor = lighting.foamColor.clone();
+    mat.opacityTexture = this.#foamTex;
+    mat.emissiveTexture = this.#foamTex;
+    mat.backFaceCulling = false;
+    mat.disableDepthWrite = true;
+    mat.alpha = 0.85;
+    this.#material = mat;
+
+    // Bow foam: two side strips (starboard + port), each (BOW_SEGMENTS + 1) x 2 vertices.
+    const bowRows = BOW_SEGMENTS + 1;
+    const bowVerts = bowRows * 4;
+    this.#bowPositions = new Float32Array(bowVerts * 3);
+    this.#bowUvs = new Float32Array(bowVerts * 2);
+    this.#bowColors = new Float32Array(bowVerts * 4);
+    this.bowMesh = createRibbonMesh(
+      'bowFoam',
+      scene,
+      mat,
+      this.#bowPositions,
+      this.#bowUvs,
+      this.#bowColors,
+      buildBowIndices(bowRows),
+    );
+
+    // Stern wake: WAKE_NODES x 2 vertices.
+    const sternVerts = WAKE_NODES * 2;
+    this.#sternPositions = new Float32Array(sternVerts * 3);
+    this.#sternUvs = new Float32Array(sternVerts * 2);
+    this.#sternColors = new Float32Array(sternVerts * 4);
+    this.sternMesh = createRibbonMesh(
+      'sternWake',
+      scene,
+      mat,
+      this.#sternPositions,
+      this.#sternUvs,
+      this.#sternColors,
+      buildStripIndices(WAKE_NODES),
+    );
+
+    this.#trail = Array.from({ length: WAKE_NODES }, () => ({
+      x: 0,
+      z: 0,
+      rightX: 1,
+      rightZ: 0,
+      strength: 0,
+      ageS: 0,
+    }));
+
+    this.bowMesh.setEnabled(false);
+    this.sternMesh.setEnabled(false);
+  }
+
+  setQuality(profile: QualityProfile): void {
+    this.#enabled = profile.wakeAndFoam;
+    if (!this.#enabled) {
+      this.bowMesh.setEnabled(false);
+      this.sternMesh.setEnabled(false);
+    }
+  }
+
+  applyLighting(lighting: LightingConfig): void {
+    this.#material.emissiveColor.copyFrom(lighting.foamColor);
+  }
+
+  /** Updates bow foam and stern wake geometry on the wave surface. Allocation-free. */
+  update(pose: InterpolatedPose, surfaceFactor: number, timeS: number, frameDtS: number): void {
+    if (!this.#enabled) return;
+
+    const dt = Math.max(0, frameDtS);
+    const speed = Math.abs(pose.speedMps);
+    const speedFactor = clamp(
+      (speed - MIN_SPEED_MPS) / (FULL_EFFECT_SPEED_MPS - MIN_SPEED_MPS),
+      0,
+      1,
+    );
+    const intensity = surfaceFactor * speedFactor;
+
+    const sinH = Math.sin(pose.headingRad);
+    const cosH = Math.cos(pose.headingRad);
+    const rightX = cosH;
+    const rightZ = -sinH;
+    const sternX = pose.x + sinH * STERN_WAKE_OFFSET_M;
+    const sternZ = pose.z + cosH * STERN_WAKE_OFFSET_M;
+
+    if (!this.#initialized) {
+      this.#initialized = true;
+      this.#lastRecordX = sternX;
+      this.#lastRecordZ = sternZ;
+      for (let i = 0; i < WAKE_NODES; i++) {
+        const node = this.#trail[i];
+        if (!node) continue;
+        node.x = sternX - sinH * i * 0.5;
+        node.z = sternZ - cosH * i * 0.5;
+        node.rightX = rightX;
+        node.rightZ = rightZ;
+        node.strength = 0;
+        node.ageS = i;
+      }
+    }
+
+    this.#uvScroll = (this.#uvScroll + dt * (0.45 + speed * 0.16)) % 1000;
+
+    // Age existing trail nodes and record a new trail node when the stern advances enough.
+    let anyWakeVisible = false;
+    for (let i = 0; i < WAKE_NODES; i++) {
+      const node = this.#trail[i];
+      if (!node) continue;
+      node.ageS += dt;
+      node.strength = Math.max(0, node.strength - dt * 0.045);
+      if (node.strength > 0.01) anyWakeVisible = true;
+    }
+
+    const moved = Math.hypot(sternX - this.#lastRecordX, sternZ - this.#lastRecordZ);
+    if (moved >= WAKE_NODE_SPACING_M) {
+      this.#headIndex = (this.#headIndex + WAKE_NODES - 1) % WAKE_NODES;
+      this.#lastRecordX = sternX;
+      this.#lastRecordZ = sternZ;
+    }
+    const head = this.#trail[this.#headIndex];
+    if (head) {
+      head.x = sternX;
+      head.z = sternZ;
+      head.rightX = rightX;
+      head.rightZ = rightZ;
+      head.strength = intensity;
+      head.ageS = 0;
+      if (intensity > 0.01) anyWakeVisible = true;
+    }
+
+    // 1. Update bow foam collar.
+    const showBow = intensity > 0.02;
+    this.bowMesh.setEnabled(showBow);
+    if (showBow) {
+      this.#updateBowFoam(pose.x, pose.z, sinH, cosH, rightX, rightZ, intensity, timeS);
+    }
+
+    // 2. Update curved stern wake.
+    this.sternMesh.setEnabled(anyWakeVisible);
+    if (anyWakeVisible) {
+      this.#updateSternWake(timeS);
+    }
+  }
+
+  #updateBowFoam(
+    boatX: number,
+    boatZ: number,
+    sinH: number,
+    cosH: number,
+    rightX: number,
+    rightZ: number,
+    intensity: number,
+    timeS: number,
+  ): void {
+    const pos = this.#bowPositions;
+    const uvs = this.#bowUvs;
+    const cols = this.#bowColors;
+    const rows = BOW_SEGMENTS + 1;
+
+    for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
+      const side = sideIdx === 0 ? 1 : -1;
+      const baseVert = sideIdx * rows * 2;
+      for (let i = 0; i < rows; i++) {
+        const t = i / BOW_SEGMENTS;
+        const localZ = BOW_START_Z + (BOW_END_Z - BOW_START_Z) * t;
+        // Approximate waterline half-beam expanding from the fine bow to the saddle tanks.
+        const hullHalfW = 0.06 + Math.pow(t, 0.72) * 2.7;
+        const bandWidth = (0.35 + t * 2.4) * (0.45 + 0.55 * intensity);
+        const innerX = side * (hullHalfW - 0.08);
+        const outerX = side * (hullHalfW + bandWidth);
+
+        // Soft fade at the very tip and trailing edge.
+        const alongAlpha = Math.sin(Math.min(1, t * 4.5) * (Math.PI / 2)) * (1 - t * t);
+        const innerAlpha = clamp(alongAlpha * intensity * 0.78, 0, 1);
+
+        for (let edge = 0; edge < 2; edge++) {
+          const lx = edge === 0 ? innerX : outerX;
+          const wx = boatX + sinH * localZ + rightX * lx;
+          const wz = boatZ + cosH * localZ + rightZ * lx;
+          const wy = sampleWaveHeight(wx, wz, timeS, this.#waves) + 0.09;
+
+          const v = baseVert + i * 2 + edge;
+          const po = v * 3;
+          pos[po] = wx;
+          pos[po + 1] = wy;
+          pos[po + 2] = wz;
+
+          const uo = v * 2;
+          uvs[uo] = edge;
+          uvs[uo + 1] = t * 4.0 - this.#uvScroll;
+
+          const co = v * 4;
+          cols[co] = 1;
+          cols[co + 1] = 1;
+          cols[co + 2] = 1;
+          cols[co + 3] = edge === 0 ? innerAlpha : 0;
+        }
+      }
+    }
+
+    this.bowMesh.updateVerticesData(VertexBuffer.PositionKind, pos);
+    this.bowMesh.updateVerticesData(VertexBuffer.UVKind, uvs);
+    this.bowMesh.updateVerticesData(VertexBuffer.ColorKind, cols);
+  }
+
+  #updateSternWake(timeS: number): void {
+    const pos = this.#sternPositions;
+    const uvs = this.#sternUvs;
+    const cols = this.#sternColors;
+
+    for (let i = 0; i < WAKE_NODES; i++) {
+      const node = this.#trail[(this.#headIndex + i) % WAKE_NODES];
+      if (!node) continue;
+      const t = i / (WAKE_NODES - 1);
+      const halfW = 1.9 + t * 8.5;
+      const fadeAlong = Math.sin(Math.min(1, t * 8) * (Math.PI / 2)) * Math.pow(1 - t, 1.35);
+      const alpha = clamp(node.strength * fadeAlong * 0.72, 0, 1);
+
+      for (let side = 0; side < 2; side++) {
+        const s = side === 0 ? -1 : 1;
+        const wx = node.x + node.rightX * s * halfW;
+        const wz = node.z + node.rightZ * s * halfW;
+        const wy = sampleWaveHeight(wx, wz, timeS, this.#waves) + 0.07;
+
+        const v = i * 2 + side;
+        const po = v * 3;
+        pos[po] = wx;
+        pos[po + 1] = wy;
+        pos[po + 2] = wz;
+
+        const uo = v * 2;
+        uvs[uo] = side;
+        uvs[uo + 1] = t * 9.0 - this.#uvScroll * 0.65;
+
+        const co = v * 4;
+        cols[co] = 1;
+        cols[co + 1] = 1;
+        cols[co + 2] = 1;
+        cols[co + 3] = alpha;
+      }
+    }
+
+    this.sternMesh.updateVerticesData(VertexBuffer.PositionKind, pos);
+    this.sternMesh.updateVerticesData(VertexBuffer.UVKind, uvs);
+    this.sternMesh.updateVerticesData(VertexBuffer.ColorKind, cols);
+  }
+}
+
+function createRibbonMesh(
+  name: string,
+  scene: Scene,
+  material: StandardMaterial,
+  positions: Float32Array,
+  uvs: Float32Array,
+  colors: Float32Array,
+  indices: Uint32Array,
+): Mesh {
+  const mesh = new Mesh(name, scene);
+  const vd = new VertexData();
+  vd.positions = positions;
+  vd.uvs = uvs;
+  vd.colors = colors;
+  vd.indices = indices;
+  vd.applyToMesh(mesh, true);
+  mesh.hasVertexAlpha = true;
+  mesh.material = material;
+  mesh.isPickable = false;
+  mesh.alwaysSelectAsActiveMesh = true;
+  mesh.doNotSyncBoundingInfo = true;
+  return mesh;
+}
+
+function buildStripIndices(rows: number): Uint32Array {
+  const indices = new Uint32Array((rows - 1) * 6);
+  let k = 0;
+  for (let i = 0; i < rows - 1; i++) {
+    const a = i * 2;
+    const b = a + 1;
+    const c = a + 2;
+    const d = a + 3;
+    indices[k++] = a;
+    indices[k++] = b;
+    indices[k++] = d;
+    indices[k++] = a;
+    indices[k++] = d;
+    indices[k++] = c;
+  }
+  return indices;
+}
+
+function buildBowIndices(rowsPerSide: number): Uint32Array {
+  const quadsPerSide = rowsPerSide - 1;
+  const indices = new Uint32Array(quadsPerSide * 6 * 2);
+  let k = 0;
+  for (let side = 0; side < 2; side++) {
+    const base = side * rowsPerSide * 2;
+    for (let i = 0; i < quadsPerSide; i++) {
+      const a = base + i * 2;
+      const b = a + 1;
+      const c = a + 2;
+      const d = a + 3;
+      indices[k++] = a;
+      indices[k++] = b;
+      indices[k++] = d;
+      indices[k++] = a;
+      indices[k++] = d;
+      indices[k++] = c;
+    }
+  }
+  return indices;
+}
+
+/** Procedural bubbly foam alpha/emissive texture with soft lateral edges. */
+function createFoamTexture(scene: Scene): RawTexture {
+  const size = FOAM_TEX_SIZE;
+  const coarse = generateTileableHeightField(size, 4201, 3, 6);
+  const fine = generateTileableHeightField(size, 4202, 3, 18);
+  const data = new Uint8Array(size * size * 4);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = (x + 0.5) / size;
+      // Lateral feather so ribbon edges never look hard-cut.
+      const lateral = Math.sin(u * Math.PI);
+      const n = (coarse[y * size + x] ?? 0) * 0.55 + (fine[y * size + x] ?? 0) * 0.45;
+      const foam = clamp((n - 0.25) / 0.65, 0, 1) * Math.pow(lateral, 0.75);
+      const v = Math.round(foam * 255);
+      const i = (y * size + x) * 4;
+      data[i] = 255;
+      data[i + 1] = 255;
+      data[i + 2] = 255;
+      data[i + 3] = v;
+    }
+  }
+
+  const tex = RawTexture.CreateRGBATexture(
+    data,
+    size,
+    size,
+    scene,
+    true,
+    false,
+    Texture.TRILINEAR_SAMPLINGMODE,
+  );
+  tex.name = 'wakeFoamTexture';
+  tex.hasAlpha = true;
+  tex.wrapU = Texture.CLAMP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  return tex;
+}

@@ -1,0 +1,534 @@
+/**
+ * Canonical Type VIIC exterior: U 96 (Germaniawerft, Kiel, werk 601) as on its 4th
+ * patrol, 12 Apr - 22 May 1941. Sources, confidence and deviations:
+ * docs/TYPE_VIIC_REFERENCE.md. Pure data and functions (no Babylon): the geometry,
+ * texture and test code all read from here, so a correction happens in one place.
+ *
+ * Model space: metres, +Z toward the bow, +X to starboard, +Y up, origin on the design
+ * waterline at mid-length (LOA). Babylon is left-handed, so +X is starboard when +Z
+ * points forward.
+ */
+
+export const TYPE_VIIC_DIMENSIONS = Object.freeze({
+  lengthOverallM: 67.1,
+  beamM: 6.2,
+  draughtM: 4.74,
+  /** Keel to the top of the bridge bulwark (periscopes and wires excluded). */
+  heightM: 9.6,
+  pressureHullLengthM: 50.5,
+  pressureHullDiameterM: 4.7,
+  frameSpacingM: 0.6,
+});
+
+/** Configuration switches, each tied to a dated source (see the reference doc). */
+export const CANONICAL_CONFIGURATION = Object.freeze({
+  boat: 'U 96',
+  date: '1941-04 / 1941-05 (4th patrol)',
+  conningTower: 'Turm 0',
+  netCutter: true, // removal ordered 1 Mar 1941; U 96 still had it on 22 May 1941
+  breakwaters: false, // removed early on U 96; replaced by a curved line of 26 small vents
+  windDeflector: true, // present on U 96 by April 1941
+  deckGun: '8.8 cm SK C/35, unshielded',
+  flak: 'single 2 cm C/30 on the tower platform',
+  mastAntennaHousing: false, // group 2 boat (U 93 - U 98)
+  airIntakeGrill: 'slat grill SG1',
+  exhaustOutlet: 'style 2 (oval above the rear vent line)',
+  upperColour: 'Dunkelgrau 51',
+  lowerColour: 'Schiffsbodenfarbe III Grau',
+});
+
+const Z_TIP = TYPE_VIIC_DIMENSIONS.lengthOverallM / 2;
+export const BOW_TIP_Z = Z_TIP;
+export const STERN_TIP_Z = -Z_TIP;
+export const KEEL_Y = -TYPE_VIIC_DIMENSIONS.draughtM;
+export const BRIDGE_TOP_Y = TYPE_VIIC_DIMENSIONS.heightM - TYPE_VIIC_DIMENSIONS.draughtM;
+
+/** Paint references (sRGB 0-255, nearest RAL); converted to linear where used. */
+export const PAINT = Object.freeze({
+  dunkelgrau51: [120, 131, 137] as const, // RAL 7000 (naval-encyclopedia RGB)
+  schiffsboden3Grau: [54, 61, 65] as const, // RAL 7016
+  blackPreservative: [28, 26, 24] as const, // Teerfirnis-treated deck, weathered charcoal
+  hatchBlack: [36, 37, 38] as const,
+  rust: [104, 58, 34] as const,
+  rustLight: [150, 96, 58] as const,
+  salt: [214, 214, 206] as const,
+  soot: [30, 29, 28] as const,
+});
+
+// ---------------------------------------------------------------------------
+// Hull lines. Station tables (z -> value) interpolated with a monotone cubic, so
+// the curves never overshoot between stations. Ends of the station range are the
+// stem/stern at the waterline; the deck tips reach BOW_TIP_Z / STERN_TIP_Z through
+// the rake shear below.
+// ---------------------------------------------------------------------------
+
+export const HULL_BOW_STATION_Z = 32.56;
+export const HULL_STERN_STATION_Z = -33.265;
+/** Forward rake of the stem (dz per metre of height) and aft rake of the stern. */
+const BOW_RAKE = 0.36;
+const STERN_RAKE = 0.3;
+
+type Table = readonly (readonly [number, number])[];
+
+const KEEL_TABLE: Table = [
+  [-33.265, -2.35],
+  [-32.5, -2.75],
+  [-31, -3.1],
+  [-29, -3.45],
+  [-26, -3.95],
+  [-22, -4.45],
+  [-17, -4.7],
+  [-12, -4.74],
+  [20, -4.74],
+  [24, -4.66],
+  [27, -4.4],
+  [29.5, -3.85],
+  [31.2, -2.95],
+  [32.1, -1.95],
+  [32.56, -0.9],
+];
+
+const DECK_TABLE: Table = [
+  [-33.25, 0.95],
+  [-30, 1.02],
+  [-20, 1.1],
+  [-10, 1.15],
+  [8, 1.15],
+  [14, 1.25],
+  [20, 1.55],
+  [25, 1.95],
+  [29, 2.35],
+  [32.56, 2.75],
+];
+
+const DECK_HALF_WIDTH_TABLE: Table = [
+  [-33.25, 0.03],
+  [-31, 0.35],
+  [-28, 0.65],
+  [-22, 1.0],
+  [-14, 1.3],
+  [-6, 1.55],
+  [0, 1.65],
+  [6, 1.62],
+  [12, 1.45],
+  [18, 1.15],
+  [24, 0.8],
+  [28.5, 0.48],
+  [31, 0.25],
+  [32.56, 0.03],
+];
+
+const BODY_HALF_WIDTH_TABLE: Table = [
+  [-33.25, 0.05],
+  [-31.5, 0.42],
+  [-29, 0.9],
+  [-25, 1.5],
+  [-20, 1.98],
+  [-14, 2.3],
+  [-8, 2.35],
+  [6, 2.35],
+  [12, 2.25],
+  [18, 1.95],
+  [23, 1.55],
+  [27, 1.1],
+  [30, 0.65],
+  [31.8, 0.3],
+  [32.56, 0.05],
+];
+
+const BODY_MAX_Y_TABLE: Table = [
+  [-33.25, -1.2],
+  [-29, -1.7],
+  [-22, -1.9],
+  [-14, -2.0],
+  [14, -2.0],
+  [24, -1.7],
+  [30, -1.0],
+  [32.56, -0.2],
+];
+
+/** Fullness of the lower section (superellipse exponent): round amidships, V at the ends. */
+const LOWER_FULLNESS_TABLE: Table = [
+  [-33.25, 1.5],
+  [-27, 1.7],
+  [-18, 2.3],
+  [16, 2.3],
+  [27, 1.75],
+  [32.56, 1.45],
+];
+
+const UPPER_FULLNESS_TABLE: Table = [
+  [-33.25, 1.6],
+  [-20, 2.1],
+  [18, 2.1],
+  [32.56, 1.5],
+];
+
+export const SADDLE_TANK = Object.freeze({
+  aftZ: -14.2,
+  foreZ: 13.2,
+  /** Length over which each end rounds off. */
+  endLengthM: 3.2,
+  maxHalfWidthM: TYPE_VIIC_DIMENSIONS.beamM / 2,
+  centreY: -1.45,
+  halfHeightM: 1.75,
+});
+
+/**
+ * Central drainage area: the long free-flooding opening above the saddle tanks.
+ * Port is shorter than starboard (AMP vent-pattern article).
+ */
+export const DRAINAGE_AREA = Object.freeze({
+  bottomY: 0.3,
+  topY: 0.62,
+  depthM: 0.2,
+  starboard: Object.freeze({ aftZ: -12.6, foreZ: 13.2 }),
+  port: Object.freeze({ aftZ: -12.0, foreZ: 11.6 }),
+  ribSpacingM: 0.6,
+});
+
+export type Side = 'port' | 'starboard';
+
+export interface HullStation {
+  readonly keelY: number;
+  readonly deckY: number;
+  readonly deckHalfWidth: number;
+  readonly bodyHalfWidth: number;
+  readonly bodyMaxY: number;
+  readonly lowerFullness: number;
+  readonly upperFullness: number;
+  /** 0..1 saddle tank presence. */
+  readonly saddle: number;
+}
+
+const keelAt = pchip(KEEL_TABLE);
+const deckAt = pchip(DECK_TABLE);
+const deckHalfWidthAt = pchip(DECK_HALF_WIDTH_TABLE);
+const bodyHalfWidthAt = pchip(BODY_HALF_WIDTH_TABLE);
+const bodyMaxYAt = pchip(BODY_MAX_Y_TABLE);
+const lowerFullnessAt = pchip(LOWER_FULLNESS_TABLE);
+const upperFullnessAt = pchip(UPPER_FULLNESS_TABLE);
+
+export function hullStation(z: number): HullStation {
+  const zc = Math.min(HULL_BOW_STATION_Z, Math.max(HULL_STERN_STATION_Z, z));
+  return {
+    keelY: keelAt(zc),
+    deckY: deckAt(zc),
+    deckHalfWidth: deckHalfWidthAt(zc),
+    bodyHalfWidth: bodyHalfWidthAt(zc),
+    bodyMaxY: bodyMaxYAt(zc),
+    lowerFullness: lowerFullnessAt(zc),
+    upperFullness: upperFullnessAt(zc),
+    saddle: saddleFactor(zc),
+  };
+}
+
+export function deckYAt(z: number): number {
+  return deckAt(Math.min(HULL_BOW_STATION_Z, Math.max(HULL_STERN_STATION_Z, z)));
+}
+
+export function deckHalfWidthAtZ(z: number): number {
+  return deckHalfWidthAt(Math.min(HULL_BOW_STATION_Z, Math.max(HULL_STERN_STATION_Z, z)));
+}
+
+function saddleFactor(z: number): number {
+  const { aftZ, foreZ, endLengthM } = SADDLE_TANK;
+  const a = smoothstep(aftZ, aftZ + endLengthM, z);
+  const f = 1 - smoothstep(foreZ - endLengthM, foreZ, z);
+  return Math.min(a, f);
+}
+
+/** Longitudinal shift applied to a hull point at station z and height y (stem/stern rake). */
+export function rakeShift(z: number, y: number): number {
+  if (z > 24) return y * BOW_RAKE * smoothstep(24, HULL_BOW_STATION_Z, z);
+  if (z < -26) return -y * STERN_RAKE * smoothstep(-26, HULL_STERN_STATION_Z, z);
+  return 0;
+}
+
+/** Deck surface point (station solved so that the raked deck reaches world z `zw`). */
+export function deckPointAtWorldZ(zw: number): { stationZ: number; y: number; halfWidth: number } {
+  let lo = HULL_STERN_STATION_Z;
+  let hi = HULL_BOW_STATION_Z;
+  for (let i = 0; i < 40; i++) {
+    const mid = (lo + hi) / 2;
+    if (mid + rakeShift(mid, deckYAt(mid)) < zw) lo = mid;
+    else hi = mid;
+  }
+  const z = (lo + hi) / 2;
+  return { stationZ: z, y: deckYAt(z), halfWidth: deckHalfWidthAtZ(z) };
+}
+
+/**
+ * Half-breadth of the bare hull body (no saddle, no drainage recess) at height y,
+ * clamped to the station's vertical extent.
+ */
+export function bodyHalfWidth(st: HullStation, y: number): number {
+  const { keelY, deckY, bodyHalfWidth: wB, bodyMaxY: yB, deckHalfWidth: wD } = st;
+  if (y <= yB) {
+    const t = Math.min(1, Math.max(0, (yB - y) / Math.max(1e-6, yB - keelY)));
+    return wB * Math.pow(1 - Math.pow(t, st.lowerFullness), 1 / st.lowerFullness);
+  }
+  const t = Math.min(1, Math.max(0, (y - yB) / Math.max(1e-6, deckY - yB)));
+  return wD + (wB - wD) * Math.pow(1 - Math.pow(t, st.upperFullness), 1 / st.upperFullness);
+}
+
+/** Extra half-breadth of the saddle tank at height y. */
+export function saddleBulge(st: HullStation, y: number): number {
+  if (st.saddle <= 0) return 0;
+  const { centreY, maxHalfWidthM } = SADDLE_TANK;
+  const h = saddleHalfHeight(st);
+  const t = (y - centreY) / h;
+  if (Math.abs(t) >= 1) return 0;
+  const base = bodyHalfWidth(st, centreY);
+  return st.saddle * Math.max(0, maxHalfWidthM - base) * Math.pow(1 - t * t, 0.55);
+}
+
+export function saddleHalfHeight(st: HullStation): number {
+  return SADDLE_TANK.halfHeightM * (0.55 + 0.45 * st.saddle);
+}
+
+export function drainageRange(side: Side): { aftZ: number; foreZ: number } {
+  return DRAINAGE_AREA[side];
+}
+
+/** Recess depth of the drainage area at station z (0 outside it). */
+export function drainageDepth(side: Side, z: number): number {
+  const { aftZ, foreZ } = DRAINAGE_AREA[side];
+  return z >= aftZ && z <= foreZ ? DRAINAGE_AREA.depthM : 0;
+}
+
+/** Outer half-breadth (body + saddle) at station z, height y. */
+export function hullHalfWidth(z: number, y: number): number {
+  const st = hullStation(z);
+  return bodyHalfWidth(st, y) + saddleBulge(st, y);
+}
+
+// ---------------------------------------------------------------------------
+// Feature stations (estimated from profile proportions unless the reference doc
+// cites a source). All z in model space.
+// ---------------------------------------------------------------------------
+
+export const TOWER = Object.freeze({
+  baseFrontZ: 6.05,
+  baseAftZ: -3.05,
+  baseHalfWidth: 1.62,
+  sprayDeflectorY: 2.95,
+  floorY: 3.45,
+  /** Platform (Wintergarten) circle for the 2 cm C/30. */
+  platformCentreZ: -0.95,
+  platformRadius: 1.3,
+  bulwarkAftZ: -0.05,
+  topFrontZ: 5.18,
+  topHalfWidth: 1.22,
+  skyPeriscopeZ: 2.95,
+  attackPeriscopeZ: 1.45,
+  uzoZ: 4.35,
+  hatchZ: 0.3,
+});
+
+export const DECK_GUN_Z = 10.9;
+export const NET_CUTTER = Object.freeze({ peakZ: 28.6, peakY: 4.55, rearLegZ: 28.1, midT: 0.45 });
+export const BOW_PLANES = Object.freeze({ z: 27.15, y: -3.05, chordM: 1.15, spanM: 1.75 });
+export const PROPELLERS = Object.freeze({ z: -30.35, y: -2.9, x: 1.62, radius: 0.81, blades: 3 });
+export const STERN_PLANES = Object.freeze({ z: -32.0, y: -2.9, chordM: 1.2, halfSpanM: 3.3 });
+export const RUDDERS = Object.freeze({
+  z: -32.55,
+  x: 1.62,
+  bottomY: -3.75,
+  topY: -2.05,
+  chordM: 1.1,
+});
+export const ANCHOR = Object.freeze({ side: 'starboard' as Side, z: 30.55, y: 0.55 });
+export const STERN_WIRE_POST_Z = -31.0;
+
+// ---------------------------------------------------------------------------
+// Free-flooding vents (AMP "Type VIIC Free-Flooding Vent Patterns"): counts per
+// side are boat-specific where U 96 is listed, batch-inferred (U 93/U 94) otherwise.
+// ---------------------------------------------------------------------------
+
+export type VentShape = 'oval' | 'round';
+
+export interface Vent {
+  readonly side: Side;
+  readonly z: number;
+  readonly y: number;
+  /** Size along the hull (z) and vertically, metres. */
+  readonly length: number;
+  readonly height: number;
+  readonly shape: VentShape;
+}
+
+const VENT_SPACING_M = 0.62;
+const MAIN_VENT = { length: 0.42, height: 0.15 };
+const MEDIUM_VENT = { length: 0.26, height: 0.12 };
+
+function row(
+  side: Side,
+  count: number,
+  firstZ: number,
+  stepZ: number,
+  y: (z: number) => number,
+  size: { length: number; height: number },
+  shape: VentShape = 'oval',
+): Vent[] {
+  const out: Vent[] = [];
+  for (let i = 0; i < count; i++) {
+    const z = firstZ + i * stepZ;
+    out.push({ side, z, y: y(z), length: size.length, height: size.height, shape });
+  }
+  return out;
+}
+
+function pairs(
+  side: Side,
+  count: number,
+  fromZ: number,
+  toZ: number,
+  y: (z: number) => number,
+  size: { length: number; height: number },
+): Vent[] {
+  const out: Vent[] = [];
+  const pairCount = count / 2;
+  const step = (toZ - fromZ) / Math.max(1, pairCount - 1);
+  for (let p = 0; p < pairCount; p++) {
+    const c = fromZ + p * step;
+    for (const dz of [-0.17, 0.17])
+      out.push({
+        side,
+        z: c + dz,
+        y: y(c + dz),
+        length: size.length,
+        height: size.height,
+        shape: 'oval',
+      });
+  }
+  return out;
+}
+
+const belowDeck = (offset: number) => (z: number) => deckYAt(z) - offset;
+const at = (y: number) => () => y;
+
+function sideVents(side: Side): Vent[] {
+  const vents: Vent[] = [];
+  const drain = DRAINAGE_AREA[side];
+  // Forward main group (port T20/B16, starboard T21/B14 for U 96), ending just ahead of
+  // the drainage area; bottom row aft-aligned with the top row.
+  const top = side === 'port' ? 20 : 21;
+  const bottom = side === 'port' ? 16 : 14;
+  const lastZ = drain.foreZ + 0.35;
+  vents.push(...row(side, top, lastZ, VENT_SPACING_M, belowDeck(0.24), MAIN_VENT));
+  vents.push(...row(side, bottom, lastZ, VENT_SPACING_M, belowDeck(0.47), MAIN_VENT));
+  if (side === 'starboard') {
+    // "Vent X": single vent above the top row, over the 12th vent from the front.
+    const z12 = lastZ + (top - 12) * VENT_SPACING_M;
+    vents.push({ side, z: z12, y: deckYAt(z12) - 0.06, ...MAIN_VENT, height: 0.09, shape: 'oval' });
+  }
+  // Curved line of 26 small round vents that replaced the breakwaters (U 96: unpaired),
+  // above the forward part of the drainage area, outboard of the deck gun.
+  for (let i = 0; i < 26; i++) {
+    const t = i / 25;
+    const z = DECK_GUN_Z + 2.7 - t * 5.4;
+    const y = deckYAt(z) - 0.27 - 0.2 * Math.sin(t * Math.PI);
+    const d = 0.065 + 0.03 * Math.sin(t * Math.PI);
+    vents.push({ side, z, y, length: d, height: d, shape: 'round' });
+  }
+  // Medium vents above the drainage area, early paired style (U 93/U 94: T16/B10).
+  vents.push(...pairs(side, 16, DECK_GUN_Z - 3.4, drain.aftZ + 0.6, belowDeck(0.2), MEDIUM_VENT));
+  vents.push(...pairs(side, 10, DECK_GUN_Z - 4.4, drain.aftZ + 1.4, belowDeck(0.38), MEDIUM_VENT));
+  // Three elongated vents just above the rear of the saddle tanks.
+  vents.push(
+    ...row(side, 3, SADDLE_TANK.aftZ + 0.2, 0.75, at(0.38), { length: 0.55, height: 0.12 }),
+  );
+  // Rear main group: unbroken line of 25 (earliest VIICs); rearmost almost circular.
+  const rear = row(side, 25, -14.9, -0.6, belowDeck(0.42), MAIN_VENT);
+  const last = rear.pop()!;
+  rear.push({ ...last, length: 0.16 });
+  vents.push(...rear);
+  // Single vent above the line just forward of the exhaust outlet.
+  vents.push({
+    side,
+    z: EXHAUST_Z + 0.75,
+    y: deckYAt(EXHAUST_Z + 0.75) - 0.2,
+    ...MAIN_VENT,
+    shape: 'oval',
+  });
+  // Bow pattern B: 8 paired medium vents between the torpedo doors, ten double rows of
+  // paired elongated vents above the upper doors.
+  vents.push(...pairs(side, 8, 28.75, 31.0, at(-1.95), { length: 0.2, height: 0.11 }));
+  vents.push(...pairs(side, 10, 28.35, 31.15, at(-0.86), { length: 0.17, height: 0.055 }));
+  vents.push(...pairs(side, 10, 28.35, 31.15, at(-0.72), { length: 0.17, height: 0.055 }));
+  // Twelve small circular vents well above the upper torpedo door (Germaniawerft: unpaired).
+  vents.push(...row(side, 12, 28.2, 0.27, at(0.32), { length: 0.075, height: 0.075 }, 'round'));
+  // Vents next to the stem: three to port (third offset), two to starboard.
+  vents.push({ side, z: 32.0, y: -0.48, length: 0.2, height: 0.1, shape: 'oval' });
+  vents.push({ side, z: 31.72, y: -0.48, length: 0.2, height: 0.1, shape: 'oval' });
+  if (side === 'port')
+    vents.push({ side, z: 31.44, y: -0.4, length: 0.2, height: 0.1, shape: 'oval' });
+  // Behind the bow planes and near the stern planes (pattern after U 995; approximate).
+  vents.push(...row(side, 7, 26.45, -0.24, at(-2.35), { length: 0.18, height: 0.08 }));
+  vents.push(...row(side, 7, 26.45, -0.24, at(-2.6), { length: 0.18, height: 0.08 }));
+  vents.push(...row(side, 6, -27.9, -0.26, at(-1.25), { length: 0.18, height: 0.08 }));
+  vents.push(...row(side, 6, -27.9, -0.26, at(-1.5), { length: 0.18, height: 0.08 }));
+  // Two sets of three aft of the rudders, the stern torpedo door between them.
+  vents.push(...row(side, 3, -31.75, -0.27, at(-1.35), { length: 0.2, height: 0.09 }));
+  vents.push(...row(side, 3, -31.75, -0.27, at(-2.3), { length: 0.2, height: 0.09 }));
+  return vents;
+}
+
+/** Diesel exhaust outlet (style 2), one per side above the rear vent line. */
+export const EXHAUST_Z = -21.6;
+export const EXHAUST = Object.freeze({ length: 0.55, height: 0.2, offsetBelowDeck: 0.17 });
+
+let ventCache: readonly Vent[] | null = null;
+
+export function vents(): readonly Vent[] {
+  ventCache ??= Object.freeze([...sideVents('starboard'), ...sideVents('port')]);
+  return ventCache;
+}
+
+// ---------------------------------------------------------------------------
+// Math helpers.
+// ---------------------------------------------------------------------------
+
+export function smoothstep(e0: number, e1: number, x: number): number {
+  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
+}
+
+/** Monotone cubic (Fritsch-Carlson) interpolation; clamps outside the table. */
+export function pchip(table: Table): (x: number) => number {
+  const n = table.length;
+  const xs = table.map(([x]) => x);
+  const ys = table.map(([, y]) => y);
+  const d: number[] = [];
+  const m: number[] = [];
+  for (let i = 0; i < n - 1; i++) d.push((ys[i + 1]! - ys[i]!) / (xs[i + 1]! - xs[i]!));
+  for (let i = 0; i < n; i++) {
+    if (i === 0) m.push(d[0] ?? 0);
+    else if (i === n - 1) m.push(d[n - 2] ?? 0);
+    else if (d[i - 1]! * d[i]! <= 0) m.push(0);
+    else {
+      const h0 = xs[i]! - xs[i - 1]!;
+      const h1 = xs[i + 1]! - xs[i]!;
+      const w1 = 2 * h1 + h0;
+      const w2 = h1 + 2 * h0;
+      m.push((w1 + w2) / (w1 / d[i - 1]! + w2 / d[i]!));
+    }
+  }
+  return (x: number): number => {
+    if (x <= xs[0]!) return ys[0]!;
+    if (x >= xs[n - 1]!) return ys[n - 1]!;
+    let i = 0;
+    while (x > xs[i + 1]!) i++;
+    const h = xs[i + 1]! - xs[i]!;
+    const t = (x - xs[i]!) / h;
+    const t2 = t * t;
+    const t3 = t2 * t;
+    return (
+      (2 * t3 - 3 * t2 + 1) * ys[i]! +
+      (t3 - 2 * t2 + t) * h * m[i]! +
+      (-2 * t3 + 3 * t2) * ys[i + 1]! +
+      (t3 - t2) * h * m[i + 1]!
+    );
+  };
+}

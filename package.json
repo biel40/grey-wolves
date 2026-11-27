@@ -1,0 +1,44 @@
+{
+  "name": "grey-wolves",
+  "private": true,
+  "version": "0.1.0",
+  "description": "GREY WOLVES - a lightweight WWII naval simulator for the web (Babylon.js + TypeScript).",
+  "type": "module",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "scripts": {
+    "start": "vite",
+    "dev": "vite",
+    "build": "npm run typecheck && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.simulation.json",
+    "lint": "oxlint",
+    "lint:fix": "oxlint --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:affected": "node scripts/test-impact.mjs affected",
+    "test:full": "node scripts/test-impact.mjs full",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "check": "npm run typecheck && npm run lint && npm run format:check && npm run test:full",
+    "icons": "node scripts/generate-icons.mjs",
+    "codemap": "node scripts/codemap.mjs"
+  },
+  "devDependencies": {
+    "@vitest/coverage-v8": "^5.1.2",
+    "happy-dom": "^21.0.4",
+    "oxlint": "^1.95.0",
+    "prettier": "^3.10.1",
+    "typescript": "~7.0.2",
+    "vite": "^8.3.6",
+    "vite-plugin-pwa": "^2.0.0",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@babylonjs/core": "^9.37.2",
+    "@babylonjs/loaders": "^9.37.2",
+    "@babylonjs/materials": "^9.37.2"
+  }
+}

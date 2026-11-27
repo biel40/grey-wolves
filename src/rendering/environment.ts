@@ -1,0 +1,317 @@
+import { VertexBuffer } from '@babylonjs/core/Buffers/buffer';
+import { Constants } from '@babylonjs/core/Engines/constants';
+import { DirectionalLight } from '@babylonjs/core/Lights/directionalLight';
+import { HemisphericLight } from '@babylonjs/core/Lights/hemisphericLight';
+import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
+import { RawCubeTexture } from '@babylonjs/core/Materials/Textures/rawCubeTexture';
+import { Texture } from '@babylonjs/core/Materials/Textures/texture';
+import { Color3, Color4 } from '@babylonjs/core/Maths/math.color';
+import { Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { CreateSphere } from '@babylonjs/core/Meshes/Builders/sphereBuilder';
+import { Mesh } from '@babylonjs/core/Meshes/mesh';
+import { Scene } from '@babylonjs/core/scene';
+import type { LightingConfig } from './lighting.ts';
+
+const ENV_CUBE_SIZE = 32;
+
+/**
+ * Sky dome, directional/hemispheric lights, offline procedural PBR environment
+ * cubemap and air/underwater fog. Supports live switching across lighting presets
+ * (day, overcast, sunset, night) with zero network requests.
+ */
+export class Environment {
+  readonly #scene: Scene;
+  readonly #sky: Mesh;
+  readonly #skyRadiusM: number;
+  readonly #skyColors: Float32Array;
+  readonly #sun: DirectionalLight;
+  readonly #skylight: HemisphericLight;
+  readonly #clearAir = new Color4(0, 0, 0, 1);
+  readonly #clearWater = new Color4(0, 0, 0, 1);
+  #envTexture: RawCubeTexture | null = null;
+  #lighting: LightingConfig;
+  #underwater: boolean | null = null;
+
+  constructor(scene: Scene, skyRadiusM: number, lighting: LightingConfig) {
+    this.#scene = scene;
+    this.#skyRadiusM = skyRadiusM;
+    this.#lighting = lighting;
+
+    scene.fogMode = Scene.FOGMODE_EXP2;
+
+    this.#skylight = new HemisphericLight('skylight', new Vector3(0, 1, 0), scene);
+    this.#skylight.specular = Color3.Black();
+
+    this.#sun = new DirectionalLight('sun', lighting.sunDirection.clone(), scene);
+
+    const { dome, colors } = createSkyDome(scene, skyRadiusM);
+    this.#sky = dome;
+    this.#skyColors = colors;
+
+    this.applyLighting(lighting);
+    this.setUnderwater(false);
+  }
+
+  get lighting(): LightingConfig {
+    return this.#lighting;
+  }
+
+  /** Applies a lighting preset (sky, sun/moon, skylight, fog, PBR IBL cubemap). */
+  applyLighting(lighting: LightingConfig): void {
+    this.#lighting = lighting;
+    const scene = this.#scene;
+
+    scene.ambientColor.copyFrom(lighting.ambientColor);
+    scene.environmentIntensity = lighting.environmentIntensity;
+
+    this.#skylight.diffuse.copyFrom(lighting.skyLightColor);
+    this.#skylight.groundColor.copyFrom(lighting.groundBounceColor);
+    this.#skylight.intensity = lighting.skyLightIntensity;
+
+    this.#sun.direction.copyFrom(lighting.sunDirection);
+    this.#sun.diffuse.copyFrom(lighting.sunColor);
+    this.#sun.specular.copyFrom(lighting.sunColor);
+    this.#sun.intensity = lighting.sunIntensity;
+
+    this.#clearAir.set(lighting.horizonHaze.r, lighting.horizonHaze.g, lighting.horizonHaze.b, 1);
+    this.#clearWater.set(
+      lighting.underwaterFog.r,
+      lighting.underwaterFog.g,
+      lighting.underwaterFog.b,
+      1,
+    );
+
+    updateSkyDomeColors(this.#sky, this.#skyRadiusM, this.#skyColors, lighting);
+
+    const prevEnv = this.#envTexture;
+    if (scene.getEngine().getRenderingCanvas()) {
+      this.#envTexture = createProceduralEnvironmentCube(scene, lighting);
+      scene.environmentTexture = this.#envTexture;
+    } else {
+      this.#envTexture = null;
+      scene.environmentTexture = null;
+    }
+    prevEnv?.dispose();
+
+    // Re-apply active fog state immediately.
+    const currentUnderwater = this.#underwater ?? false;
+    this.#underwater = null;
+    this.setUnderwater(currentUnderwater);
+  }
+
+  /** Switches atmosphere when the camera crosses the sea surface. Cheap no-op otherwise. */
+  setUnderwater(underwater: boolean): void {
+    if (this.#underwater === underwater) return;
+    this.#underwater = underwater;
+    const scene = this.#scene;
+    const lighting = this.#lighting;
+    if (underwater) {
+      scene.fogColor.copyFrom(lighting.underwaterFog);
+      scene.fogDensity = lighting.fogDensityUnderwater;
+      scene.clearColor = this.#clearWater;
+    } else {
+      scene.fogColor.copyFrom(lighting.horizonHaze);
+      scene.fogDensity = lighting.fogDensityAir;
+      scene.clearColor = this.#clearAir;
+    }
+    this.#sky.setEnabled(!underwater);
+  }
+
+  dispose(): void {
+    this.#envTexture?.dispose();
+    this.#envTexture = null;
+  }
+}
+
+function createSkyDome(scene: Scene, radiusM: number): { dome: Mesh; colors: Float32Array } {
+  const dome = CreateSphere(
+    'skyDome',
+    { diameter: radiusM * 2, segments: 24, sideOrientation: Mesh.BACKSIDE },
+    scene,
+  );
+  const positions = dome.getVerticesData(VertexBuffer.PositionKind) ?? [];
+  const colors = new Float32Array((positions.length / 3) * 4);
+  dome.setVerticesData(VertexBuffer.ColorKind, colors, true);
+
+  const material = new StandardMaterial('skyMaterial', scene);
+  material.disableLighting = true;
+  material.diffuseColor = Color3.Black();
+  material.specularColor = Color3.Black();
+  material.emissiveColor = Color3.White();
+  material.fogEnabled = false;
+  material.backFaceCulling = false;
+  material.freeze();
+
+  dome.material = material;
+  dome.infiniteDistance = true;
+  dome.applyFog = false;
+  dome.isPickable = false;
+  dome.alwaysSelectAsActiveMesh = true;
+  return { dome, colors };
+}
+
+function updateSkyDomeColors(
+  dome: Mesh,
+  radiusM: number,
+  colors: Float32Array,
+  lighting: LightingConfig,
+): void {
+  const positions = dome.getVerticesData(VertexBuffer.PositionKind);
+  if (!positions) return;
+  const { horizonHaze, skyLowerBand, skyZenith, abyss, sunDirection, sunColor, sunIntensity } =
+    lighting;
+  // Direction toward the sun/moon in the sky (opposite of light travel direction).
+  const sunX = -sunDirection.x;
+  const sunY = -sunDirection.y;
+  const sunZ = -sunDirection.z;
+  const glowScale = Math.min(0.65, sunIntensity * 0.25);
+
+  const count = positions.length / 3;
+  for (let v = 0; v < count; v++) {
+    const px = (positions[v * 3] ?? 0) / radiusM;
+    const py = (positions[v * 3 + 1] ?? 0) / radiusM;
+    const pz = (positions[v * 3 + 2] ?? 0) / radiusM;
+
+    let r: number;
+    let g: number;
+    let b: number;
+    if (py >= 0) {
+      const t1 = Math.min(1, py / 0.14);
+      const t2 = Math.min(1, Math.max(0, (py - 0.14) / 0.58));
+      r = lerp(lerp(horizonHaze.r, skyLowerBand.r, t1), skyZenith.r, t2);
+      g = lerp(lerp(horizonHaze.g, skyLowerBand.g, t1), skyZenith.g, t2);
+      b = lerp(lerp(horizonHaze.b, skyLowerBand.b, t1), skyZenith.b, t2);
+
+      // Soft atmospheric sun/moon glow around the light azimuth.
+      const sunDot = Math.max(0, px * sunX + py * sunY + pz * sunZ);
+      const halo = Math.pow(sunDot, 14) * glowScale;
+      r = Math.min(1, r + sunColor.r * halo);
+      g = Math.min(1, g + sunColor.g * halo);
+      b = Math.min(1, b + sunColor.b * halo);
+    } else {
+      const t = Math.min(1, Math.max(0, (-py - 0.15) / 0.25));
+      r = lerp(horizonHaze.r, abyss.r, t);
+      g = lerp(horizonHaze.g, abyss.g, t);
+      b = lerp(horizonHaze.b, abyss.b, t);
+    }
+    const o = v * 4;
+    colors[o] = r;
+    colors[o + 1] = g;
+    colors[o + 2] = b;
+    colors[o + 3] = 1;
+  }
+  dome.updateVerticesData(VertexBuffer.ColorKind, colors);
+}
+
+/**
+ * Generates an offline 32x32x6 RGBA cubemap matching the active Atlantic sky/sea
+ * lighting so Babylon PBRMaterials get realistic reflections on wet paint, glass,
+ * steel and bronze with zero external files.
+ */
+function createProceduralEnvironmentCube(scene: Scene, lighting: LightingConfig): RawCubeTexture {
+  const size = ENV_CUBE_SIZE;
+  const faces: Uint8Array[] = [];
+  const { horizonHaze, skyLowerBand, skyZenith, seaDeep, sunDirection, sunColor, sunIntensity } =
+    lighting;
+  const sunX = -sunDirection.x;
+  const sunY = -sunDirection.y;
+  const sunZ = -sunDirection.z;
+
+  for (let face = 0; face < 6; face++) {
+    const data = new Uint8Array(size * size * 4);
+    for (let y = 0; y < size; y++) {
+      const v = ((y + 0.5) / size) * 2 - 1;
+      for (let x = 0; x < size; x++) {
+        const u = ((x + 0.5) / size) * 2 - 1;
+        const [dx, dy, dz] = cubeFaceDir(face, u, v);
+        let r: number;
+        let g: number;
+        let b: number;
+        if (dy >= 0) {
+          const t1 = Math.min(1, dy / 0.2);
+          const t2 = Math.min(1, Math.max(0, (dy - 0.2) / 0.65));
+          r = lerp(lerp(horizonHaze.r, skyLowerBand.r, t1), skyZenith.r, t2);
+          g = lerp(lerp(horizonHaze.g, skyLowerBand.g, t1), skyZenith.g, t2);
+          b = lerp(lerp(horizonHaze.b, skyLowerBand.b, t1), skyZenith.b, t2);
+          const sunDot = Math.max(0, dx * sunX + dy * sunY + dz * sunZ);
+          const lobe = Math.pow(sunDot, 16) * sunIntensity * 0.45;
+          r += sunColor.r * lobe;
+          g += sunColor.g * lobe;
+          b += sunColor.b * lobe;
+        } else {
+          const t = Math.min(1, -dy / 0.35);
+          r = lerp(horizonHaze.r * 0.55, seaDeep.r, t);
+          g = lerp(horizonHaze.g * 0.55, seaDeep.g, t);
+          b = lerp(horizonHaze.b * 0.55, seaDeep.b, t);
+        }
+        const i = (y * size + x) * 4;
+        data[i] = byte(r);
+        data[i + 1] = byte(g);
+        data[i + 2] = byte(b);
+        data[i + 3] = 255;
+      }
+    }
+    faces.push(data);
+  }
+
+  const cube = new RawCubeTexture(
+    scene,
+    faces,
+    size,
+    Constants.TEXTUREFORMAT_RGBA,
+    Constants.TEXTURETYPE_UNSIGNED_BYTE,
+    true,
+    false,
+    Texture.TRILINEAR_SAMPLINGMODE,
+  );
+  cube.name = `envCube_${lighting.id}`;
+  return cube;
+}
+
+function cubeFaceDir(face: number, u: number, v: number): [number, number, number] {
+  let x = 0;
+  let y = 0;
+  let z = 0;
+  switch (face) {
+    case 0: // +X
+      x = 1;
+      y = -v;
+      z = -u;
+      break;
+    case 1: // -X
+      x = -1;
+      y = -v;
+      z = u;
+      break;
+    case 2: // +Y
+      x = u;
+      y = 1;
+      z = v;
+      break;
+    case 3: // -Y
+      x = u;
+      y = -1;
+      z = -v;
+      break;
+    case 4: // +Z
+      x = u;
+      y = -v;
+      z = 1;
+      break;
+    default: // -Z
+      x = -u;
+      y = -v;
+      z = -1;
+      break;
+  }
+  const invLen = 1 / Math.hypot(x, y, z);
+  return [x * invLen, y * invLen, z * invLen];
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+function byte(v: number): number {
+  return Math.round(Math.min(1, Math.max(0, v)) * 255);
+}

@@ -1,0 +1,66 @@
+# Type VIIC historical reference
+
+Canonical configuration for the playable boat, its sources, and what is still uncertain. The
+values in code live in `src/rendering/uboat/typeVIIC.ts`. Status: research done; the model
+generator, PBR materials and Web Worker texture loader are **wired into the renderer**
+(see [PROJECT_STATE](PROJECT_STATE.md)). Visual photo comparison is pending owner browser review.
+
+## Canonical boat and date
+
+**U 96** (Germaniawerft, Kiel, werk 601; commissioned 14 Sep 1940; 7th Flotilla, St Nazaire),
+as on its **4th patrol, 12 Apr – 22 May 1941**. It is a well-photographed early VIIC, and its
+configuration on that patrol matches the owner's reference image (net cutter, wind deflector,
+round vents in place of breakwaters).
+
+## Verified facts used
+
+| Item                      | Value                                                                                                                                                                           | Source                               |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| Length o/a, pressure hull | 67.10 m, 50.50 m                                                                                                                                                                | uboat.net VIIC page                  |
+| Beam o/a, pressure hull   | 6.20 m, 4.70 m                                                                                                                                                                  | uboat.net                            |
+| Draught, height           | 4.74 m, 9.60 m                                                                                                                                                                  | uboat.net                            |
+| Deck gun                  | 8.8 cm SK C/35, unshielded, forward of the tower                                                                                                                                | Wikipedia SK C/35                    |
+| Flak                      | single 2 cm C/30 on the tower's aft platform                                                                                                                                    | Wikipedia Type VII / U 96            |
+| Tower                     | Turm 0 (standard on early VIICs, 1940–42)                                                                                                                                       | AMP Type VII modifications           |
+| Net cutter                | removal ordered 1 Mar 1941; U 96 still had it on 22 May 1941                                                                                                                    | AMP modifications                    |
+| Breakwaters               | removed early on U 96; replaced by a curved line of 26 unpaired round vents                                                                                                     | AMP modifications, AMP vent patterns |
+| Wind deflector            | fitted to U 96 by Apr 1941                                                                                                                                                      | AMP modifications                    |
+| Group 2 boat (U 93–U 98)  | slat grill SG1, no mast antenna housing, coping at the front only, one long railing seat per side, no L-shaped rear aerial connectors, extra wires on the port aft jumping wire | AMP modifications                    |
+| Jumping wires             | radio aerial, three porcelain insulators at each end                                                                                                                            | U-boat Archive VIIC manual           |
+| Forward vents             | port T20/B16, starboard T21/B14                                                                                                                                                 | AMP vent patterns                    |
+| Rear vents                | unbroken line of 25; rearmost almost circular                                                                                                                                   | AMP vent patterns                    |
+| Exhaust outlet            | style 2 (oval above the rear vent line)                                                                                                                                         | AMP vent patterns                    |
+| Bow vents                 | pattern B; 12 unpaired round vents above the upper doors; 3 port / 2 starboard by the stem                                                                                      | AMP vent patterns                    |
+| Drainage area             | port side shorter than starboard; frames every 60 cm                                                                                                                            | AMP vent patterns                    |
+| Upper colour              | Dunkelgrau 51 (RAL 7000) for U 96, Apr and Oct 1941 (author's educated guess)                                                                                                   | AMP colours                          |
+| Lower hull                | Schiffsbodenfarbe III Grau (RAL 7016); **no boot-topping**                                                                                                                      | AMP colours (1940/41/44 regulations) |
+| Deck                      | cheap wood treated with black Teerfirnis; weathers to charcoal, then brown; metal hatches black                                                                                 | AMP colours                          |
+| Weathering                | rust streaks on saddle-tank tops and at the tower foot, salt streaks, soot aft of the exhausts, scum line                                                                       | AMP colours                          |
+
+## Estimated, not verified
+
+- Station-by-station hull lines (keel, sheer, deck width, saddle-tank extent), tower plan
+  shape, and the positions of the gun, hatches, bollards, KDB, planes, rudders and propellers.
+  These are proportioned from photographs, not from a lines plan.
+- The exact z positions of the vent groups. The counts are sourced; their stations are estimated.
+- The medium vents above the drainage area use the U 93/U 94 pattern (T16/B10, paired); U 96 is
+  not listed.
+- The D/F loop sits to starboard. This comes from general VIIC references, not a U 96 photo.
+- The anchor is on the starboard side, as in the owner's reference image.
+- Propeller diameter and pitch.
+- The extra mid-height railing bar (ordered 3 Feb 1941) is assumed fitted.
+
+## Deliberate omissions
+
+- The laughing sawfish emblem (added after the 3rd patrol) is left out because its colour is
+  unresolved; sources cite red, blue, green and black.
+- The war ensign is not modelled; the flagstaff is empty.
+- The exhaust shroud (style 3), which U 96 received "at some stage", has no date, so it is left out.
+
+## Sources
+
+- uboat.net: Type VIIC, Type VIIC/41, U 96, U 995 pages.
+- Wikipedia: Type VII submarine, German submarine U-96 (1940), 8.8 cm SK C/35, 2 cm Flak 30.
+- naval-encyclopedia.com: Type VIIC class.
+- Accurate Model Parts (hosted on uboatarchive.net, Modeling section): Type VII U-Boat
+  Modifications; Kriegsmarine U-Boat Colours & Markings; Type VIIC Free-Flooding Vent Patterns.

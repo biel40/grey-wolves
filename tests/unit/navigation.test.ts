@@ -1,0 +1,211 @@
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_SUBMARINE_CONFIG as CFG } from '../../src/simulation/config.ts';
+import {
+  applyHelmCommand,
+  currentMaxForwardSpeedMps,
+  getDiveState,
+  sanitizeState,
+  stepSubmarine,
+} from '../../src/simulation/navigation.ts';
+import type { SubmarineState } from '../../src/simulation/types.ts';
+
+const DT = 1 / 30;
+
+function state(overrides: Partial<SubmarineState> = {}): SubmarineState {
+  return {
+    positionM: { x: 0, z: 0 },
+    headingDeg: 0,
+    speedMps: 0,
+    depthM: 0,
+    targetHeadingDeg: 0,
+    targetSpeedMps: 0,
+    targetDepthM: 0,
+    ...overrides,
+  };
+}
+
+function run(
+  s: SubmarineState,
+  seconds: number,
+  each?: (s: SubmarineState) => void,
+): SubmarineState {
+  let current = s;
+  const steps = Math.round(seconds / DT);
+  for (let i = 0; i < steps; i++) {
+    current = stepSubmarine(current, CFG, DT);
+    each?.(current);
+  }
+  return current;
+}
+
+describe('speed', () => {
+  it('accelerates gradually, never jumping to the ordered speed', () => {
+    const start = state({ targetSpeedMps: CFG.maxSpeedSurfacedMps });
+    const after1 = stepSubmarine(start, CFG, DT);
+    expect(after1.speedMps).toBeCloseTo(CFG.accelerationMps2 * DT, 10);
+    let previous = 0;
+    run(start, 120, (s) => {
+      expect(s.speedMps - previous).toBeLessThanOrEqual(CFG.accelerationMps2 * DT + 1e-12);
+      previous = s.speedMps;
+    });
+    expect(previous).toBeCloseTo(CFG.maxSpeedSurfacedMps, 6);
+  });
+
+  it('decelerates gradually to stop', () => {
+    const end = run(state({ speedMps: 5, targetSpeedMps: 0 }), 10);
+    expect(end.speedMps).toBeCloseTo(5 - CFG.decelerationMps2 * 10, 6);
+    expect(run(end, 60).speedMps).toBe(0);
+  });
+
+  it('clamps speed orders to configured limits', () => {
+    const s = state();
+    expect(applyHelmCommand(s, { type: 'setSpeed', speedMps: 999 }, CFG).targetSpeedMps).toBe(
+      CFG.maxSpeedSurfacedMps,
+    );
+    expect(applyHelmCommand(s, { type: 'setSpeed', speedMps: -999 }, CFG).targetSpeedMps).toBe(
+      -CFG.maxReverseSpeedMps,
+    );
+  });
+
+  it('ignores non-finite orders', () => {
+    const s = state({ targetSpeedMps: 2 });
+    expect(applyHelmCommand(s, { type: 'setSpeed', speedMps: Number.NaN }, CFG)).toBe(s);
+    expect(applyHelmCommand(s, { type: 'setHeading', headingDeg: Infinity }, CFG)).toBe(s);
+    expect(applyHelmCommand(s, { type: 'setDepth', depthM: Number.NaN }, CFG)).toBe(s);
+  });
+
+  it('is limited to the submerged maximum while submerged, decaying gradually', () => {
+    expect(currentMaxForwardSpeedMps(0, CFG)).toBe(CFG.maxSpeedSurfacedMps);
+    expect(currentMaxForwardSpeedMps(20, CFG)).toBe(CFG.maxSpeedSubmergedMps);
+    const submergedFast = state({ depthM: 30, targetDepthM: 30, speedMps: 8, targetSpeedMps: 9 });
+    const after1 = stepSubmarine(submergedFast, CFG, DT);
+    expect(after1.speedMps).toBeLessThan(8);
+    expect(after1.speedMps).toBeGreaterThan(8 - 0.1);
+    expect(run(submergedFast, 60).speedMps).toBeCloseTo(CFG.maxSpeedSubmergedMps, 6);
+  });
+
+  it('never exceeds hard limits under any order sequence', () => {
+    let s = state();
+    const orders = [50, -50, 3, 9.1, -2, 20];
+    for (const speedMps of orders) {
+      s = applyHelmCommand(s, { type: 'setSpeed', speedMps }, CFG);
+      s = applyHelmCommand(s, { type: 'setDepth', depthM: speedMps * 40 }, CFG);
+      s = run(s, 30, (x) => {
+        expect(x.speedMps).toBeLessThanOrEqual(CFG.maxSpeedSurfacedMps);
+        expect(x.speedMps).toBeGreaterThanOrEqual(-CFG.maxReverseSpeedMps);
+        expect(x.depthM).toBeGreaterThanOrEqual(0);
+        expect(x.depthM).toBeLessThanOrEqual(CFG.maxDepthM);
+      });
+    }
+  });
+});
+
+describe('heading', () => {
+  it('turns gradually and settles exactly on the ordered heading', () => {
+    const start = state({
+      speedMps: CFG.fullRudderSpeedMps,
+      targetSpeedMps: CFG.fullRudderSpeedMps,
+      targetHeadingDeg: 90,
+    });
+    const after1 = stepSubmarine(start, CFG, DT);
+    expect(after1.headingDeg).toBeGreaterThan(0);
+    expect(after1.headingDeg).toBeLessThanOrEqual(CFG.maxTurnRateDegPerS * DT + 1e-12);
+    expect(run(start, 120).headingDeg).toBe(90);
+  });
+
+  it('takes the shortest way across north', () => {
+    const start = state({ headingDeg: 350, speedMps: 4, targetSpeedMps: 4, targetHeadingDeg: 10 });
+    const after = stepSubmarine(start, CFG, DT);
+    expect(after.headingDeg).toBeGreaterThan(350);
+    const end = run(start, 60, (s) => {
+      expect(s.headingDeg).toBeGreaterThanOrEqual(0);
+      expect(s.headingDeg).toBeLessThan(360);
+      const ok = s.headingDeg >= 350 || s.headingDeg <= 10;
+      expect(ok).toBe(true);
+    });
+    expect(end.headingDeg).toBe(10);
+  });
+
+  it('turns slower at low speed but still answers the helm (accessibility aid)', () => {
+    const slow = stepSubmarine(state({ targetHeadingDeg: 90 }), CFG, DT);
+    const fast = stepSubmarine(
+      state({ speedMps: 6, targetSpeedMps: 6, targetHeadingDeg: 90 }),
+      CFG,
+      DT,
+    );
+    expect(slow.headingDeg).toBeGreaterThan(0);
+    expect(slow.headingDeg).toBeLessThan(fast.headingDeg);
+  });
+
+  it('normalizes ordered headings', () => {
+    const s = applyHelmCommand(state(), { type: 'setHeading', headingDeg: -45 }, CFG);
+    expect(s.targetHeadingDeg).toBe(315);
+  });
+});
+
+describe('depth', () => {
+  it('dives gradually within the dive rate and settles on the ordered depth', () => {
+    const start = state({ targetDepthM: 40 });
+    let previous = 0;
+    const end = run(start, 200, (s) => {
+      expect(s.depthM - previous).toBeLessThanOrEqual(CFG.diveRateMps * DT + 1e-12);
+      expect(s.depthM).toBeLessThanOrEqual(40);
+      previous = s.depthM;
+    });
+    expect(end.depthM).toBe(40);
+  });
+
+  it('surfaces gradually', () => {
+    const start = state({ depthM: 30, targetDepthM: 0 });
+    const after1 = stepSubmarine(start, CFG, DT);
+    expect(30 - after1.depthM).toBeCloseTo(CFG.surfaceRateMps * DT, 10);
+    expect(run(start, 200).depthM).toBe(0);
+  });
+
+  it('clamps depth orders to [0, maxDepth]', () => {
+    expect(applyHelmCommand(state(), { type: 'setDepth', depthM: 5000 }, CFG).targetDepthM).toBe(
+      CFG.maxDepthM,
+    );
+    expect(applyHelmCommand(state(), { type: 'setDepth', depthM: -10 }, CFG).targetDepthM).toBe(0);
+  });
+
+  it('sanitizes out-of-range initial states', () => {
+    const s = sanitizeState(
+      state({ depthM: -5, speedMps: 100, headingDeg: 370, targetDepthM: 900 }),
+      CFG,
+    );
+    expect(s.depthM).toBe(0);
+    expect(s.speedMps).toBe(CFG.maxSpeedSurfacedMps);
+    expect(s.headingDeg).toBe(10);
+    expect(s.targetDepthM).toBe(CFG.maxDepthM);
+  });
+});
+
+describe('position', () => {
+  it('moves along the heading: 0deg = +Z, 90deg = +X', () => {
+    const north = run(
+      state({ speedMps: 2, targetSpeedMps: 2, headingDeg: 0, targetHeadingDeg: 0 }),
+      10,
+    );
+    expect(north.positionM.z).toBeCloseTo(20, 6);
+    expect(north.positionM.x).toBeCloseTo(0, 6);
+    const east = run(
+      state({ speedMps: 2, targetSpeedMps: 2, headingDeg: 90, targetHeadingDeg: 90 }),
+      10,
+    );
+    expect(east.positionM.x).toBeCloseTo(20, 6);
+    expect(east.positionM.z).toBeCloseTo(0, 6);
+  });
+});
+
+describe('getDiveState', () => {
+  it.each([
+    [state(), 'surfaced'],
+    [state({ targetDepthM: 20 }), 'diving'],
+    [state({ depthM: 20, targetDepthM: 0 }), 'surfacing'],
+    [state({ depthM: 12, targetDepthM: 12 }), 'periscope'],
+    [state({ depthM: 60, targetDepthM: 60 }), 'submerged'],
+  ] as const)('classifies %#', (s, expected) => {
+    expect(getDiveState(s, CFG)).toBe(expected);
+  });
+});

@@ -1,0 +1,390 @@
+import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
+import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture';
+import { Texture } from '@babylonjs/core/Materials/Textures/texture';
+import { Color3 } from '@babylonjs/core/Maths/math.color';
+import type { Scene } from '@babylonjs/core/scene';
+import { clamp } from '../../simulation/math.ts';
+import type { QualityProfile } from '../quality.ts';
+import type { MaterialSlot } from './uboatModel.ts';
+import { generateUboatTextures, type TextureSet, type UboatTextures } from './uboatTextures.ts';
+import type { TextureWorkerRequest, TextureWorkerResponse } from './uboatTextureWorker.ts';
+
+const DEPTH_FOR_FULL_TINT_M = 60;
+const MAX_DEPTH_TINT = 0.82;
+const WATER_IOR = 1.33;
+const DRY_WHITE = new Color3(1, 1, 1);
+const WET_PAINT_TINT = new Color3(0.76, 0.79, 0.81);
+const WET_WOOD_TINT = new Color3(0.62, 0.61, 0.59);
+
+/**
+ * Main-thread cache of generated texture payloads so session restarts reuse
+ * already-built high-res atlases with zero worker delay.
+ */
+const mainTextureCache = new Map<number, UboatTextures>();
+
+let sharedWorker: Worker | null = null;
+let nextRequestId = 1;
+const pendingCallbacks = new Map<number, (textures: UboatTextures) => void>();
+
+function ensureWorker(): Worker | null {
+  if (typeof Worker !== 'function') return null;
+  if (sharedWorker) return sharedWorker;
+  try {
+    const worker = new Worker(new URL('./uboatTextureWorker.ts', import.meta.url), {
+      type: 'module',
+    });
+    worker.addEventListener('message', (event: MessageEvent<TextureWorkerResponse>) => {
+      const { requestId, paintSize, textures } = event.data;
+      mainTextureCache.set(paintSize, textures);
+      const callback = pendingCallbacks.get(requestId);
+      if (callback) {
+        pendingCallbacks.delete(requestId);
+        callback(textures);
+      }
+    });
+    worker.addEventListener('error', () => {
+      pendingCallbacks.clear();
+      sharedWorker?.terminate();
+      sharedWorker = null;
+    });
+    sharedWorker = worker;
+    return worker;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Requests a procedural texture set at `paintSize` off the main thread.
+ * Returns a cancellation function that ignores late results after disposal or
+ * a newer quality switch.
+ */
+export function requestUboatTexturesAsync(
+  paintSize: number,
+  onReady: (textures: UboatTextures) => void,
+): () => void {
+  const cached = mainTextureCache.get(paintSize);
+  if (cached) {
+    onReady(cached);
+    return () => {};
+  }
+  const worker = ensureWorker();
+  if (!worker) return () => {};
+
+  const requestId = nextRequestId++;
+  let cancelled = false;
+  pendingCallbacks.set(requestId, (textures) => {
+    if (!cancelled) onReady(textures);
+  });
+  const request: TextureWorkerRequest = { requestId, paintSize };
+  worker.postMessage(request);
+
+  return () => {
+    cancelled = true;
+    pendingCallbacks.delete(requestId);
+  };
+}
+
+/** Returns cached textures if present, or generates a small fast initial set synchronously. */
+export function getInitialUboatTextures(
+  targetSize: number,
+  initialSize: number,
+): {
+  readonly textures: UboatTextures;
+  readonly isTargetResolution: boolean;
+} {
+  const cachedTarget = mainTextureCache.get(targetSize);
+  if (cachedTarget) return { textures: cachedTarget, isTargetResolution: true };
+
+  let initial = mainTextureCache.get(initialSize);
+  if (!initial) {
+    initial = generateUboatTextures(initialSize, false);
+    mainTextureCache.set(initialSize, initial);
+  }
+  return { textures: initial, isTargetResolution: initialSize >= targetSize };
+}
+
+interface MaterialTextureRefs {
+  albedo: RawTexture;
+  normal: RawTexture | null;
+  orm: RawTexture;
+  detail: RawTexture | null;
+}
+
+/**
+ * Owns the three Babylon PBR materials for the Type VIIC (paint, wood, palette),
+ * progressive worker texture upgrades, clear-coat wetness and underwater depth tinting.
+ */
+export class UboatMaterials {
+  readonly paint: PBRMaterial;
+  readonly wood: PBRMaterial;
+  readonly palette: PBRMaterial;
+  readonly bySlot: Readonly<Record<MaterialSlot, PBRMaterial>>;
+
+  readonly #scene: Scene;
+  readonly #paintTint = new Color3(1, 1, 1);
+  readonly #woodTint = new Color3(1, 1, 1);
+  readonly #paletteTint = new Color3(1, 1, 1);
+  #refs: Record<MaterialSlot, MaterialTextureRefs | null> = {
+    paint: null,
+    wood: null,
+    palette: null,
+  };
+  #cancelWorker: (() => void) | null = null;
+  #profile: QualityProfile;
+  #wetness = 0.22;
+  #depthM = 0;
+  #deepColor = new Color3(0.05, 0.12, 0.14);
+  #disposed = false;
+
+  constructor(scene: Scene, profile: QualityProfile, isHeadless: boolean) {
+    this.#scene = scene;
+    this.#profile = profile;
+
+    this.paint = createPbrMaterial('uboatPaint', scene);
+    this.wood = createPbrMaterial('uboatWood', scene);
+    this.palette = createPbrMaterial('uboatPalette', scene);
+    this.bySlot = {
+      paint: this.paint,
+      wood: this.wood,
+      palette: this.palette,
+    };
+
+    // Enable clear-coat water film for hull/deck wetness when quality permits.
+    for (const mat of [this.paint, this.wood]) {
+      mat.clearCoat.indexOfRefraction = WATER_IOR;
+      mat.clearCoat.roughness = 0.08;
+    }
+
+    this.#loadTexturesForProfile(profile, isHeadless);
+    this.#applySurfaceState();
+  }
+
+  setQuality(profile: QualityProfile, isHeadless: boolean): void {
+    if (this.#disposed) return;
+    const resolutionChanged = profile.uboatTextureSize !== this.#profile.uboatTextureSize;
+    this.#profile = profile;
+
+    this.paint.detailMap.isEnabled = profile.detailMap && this.#refs.paint?.detail !== null;
+    this.#updateAnisotropy(profile.anisotropy);
+    this.#applySurfaceState();
+
+    if (resolutionChanged) {
+      this.#loadTexturesForProfile(profile, isHeadless);
+    }
+  }
+
+  /** Updates hull wetness [0..1] and underwater depth tint. Allocation-free. */
+  updateSurface(wetness: number, depthM: number, deepColor: Color3): void {
+    const clampedWet = clamp(wetness, 0, 1);
+    if (
+      Math.abs(clampedWet - this.#wetness) < 0.005 &&
+      Math.abs(depthM - this.#depthM) < 0.05 &&
+      deepColor.equalsWithEpsilon(this.#deepColor, 0.005)
+    ) {
+      return;
+    }
+    this.#wetness = clampedWet;
+    this.#depthM = depthM;
+    this.#deepColor.copyFrom(deepColor);
+    this.#applySurfaceState();
+  }
+
+  dispose(): void {
+    if (this.#disposed) return;
+    this.#disposed = true;
+    this.#cancelWorker?.();
+    this.#cancelWorker = null;
+    this.#disposeRefs();
+  }
+
+  #loadTexturesForProfile(profile: QualityProfile, isHeadless: boolean): void {
+    this.#cancelWorker?.();
+    this.#cancelWorker = null;
+
+    if (isHeadless) {
+      // NullEngine integration tests: keep startup fast and synchronous (64 px, no worker).
+      const fast = getInitialUboatTextures(64, 64);
+      this.#applyTextures(fast.textures);
+      return;
+    }
+
+    const initial = getInitialUboatTextures(profile.uboatTextureSize, profile.initialTextureSize);
+    this.#applyTextures(initial.textures);
+
+    if (!initial.isTargetResolution) {
+      this.#cancelWorker = requestUboatTexturesAsync(profile.uboatTextureSize, (textures) => {
+        if (this.#disposed) return;
+        this.#applyTextures(textures);
+      });
+    }
+  }
+
+  #applyTextures(textures: UboatTextures): void {
+    const aniso = this.#profile.anisotropy;
+    this.#bindSlot('paint', this.paint, textures.paint, false, true, textures.detail, aniso);
+    this.#bindSlot('wood', this.wood, textures.wood, true, true, null, aniso);
+    this.#bindSlot('palette', this.palette, textures.palette, false, false, null, aniso);
+  }
+
+  #bindSlot(
+    slot: MaterialSlot,
+    mat: PBRMaterial,
+    set: TextureSet,
+    wrap: boolean,
+    withNormal: boolean,
+    detailData: { readonly size: number; readonly data: Uint8Array } | null,
+    anisotropy: number,
+  ): void {
+    const prev = this.#refs[slot];
+    const addr = wrap ? Texture.WRAP_ADDRESSMODE : Texture.CLAMP_ADDRESSMODE;
+
+    const albedo = createRawTex(
+      `${slot}_albedo`,
+      set.albedo,
+      set.size,
+      this.#scene,
+      true,
+      addr,
+      anisotropy,
+    );
+    const orm = createRawTex(
+      `${slot}_orm`,
+      set.orm,
+      set.size,
+      this.#scene,
+      false,
+      addr,
+      anisotropy,
+    );
+    const normal = withNormal
+      ? createRawTex(`${slot}_normal`, set.normal, set.size, this.#scene, false, addr, anisotropy)
+      : null;
+
+    let detail: RawTexture | null = null;
+    if (detailData) {
+      detail = createRawTex(
+        `${slot}_detail`,
+        detailData.data,
+        detailData.size,
+        this.#scene,
+        false,
+        Texture.WRAP_ADDRESSMODE,
+        anisotropy,
+      );
+      detail.uScale = 28;
+      detail.vScale = 28;
+    }
+
+    mat.albedoTexture = albedo;
+    mat.metallicTexture = orm;
+    if (normal) normal.level = slot === 'wood' ? 0.85 : 0.7;
+    mat.bumpTexture = normal;
+
+    if (detail) {
+      mat.detailMap.texture = detail;
+      mat.detailMap.diffuseBlendLevel = 0.22;
+      mat.detailMap.bumpLevel = 0.32;
+      mat.detailMap.roughnessBlendLevel = 0.22;
+      mat.detailMap.isEnabled = this.#profile.detailMap;
+    }
+
+    this.#refs[slot] = { albedo, normal, orm, detail };
+
+    if (prev) {
+      prev.albedo.dispose();
+      prev.normal?.dispose();
+      prev.orm.dispose();
+      prev.detail?.dispose();
+    }
+  }
+
+  #updateAnisotropy(anisotropy: number): void {
+    for (const slot of ['paint', 'wood', 'palette'] as const) {
+      const ref = this.#refs[slot];
+      if (!ref) continue;
+      ref.albedo.anisotropicFilteringLevel = anisotropy;
+      ref.orm.anisotropicFilteringLevel = anisotropy;
+      if (ref.normal) ref.normal.anisotropicFilteringLevel = anisotropy;
+      if (ref.detail) ref.detail.anisotropicFilteringLevel = anisotropy;
+    }
+  }
+
+  #applySurfaceState(): void {
+    const wet = this.#wetness;
+    const depthTint = clamp(this.#depthM / DEPTH_FOR_FULL_TINT_M, 0, MAX_DEPTH_TINT);
+
+    Color3.LerpToRef(DRY_WHITE, WET_PAINT_TINT, wet, this.#paintTint);
+    Color3.LerpToRef(this.#paintTint, this.#deepColor, depthTint, this.paint.albedoColor);
+
+    Color3.LerpToRef(DRY_WHITE, WET_WOOD_TINT, wet, this.#woodTint);
+    Color3.LerpToRef(this.#woodTint, this.#deepColor, depthTint, this.wood.albedoColor);
+
+    Color3.LerpToRef(DRY_WHITE, this.#deepColor, depthTint, this.#paletteTint);
+    this.palette.albedoColor.copyFrom(this.#paletteTint);
+
+    const coatOn = this.#profile.wetnessClearCoat && wet > 0.04;
+    this.paint.clearCoat.isEnabled = coatOn;
+    this.wood.clearCoat.isEnabled = coatOn;
+    if (coatOn) {
+      this.paint.clearCoat.intensity = wet * 0.78;
+      this.paint.clearCoat.roughness = 0.14 - wet * 0.08;
+      this.wood.clearCoat.intensity = wet * 0.65;
+      this.wood.clearCoat.roughness = 0.18 - wet * 0.09;
+    }
+  }
+
+  #disposeRefs(): void {
+    for (const slot of ['paint', 'wood', 'palette'] as const) {
+      const ref = this.#refs[slot];
+      if (!ref) continue;
+      ref.albedo.dispose();
+      ref.normal?.dispose();
+      ref.orm.dispose();
+      ref.detail?.dispose();
+      this.#refs[slot] = null;
+    }
+  }
+}
+
+function createPbrMaterial(name: string, scene: Scene): PBRMaterial {
+  const mat = new PBRMaterial(name, scene);
+  mat.albedoColor = new Color3(1, 1, 1);
+  mat.metallic = 1;
+  mat.roughness = 1;
+  mat.useAmbientOcclusionFromMetallicTextureRed = true;
+  mat.useRoughnessFromMetallicTextureGreen = true;
+  mat.useMetallnessFromMetallicTextureBlue = true;
+  mat.useRoughnessFromMetallicTextureAlpha = false;
+  mat.ambientTextureStrength = 0.85;
+  mat.directIntensity = 1.0;
+  mat.environmentIntensity = 0.9;
+  mat.maxSimultaneousLights = 2;
+  return mat;
+}
+
+function createRawTex(
+  name: string,
+  data: Uint8Array,
+  size: number,
+  scene: Scene,
+  gammaSpace: boolean,
+  addressMode: number,
+  anisotropy: number,
+): RawTexture {
+  const tex = RawTexture.CreateRGBATexture(
+    data,
+    size,
+    size,
+    scene,
+    true,
+    false,
+    Texture.TRILINEAR_SAMPLINGMODE,
+  );
+  tex.name = name;
+  tex.gammaSpace = gammaSpace;
+  tex.wrapU = addressMode;
+  tex.wrapV = addressMode;
+  tex.anisotropicFilteringLevel = anisotropy;
+  return tex;
+}

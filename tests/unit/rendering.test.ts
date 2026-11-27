@@ -1,0 +1,163 @@
+import { Matrix, Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { describe, expect, it } from 'vitest';
+import {
+  GRAPHICS_QUALITIES,
+  isGraphicsQuality,
+  isLightingPreset,
+  LIGHTING_PRESETS,
+} from '../../src/core/visualSettings.ts';
+import { createPose, depthToWorldY, interpolatePose } from '../../src/rendering/coordinates.ts';
+import { getLightingConfig } from '../../src/rendering/lighting.ts';
+import {
+  createRng,
+  generateTileableHeightField,
+  heightFieldToNormalMap,
+} from '../../src/rendering/proceduralTextures.ts';
+import { getQualityProfile } from '../../src/rendering/quality.ts';
+import {
+  createWaveSample,
+  DEFAULT_WAVE_COMPONENTS,
+  packWaveUniforms,
+  sampleWave,
+  sampleWaveHeight,
+  WAVE_COUNT,
+} from '../../src/rendering/waves.ts';
+import type { SubmarineState } from '../../src/simulation/types.ts';
+
+function sub(overrides: Partial<SubmarineState>): SubmarineState {
+  return {
+    positionM: { x: 0, z: 0 },
+    headingDeg: 0,
+    speedMps: 0,
+    depthM: 0,
+    targetHeadingDeg: 0,
+    targetSpeedMps: 0,
+    targetDepthM: 0,
+    ...overrides,
+  };
+}
+
+describe('coordinates', () => {
+  it('maps depth (positive down) to world Y (up)', () => {
+    expect(depthToWorldY(30)).toBe(-30);
+    expect(depthToWorldY(0)).toBe(-0);
+  });
+
+  it('interpolates position, depth, speed and heading along the shortest arc without allocating', () => {
+    const out = createPose();
+    const a = sub({ positionM: { x: 0, z: 0 }, depthM: 10, headingDeg: 350, speedMps: 2 });
+    const b = sub({
+      positionM: { x: 2, z: 4 },
+      depthM: 11,
+      headingDeg: 10,
+      speedMps: 4,
+      targetHeadingDeg: 25,
+      targetDepthM: 20,
+    });
+    const result = interpolatePose(a, b, 0.5, 1 / 30, out);
+    expect(result).toBe(out);
+    expect(out.x).toBe(1);
+    expect(out.z).toBe(2);
+    expect(out.depthM).toBe(10.5);
+    expect(out.speedMps).toBe(3);
+    expect((out.headingRad * 180) / Math.PI).toBeCloseTo(360, 9); // 350 -> 10 passes through 360/0
+    expect(out.verticalSpeedMps).toBeCloseTo(30, 9);
+    expect(out.turnDeltaDeg).toBeCloseTo(25, 9);
+    expect(out.depthDeltaM).toBeCloseTo(9.5, 9);
+  });
+
+  it('matches Babylon left-handed pitch (+rx bow down) and roll (+rz starboard up)', () => {
+    const bow = Vector3.TransformCoordinates(new Vector3(0, 0, 1), Matrix.RotationX(0.25));
+    expect(bow.y).toBeLessThan(0);
+    const starboard = Vector3.TransformCoordinates(new Vector3(1, 0, 0), Matrix.RotationZ(0.25));
+    expect(starboard.y).toBeGreaterThan(0);
+  });
+});
+
+describe('shared ocean wave spectrum', () => {
+  it('is deterministic, bounded, and produces unit upward-facing normals without allocating', () => {
+    const maxAmp = DEFAULT_WAVE_COMPONENTS.reduce((sum, c) => sum + c.amplitudeM, 0);
+    const out = createWaveSample();
+    const res = sampleWave(42.5, -18.2, 12.75, out);
+    expect(res).toBe(out);
+    expect(out.y).toBeCloseTo(sampleWaveHeight(42.5, -18.2, 12.75), 12);
+    expect(Math.abs(out.y)).toBeLessThanOrEqual(maxAmp + 1e-9);
+    expect(Math.hypot(out.normalX, out.normalY, out.normalZ)).toBeCloseTo(1, 9);
+    expect(out.normalY).toBeGreaterThan(0.5);
+    expect(out.crest).toBeGreaterThanOrEqual(0);
+    expect(out.crest).toBeLessThanOrEqual(1);
+  });
+
+  it('packs exact uniform arrays for the ocean vertex shader', () => {
+    const packed = packWaveUniforms();
+    expect(packed.dirAmp.length).toBe(WAVE_COUNT * 4);
+    expect(packed.freqData.length).toBe(WAVE_COUNT * 4);
+    expect(packed.dirAmp[2]).toBeCloseTo(DEFAULT_WAVE_COMPONENTS[0]!.amplitudeM, 6);
+    expect(packed.freqData[0]).toBeGreaterThan(0);
+  });
+});
+
+describe('quality profiles and lighting presets', () => {
+  it('validates visual setting strings and scales texture/ocean budgets across qualities', () => {
+    for (const q of GRAPHICS_QUALITIES) expect(isGraphicsQuality(q)).toBe(true);
+    expect(isGraphicsQuality('ultra')).toBe(false);
+    for (const l of LIGHTING_PRESETS) expect(isLightingPreset(l)).toBe(true);
+    expect(isLightingPreset('noon')).toBe(false);
+
+    const low = getQualityProfile('low');
+    const med = getQualityProfile('medium');
+    const high = getQualityProfile('high');
+    expect(low.uboatTextureSize).toBeLessThan(med.uboatTextureSize);
+    expect(med.uboatTextureSize).toBeLessThan(high.uboatTextureSize);
+    expect(low.oceanSubdivisions).toBeLessThan(med.oceanSubdivisions);
+    expect(med.oceanSubdivisions).toBeLessThan(high.oceanSubdivisions);
+  });
+
+  it('defines normalized sun directions and dusk/night navigation light intensities', () => {
+    for (const preset of LIGHTING_PRESETS) {
+      const cfg = getLightingConfig(preset);
+      expect(cfg.sunDirection.length()).toBeCloseTo(1, 6);
+      expect(cfg.sunDirection.y).toBeLessThan(0);
+      expect(cfg.fogDensityAir).toBeGreaterThan(0);
+      expect(cfg.fogDensityUnderwater).toBeGreaterThan(cfg.fogDensityAir);
+    }
+    expect(getLightingConfig('day').navLightIntensity).toBe(0);
+    expect(getLightingConfig('night').navLightIntensity).toBeGreaterThan(0.5);
+  });
+});
+
+describe('procedural textures', () => {
+  it('is deterministic for a seed', () => {
+    const a = createRng(42);
+    const b = createRng(42);
+    for (let i = 0; i < 10; i++) expect(a()).toBe(b());
+  });
+
+  it('produces a seamless (tileable) height field in [0, 1]', () => {
+    const size = 64;
+    const field = generateTileableHeightField(size, 7, 3, 4);
+    let min = Infinity;
+    let max = -Infinity;
+    for (const v of field) {
+      min = Math.min(min, v);
+      max = Math.max(max, v);
+    }
+    expect(min).toBeGreaterThanOrEqual(0);
+    expect(max).toBeLessThanOrEqual(1);
+    // Neighbouring texels across the wrap edge differ about as much as interior neighbours.
+    let edge = 0;
+    let interior = 0;
+    for (let y = 0; y < size; y++) {
+      edge += Math.abs((field[y * size + size - 1] ?? 0) - (field[y * size] ?? 0));
+      interior += Math.abs((field[y * size + 10] ?? 0) - (field[y * size + 11] ?? 0));
+    }
+    expect(edge).toBeLessThan(interior * 3 + 1e-6);
+  });
+
+  it('encodes a flat field as an up-facing normal map', () => {
+    const size = 4;
+    const map = heightFieldToNormalMap(new Float32Array(size * size).fill(0.5), size, 5);
+    expect(map.length).toBe(size * size * 4);
+    expect([map[0], map[1], map[2], map[3]]).toEqual([128, 128, 255, 255]);
+  });
+});

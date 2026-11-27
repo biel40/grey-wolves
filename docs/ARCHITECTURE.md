@@ -1,0 +1,92 @@
+# Architecture
+
+Strict TypeScript 7, Babylon.js 9, Vite 8 (Rolldown), Vitest 5. No UI framework, no physics engine,
+no server. Reasons for each choice: [DECISIONS](DECISIONS.md).
+
+## Flow
+
+```text
+main.ts -> RenderEngine (one WebGL context) + GameApp (input devices, restarts) + PWA registration
+        -> GameSession (one scenario run)
+           -> GameLoop (fixed 1/30 s tick) -> Simulation.step(dt, commands) -> snapshot
+           -> GameRenderer (interpolates previous/current snapshot) -> scene.render
+           -> Hud / PauseMenu / DebugOverlay (read snapshots)
+           <- HelmController <- semantic actions <- KeyboardInput / TouchHelm
+```
+
+## Responsibilities
+
+| Path                             | Owns                                                                                                        |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `src/main.ts`                    | Composition root: engine, app, HMR teardown, fatal errors, PWA registration (production only).              |
+| `src/app/`                       | `GameApp` (app lifetime, restarts), `GameSession` (one run: sim + renderer + HUD + menus + loop).           |
+| `src/core/`                      | Framework-free infrastructure: `GameLoop`, semantic input (`input/`), `DisposableBag`, `visualSettings.ts`. |
+| `src/simulation/`                | Pure state, navigation, commands and config. No Babylon, DOM or audio.                                      |
+| `src/rendering/`                 | Everything Babylon: engine, scene, displaced ocean, wake, lighting/IBL, Type VIIC (`uboat/`), camera rig.   |
+| `src/gameplay/`                  | Scenarios (M1: training). Missions and AI arrive later.                                                     |
+| `src/ui/`                        | DOM HUD, pause menu, helm controller, touch helm, debug overlay, PWA toast, units and formatting.           |
+| `tests/`                         | `unit/`, `integration/` (real Babylon on `NullEngine` + happy-dom), `helpers/` (fake rAF, leaks).           |
+| `src/audio/`, `src/persistence/` | Not created yet (M4 audio; settings in IndexedDB later).                                                    |
+
+`src/app/` is a deviation from the brief's tree: it makes composition importable and testable,
+because `main.ts` has side effects.
+
+## Boundaries
+
+- Simulation never imports Babylon, DOM or audio; it imports only sibling simulation modules.
+- Rendering reads snapshots and translates coordinates; it never writes simulation state.
+- UI emits `Command`s and consumes state. Input produces semantic actions (`src/core/input/actions.ts`).
+- Only `src/rendering/**` and `src/app/**` import `@babylonjs/*`.
+- Enforced by oxlint `no-restricted-imports` + `import/no-cycle`, `tsconfig.simulation.json`
+  (`lib: ES2023`, no ambient types) and `tests/unit/architecture.test.ts`.
+
+## Contracts
+
+```ts
+SubmarineState { positionM {x,z}, headingDeg, speedMps, depthM,
+                 targetHeadingDeg, targetSpeedMps, targetDepthM }
+Command = setHeading | setSpeed | setDepth | pause          // pause carries an explicit boolean
+Simulation.step(dtSeconds, commands) -> SimulationSnapshot  // { tick, timeS, paused, submarine, diveState }
+```
+
+- SI units internally (m, s, m/s). Knots exist only in `src/ui`.
+- Depth is positive downward; visual Y is up (`worldY = -depth`).
+- Heading 0° → +Z, 90° → +X (clockwise), normalized to [0, 360). Babylon is left-handed:
+  `rotation.y = headingRad`.
+- Commands apply in order at the start of a step; non-finite values are ignored; values are clamped.
+- Snapshots are immutable and new per tick. The render path reuses pose/vector objects.
+- Same commands + ticks → same state (AC-04), regardless of frame timing.
+
+## Lifecycle
+
+- One Babylon `Engine` for the app lifetime (`RenderEngine`), driven manually
+  (`beginFrame` / `scene.render` / `endFrame`); `runRenderLoop` is never used.
+- `GameLoop`: fixed tick 1/30 s, frame time clamped to 0.25 s, at most 8 ticks per frame, at most
+  one pending animation frame; `start()` is idempotent, `stop()` cancels. Rendering interpolates
+  with `alpha`. Hidden tab → pause; `resetClock()` avoids a time jump on return.
+- Every listener goes through `DisposableBag.listen()` (AbortSignal) or is removed explicitly.
+- Restart = `GameSession.dispose()` + new `GameSession`. The integration test proves no loops,
+  scenes, DOM nodes or listeners accumulate (AC-05).
+- In dev, `import.meta.hot.dispose` tears the whole app down before a hot update.
+
+## Conventions
+
+- `erasableSyntaxOnly`: no enums, namespaces or constructor parameter properties.
+  `verbatimModuleSyntax`: `import type` for types. Imports use explicit `.ts` extensions.
+- Babylon: deep ES imports (`@babylonjs/core/Meshes/Builders/groundBuilder`), never the barrel.
+  It is split into its own long-cached `babylon` chunk (`build.rolldownOptions.output.codeSplitting`).
+- Tests read raw sources with `import.meta.glob(..., { query: '?raw' })`, not `node:fs`
+  (no `@types/node` in this browser-typed project).
+- Integration tests use `NullEngine` with `attachCameraControls: false`.
+
+## Extension points
+
+- **New command:** add the variant to `Command` in `src/simulation/types.ts`, apply it in
+  `simulation.ts`, map an action in `HelmController`, test in `unit/simulation`.
+- **New input action:** `HELM_ACTIONS`/`SYSTEM_ACTIONS` in `src/core/input/actions.ts`, default key in
+  `keyBindings.ts`, label in `src/app/controls.ts`, and a button in `src/ui/touchHelm.ts` if touch needs it.
+- **New scenario:** a `Scenario` data object (see `src/gameplay/trainingScenario.ts`) passed to
+  `GameApp` via its `scenario` option; `GameSession` runs it.
+- **New tunable:** add it to the relevant config object with a doc comment and units; never inline it.
+- **New station (periscope, chart):** a camera/view in `src/rendering/` plus its HUD in `src/ui/`;
+  station availability rules (e.g. periscope depth band) come from simulation config.

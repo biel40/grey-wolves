@@ -1,0 +1,11 @@
+{
+  // Architecture guard: the simulation layer must stay pure TypeScript.
+  // It is type-checked here WITHOUT DOM lib and WITHOUT ambient types, so any
+  // use of window/document/Babylon.js/audio inside src/simulation fails `npm run typecheck`.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2023"],
+    "types": []
+  },
+  "include": ["src/simulation"]
+}

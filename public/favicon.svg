@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="GREY WOLVES">
+  <rect width="64" height="64" rx="12" fill="#1b252b"/>
+  <rect y="36" width="64" height="28" rx="0" fill="#26333a"/>
+  <path d="M0 36h64" stroke="#93a5ad" stroke-width="1.5"/>
+  <path d="M8 36c4-4.5 14-6 24-6s20 1.5 24 6z" fill="#d6bd7f"/>
+  <rect x="26" y="21" width="10" height="10" rx="1.5" fill="#d6bd7f"/>
+  <rect x="32" y="13" width="2" height="9" fill="#d6bd7f"/>
+</svg>

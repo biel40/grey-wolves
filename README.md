@@ -1,0 +1,77 @@
+# GREY WOLVES
+
+A lightweight 3D naval simulator set in WWII, inspired by Silent Hunter II/III. It aims for
+an **accessible simulation**: tactical depth and a sense of command without complex naval
+procedures. It is web-first (PWA), with native adaptations planned later.
+
+**Status:** Milestone 1 (first prototype) is implemented: a training scenario in the North
+Atlantic where you can navigate and dive a placeholder submarine with an external camera and a
+HUD. There is no combat yet. Design brief: [`docs/GREY_WOLVES_Game_Design_Technical_Brief.pdf`](docs/GREY_WOLVES_Game_Design_Technical_Brief.pdf).
+Agent and contributor guide: [`AGENTS.md`](AGENTS.md); status: [`docs/PROJECT_STATE.md`](docs/PROJECT_STATE.md).
+
+## Quick start
+
+Requires Node.js ≥ 20.19 (developed on Node 24).
+
+```sh
+npm install
+npm run dev        # http://localhost:5173  (add ?debug for the performance overlay)
+```
+
+To build and test the production PWA:
+
+```sh
+npm run build
+npm run preview    # http://localhost:4173, offline-capable after the first visit
+```
+
+## Controls
+
+| Input              | Action                                               |
+| ------------------ | ---------------------------------------------------- |
+| `W` / `S`          | Ordered speed up / down (1 knot per step)            |
+| `A` / `D`          | Ordered heading to port / starboard (5° per step)    |
+| `Q` / `E`          | Ordered depth shallower / deeper (5 m per step)      |
+| `C`                | Change camera (external orbit / external chase)      |
+| `Esc`              | Pause menu (resume, restart scenario, controls)      |
+| `` ` ``            | Performance overlay                                  |
+| Mouse drag / wheel | Orbit / zoom the camera                              |
+| Touch              | Drag to orbit, pinch to zoom, on-screen helm buttons |
+
+Hold a helm key to repeat the order. The boat answers gradually: speed, heading and depth ease
+toward the ordered values, and the HUD shows the ordered value (`ORD`) until it is reached.
+Submerged top speed is lower than surfaced top speed. The game pauses when the tab is hidden.
+
+## Scripts
+
+| Script                                | Purpose                                                                   |
+| ------------------------------------- | ------------------------------------------------------------------------- |
+| `dev`, `build`, `preview`             | Vite dev server, production build (typecheck first), preview of `dist/`   |
+| `typecheck`                           | TypeScript 7 on the project, plus a DOM-less check of `src/simulation`    |
+| `lint`, `lint:fix`                    | oxlint                                                                    |
+| `format`, `format:check`              | Prettier                                                                  |
+| `test`, `test:watch`, `test:coverage` | Vitest unit + integration tests                                           |
+| `test:affected`, `test:full`          | Tests related to changes since the last green run / whole suite (compact) |
+| `check`                               | typecheck + lint + format check + full suite                              |
+| `icons`                               | Regenerate the provisional PWA icons                                      |
+| `codemap`                             | Symbol map for agents (`--area <path>`, `--query <text>`)                 |
+
+## Documentation
+
+| Topic                           | Where                                                              |
+| ------------------------------- | ------------------------------------------------------------------ |
+| Status, limitations, milestones | [PROJECT_STATE](docs/PROJECT_STATE.md), [ROADMAP](docs/ROADMAP.md) |
+| Architecture and contracts      | [ARCHITECTURE](docs/ARCHITECTURE.md)                               |
+| Decisions and reasons           | [DECISIONS](docs/DECISIONS.md)                                     |
+| Game behaviour                  | [GAME_SYSTEMS](docs/GAME_SYSTEMS.md)                               |
+| Product brief (summary)         | [BRIEF](docs/BRIEF.md)                                             |
+| PWA, performance                | [PWA](docs/PWA.md), [PERFORMANCE](docs/PERFORMANCE.md)             |
+| Change history                  | [changes](docs/changes/)                                           |
+
+`npm run codemap` writes a symbol map (`CODEMAP.md`, not versioned); `npm run test:affected`
+runs only the tests related to files changed since the last green run.
+
+## Assets & licences
+
+See [`docs/ASSETS.md`](docs/ASSETS.md). Milestone 1 ships no third-party assets: icons are
+generated in the repo, and textures are generated at runtime.

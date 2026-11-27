@@ -1,0 +1,30 @@
+# Performance
+
+**Targets (not results):** 60 FPS on PC, ≥30 FPS stable on modest phones.
+
+## Budget
+
+- Pixel ratio capped by graphics quality profile (`1.0` low / `1.25` medium / `1.5` high in
+  `src/rendering/quality.ts`, applied by `src/rendering/engine.ts`).
+- U-boat uses 4 distance-switched LODs (~69k / 23k / 7k / 2.9k triangles) across 3 PBR materials
+  (3 static draw calls; LOD0 also mounts separate pivoted meshes for animated fittings, plus 3
+  tiny emissive nav lights enabled only at overcast/sunset/night).
+- High-res U-boat PBR textures (512 / 1024 / 2048 px) are generated in a Web Worker and cached on
+  the main thread; a 256 px initial set renders immediately so startup never stalls the main thread.
+- Displaced ocean is 1 draw call (`ShaderMaterial` on a non-uniform grid: 48 / 80 / 112 subdivisions
+  per side). Sky dome is 1 draw call. Bow foam and curved stern wake add at most 2 draw calls when
+  moving on the surface (disabled on `low` quality or when submerged).
+- No real-time shadow maps or particle systems; allocation-free per-frame render and wave paths.
+
+## How to measure
+
+Open the app with `?debug` (or press `` ` ``) in a **visible** window — hidden or background tabs
+throttle rAF and give meaningless numbers. Test `?quality=high`, `?quality=medium` and
+`?quality=low`. Record: hardware, browser, resolution, DPR, FPS, frame time avg/max, meshes,
+dropped ticks, GPU string.
+
+## Measurements
+
+| Date | Hardware / browser | Resolution × DPR | FPS | Frame avg / max | Notes                                                                                    |
+| ---- | ------------------ | ---------------- | --- | --------------- | ---------------------------------------------------------------------------------------- |
+| —    | Not measured yet   |                  |     |                 | Needs visible browser check (Chrome remote debugging was unavailable during integration) |
