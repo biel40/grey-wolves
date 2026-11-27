@@ -104,4 +104,25 @@ describe('KeyboardInput', () => {
     expect(resolveCode({ code: '', key: 'Esc' })).toBe('Escape');
     expect(resolveCode({ code: 'KeyQ', key: 'a' })).toBe('KeyQ');
   });
+
+  it('captures Shift/Ctrl camera modifiers and Ctrl+WASD only while Free Roam capture is active', () => {
+    const actions = new ActionState();
+    input = new KeyboardInput(actions, window);
+
+    key('keydown', 'ShiftLeft');
+    key('keydown', 'ControlLeft', { ctrlKey: true });
+    expect(actions.isHeld('cameraBoost')).toBe(true);
+    expect(actions.isHeld('cameraPrecision')).toBe(true);
+
+    // Outside Free Roam, Ctrl+W is ignored so browser shortcuts stay intact.
+    const normalCtrlW = key('keydown', 'KeyW', { ctrlKey: true });
+    expect(normalCtrlW.defaultPrevented).toBe(false);
+    expect(actions.isHeld('speedUp')).toBe(false);
+
+    // Inside Free Roam, Ctrl+W is captured for precision movement.
+    input.setFreeCameraCapture(true);
+    const freeCtrlW = key('keydown', 'KeyW', { ctrlKey: true });
+    expect(freeCtrlW.defaultPrevented).toBe(true);
+    expect(actions.isHeld('speedUp')).toBe(true);
+  });
 });

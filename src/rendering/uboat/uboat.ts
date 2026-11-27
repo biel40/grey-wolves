@@ -11,9 +11,10 @@ import { depthToWorldY, type InterpolatedPose } from '../coordinates.ts';
 import type { LightingConfig } from '../lighting.ts';
 import type { QualityProfile } from '../quality.ts';
 import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight, type WaveComponent } from '../waves.ts';
+import { PERISCOPE_TRAVEL_M } from './fittingsGeometry.ts';
 import type { MeshData } from './meshBuilder.ts';
-import { planHalfWidthAt, TOWER_LEVELS } from './towerGeometry.ts';
-import { TOWER } from './typeVIIC.ts';
+import { towerNavLightPositions } from './towerGeometry.ts';
+import { BOW_TORPEDO_DOORS, smoothstep } from './typeVIIC.ts';
 import { UboatMaterials } from './uboatMaterials.ts';
 import { buildUboatModel, type ModelMesh } from './uboatModel.ts';
 
@@ -28,9 +29,6 @@ const MAX_WAVE_PITCH_RAD = 0.08;
 const MAX_WAVE_ROLL_RAD = 0.12;
 const MAX_RUDDER_RAD = 0.48;
 const MAX_PLANE_RAD = 0.4;
-const PERISCOPE_MAX_EXTEND_M = 2.6;
-const PERISCOPE_DEPTH_MIN_M = 4;
-const PERISCOPE_DEPTH_MAX_M = 17;
 
 /**
  * Playable Type VIIC (U 96, 4th patrol, Apr–May 1941) rendered in Babylon.js.
@@ -48,6 +46,8 @@ export class Uboat {
   readonly #partRestY = new Map<string, number>();
   readonly #navLightMats: StandardMaterial[] = [];
   readonly #navLightMeshes: Mesh[] = [];
+  readonly #muzzleStarboard: TransformNode;
+  readonly #muzzlePort: TransformNode;
   readonly #waves: readonly WaveComponent[];
 
   #profile: QualityProfile;
@@ -58,7 +58,6 @@ export class Uboat {
   #propAngleRad = 0;
   #rudderRad = 0;
   #planeRad = 0;
-  #periscopeExtM = 0;
   #wetness = 0.25;
   #surfaceFactor = 1;
   #deepColor = new Color3(0.05, 0.13, 0.15);
@@ -80,6 +79,22 @@ export class Uboat {
     root.isPickable = false;
     root.rotationQuaternion = null;
     this.mesh = root;
+
+    // Model-aligned bow torpedo launch attachment nodes (starboard Tube I & port Tube II).
+    this.#muzzleStarboard = new TransformNode('uboat_torpedoMuzzleStarboard', scene);
+    this.#muzzleStarboard.parent = root;
+    this.#muzzleStarboard.position.set(
+      BOW_TORPEDO_DOORS.muzzleLateralM,
+      -BOW_TORPEDO_DOORS.muzzleDepthOffsetM,
+      BOW_TORPEDO_DOORS.muzzleForwardM,
+    );
+    this.#muzzlePort = new TransformNode('uboat_torpedoMuzzlePort', scene);
+    this.#muzzlePort.parent = root;
+    this.#muzzlePort.position.set(
+      -BOW_TORPEDO_DOORS.muzzleLateralM,
+      -BOW_TORPEDO_DOORS.muzzleDepthOffsetM,
+      BOW_TORPEDO_DOORS.muzzleForwardM,
+    );
 
     const model = buildUboatModel();
     for (let i = 0; i < model.lods.length; i++) {
@@ -118,6 +133,7 @@ export class Uboat {
           node.position.set(part.pivot.x, part.pivot.y, part.pivot.z);
         }
         node.rotation.x = part.restRotationX;
+        node.rotation.y = part.restRotationY;
         for (const pm of part.meshes) {
           this.#buildBabylonMesh(`uboat_${part.name}_${pm.material}`, pm, node);
         }
@@ -145,6 +161,15 @@ export class Uboat {
   /** Current surface wetness factor in [0, 1]. */
   get wetness(): number {
     return this.#wetness;
+  }
+
+  /** Copies the model-aligned bow torpedo tube world position into `out` (allocation-free). */
+  getTorpedoMuzzleWorldPosition(side: 'starboard' | 'port', out: Vector3): Vector3 {
+    const node = side === 'starboard' ? this.#muzzleStarboard : this.#muzzlePort;
+    this.mesh.computeWorldMatrix(true);
+    node.computeWorldMatrix(true);
+    out.copyFrom(node.getAbsolutePosition());
+    return out;
   }
 
   setQuality(profile: QualityProfile, isHeadless: boolean): void {
@@ -296,21 +321,26 @@ export class Uboat {
     if (bowPlanes) bowPlanes.rotation.x = this.#planeRad;
     if (sternPlanes) sternPlanes.rotation.x = -this.#planeRad;
 
-    // Periscopes raise smoothly at periscope depth and retract when deep or surfaced.
-    const atPeriscopeBand =
-      pose.depthM >= PERISCOPE_DEPTH_MIN_M && pose.depthM <= PERISCOPE_DEPTH_MAX_M;
-    const targetExt = atPeriscopeBand ? PERISCOPE_MAX_EXTEND_M : 0;
-    const scopeBlend = dt > 0 ? 1 - Math.exp(-dt * 1.4) : 1;
-    this.#periscopeExtM += (targetExt - this.#periscopeExtM) * scopeBlend;
-
+    // Periscopes follow the manual simulation extension smoothly.
+    const scopeFactor = smoothstep(0, 1, pose.periscopeExtension);
     const attackScope = this.#parts.get('attackPeriscope');
     const skyScope = this.#parts.get('skyPeriscope');
     if (attackScope) {
-      attackScope.position.y = (this.#partRestY.get('attackPeriscope') ?? 0) + this.#periscopeExtM;
+      attackScope.position.y =
+        (this.#partRestY.get('attackPeriscope') ?? 0) + scopeFactor * PERISCOPE_TRAVEL_M.attack;
     }
     if (skyScope) {
-      skyScope.position.y = (this.#partRestY.get('skyPeriscope') ?? 0) + this.#periscopeExtM * 0.75;
+      skyScope.position.y =
+        (this.#partRestY.get('skyPeriscope') ?? 0) + scopeFactor * PERISCOPE_TRAVEL_M.sky;
     }
+
+    // Outer bow torpedo shutter doors swing cleanly outward around their aft vertical hinges.
+    const doorAngle =
+      smoothstep(0, 1, pose.torpedoDoorProgress) * BOW_TORPEDO_DOORS.maxOpenAngleRad;
+    const doorStbd = this.#parts.get('torpedoDoorStarboard');
+    const doorPort = this.#parts.get('torpedoDoorPort');
+    if (doorStbd) doorStbd.rotation.y = doorAngle;
+    if (doorPort) doorPort.rotation.y = -doorAngle;
   }
 
   #setActiveLod(index: number): void {
@@ -332,21 +362,9 @@ export class Uboat {
   }
 
   #buildNavLights(parent: TransformNode): void {
-    const level = TOWER_LEVELS[4];
-    if (!level) return;
-    const lz = 3.55;
-    const specs: ReadonlyArray<{
-      readonly name: string;
-      readonly x: number;
-      readonly y: number;
-      readonly z: number;
-    }> = [
-      { name: 'navLightStbd', x: planHalfWidthAt(level, lz) + 0.085, y: 3.28, z: lz + 0.165 },
-      { name: 'navLightPort', x: -(planHalfWidthAt(level, lz) + 0.085), y: 3.28, z: lz + 0.165 },
-      { name: 'navLightStern', x: 0, y: TOWER.floorY - 0.2, z: level.aft - 0.115 },
-    ];
+    const specs = towerNavLightPositions();
     for (const s of specs) {
-      const m = CreateBox(s.name, { width: 0.07, height: 0.13, depth: 0.07 }, this.#scene);
+      const m = CreateBox(s.name, { width: 0.09, height: 0.11, depth: 0.09 }, this.#scene);
       m.position.set(s.x, s.y, s.z);
       m.parent = parent;
       m.isPickable = false;

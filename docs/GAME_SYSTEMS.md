@@ -11,6 +11,11 @@ Observable behaviour per system. Numbers live in code: simulation limits and rat
 - Submerged top speed is lower than surfaced top speed. Dive state (`DiveState`: surfaced, diving,
   surfacing, periscope, submerged) is derived from depth and ordered depth (`getDiveState`).
 - The helm always answers, even at very low speed (accessibility aid).
+- The periscope mast is raised and lowered manually (`P`, HUD toggle chip, or touch `PER`) and
+  eases smoothly at the configured rate (`periscopeExtendRatePerS`).
+- Outer bow torpedo doors toggle manually (`G`, HUD chip, or touch `TUB`) through `CLOSED`,
+  `OPENING`, `OPEN` and `CLOSING` without overlapping reversals; `T` launches a test torpedo
+  only while `OPEN`, spawning an underwater projectile with wake/impact effects against surface ships.
 - Pause freezes the simulation; a hidden tab pauses automatically.
 
 ## Controls
@@ -25,13 +30,19 @@ fallback; defaults in `src/core/input/keyBindings.ts`). Player-facing table: [RE
 
 ## Camera
 
-- External camera, two modes cycled with `C`: `orbit` (free) and `chase` (eases astern of the boat).
-- Mouse/touch drag orbits, wheel/pinch zooms.
+- External follow camera modes (`orbit` and `chase`, switched with `V`) plus an independent 3D
+  Free Roam observation camera toggled with `C` (restores the previous follow mode on exit).
+- External follow: mouse/touch drag orbits, wheel/pinch zooms.
+- Free Roam: `WASD` camera-relative movement, `Q`/`E` descend/ascend, mouse look (pointer lock
+  with drag fallback), `Shift`/`Ctrl` fast/precision pace, wheel adjusts base speed, unrestricted
+  above and below water with surface/underwater atmosphere switching; submarine helm inputs are
+  isolated while the submarine keeps running.
 - Periscope (M2) and tactical chart / hydrophone (later) are future stations.
 
 ## HUD
 
-- Shows heading, speed (knots), depth, dive state, camera mode and pause.
+- Shows heading, speed (knots), depth, dive state, periscope toggle, torpedo door state/toggle,
+  remaining test torpedoes, camera mode (plus Free Roam pace), pause, and contextual key hints.
 - Shows the ordered value with an `ORD` label while it differs from the actual value.
 - Never relies on colour alone; scales with `clamp()` and respects safe areas.
 - Writes to the DOM only when a displayed value changes.

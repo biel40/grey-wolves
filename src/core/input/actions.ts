@@ -11,13 +11,29 @@ export const HELM_ACTIONS = [
   'depthDown',
 ] as const;
 
-export const SYSTEM_ACTIONS = ['cycleCamera', 'togglePause', 'toggleDebug'] as const;
+export const BOAT_ACTIONS = ['togglePeriscope', 'toggleTorpedoDoor', 'launchTorpedo'] as const;
+
+export const CAMERA_ACTIONS = ['cameraBoost', 'cameraPrecision'] as const;
+
+export const SYSTEM_ACTIONS = [
+  'toggleFreeRoam',
+  'cycleCamera',
+  'togglePause',
+  'toggleDebug',
+] as const;
 
 export type HelmAction = (typeof HELM_ACTIONS)[number];
+export type BoatAction = (typeof BOAT_ACTIONS)[number];
+export type CameraAction = (typeof CAMERA_ACTIONS)[number];
 export type SystemAction = (typeof SYSTEM_ACTIONS)[number];
-export type InputAction = HelmAction | SystemAction;
+export type InputAction = HelmAction | BoatAction | CameraAction | SystemAction;
 
-export const ALL_ACTIONS: readonly InputAction[] = [...HELM_ACTIONS, ...SYSTEM_ACTIONS];
+export const ALL_ACTIONS: readonly InputAction[] = [
+  ...HELM_ACTIONS,
+  ...BOAT_ACTIONS,
+  ...CAMERA_ACTIONS,
+  ...SYSTEM_ACTIONS,
+];
 
 /** Read side of the input state, consumed once per tick/frame. */
 export interface ActionSource {

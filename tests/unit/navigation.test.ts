@@ -20,6 +20,12 @@ function state(overrides: Partial<SubmarineState> = {}): SubmarineState {
     targetHeadingDeg: 0,
     targetSpeedMps: 0,
     targetDepthM: 0,
+    periscopeRaised: false,
+    periscopeExtension: 0,
+    torpedoDoorState: 'CLOSED',
+    torpedoDoorProgress: 0,
+    torpedoesRemaining: CFG.initialTorpedoes,
+    torpedoCooldownS: 0,
     ...overrides,
   };
 }
@@ -207,5 +213,28 @@ describe('getDiveState', () => {
     [state({ depthM: 60, targetDepthM: 60 }), 'submerged'],
   ] as const)('classifies %#', (s, expected) => {
     expect(getDiveState(s, CFG)).toBe(expected);
+  });
+});
+
+describe('periscope', () => {
+  it('raises and retracts gradually at the configured rate and clamps extension', () => {
+    const ordered = applyHelmCommand(state(), { type: 'setPeriscope', raised: true }, CFG);
+    expect(ordered.periscopeRaised).toBe(true);
+    expect(ordered.periscopeExtension).toBe(0);
+
+    const after1 = stepSubmarine(ordered, CFG, DT);
+    expect(after1.periscopeExtension).toBeCloseTo(CFG.periscopeExtendRatePerS * DT, 10);
+
+    const raised = run(ordered, 5);
+    expect(raised.periscopeExtension).toBe(1);
+
+    const lowering = applyHelmCommand(raised, { type: 'setPeriscope', raised: false }, CFG);
+    const mid = stepSubmarine(lowering, CFG, 1);
+    expect(mid.periscopeExtension).toBeCloseTo(1 - CFG.periscopeExtendRatePerS, 10);
+    expect(run(lowering, 5).periscopeExtension).toBe(0);
+
+    const sanitized = sanitizeState(state({ periscopeExtension: 2.5 }), CFG);
+    expect(sanitized.periscopeExtension).toBe(1);
+    expect(sanitizeState(state({ periscopeExtension: -1 }), CFG).periscopeExtension).toBe(0);
   });
 });

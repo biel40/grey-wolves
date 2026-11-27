@@ -1,6 +1,6 @@
 import type { AbstractEngine } from '@babylonjs/core/Engines/abstractEngine';
 import { GameLoop, type FrameScheduler } from '../core/gameLoop.ts';
-import type { ActionSource } from '../core/input/actions.ts';
+import { HELM_ACTIONS, type ActionSource } from '../core/input/actions.ts';
 import { DEFAULT_KEY_BINDINGS, type KeyBindings } from '../core/input/keyBindings.ts';
 import { DisposableBag, type Disposable } from '../core/lifecycle.ts';
 import type { GraphicsQuality, LightingPreset } from '../core/visualSettings.ts';
@@ -17,7 +17,7 @@ import { DebugOverlay } from '../ui/debugOverlay.ts';
 import { HelmController } from '../ui/helmController.ts';
 import { Hud } from '../ui/hud.ts';
 import { PauseMenu, type PauseMenuChoice } from '../ui/pauseMenu.ts';
-import { controlsReference, keyHints } from './controls.ts';
+import { controlsReference, freeRoamKeyHints, keyHints } from './controls.ts';
 
 export interface GameSessionDeps {
   readonly engine: AbstractEngine;
@@ -33,6 +33,7 @@ export interface GameSessionDeps {
   readonly lighting?: LightingPreset;
   readonly onQualityChange?: (quality: GraphicsQuality) => void;
   readonly onLightingChange?: (lighting: LightingPreset) => void;
+  readonly onFreeRoamChange?: (active: boolean) => void;
   readonly debugVisible?: boolean;
   readonly webGLVersion?: number;
   readonly gpuDescription?: string;
@@ -71,7 +72,11 @@ export class GameSession implements Disposable {
     const fixedDtS = deps.fixedDtS ?? DEFAULT_FIXED_DT_S;
     const bindings = deps.bindings ?? DEFAULT_KEY_BINDINGS;
 
-    this.simulation = new Simulation(deps.scenario.initialSubmarine, config);
+    this.simulation = new Simulation(
+      deps.scenario.initialSubmarine,
+      config,
+      deps.scenario.initialShips,
+    );
     this.#previous = this.simulation.snapshot;
     this.#current = this.simulation.snapshot;
     this.#helm = new HelmController(config);
@@ -89,8 +94,12 @@ export class GameSession implements Disposable {
         new Hud(deps.uiRoot, {
           scenarioTitle: deps.scenario.title,
           maxDepthM: config.maxDepthM,
+          totalTorpedoes: deps.scenario.initialSubmarine.torpedoesRemaining,
           keyHints: keyHints(bindings),
+          freeRoamHints: freeRoamKeyHints(bindings),
           onPauseRequested: () => this.setPaused(true),
+          onPeriscopeToggle: () => this.togglePeriscope(),
+          onTorpedoDoorToggle: () => this.toggleTorpedoDoor(),
         }),
       );
       this.#pauseMenu = this.#bag.use(
@@ -124,7 +133,7 @@ export class GameSession implements Disposable {
       throw error;
     }
 
-    this.#hud.update(this.#current, this.#renderer.cameraMode);
+    this.#hud.update(this.#current, this.#renderer.cameraMode, this.#renderer.freeRoamSpeedMps);
     this.loop.start();
   }
 
@@ -166,14 +175,43 @@ export class GameSession implements Disposable {
     this.#pending.push({ type: 'pause', paused });
   }
 
+  /** Queues a manual periscope raise/lower toggle for the next simulation tick. */
+  togglePeriscope(): void {
+    if (this.#disposed || this.#current.paused) return;
+    let currentRaised = this.#current.submarine.periscopeRaised;
+    for (let i = this.#pending.length - 1; i >= 0; i--) {
+      const cmd = this.#pending[i];
+      if (cmd?.type === 'setPeriscope') {
+        currentRaised = cmd.raised;
+        break;
+      }
+    }
+    this.#pending.push({ type: 'setPeriscope', raised: !currentRaised });
+  }
+
+  /** Queues an outer bow torpedo door open/close toggle for the next simulation tick. */
+  toggleTorpedoDoor(): void {
+    if (this.#disposed || this.#current.paused) return;
+    this.#pending.push({ type: 'toggleTorpedoDoor' });
+  }
+
+  /** Queues a test torpedo launch order for the next simulation tick. */
+  launchTorpedo(): void {
+    if (this.#disposed || this.#current.paused) return;
+    this.#pending.push({ type: 'launchTorpedo' });
+  }
+
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
+    this.#deps.onFreeRoamChange?.(false);
     this.#bag.dispose();
   }
 
   readonly #tick = (dtS: number): void => {
-    const helmCommands = this.#helm.update(this.#deps.input, this.#current, dtS);
+    const helmCommands = this.#helm.update(this.#deps.input, this.#current, dtS, {
+      suppressHelm: this.#renderer.isFreeRoam,
+    });
     let commands: readonly Command[] = helmCommands;
     if (this.#pending.length > 0) {
       const buffer = this.#commandBuffer;
@@ -190,6 +228,15 @@ export class GameSession implements Disposable {
   readonly #frame = (alpha: number, frameDtS: number): void => {
     if (this.#disposed) return;
     const input = this.#deps.input;
+    if (!this.#current.paused && input.consumePresses('toggleFreeRoam') > 0) {
+      this.#renderer.toggleFreeRoam();
+      this.#helm.reset();
+      for (const action of HELM_ACTIONS) input.consumePresses(action);
+      this.#deps.onFreeRoamChange?.(this.#renderer.isFreeRoam);
+    } else if (this.#current.paused) {
+      input.consumePresses('toggleFreeRoam');
+    }
+
     if (input.consumePresses('cycleCamera') > 0) this.#renderer.cycleCamera();
     if (input.consumePresses('toggleDebug') > 0) this.#debug.toggle();
     if (input.consumePresses('togglePause') > 0) this.setPaused(!this.#current.paused);
@@ -198,8 +245,8 @@ export class GameSession implements Disposable {
       this.#pauseMenu.open();
     }
 
-    this.#renderer.render(this.#previous, this.#current, alpha, frameDtS);
-    this.#hud.update(this.#current, this.#renderer.cameraMode);
+    this.#renderer.render(this.#previous, this.#current, alpha, frameDtS, input);
+    this.#hud.update(this.#current, this.#renderer.cameraMode, this.#renderer.freeRoamSpeedMps);
     this.#debug.update(frameDtS, () => this.#renderer.getStats(), this.loop.droppedSteps);
   };
 

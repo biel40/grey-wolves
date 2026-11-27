@@ -485,30 +485,31 @@ function paintTower(c: Canvas, seed: number): void {
   };
   for (const starboard of [true, false]) {
     sources.push({
-      phi: phiAtZ(TOWER_LEVELS[4]!, 3.55, starboard),
-      top: 3.17,
-      length: 0.9,
-      width: 0.05,
+      phi: phiAtZ(TOWER_LEVELS[2]!, 2.36, starboard),
+      top: TOWER.sprayDeflectorY + 0.02,
+      length: 0.95,
+      width: 0.06,
       color: RUST,
-      strength: 0.22,
+      strength: 0.24,
     });
     sources.push({
-      phi: phiAtZ(TOWER_LEVELS[2]!, -1.75, starboard),
-      top: 2.6,
-      length: 1.3,
+      phi: phiAtZ(TOWER_LEVELS[2]!, 1.42, starboard),
+      top: 4.5,
+      length: 1.8,
       width: 0.12,
-      color: [0.2, 0.19, 0.17],
-      strength: 0.18,
+      color: [0.22, 0.22, 0.2],
+      strength: 0.16,
     });
     sources.push({
-      phi: phiAtZ(BULWARK_LEVELS[1]!, 0.55, starboard),
-      top: 3.95,
-      length: 0.7,
-      width: 0.2,
+      phi: phiAtZ(BULWARK_LEVELS[1]!, 0.75, starboard),
+      top: 4.2,
+      length: 1.1,
+      width: 0.16,
       color: RUST,
-      strength: 0.14,
+      strength: 0.16,
     });
   }
+  const verticalSeams = [0.09, 0.21, 0.34, 0.44, 0.56, 0.66, 0.79, 0.91];
   for (let px = x0; px < x1; px++) {
     const u = (px + 0.5) / c.size;
     const a = region.inv(u, 0)[0];
@@ -525,24 +526,43 @@ function paintTower(c: Canvas, seed: number): void {
       const nMid = sample(mid, NOISE_N, nx * 1.5, ny * 1.5);
       const nFine = sample(fine, NOISE_N, nx * 5, ny * 5);
       c.set(i, UPPER);
-      c.scale(i, 0.95 + nLow * 0.09 + (nFine - 0.5) * 0.03);
-      c.rough[i] = 0.6 + (nMid - 0.5) * 0.1;
-      let h = (nFine - 0.5) * 0.15;
-      // Rust at the foot of the tower where the sea slaps against it.
-      const deckY = deckYAt(1.5);
-      if (y < deckY + 0.35) {
-        const t = (1 - (y - deckY) / 0.35) * (0.25 + nMid * 0.5);
-        c.mix(i, RUST, t * 0.6);
-        c.rough[i] = 0.8;
-        c.ao[i] = 0.8;
+      c.scale(i, 0.92 + nLow * 0.14 + (nFine - 0.5) * 0.04);
+      // Subtle salt-faded lightening on the upper flanks (matches weathered Atlantic grey).
+      if (y > TOWER.sprayDeflectorY + 0.2 && nLow > 0.55) {
+        c.mix(i, SALT, (nLow - 0.55) * 0.18);
       }
-      // Seams: floor line, deflector line, a few vertical plate joints.
-      h += Math.max(0, 1 - Math.abs(y - TOWER.floorY) / 0.01) * 0.6;
-      h += Math.max(0, 1 - Math.abs(y - (TOWER.sprayDeflectorY - 0.45)) / 0.01) * 0.5;
-      for (const joint of [0.12, 0.31, 0.5, 0.69, 0.88]) if (Math.abs(a - joint) < 0.0012) h += 0.5;
-      // Shadow under the spray deflector.
-      if (y < TOWER.sprayDeflectorY - 0.02 && y > TOWER.sprayDeflectorY - 0.25)
-        c.ao[i] = Math.min(c.ao[i]!, 0.7 + (TOWER.sprayDeflectorY - 0.02 - y) * 1.2);
+      c.rough[i] = 0.62 + (nMid - 0.5) * 0.12;
+      let h = (nFine - 0.5) * 0.16;
+      // Rust along the deck-to-tower weld flange where seawater pools.
+      const deckY = deckYAt(1.5);
+      if (y < deckY + 0.32) {
+        const t = (1 - Math.max(0, y - deckY) / 0.32) * (0.35 + nMid * 0.55);
+        c.mix(i, RUST, t * 0.7);
+        c.rough[i] = 0.84;
+        c.ao[i] = 0.74;
+      }
+      // Horizontal weld/lap plate seams.
+      h += Math.max(0, 1 - Math.abs(y - TOWER.floorY) / 0.012) * 0.65;
+      h += Math.max(0, 1 - Math.abs(y - (TOWER.sprayDeflectorY - 0.02)) / 0.012) * 0.6;
+      h += Math.max(0, 1 - Math.abs(y - 4.18) / 0.01) * 0.45;
+      // Vertical plate seams with fine rivet columns beside each seam.
+      const rivetWave = Math.pow(Math.max(0, Math.sin(y * 38)), 8);
+      for (const joint of verticalSeams) {
+        const da = Math.abs(a - joint);
+        if (da < 0.0012) {
+          h -= 0.55;
+          c.ao[i] = Math.min(c.ao[i]!, 0.82);
+        } else if (Math.abs(da - 0.0032) < 0.0012 && rivetWave > 0.3) {
+          h += 0.65 * rivetWave;
+          c.ao[i] = Math.min(c.ao[i]!, 0.86);
+        }
+      }
+      // Shadow & slight rust staining under the spray deflector.
+      if (y < TOWER.sprayDeflectorY - 0.02 && y > TOWER.sprayDeflectorY - 0.28) {
+        const k = (TOWER.sprayDeflectorY - 0.02 - y) / 0.26;
+        c.ao[i] = Math.min(c.ao[i]!, 0.62 + k * 0.38);
+        c.mix(i, RUST, (1 - k) * 0.14 * nMid);
+      }
       for (const s of near) {
         if (y > s.top || y < s.top - s.length) continue;
         const along = (s.top - y) / s.length;

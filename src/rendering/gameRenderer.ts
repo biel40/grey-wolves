@@ -1,5 +1,6 @@
 import type { AbstractEngine } from '@babylonjs/core/Engines/abstractEngine';
 import { Scene } from '@babylonjs/core/scene';
+import type { ActionSource } from '../core/input/actions.ts';
 import type { Disposable } from '../core/lifecycle.ts';
 import {
   DEFAULT_GRAPHICS_QUALITY,
@@ -14,6 +15,8 @@ import { Environment } from './environment.ts';
 import { getLightingConfig } from './lighting.ts';
 import { Ocean } from './ocean.ts';
 import { getQualityProfile } from './quality.ts';
+import { NavalFleetRenderer } from './ships/fleetRenderer.ts';
+import { TorpedoRenderer } from './torpedoRenderer.ts';
 import { Uboat } from './uboat/uboat.ts';
 import { SurfaceWake } from './wake.ts';
 import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight } from './waves.ts';
@@ -48,6 +51,8 @@ export class GameRenderer implements Disposable {
   readonly #ocean: Ocean;
   readonly #submarine: Uboat;
   readonly #wake: SurfaceWake;
+  readonly #fleet: NavalFleetRenderer;
+  readonly #torpedoes: TorpedoRenderer;
   readonly #cameraRig: CameraRig;
   readonly #pose = createPose();
   #quality: GraphicsQuality;
@@ -73,6 +78,8 @@ export class GameRenderer implements Disposable {
     this.#ocean = new Ocean(scene, profile, lighting);
     this.#submarine = new Uboat(scene, profile, lighting, this.#isHeadless);
     this.#wake = new SurfaceWake(scene, profile, lighting);
+    this.#fleet = new NavalFleetRenderer(scene, profile, lighting, this.#isHeadless);
+    this.#torpedoes = new TorpedoRenderer(scene, profile, lighting);
     this.#cameraRig = new CameraRig(scene, this.#submarine.mesh, {
       attachControls: options.attachCameraControls,
     });
@@ -83,12 +90,24 @@ export class GameRenderer implements Disposable {
     return this.#cameraRig.mode;
   }
 
+  get isFreeRoam(): boolean {
+    return this.#cameraRig.isFreeRoam;
+  }
+
+  get freeRoamSpeedMps(): number {
+    return this.#cameraRig.freeRoamSpeedMps;
+  }
+
   get quality(): GraphicsQuality {
     return this.#quality;
   }
 
   get lighting(): LightingPreset {
     return this.#lighting;
+  }
+
+  toggleFreeRoam(): CameraMode {
+    return this.#cameraRig.toggleFreeRoam();
   }
 
   cycleCamera(): CameraMode {
@@ -102,6 +121,8 @@ export class GameRenderer implements Disposable {
     this.#submarine.setQuality(profile, this.#isHeadless);
     this.#ocean.setQuality(profile);
     this.#wake.setQuality(profile);
+    this.#fleet.setQuality(profile);
+    this.#torpedoes.setQuality(profile);
   }
 
   setLighting(preset: LightingPreset): void {
@@ -112,6 +133,8 @@ export class GameRenderer implements Disposable {
     this.#ocean.applyLighting(lighting);
     this.#submarine.applyLighting(lighting);
     this.#wake.applyLighting(lighting);
+    this.#fleet.applyLighting(lighting);
+    this.#torpedoes.applyLighting(lighting);
   }
 
   /** Renders one frame interpolated between two consecutive snapshots. */
@@ -120,6 +143,7 @@ export class GameRenderer implements Disposable {
     current: SimulationSnapshot,
     alpha: number,
     frameDtS: number,
+    input?: ActionSource,
   ): void {
     if (this.#disposed) return;
     const pose = interpolatePose(
@@ -131,13 +155,33 @@ export class GameRenderer implements Disposable {
     );
     const timeS = previous.timeS + (current.timeS - previous.timeS) * alpha;
     const simDt = current.paused ? 0 : frameDtS;
-    const camPos = this.#cameraRig.camera.position;
 
-    this.#submarine.update(pose, timeS, simDt, camPos);
-    this.#cameraRig.update(pose.headingRad, frameDtS);
-    this.#ocean.update(pose.x, pose.z, timeS, camPos);
+    // 1. Update submarine pose first so follow camera target stays locked without 1-frame lag.
+    this.#submarine.update(pose, timeS, simDt, this.#cameraRig.activePosition);
+    // 2. Update active camera (Free Roam or Orbit/Chase) before ocean/underwater checks.
+    this.#cameraRig.update(pose.headingRad, frameDtS, input, current.paused);
+    const camPos = this.#cameraRig.activePosition;
+
+    // 3. Re-centre high-detail ocean mesh on the camera in Free Roam, or on the boat in follow mode.
+    const oceanFocusX = this.#cameraRig.isFreeRoam ? camPos.x : pose.x;
+    const oceanFocusZ = this.#cameraRig.isFreeRoam ? camPos.z : pose.z;
+    this.#ocean.update(oceanFocusX, oceanFocusZ, timeS, camPos);
     this.#wake.update(pose, this.#submarine.surfaceFactor, timeS, simDt);
 
+    // 4. Update naval surface entities, active torpedoes, bubble trails and impact VFX.
+    this.#fleet.update(current.ships, timeS, simDt);
+    this.#torpedoes.update(
+      previous.torpedoes,
+      current.torpedoes,
+      current.impacts,
+      alpha,
+      timeS,
+      simDt,
+      this.#submarine,
+      this.#fleet,
+    );
+
+    // 5. Transition surface <-> underwater atmosphere cleanly for whichever camera is active.
     const surfaceAtCam = sampleWaveHeight(camPos.x, camPos.z, timeS, DEFAULT_WAVE_COMPONENTS);
     const underwater = this.#cameraRig.isUnderwater(surfaceAtCam);
     this.#environment.setUnderwater(underwater);
@@ -163,9 +207,11 @@ export class GameRenderer implements Disposable {
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
+    this.#torpedoes.dispose();
+    this.#fleet.dispose();
     this.#submarine.dispose();
     this.#environment.dispose();
-    this.#cameraRig.camera.detachControl();
+    this.#cameraRig.dispose();
     this.scene.dispose();
   }
 }

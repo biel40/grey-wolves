@@ -1,6 +1,14 @@
 import { DEFAULT_SUBMARINE_CONFIG, type SubmarineConfig } from './config.ts';
 import { applyHelmCommand, getDiveState, sanitizeState, stepSubmarine } from './navigation.ts';
-import type { Command, SimulationSnapshot, SubmarineState } from './types.ts';
+import { sanitizeShip, stepShips } from './ships.ts';
+import { canLaunchTorpedo, createLaunchedTorpedo, stepTorpedoes } from './torpedoes.ts';
+import type {
+  Command,
+  NavalShipState,
+  SimulationSnapshot,
+  SubmarineState,
+  TorpedoState,
+} from './types.ts';
 
 const MAX_DT_S = 1;
 
@@ -15,16 +23,26 @@ const MAX_DT_S = 1;
 export class Simulation {
   readonly config: SubmarineConfig;
   #snapshot: SimulationSnapshot;
+  #nextTorpedoId = 1;
+  #nextImpactId = 1;
 
-  constructor(initialState: SubmarineState, config: SubmarineConfig = DEFAULT_SUBMARINE_CONFIG) {
+  constructor(
+    initialState: SubmarineState,
+    config: SubmarineConfig = DEFAULT_SUBMARINE_CONFIG,
+    initialShips: readonly NavalShipState[] = [],
+  ) {
     this.config = config;
     const submarine = sanitizeState(initialState, config);
+    const ships = initialShips.map(sanitizeShip);
     this.#snapshot = {
       tick: 0,
       timeS: 0,
       paused: false,
       submarine,
-      diveState: getDiveState(submarine, config),
+      diveState: getDiveState(submarine),
+      ships,
+      torpedoes: [],
+      impacts: [],
     };
   }
 
@@ -39,20 +57,57 @@ export class Simulation {
     const previous = this.#snapshot;
     let paused = previous.paused;
     let submarine = previous.submarine;
+    let ships = previous.ships;
+    let torpedoes: readonly TorpedoState[] = previous.torpedoes;
+    let mutableTorpedoes: TorpedoState[] | null = null;
+    let impacts = previous.impacts;
 
     for (const command of commands) {
-      if (command.type === 'pause') paused = command.paused;
-      else submarine = applyHelmCommand(submarine, command, this.config);
+      if (command.type === 'pause') {
+        paused = command.paused;
+      } else if (command.type === 'launchTorpedo') {
+        if (!paused && canLaunchTorpedo(submarine)) {
+          const launched = createLaunchedTorpedo(this.#nextTorpedoId++, submarine, this.config);
+          submarine = launched.submarine;
+          if (!mutableTorpedoes) {
+            mutableTorpedoes = [...torpedoes];
+            torpedoes = mutableTorpedoes;
+          }
+          mutableTorpedoes.push(launched.torpedo);
+        }
+      } else {
+        submarine = applyHelmCommand(submarine, command, this.config);
+      }
     }
 
-    if (!paused) submarine = stepSubmarine(submarine, this.config, dtS);
+    const nextTimeS = paused ? previous.timeS : previous.timeS + dtS;
+    if (!paused) {
+      submarine = stepSubmarine(submarine, this.config, dtS);
+      ships = stepShips(ships, dtS);
+      const torpedoResult = stepTorpedoes(
+        torpedoes,
+        ships,
+        impacts,
+        nextTimeS,
+        dtS,
+        this.config,
+        this.#nextImpactId,
+      );
+      torpedoes = torpedoResult.torpedoes;
+      ships = torpedoResult.ships;
+      impacts = torpedoResult.impacts;
+      this.#nextImpactId = torpedoResult.nextImpactId;
+    }
 
     this.#snapshot = {
       tick: previous.tick + 1,
-      timeS: paused ? previous.timeS : previous.timeS + dtS,
+      timeS: nextTimeS,
       paused,
       submarine,
-      diveState: getDiveState(submarine, this.config),
+      diveState: getDiveState(submarine),
+      ships,
+      torpedoes,
+      impacts,
     };
     return this.#snapshot;
   }

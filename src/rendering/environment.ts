@@ -109,10 +109,14 @@ export class Environment {
       scene.fogColor.copyFrom(lighting.underwaterFog);
       scene.fogDensity = lighting.fogDensityUnderwater;
       scene.clearColor = this.#clearWater;
+      this.#sun.intensity = lighting.sunIntensity * 0.52;
+      this.#skylight.intensity = lighting.skyLightIntensity * 0.72;
     } else {
       scene.fogColor.copyFrom(lighting.horizonHaze);
       scene.fogDensity = lighting.fogDensityAir;
       scene.clearColor = this.#clearAir;
+      this.#sun.intensity = lighting.sunIntensity;
+      this.#skylight.intensity = lighting.skyLightIntensity;
     }
     this.#sky.setEnabled(!underwater);
   }

@@ -24,6 +24,7 @@ const SCRIPT: ReadonlyMap<number, readonly Command[]> = new Map([
     [
       { type: 'setHeading', headingDeg: 10 },
       { type: 'setDepth', depthM: 12 },
+      { type: 'setPeriscope', raised: true },
     ],
   ],
 ]);
@@ -42,6 +43,7 @@ describe('Simulation', () => {
     expect(b.tick).toBe(a.tick);
     expect(b.timeS).toBeCloseTo(a.timeS, 9);
     expect(b.diveState).toBe(a.diveState);
+    expect(b.submarine.periscopeRaised).toBe(a.submarine.periscopeRaised);
     for (const key of [
       'headingDeg',
       'speedMps',
@@ -49,6 +51,7 @@ describe('Simulation', () => {
       'targetHeadingDeg',
       'targetSpeedMps',
       'targetDepthM',
+      'periscopeExtension',
     ] as const) {
       expect(b.submarine[key]).toBeCloseTo(a.submarine[key], 9);
     }

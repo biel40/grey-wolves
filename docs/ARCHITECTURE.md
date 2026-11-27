@@ -44,8 +44,9 @@ because `main.ts` has side effects.
 
 ```ts
 SubmarineState { positionM {x,z}, headingDeg, speedMps, depthM,
-                 targetHeadingDeg, targetSpeedMps, targetDepthM }
-Command = setHeading | setSpeed | setDepth | pause          // pause carries an explicit boolean
+                 targetHeadingDeg, targetSpeedMps, targetDepthM,
+                 periscopeRaised, periscopeExtension }
+Command = setHeading | setSpeed | setDepth | setPeriscope | pause  // explicit booleans
 Simulation.step(dtSeconds, commands) -> SimulationSnapshot  // { tick, timeS, paused, submarine, diveState }
 ```
 

@@ -1,27 +1,38 @@
 import { DisposableBag, type Disposable } from '../core/lifecycle.ts';
-import type { DiveState, SimulationSnapshot } from '../simulation/types.ts';
+import type { DiveState, SimulationSnapshot, TorpedoDoorState } from '../simulation/types.ts';
 import { fromTemplate, requireElement, setText } from './dom.ts';
 import {
   depthDisplayUnits,
   formatDepth,
   formatDiveState,
   formatHeading,
+  formatPeriscopeStatus,
   formatSpeed,
+  formatTorpedoCount,
+  formatTorpedoDoorState,
+  getPeriscopeStatus,
   headingDisplayUnits,
   speedDisplayUnits,
+  type PeriscopeStatus,
 } from './format.ts';
 
 export interface HudOptions {
   readonly scenarioTitle: string;
   readonly maxDepthM: number;
-  /** Short key hints, e.g. [['W/S', 'Speed'], ...]. */
+  readonly totalTorpedoes: number;
+  /** Short key hints for submarine control, e.g. [['W/S', 'Speed'], ...]. */
   readonly keyHints: ReadonlyArray<readonly [string, string]>;
+  /** Contextual hints shown while Free Roam camera is active. */
+  readonly freeRoamHints?: ReadonlyArray<readonly [string, string]>;
   readonly onPauseRequested: () => void;
+  readonly onPeriscopeToggle: () => void;
+  readonly onTorpedoDoorToggle?: () => void;
 }
 
 export const CAMERA_MODE_LABELS: Readonly<Record<string, string>> = {
   orbit: 'External · orbit',
   chase: 'External · chase',
+  freeRoam: 'Free Roam',
 };
 
 interface Gauge {
@@ -41,6 +52,21 @@ const TEMPLATE = /* html */ `
     </div>
     <div class="hud-status">
       <span class="chip" data-hud="dive-state" role="status" aria-live="polite"></span>
+      <button
+        type="button"
+        class="chip chip-toggle"
+        data-hud="periscope"
+        aria-pressed="false"
+        aria-label="Toggle periscope"
+      ></button>
+      <button
+        type="button"
+        class="chip chip-toggle"
+        data-hud="torpedo-door"
+        aria-pressed="false"
+        aria-label="Toggle bow torpedo door"
+      ></button>
+      <span class="chip chip-muted" data-hud="torpedoes"></span>
       <span class="chip chip-muted" data-hud="camera"></span>
       <span class="chip chip-alert" data-hud="paused" hidden>Paused</span>
     </div>
@@ -91,37 +117,48 @@ export class Hud implements Disposable {
   readonly #speed: Gauge;
   readonly #depth: Gauge;
   readonly #diveState: HTMLElement;
+  readonly #periscope: HTMLButtonElement;
+  readonly #torpedoDoor: HTMLButtonElement;
+  readonly #torpedoes: HTMLElement;
   readonly #camera: HTMLElement;
   readonly #paused: HTMLElement;
+  readonly #hints: HTMLElement;
   readonly #compassNeedle: HTMLElement;
   readonly #compassOrder: HTMLElement;
   readonly #depthFill: HTMLElement;
   readonly #depthOrder: HTMLElement;
   readonly #maxDepthM: number;
+  readonly #totalTorpedoes: number;
+  readonly #helmHints: ReadonlyArray<readonly [string, string]>;
+  readonly #freeRoamHints: ReadonlyArray<readonly [string, string]>;
+
   #lastDiveState: DiveState | null = null;
-  #lastCameraMode = '';
+  #lastPeriscopeStatus: PeriscopeStatus | null = null;
+  #lastTorpedoDoor: TorpedoDoorState | null = null;
+  #lastTorpedoes = -1;
+  #lastCameraLabel = '';
+  #lastFreeRoam: boolean | null = null;
   #lastPaused: boolean | null = null;
 
   constructor(container: HTMLElement, options: HudOptions) {
     this.#maxDepthM = options.maxDepthM;
+    this.#totalTorpedoes = options.totalTorpedoes;
+    this.#helmHints = options.keyHints;
+    this.#freeRoamHints = options.freeRoamHints ?? options.keyHints;
     const root = fromTemplate<HTMLElement>(TEMPLATE);
     this.element = root;
 
     setText(requireElement(root, '[data-hud="scenario"]', HTMLElement), options.scenarioTitle);
-    const hints = requireElement(root, '[data-hud="hints"]', HTMLElement);
-    for (const [keys, label] of options.keyHints) {
-      const item = document.createElement('span');
-      item.className = 'hint';
-      const kbd = document.createElement('kbd');
-      kbd.textContent = keys;
-      item.append(kbd, ` ${label}`);
-      hints.append(item);
-    }
+    this.#hints = requireElement(root, '[data-hud="hints"]', HTMLElement);
+    this.#renderHints(this.#helmHints);
 
     this.#heading = createGauge(root, 'heading');
     this.#speed = createGauge(root, 'speed');
     this.#depth = createGauge(root, 'depth');
     this.#diveState = requireElement(root, '[data-hud="dive-state"]', HTMLElement);
+    this.#periscope = requireElement(root, '[data-hud="periscope"]', HTMLButtonElement);
+    this.#torpedoDoor = requireElement(root, '[data-hud="torpedo-door"]', HTMLButtonElement);
+    this.#torpedoes = requireElement(root, '[data-hud="torpedoes"]', HTMLElement);
     this.#camera = requireElement(root, '[data-hud="camera"]', HTMLElement);
     this.#paused = requireElement(root, '[data-hud="paused"]', HTMLElement);
     this.#compassNeedle = requireElement(root, '[data-hud="compass-needle"]', HTMLElement);
@@ -129,6 +166,14 @@ export class Hud implements Disposable {
     this.#depthFill = requireElement(root, '[data-hud="depth-fill"]', HTMLElement);
     this.#depthOrder = requireElement(root, '[data-hud="depth-order"]', HTMLElement);
 
+    this.#bag.listen(this.#periscope, 'click', () => {
+      options.onPeriscopeToggle();
+      this.#periscope.blur();
+    });
+    this.#bag.listen(this.#torpedoDoor, 'click', () => {
+      options.onTorpedoDoorToggle?.();
+      this.#torpedoDoor.blur();
+    });
     const pauseButton = requireElement(root, '[data-hud="pause-button"]', HTMLButtonElement);
     this.#bag.listen(pauseButton, 'click', () => options.onPauseRequested());
 
@@ -136,7 +181,7 @@ export class Hud implements Disposable {
     this.#bag.add(() => root.remove());
   }
 
-  update(snapshot: SimulationSnapshot, cameraMode: string): void {
+  update(snapshot: SimulationSnapshot, cameraMode: string, freeRoamSpeedMps = 0): void {
     const sub = snapshot.submarine;
 
     const heading = headingDisplayUnits(sub.headingDeg);
@@ -165,10 +210,46 @@ export class Hud implements Disposable {
       setText(this.#diveState, formatDiveState(snapshot.diveState));
       this.#diveState.dataset['state'] = snapshot.diveState;
     }
-    if (cameraMode !== this.#lastCameraMode) {
-      this.#lastCameraMode = cameraMode;
-      setText(this.#camera, CAMERA_MODE_LABELS[cameraMode] ?? cameraMode);
+
+    const scopeStatus = getPeriscopeStatus(sub.periscopeRaised, sub.periscopeExtension);
+    if (scopeStatus !== this.#lastPeriscopeStatus) {
+      this.#lastPeriscopeStatus = scopeStatus;
+      setText(this.#periscope, formatPeriscopeStatus(scopeStatus));
+      this.#periscope.dataset['state'] = scopeStatus;
+      this.#periscope.setAttribute('aria-pressed', String(sub.periscopeRaised));
     }
+
+    if (sub.torpedoDoorState !== this.#lastTorpedoDoor) {
+      this.#lastTorpedoDoor = sub.torpedoDoorState;
+      setText(this.#torpedoDoor, formatTorpedoDoorState(sub.torpedoDoorState));
+      this.#torpedoDoor.dataset['state'] = sub.torpedoDoorState.toLowerCase();
+      this.#torpedoDoor.setAttribute(
+        'aria-pressed',
+        String(sub.torpedoDoorState === 'OPEN' || sub.torpedoDoorState === 'OPENING'),
+      );
+    }
+
+    if (sub.torpedoesRemaining !== this.#lastTorpedoes) {
+      this.#lastTorpedoes = sub.torpedoesRemaining;
+      setText(this.#torpedoes, formatTorpedoCount(sub.torpedoesRemaining, this.#totalTorpedoes));
+      this.#torpedoes.dataset['empty'] = String(sub.torpedoesRemaining === 0);
+    }
+
+    const isFreeRoam = cameraMode === 'freeRoam';
+    const cameraLabel = isFreeRoam
+      ? `${CAMERA_MODE_LABELS['freeRoam']} · ${Math.round(freeRoamSpeedMps)} m/s`
+      : (CAMERA_MODE_LABELS[cameraMode] ?? cameraMode);
+    if (cameraLabel !== this.#lastCameraLabel) {
+      this.#lastCameraLabel = cameraLabel;
+      setText(this.#camera, cameraLabel);
+      this.#camera.dataset['mode'] = cameraMode;
+    }
+
+    if (isFreeRoam !== this.#lastFreeRoam) {
+      this.#lastFreeRoam = isFreeRoam;
+      this.#renderHints(isFreeRoam ? this.#freeRoamHints : this.#helmHints);
+    }
+
     if (snapshot.paused !== this.#lastPaused) {
       this.#lastPaused = snapshot.paused;
       this.#paused.hidden = !snapshot.paused;
@@ -178,6 +259,18 @@ export class Hud implements Disposable {
 
   dispose(): void {
     this.#bag.dispose();
+  }
+
+  #renderHints(items: ReadonlyArray<readonly [string, string]>): void {
+    this.#hints.replaceChildren();
+    for (const [keys, label] of items) {
+      const item = document.createElement('span');
+      item.className = 'hint';
+      const kbd = document.createElement('kbd');
+      kbd.textContent = keys;
+      item.append(kbd, ` ${label}`);
+      this.#hints.append(item);
+    }
   }
 }
 

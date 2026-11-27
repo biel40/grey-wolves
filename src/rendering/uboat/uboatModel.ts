@@ -34,6 +34,7 @@ export interface AnimatedPartData {
   readonly meshes: readonly ModelMesh[];
   /** Rest pose (radians) applied at creation. */
   readonly restRotationX: number;
+  readonly restRotationY: number;
 }
 
 export interface UboatModelData {
@@ -82,6 +83,7 @@ export function buildUboatModel(): UboatModelData {
         parent: a.parent,
         meshes: toMeshes({ paint: [a.paint], wood: [a.wood], palette: [a.palette] }),
         restRotationX: a.name === 'flakElevation' ? -FLAK_DEFAULT_ELEVATION : 0,
+        restRotationY: a.name === 'flakTraverse' ? Math.PI : 0,
       }));
     }
   }

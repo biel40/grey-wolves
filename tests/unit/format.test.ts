@@ -4,7 +4,11 @@ import {
   formatDepth,
   formatDiveState,
   formatHeading,
+  formatPeriscopeStatus,
   formatSpeed,
+  formatTorpedoCount,
+  formatTorpedoDoorState,
+  getPeriscopeStatus,
   headingDisplayUnits,
   speedDisplayUnits,
 } from '../../src/ui/format.ts';
@@ -39,5 +43,20 @@ describe('HUD formatting', () => {
   it('labels dive states with words, not colours', () => {
     expect(formatDiveState('periscope')).toBe('Periscope depth');
     expect(formatDiveState('surfaced')).toBe('Surfaced');
+  });
+
+  it('classifies and labels periscope mast states', () => {
+    expect(formatPeriscopeStatus(getPeriscopeStatus(false, 0))).toBe('Periscope · down');
+    expect(formatPeriscopeStatus(getPeriscopeStatus(true, 0.4))).toBe('Periscope · raising');
+    expect(formatPeriscopeStatus(getPeriscopeStatus(true, 1))).toBe('Periscope · up');
+    expect(formatPeriscopeStatus(getPeriscopeStatus(false, 0.4))).toBe('Periscope · lowering');
+  });
+
+  it('formats torpedo door states and remaining count', () => {
+    expect(formatTorpedoDoorState('CLOSED')).toBe('Tube door · closed');
+    expect(formatTorpedoDoorState('OPENING')).toBe('Tube door · opening');
+    expect(formatTorpedoDoorState('OPEN')).toBe('Tube door · open');
+    expect(formatTorpedoDoorState('CLOSING')).toBe('Tube door · closing');
+    expect(formatTorpedoCount(4, 6)).toBe('Torpedoes · 4/6');
   });
 });

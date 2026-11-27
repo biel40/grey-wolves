@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { PERISCOPE_TRAVEL_M } from '../../src/rendering/uboat/fittingsGeometry.ts';
 import {
   box,
   cylinder,
@@ -8,7 +9,13 @@ import {
   vec3,
   type MeshData,
 } from '../../src/rendering/uboat/meshBuilder.ts';
-import { TYPE_VIIC_DIMENSIONS, vents } from '../../src/rendering/uboat/typeVIIC.ts';
+import {
+  BULWARK_LEVELS,
+  buildTower,
+  planHalfWidthAt,
+  TOWER_LODS,
+} from '../../src/rendering/uboat/towerGeometry.ts';
+import { KEEL_Y, TYPE_VIIC_DIMENSIONS, vents } from '../../src/rendering/uboat/typeVIIC.ts';
 import { buildUboatModel, MATERIAL_SLOTS } from '../../src/rendering/uboat/uboatModel.ts';
 import { generateUboatTextures } from '../../src/rendering/uboat/uboatTextures.ts';
 
@@ -179,17 +186,66 @@ describe('Type VIIC (U 96) model assembly', () => {
         'propellerStarboard',
         'rudderPort',
         'rudderStarboard',
+        'torpedoDoorStarboard',
+        'torpedoDoorPort',
       ]),
     );
     const gunElev = model.animated.find((a) => a.name === 'deckGunElevation')!;
     expect(gunElev.parent).toBe('deckGunTraverse');
     const flakElev = model.animated.find((a) => a.name === 'flakElevation')!;
     expect(flakElev.parent).toBe('flakTraverse');
-    expect(flakElev.restRotationX).toBeLessThan(0);
+    expect(flakElev.restRotationX).toBeLessThan(-0.5);
+    const flakTrav = model.animated.find((a) => a.name === 'flakTraverse')!;
+    expect(flakTrav.restRotationY).toBeCloseTo(Math.PI, 6);
     const allVents = vents();
     expect(allVents.filter((v) => v.side === 'port').length).toBe(192);
     expect(allVents.filter((v) => v.side === 'starboard').length).toBe(191);
     expect(allVents.length).toBe(383);
+  });
+
+  it('keeps Turm 0 bridge wooden wall slats strictly inside the outer bulwark skin', () => {
+    const tower = buildTower(TOWER_LODS[0]!);
+    const wp = tower.wood.positions;
+    const outerTop = BULWARK_LEVELS[2]!;
+    let protruding = 0;
+    for (let i = 0; i < wp.length; i += 3) {
+      const x = wp[i]!;
+      const y = wp[i + 1]!;
+      const z = wp[i + 2]!;
+      if (y > 3.4) {
+        const limitX = planHalfWidthAt(outerTop, z);
+        if (Math.abs(x) >= limitX - 0.01 || z >= outerTop.front - 0.01) protruding++;
+      }
+    }
+    expect(protruding).toBe(0);
+  });
+
+  it('keeps both periscope shafts seated inside their tower standards across full travel', () => {
+    const model = buildUboatModel();
+    const specs = [
+      { name: 'attackPeriscope', standardTopY: 5.06, travelM: PERISCOPE_TRAVEL_M.attack },
+      { name: 'skyPeriscope', standardTopY: 4.46, travelM: PERISCOPE_TRAVEL_M.sky },
+    ] as const;
+    for (const spec of specs) {
+      const part = model.animated.find((a) => a.name === spec.name)!;
+      let minLocalY = Infinity;
+      let maxLocalY = -Infinity;
+      for (const m of part.meshes) {
+        for (let i = 1; i < m.data.positions.length; i += 3) {
+          const y = m.data.positions[i]!;
+          if (y < minLocalY) minLocalY = y;
+          if (y > maxLocalY) maxLocalY = y;
+        }
+      }
+      // At full raise, the shaft base must remain well below the armored standard top (no floating gap).
+      const raisedBottomY = part.pivot.y + spec.travelM + minLocalY;
+      expect(raisedBottomY).toBeLessThan(spec.standardTopY - 0.3);
+      // At rest (retracted), the shaft must stay safely inside the hull above the keel.
+      const retractedBottomY = part.pivot.y + minLocalY;
+      expect(retractedBottomY).toBeGreaterThan(KEEL_Y + 2);
+      // At full raise, the optical head must rise clearly above the standard top.
+      expect(part.pivot.y + spec.travelM + maxLocalY).toBeGreaterThan(spec.standardTopY + 2);
+    }
   });
 
   it('generates deterministic procedural PBR texture buffers', () => {

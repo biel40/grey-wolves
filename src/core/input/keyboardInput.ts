@@ -1,8 +1,9 @@
 import { DisposableBag, type Disposable } from '../lifecycle.ts';
-import type { ActionState } from './actions.ts';
+import { HELM_ACTIONS, type ActionState, type InputAction } from './actions.ts';
 import { DEFAULT_KEY_BINDINGS, type KeyBindings } from './keyBindings.ts';
 
 const SOURCE_PREFIX = 'key:';
+const MOVEMENT_ACTIONS: ReadonlySet<InputAction> = new Set<InputAction>(HELM_ACTIONS);
 
 /**
  * Elements that own keyboard input. While one of them is the event target the
@@ -28,6 +29,8 @@ export function resolveCode(event: Pick<KeyboardEvent, 'code' | 'key'>): string 
   if (/^[0-9]$/.test(key)) return `Digit${key}`;
   if (key === '`') return 'Backquote';
   if (key === 'Esc') return 'Escape';
+  if (key === 'Shift') return 'ShiftLeft';
+  if (key === 'Control') return 'ControlLeft';
   return key;
 }
 
@@ -36,6 +39,7 @@ export class KeyboardInput implements Disposable {
   readonly #bag = new DisposableBag();
   readonly #actions: ActionState;
   readonly #bindings: KeyBindings;
+  #freeCameraCapture = false;
 
   constructor(
     actions: ActionState,
@@ -51,18 +55,32 @@ export class KeyboardInput implements Disposable {
     this.#bag.listen(target.document, 'visibilitychange', this.#releaseAll);
   }
 
+  /**
+   * When enabled (Free Roam active), allows Ctrl + movement keys (WASD/QE) to drive
+   * precision camera movement instead of passing through as browser shortcuts.
+   */
+  setFreeCameraCapture(enabled: boolean): void {
+    this.#freeCameraCapture = enabled;
+  }
+
   dispose(): void {
     this.#releaseAll();
     this.#bag.dispose();
   }
 
   readonly #onKeyDown = (event: KeyboardEvent): void => {
-    if (event.ctrlKey || event.metaKey || event.altKey) return; // leave browser shortcuts alone
+    if (event.metaKey || event.altKey) return; // leave OS/browser shortcuts alone
     if (isUiControlTarget(event.target)) return;
     const code = resolveCode(event);
     const action = this.#bindings[code];
     if (action === undefined) return;
-    event.preventDefault();
+    const isCtrlModifierKey = code === 'ControlLeft' || code === 'ControlRight';
+    if (event.ctrlKey && !isCtrlModifierKey) {
+      if (!this.#freeCameraCapture || !MOVEMENT_ACTIONS.has(action)) return;
+    }
+    if (!isCtrlModifierKey && code !== 'ShiftLeft' && code !== 'ShiftRight') {
+      event.preventDefault();
+    }
     if (event.repeat) return; // OS auto-repeat is ignored; repeat is handled by the helm
     this.#actions.press(action, SOURCE_PREFIX + code);
   };

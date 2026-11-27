@@ -29,23 +29,182 @@ export interface SubmarineConfig {
   /** Minimum turn rate while a heading error remains (guarantees convergence). */
   readonly minTurnRateDegPerS: number;
 
-  /** Hard depth limit for this prototype. */
+  /** Hard keel-depth limit for this prototype. */
   readonly maxDepthM: number;
-  /** Max descent rate. */
-  readonly diveRateMps: number;
-  /** Max ascent rate. */
-  readonly surfaceRateMps: number;
-  /** Proportional gain used to ease into the ordered depth. */
-  readonly depthGainPerS: number;
-  /** Minimum vertical rate while a depth error remains (guarantees convergence). */
-  readonly minDepthRateMps: number;
+  /** The dive model's own parameters (see `DiveConfig`). */
+  readonly dive: DiveConfig;
 
-  /** Depth at or above which the boat counts as surfaced. */
-  readonly surfacedDepthM: number;
-  /** Depth band in which a future periscope station is usable. */
+  /**
+   * Keel-depth band in which a future periscope station is usable. Checked against the
+   * model: the raised attack periscope head sits ~14.5 m above the keel and the bridge
+   * top 9.6 m, so 11-14 m keeps the head out and the tower under.
+   */
   readonly periscopeDepthMinM: number;
   readonly periscopeDepthMaxM: number;
+  /** Rate at which the periscope mast raises or retracts (fraction of full travel per second). */
+  readonly periscopeExtendRatePerS: number;
+
+  /** Rate at which the outer bow torpedo door opens or closes (fraction of travel per second). */
+  readonly torpedoDoorRatePerS: number;
+  /** Initial number of test torpedoes loaded for the sandbox. */
+  readonly initialTorpedoes: number;
+  /** Minimum delay between consecutive torpedo launches, seconds. */
+  readonly torpedoLaunchCooldownS: number;
+  /** Target cruise speed of a test torpedo underwater, m/s (~35 kn). */
+  readonly torpedoCruiseSpeedMps: number;
+  /** Initial ejection boost added to forward submarine speed on launch, m/s. */
+  readonly torpedoEjectSpeedMps: number;
+  /** Torpedo longitudinal acceleration toward cruise speed, m/s^2. */
+  readonly torpedoAccelerationMps2: number;
+  /** Preset shallow running depth for test torpedoes, metres below waterline. */
+  readonly torpedoRunDepthM: number;
+  /** Maximum vertical depth-keeping climb/dive rate for a torpedo, m/s. */
+  readonly torpedoDepthRateMps: number;
+  /** Maximum travel distance before a test torpedo expires, metres. */
+  readonly torpedoMaxRangeM: number;
+  /** Maximum lifetime before a test torpedo expires, seconds. */
+  readonly torpedoMaxLifetimeS: number;
+  /** Collision radius of a 533 mm torpedo, metres. */
+  readonly torpedoRadiusM: number;
+  /** Model-aligned bow torpedo tube muzzle offset in boat-local metres (+X stbd, +Z fore, +depth down). */
+  readonly torpedoTubeLateralM: number;
+  readonly torpedoTubeForwardM: number;
+  readonly torpedoTubeDepthOffsetM: number;
+  /** Seconds to retain impact events in snapshots so rendering reliably consumes them. */
+  readonly impactRetentionS: number;
 }
+
+/**
+ * Simplified buoyancy + planesman dive model (all values provisional gameplay tuning).
+ *
+ * - Main ballast `ballast` in [0, 1] floods/blows at finite rates. While the reserve
+ *   buoyancy volume (sinkage 0..`reserveBuoyancyHeightM` below surfaced trim) is not yet
+ *   under water, the boat settles where flooded weight equals the immersed reserve.
+ * - Once fully submerged and flooded the boat is neutral; the hydroplanes (authority grows
+ *   with forward speed, plus a small trim-pump share at rest) drive depth changes.
+ * - The planesman follows a braking curve `v = min(vMax, sqrt(2 a_brake |e|), kp |e|)`
+ *   tracked by a velocity loop, so the boat decelerates before the ordered depth.
+ */
+export interface DiveConfig {
+  /** Keel depth of the boat surfaced at trim (Type VIIC draught, m). */
+  readonly surfacedDraughtM: number;
+  /** Sinkage below surfaced trim at which the reserve buoyancy volume is fully immersed. */
+  readonly reserveBuoyancyHeightM: number;
+  /** Net vertical acceleration of a fully blown vs. fully flooded reserve (incl. added mass). */
+  readonly buoyancyAccelMps2: number;
+  /** Heave damping while the hull is in the surface zone (wave radiation), 1/s. */
+  readonly surfaceHeaveDampingPerS: number;
+  /** Linear vertical hull drag, 1/s. */
+  readonly linearDragPerS: number;
+  /** Quadratic vertical hull drag, 1/m. */
+  readonly quadraticDragPerM: number;
+
+  /** Diesels declutched, hatches shut, crew at diving stations before vents open (normal dive). */
+  readonly diveSetupS: number;
+  /** Main ballast flood rate, fraction per second (normal / alarm dive). */
+  readonly floodRatePerS: number;
+  readonly crashFloodRatePerS: number;
+  /** Compressed-air blow rate, fraction per second. */
+  readonly blowRatePerS: number;
+  /** Keel depth from which main ballast is blown when surfacing (planes bring the boat up to it). */
+  readonly blowStartDepthM: number;
+
+  /** Hydroplane vertical authority at or above `fullPlaneSpeedMps` (normal / alarm dive), m/s². */
+  readonly planeAccelMps2: number;
+  readonly crashPlaneAccelMps2: number;
+  /** Trim-pump authority available at zero speed, m/s². */
+  readonly trimAccelMps2: number;
+  /** Forward speed at which the hydroplanes reach full authority. */
+  readonly fullPlaneSpeedMps: number;
+  /** Fraction of hydroplane authority while the casing is still above water. */
+  readonly surfacePlaneFactor: number;
+
+  /** Vertical speed limits, m/s (dive / alarm dive / rise). */
+  readonly maxDiveRateMps: number;
+  readonly maxCrashDiveRateMps: number;
+  readonly maxRiseRateMps: number;
+  /** Fraction of those limits available at zero forward speed (trim pumps only). */
+  readonly restRateFactor: number;
+  /** Deceleration the planesman plans with when approaching the ordered depth, m/s². */
+  readonly brakingAccelMps2: number;
+  /** Position-loop gain near the ordered depth, 1/s (sets the final approach). */
+  readonly depthGainPerS: number;
+  /** Velocity-loop gain, 1/s. */
+  readonly verticalSpeedGainPerS: number;
+  /** Depth band and residual vertical speed that count as "holding depth". */
+  readonly depthToleranceM: number;
+  readonly settledVerticalSpeedMps: number;
+  /** Extra margin added to the braking distance before the phase reads "leveling off". */
+  readonly levelOffMarginM: number;
+
+  /** Shallowest submerged order (periscope depth): orders between 0 and this snap up to it. */
+  readonly minSubmergedDepthM: number;
+  /** Default ordered keel depth for an alarm dive when no deeper order exists. */
+  readonly crashDiveDepthM: number;
+
+  /** Trim angle = gain * atan(vertical / max(forward, minPitchSpeedMps)), clamped per phase. */
+  readonly pitchCouplingGain: number;
+  readonly minPitchSpeedMps: number;
+  /** Extra bow-down trim per unit of hydroplane order (planes lead the hull), degrees. */
+  readonly planePitchDeg: number;
+  readonly maxDivePitchDeg: number;
+  readonly maxCrashPitchDeg: number;
+  readonly maxRisePitchDeg: number;
+  /** Natural frequency of the (critically damped) trim response, rad/s. */
+  readonly pitchResponseRadPerS: number;
+
+  /** Heel per deg/s of turn rate (outward surfaced, inward when deep), degrees. */
+  readonly heelPerTurnRateDeg: number;
+  readonly maxHeelDeg: number;
+  readonly rollResponseRadPerS: number;
+}
+
+export const DEFAULT_DIVE_CONFIG: DiveConfig = Object.freeze({
+  surfacedDraughtM: 4.74,
+  reserveBuoyancyHeightM: 5,
+  buoyancyAccelMps2: 0.35,
+  surfaceHeaveDampingPerS: 0.5,
+  linearDragPerS: 0.04,
+  quadraticDragPerM: 0.3,
+
+  diveSetupS: 6,
+  floodRatePerS: 1 / 22,
+  crashFloodRatePerS: 1 / 9,
+  blowRatePerS: 1 / 18,
+  blowStartDepthM: 14,
+
+  planeAccelMps2: 0.06,
+  crashPlaneAccelMps2: 0.1,
+  trimAccelMps2: 0.012,
+  fullPlaneSpeedMps: 2.5,
+  surfacePlaneFactor: 0.25,
+
+  maxDiveRateMps: 0.7,
+  maxCrashDiveRateMps: 1.3,
+  maxRiseRateMps: 0.6,
+  restRateFactor: 0.3,
+  brakingAccelMps2: 0.03,
+  depthGainPerS: 0.25,
+  verticalSpeedGainPerS: 1,
+  depthToleranceM: 0.3,
+  settledVerticalSpeedMps: 0.05,
+  levelOffMarginM: 1,
+
+  minSubmergedDepthM: 13,
+  crashDiveDepthM: 20,
+
+  pitchCouplingGain: 0.55,
+  minPitchSpeedMps: 2.5,
+  planePitchDeg: 1.5,
+  maxDivePitchDeg: 7,
+  maxCrashPitchDeg: 12,
+  maxRisePitchDeg: 6,
+  pitchResponseRadPerS: 0.5,
+
+  heelPerTurnRateDeg: 0.8,
+  maxHeelDeg: 3,
+  rollResponseRadPerS: 0.8,
+});
 
 export const DEFAULT_SUBMARINE_CONFIG: SubmarineConfig = Object.freeze({
   maxSpeedSurfacedMps: 9.1,
@@ -61,14 +220,27 @@ export const DEFAULT_SUBMARINE_CONFIG: SubmarineConfig = Object.freeze({
   minTurnRateDegPerS: 0.2,
 
   maxDepthM: 150,
-  diveRateMps: 1.2,
-  surfaceRateMps: 0.9,
-  depthGainPerS: 0.3,
-  minDepthRateMps: 0.05,
+  dive: DEFAULT_DIVE_CONFIG,
 
-  surfacedDepthM: 1,
-  periscopeDepthMinM: 9,
+  periscopeDepthMinM: 11,
   periscopeDepthMaxM: 14,
+  periscopeExtendRatePerS: 0.35,
+
+  torpedoDoorRatePerS: 0.45,
+  initialTorpedoes: 6,
+  torpedoLaunchCooldownS: 1.4,
+  torpedoCruiseSpeedMps: 18,
+  torpedoEjectSpeedMps: 6,
+  torpedoAccelerationMps2: 10,
+  torpedoRunDepthM: 3.2,
+  torpedoDepthRateMps: 3.2,
+  torpedoMaxRangeM: 1800,
+  torpedoMaxLifetimeS: 95,
+  torpedoRadiusM: 0.27,
+  torpedoTubeLateralM: 0.42,
+  torpedoTubeForwardM: 30.15,
+  torpedoTubeDepthOffsetM: 1.35,
+  impactRetentionS: 10,
 });
 
 /** Suggested fixed simulation tick (brief section 04). */

@@ -20,3 +20,6 @@ Template:
 
 - [2026-11-27 Agent-first docs](2026-11-27-agent-docs.md)
 - [2026-11-27 Type VIIC, displaced ocean and lighting](2026-11-27-type-viic-ocean-lighting.md)
+- [2026-11-27 Manual periscope control and continuous mast shafts](2026-11-27-manual-periscope.md)
+- [2026-11-27 Free Roam camera, WWII merchant ship and visual torpedo sandbox](2026-11-27-naval-sandbox.md)
+- [2026-11-27 Draft audio library](2026-11-27-draft-audio-library.md)

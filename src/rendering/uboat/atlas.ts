@@ -141,6 +141,16 @@ export const SWATCHES = Object.freeze({
   darkWood: { cell: 12, color: [44, 38, 32], roughness: 0.8, metallic: 0 },
   /** Rust-stained steel for the lower net cutter and anchor. */
   rustySteel: { cell: 13, color: [92, 62, 44], roughness: 0.78, metallic: 0.3 },
+  /** Weathered light-brown wood planks (Wintergarten bench seats). */
+  benchWood: { cell: 14, color: [142, 124, 98], roughness: 0.82, metallic: 0 },
+  /** Polished naval brass (bridge target-bearing repeater / compass dial). */
+  brass: { cell: 15, color: [198, 162, 78], roughness: 0.28, metallic: 0.95 },
+  /** Orange-red painted canvas lifebuoy mounted on the aft tower cheek. */
+  lifebuoyOrange: { cell: 16, color: [186, 74, 42], roughness: 0.68, metallic: 0 },
+  /** Dark perforated steel grating (Wintergarten deck and shoulder vents). */
+  gratingDark: { cell: 17, color: [48, 52, 55], roughness: 0.72, metallic: 0.55 },
+  /** Off-white canvas securing straps on the lifebuoy. */
+  canvasWhite: { cell: 18, color: [196, 192, 182], roughness: 0.85, metallic: 0 },
 } satisfies Record<string, Swatch>);
 
 export type SwatchName = keyof typeof SWATCHES;

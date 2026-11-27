@@ -33,6 +33,12 @@ function sub(overrides: Partial<SubmarineState>): SubmarineState {
     targetHeadingDeg: 0,
     targetSpeedMps: 0,
     targetDepthM: 0,
+    periscopeRaised: false,
+    periscopeExtension: 0,
+    torpedoDoorState: 'CLOSED',
+    torpedoDoorProgress: 0,
+    torpedoesRemaining: 6,
+    torpedoCooldownS: 0,
     ...overrides,
   };
 }
@@ -45,7 +51,13 @@ describe('coordinates', () => {
 
   it('interpolates position, depth, speed and heading along the shortest arc without allocating', () => {
     const out = createPose();
-    const a = sub({ positionM: { x: 0, z: 0 }, depthM: 10, headingDeg: 350, speedMps: 2 });
+    const a = sub({
+      positionM: { x: 0, z: 0 },
+      depthM: 10,
+      headingDeg: 350,
+      speedMps: 2,
+      periscopeExtension: 0.2,
+    });
     const b = sub({
       positionM: { x: 2, z: 4 },
       depthM: 11,
@@ -53,6 +65,8 @@ describe('coordinates', () => {
       speedMps: 4,
       targetHeadingDeg: 25,
       targetDepthM: 20,
+      periscopeRaised: true,
+      periscopeExtension: 0.6,
     });
     const result = interpolatePose(a, b, 0.5, 1 / 30, out);
     expect(result).toBe(out);
@@ -64,6 +78,7 @@ describe('coordinates', () => {
     expect(out.verticalSpeedMps).toBeCloseTo(30, 9);
     expect(out.turnDeltaDeg).toBeCloseTo(25, 9);
     expect(out.depthDeltaM).toBeCloseTo(9.5, 9);
+    expect(out.periscopeExtension).toBeCloseTo(0.4, 9);
   });
 
   it('matches Babylon left-handed pitch (+rx bow down) and roll (+rz starboard up)', () => {
@@ -94,6 +109,7 @@ describe('shared ocean wave spectrum', () => {
     expect(packed.freqData.length).toBe(WAVE_COUNT * 4);
     expect(packed.dirAmp[2]).toBeCloseTo(DEFAULT_WAVE_COMPONENTS[0]!.amplitudeM, 6);
     expect(packed.freqData[0]).toBeGreaterThan(0);
+    expect(packed.freqData[3]).toBeCloseTo(DEFAULT_WAVE_COMPONENTS[0]!.wavelengthM, 6);
   });
 });
 
@@ -159,5 +175,15 @@ describe('procedural textures', () => {
     const map = heightFieldToNormalMap(new Float32Array(size * size).fill(0.5), size, 5);
     expect(map.length).toBe(size * size * 4);
     expect([map[0], map[1], map[2], map[3]]).toEqual([128, 128, 255, 255]);
+
+    const withHeight = heightFieldToNormalMap(
+      new Float32Array(size * size).fill(0.5),
+      size,
+      5,
+      true,
+    );
+    expect([withHeight[0], withHeight[1], withHeight[2], withHeight[3]]).toEqual([
+      128, 128, 255, 128,
+    ]);
   });
 });

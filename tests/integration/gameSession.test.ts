@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import type { FreeCamera } from '@babylonjs/core/Cameras/freeCamera';
 import { NullEngine } from '@babylonjs/core/Engines/nullEngine';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GameApp } from '../../src/app/gameApp.ts';
@@ -62,10 +63,12 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
     onFatalError.mockReset();
   });
 
-  it('renders the training scene with ocean, sky and submarine', () => {
+  it('renders the training scene with ocean, sky, submarine and static merchant ship', () => {
     const scene = app!.session!.scene;
     const names = scene.meshes.map((m) => m.name);
-    expect(names).toEqual(expect.arrayContaining(['ocean', 'skyDome', 'submarine']));
+    expect(names).toEqual(
+      expect.arrayContaining(['ocean', 'skyDome', 'submarine', 'merchantShip']),
+    );
     expect(scene.activeCamera?.name).toBe('externalCamera');
     expect(engine.scenes.length).toBe(1);
   });
@@ -135,11 +138,156 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
     Reflect.deleteProperty(document, 'hidden');
   });
 
-  it('C cycles the external camera mode and the HUD reflects it', () => {
+  it('C toggles Free Roam without controlling the submarine, supports underwater flight, and restores the previous camera mode', () => {
+    const session = app!.session!;
+    const scene = session.scene;
+    const skyDome = scene.getMeshByName('skyDome')!;
+
     expect(hudText('[data-hud="camera"]')).toContain('orbit');
-    tap('KeyC', scheduler);
-    expect(app!.session!.cameraMode).toBe('chase');
+    // Switch external follow mode to chase with V first so we verify restoring chase on exit.
+    tap('KeyV', scheduler);
+    expect(session.cameraMode).toBe('chase');
     expect(hudText('[data-hud="camera"]')).toContain('chase');
+
+    // Order the submarine forward before entering Free Roam so we verify it keeps running.
+    for (let i = 0; i < 4; i++) tap('KeyW', scheduler);
+    const orderedSpeedBefore = session.snapshot.submarine.targetSpeedMps;
+    const orderedHeadingBefore = session.snapshot.submarine.targetHeadingDeg;
+    const orderedDepthBefore = session.snapshot.submarine.targetDepthM;
+    const subXBefore = session.snapshot.submarine.positionM.x;
+
+    // Enter Free Roam with C.
+    tap('KeyC', scheduler);
+    expect(session.cameraMode).toBe('freeRoam');
+    expect(scene.activeCamera?.name).toBe('freeRoamCamera');
+    expect(hudText('[data-hud="camera"]')).toContain('Free Roam');
+    expect(hudText('[data-hud="hints"]')).toContain('Exit Free Roam');
+
+    const startY = scene.activeCamera!.position.y;
+    // Hold Q (descend) and W (forward) in Free Roam: camera moves underwater, submarine orders stay untouched!
+    key('keydown', 'KeyQ');
+    key('keydown', 'KeyW');
+    scheduler.frames(90, FRAME_MS);
+    key('keyup', 'KeyQ');
+    key('keyup', 'KeyW');
+    scheduler.frames(2, FRAME_MS);
+
+    expect(scene.activeCamera!.position.y).toBeLessThan(startY - 10);
+    expect(scene.activeCamera!.position.y).toBeLessThan(-2);
+    expect(skyDome.isEnabled()).toBe(false); // underwater atmosphere active
+    expect((scene.activeCamera as FreeCamera).rotation.z).toBe(0); // zero camera roll
+
+    // Submarine kept moving on its prior orders without accepting camera WASD/QE inputs.
+    expect(session.snapshot.submarine.positionM.x).toBeGreaterThan(subXBefore + 0.1);
+    expect(session.snapshot.submarine.speedMps).toBeGreaterThan(0.15);
+    expect(session.snapshot.submarine.targetSpeedMps).toBe(orderedSpeedBefore);
+    expect(session.snapshot.submarine.targetHeadingDeg).toBe(orderedHeadingBefore);
+    expect(session.snapshot.submarine.targetDepthM).toBe(orderedDepthBefore);
+
+    // Ascend back above water with E.
+    key('keydown', 'KeyE');
+    scheduler.frames(120, FRAME_MS);
+    key('keyup', 'KeyE');
+    scheduler.frames(2, FRAME_MS);
+    expect(scene.activeCamera!.position.y).toBeGreaterThan(5);
+    expect(skyDome.isEnabled()).toBe(true); // surface atmosphere restored
+
+    // Press C again: restores previous follow camera mode ('chase').
+    tap('KeyC', scheduler);
+    expect(session.cameraMode).toBe('chase');
+    expect(scene.activeCamera?.name).toBe('externalCamera');
+    expect(hudText('[data-hud="camera"]')).toContain('chase');
+  });
+
+  it('G animates the bow torpedo door, T launches a visible torpedo that impacts the merchant ship and cleans up', () => {
+    const session = app!.session!;
+    const scene = session.scene;
+    const doorStbd = scene.getTransformNodeByName('uboat_torpedoDoorStarboard')!;
+    const doorPort = scene.getTransformNodeByName('uboat_torpedoDoorPort')!;
+
+    expect(hudText('[data-hud="torpedo-door"]')).toBe('Tube door · closed');
+    expect(hudText('[data-hud="torpedoes"]')).toBe('Torpedoes · 6/6');
+    expect(doorStbd.rotation.y).toBeCloseTo(0, 6);
+
+    // Launch while closed is rejected.
+    tap('KeyT', scheduler);
+    expect(session.snapshot.torpedoes.length).toBe(0);
+    expect(hudText('[data-hud="torpedoes"]')).toBe('Torpedoes · 6/6');
+
+    // Open torpedo door with G and wait for animation to complete.
+    tap('KeyG', scheduler);
+    expect(session.snapshot.submarine.torpedoDoorState).toBe('OPENING');
+    expect(hudText('[data-hud="torpedo-door"]')).toBe('Tube door · opening');
+
+    scheduler.frames(60 * 3, FRAME_MS);
+    expect(session.snapshot.submarine.torpedoDoorState).toBe('OPEN');
+    expect(hudText('[data-hud="torpedo-door"]')).toBe('Tube door · open');
+    expect(doorStbd.rotation.y).toBeGreaterThan(1.2);
+    expect(doorPort.rotation.y).toBeLessThan(-1.2);
+
+    // Launch a test torpedo from Free Roam so we verify end-to-end observation.
+    tap('KeyC', scheduler);
+    tap('KeyT', scheduler);
+    expect(session.snapshot.torpedoes.length).toBe(1);
+    expect(hudText('[data-hud="torpedoes"]')).toBe('Torpedoes · 5/6');
+    expect(scene.getTransformNodeByName('torpedo_1')).not.toBeNull();
+    expect(scene.getMeshByName('torpedo_1_uwTrail')).not.toBeNull();
+
+    // Advance until impact against the merchant ship (220 m away at 18 m/s ~= 13 s).
+    for (let i = 0; i < 60 * 18 && session.snapshot.impacts.length === 0; i++) {
+      scheduler.frame(FRAME_MS);
+    }
+    expect(session.snapshot.impacts.length).toBe(1);
+    expect(session.snapshot.ships[0]!.damageState).toBe('damaged');
+    expect(scene.getTransformNodeByName('torpedo_1')).toBeNull(); // projectile mesh cleaned up
+    expect(scene.getTransformNodeByName('impactFx_1')).not.toBeNull(); // visual impact active
+
+    // Run past impact VFX lifetime (~6.5 s): visual effect is cleanly disposed.
+    scheduler.frames(60 * 8, FRAME_MS);
+    expect(scene.getTransformNodeByName('impactFx_1')).toBeNull();
+  });
+
+  it('P and the HUD toggle raise and lower the periscope manually without depth auto-raise', () => {
+    const scene = app!.session!.scene;
+    const attackScope = scene.getTransformNodeByName('uboat_attackPeriscope')!;
+    const skyScope = scene.getTransformNodeByName('uboat_skyPeriscope')!;
+    const restAttackY = attackScope.position.y;
+    const restSkyY = skyScope.position.y;
+    const periscopeBtn = document.querySelector<HTMLButtonElement>('[data-hud="periscope"]')!;
+
+    expect(periscopeBtn.textContent).toBe('Periscope · down');
+    expect(periscopeBtn.getAttribute('aria-pressed')).toBe('false');
+
+    // Diving to periscope depth alone must not auto-raise the periscope.
+    for (let i = 0; i < 2; i++) tap('KeyE', scheduler);
+    scheduler.frames(60 * 20, FRAME_MS);
+    expect(app!.session!.snapshot.submarine.depthM).toBe(10);
+    expect(app!.session!.snapshot.submarine.periscopeRaised).toBe(false);
+    expect(attackScope.position.y).toBeCloseTo(restAttackY, 6);
+
+    // Press P to raise manually: HUD updates and both masts rise smoothly.
+    tap('KeyP', scheduler);
+    expect(app!.session!.snapshot.submarine.periscopeRaised).toBe(true);
+    expect(periscopeBtn.textContent).toBe('Periscope · raising');
+    expect(periscopeBtn.getAttribute('aria-pressed')).toBe('true');
+
+    scheduler.frames(60 * 4, FRAME_MS);
+    expect(app!.session!.snapshot.submarine.periscopeExtension).toBe(1);
+    expect(periscopeBtn.textContent).toBe('Periscope · up');
+    expect(attackScope.position.y).toBeGreaterThan(restAttackY + 3.5);
+    expect(skyScope.position.y).toBeGreaterThan(restSkyY + 2.0);
+
+    // Click HUD button to retract manually.
+    periscopeBtn.click();
+    scheduler.frames(3, FRAME_MS);
+    expect(app!.session!.snapshot.submarine.periscopeRaised).toBe(false);
+    expect(periscopeBtn.textContent).toBe('Periscope · lowering');
+
+    scheduler.frames(60 * 4, FRAME_MS);
+    expect(app!.session!.snapshot.submarine.periscopeExtension).toBe(0);
+    expect(periscopeBtn.textContent).toBe('Periscope · down');
+    expect(attackScope.position.y).toBeCloseTo(restAttackY, 6);
+    expect(skyScope.position.y).toBeCloseTo(restSkyY, 6);
   });
 
   it('switches graphics quality and lighting presets live and preserves them across restart', () => {

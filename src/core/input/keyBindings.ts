@@ -14,7 +14,15 @@ export const DEFAULT_KEY_BINDINGS: KeyBindings = Object.freeze({
   KeyD: 'turnStarboard',
   KeyQ: 'depthUp',
   KeyE: 'depthDown',
-  KeyC: 'cycleCamera',
+  KeyP: 'togglePeriscope',
+  KeyG: 'toggleTorpedoDoor',
+  KeyT: 'launchTorpedo',
+  KeyC: 'toggleFreeRoam',
+  KeyV: 'cycleCamera',
+  ShiftLeft: 'cameraBoost',
+  ShiftRight: 'cameraBoost',
+  ControlLeft: 'cameraPrecision',
+  ControlRight: 'cameraPrecision',
   Escape: 'togglePause',
   Backquote: 'toggleDebug',
 });
@@ -23,6 +31,8 @@ export const DEFAULT_KEY_BINDINGS: KeyBindings = Object.freeze({
 export function describeKeyCode(code: string): string {
   if (code.startsWith('Key')) return code.slice(3);
   if (code.startsWith('Digit')) return code.slice(5);
+  if (code === 'ShiftLeft' || code === 'ShiftRight') return 'Shift';
+  if (code === 'ControlLeft' || code === 'ControlRight') return 'Ctrl';
   if (code === 'Escape') return 'Esc';
   if (code === 'Backquote') return '`';
   return code;

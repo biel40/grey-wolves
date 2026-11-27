@@ -1,4 +1,4 @@
-import type { DiveState } from '../simulation/types.ts';
+import type { DiveState, TorpedoDoorState } from '../simulation/types.ts';
 import { mpsToKnots } from './units.ts';
 
 /**
@@ -46,4 +46,37 @@ const DIVE_STATE_LABELS: Readonly<Record<DiveState, string>> = {
 
 export function formatDiveState(state: DiveState): string {
   return DIVE_STATE_LABELS[state];
+}
+
+export type PeriscopeStatus = 'retracted' | 'raising' | 'raised' | 'lowering';
+
+export function getPeriscopeStatus(raised: boolean, extension: number): PeriscopeStatus {
+  if (raised) return extension >= 1 ? 'raised' : 'raising';
+  return extension <= 0 ? 'retracted' : 'lowering';
+}
+
+const PERISCOPE_STATUS_LABELS: Readonly<Record<PeriscopeStatus, string>> = {
+  retracted: 'Periscope · down',
+  raising: 'Periscope · raising',
+  raised: 'Periscope · up',
+  lowering: 'Periscope · lowering',
+};
+
+export function formatPeriscopeStatus(status: PeriscopeStatus): string {
+  return PERISCOPE_STATUS_LABELS[status];
+}
+
+const TORPEDO_DOOR_LABELS: Readonly<Record<TorpedoDoorState, string>> = {
+  CLOSED: 'Tube door · closed',
+  OPENING: 'Tube door · opening',
+  OPEN: 'Tube door · open',
+  CLOSING: 'Tube door · closing',
+};
+
+export function formatTorpedoDoorState(state: TorpedoDoorState): string {
+  return TORPEDO_DOOR_LABELS[state];
+}
+
+export function formatTorpedoCount(remaining: number, total: number): string {
+  return `Torpedoes · ${remaining}/${total}`;
 }

@@ -26,6 +26,10 @@ export interface InterpolatedPose {
   turnDeltaDeg: number;
   /** Signed depth order delta in metres (positive = diving deeper). */
   depthDeltaM: number;
+  /** Interpolated periscope extension in [0, 1] (0 = retracted, 1 = raised). */
+  periscopeExtension: number;
+  /** Interpolated outer bow torpedo door opening in [0, 1] (0 = closed, 1 = open). */
+  torpedoDoorProgress: number;
 }
 
 export function createPose(): InterpolatedPose {
@@ -38,6 +42,8 @@ export function createPose(): InterpolatedPose {
     verticalSpeedMps: 0,
     turnDeltaDeg: 0,
     depthDeltaM: 0,
+    periscopeExtension: 0,
+    torpedoDoorProgress: 0,
   };
 }
 
@@ -64,6 +70,8 @@ export function interpolatePose(
   out.verticalSpeedMps = (current.depthM - previous.depthM) / fixedDtS;
   out.turnDeltaDeg = shortestHeadingDeltaDeg(headingDeg, current.targetHeadingDeg);
   out.depthDeltaM = current.targetDepthM - out.depthM;
+  out.periscopeExtension = lerp(previous.periscopeExtension, current.periscopeExtension, alpha);
+  out.torpedoDoorProgress = lerp(previous.torpedoDoorProgress, current.torpedoDoorProgress, alpha);
   return out;
 }
 

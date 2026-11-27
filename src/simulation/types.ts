@@ -3,7 +3,9 @@
  *
  * Conventions:
  * - Internal units are SI: metres, seconds, metres per second.
- * - Depth is positive DOWNWARD (0 = surface). Rendering maps it to visual -Y.
+ * - Depth is positive DOWNWARD (0 = mean sea level). Submarine `depthM` is KEEL depth, as read
+ *   on the boat's depth gauge: a boat surfaced at trim reads its draught (`surfacedDraughtM`).
+ *   Torpedo depths are measured at the weapon's axis.
  * - Heading 0deg points to +Z, 90deg points to +X (clockwise, compass-like), normalized to [0, 360).
  * - Knots exist only in the UI layer.
  */
@@ -13,6 +15,9 @@ export interface Vec2 {
   readonly z: number;
 }
 
+/** Explicit outer bow torpedo door states (prevents overlapping or contradictory animations). */
+export type TorpedoDoorState = 'CLOSED' | 'OPENING' | 'OPEN' | 'CLOSING';
+
 export interface SubmarineState {
   readonly positionM: Vec2;
   readonly headingDeg: number;
@@ -21,18 +26,132 @@ export interface SubmarineState {
   readonly targetHeadingDeg: number;
   readonly targetSpeedMps: number;
   readonly targetDepthM: number;
+  readonly periscopeRaised: boolean;
+  /** Current periscope mast extension in [0, 1] (0 = retracted, 1 = fully raised). */
+  readonly periscopeExtension: number;
+  /** Current outer bow torpedo door state. */
+  readonly torpedoDoorState: TorpedoDoorState;
+  /** Outer bow torpedo door opening progress in [0, 1] (0 = closed, 1 = fully open). */
+  readonly torpedoDoorProgress: number;
+  /** Remaining test torpedoes available to fire in the current scenario. */
+  readonly torpedoesRemaining: number;
+  /** Remaining launch cooldown in seconds (0 = ready). */
+  readonly torpedoCooldownS: number;
+  /** Vertical dynamics: ballast, inertia, attitude and the dive state machine. */
+  readonly dive: DiveDynamics;
+}
+
+/**
+ * Dive manoeuvre phases. `ascending` covers a rise between two submerged depths
+ * (`surfacing` always ends on the surface).
+ */
+export type DiveState =
+  | 'surfaced'
+  | 'preparingDive'
+  | 'diving'
+  | 'crashDiving'
+  | 'levelingOff'
+  | 'submerged'
+  | 'ascending'
+  | 'surfacing';
+
+/** Authoritative vertical state shared by rendering, cameras, HUD, audio and gameplay. */
+export interface DiveDynamics {
+  readonly phase: DiveState;
+  /** Seconds spent in the current phase. */
+  readonly phaseTimeS: number;
+  /** Alarm (crash) dive in progress; cleared once the boat settles or surfaces. */
+  readonly emergency: boolean;
+  /** Vertical speed, m/s, positive DOWNWARD (diving). */
+  readonly verticalSpeedMps: number;
+  /** Main ballast flood level in [0, 1] (0 = blown, 1 = flooded). */
+  readonly ballast: number;
+  /** Hull trim angle, degrees, positive = bow down. */
+  readonly pitchDeg: number;
+  readonly pitchRateDegPerS: number;
+  /** Heel angle, degrees, positive = starboard side down. */
+  readonly rollDeg: number;
+  readonly rollRateDegPerS: number;
+  /** Normalized hydroplane order in [-1, 1] (positive = planes to dive). */
+  readonly planeAngle: number;
+}
+
+/** Reusable ship archetypes for static targets and future naval traffic. */
+export type ShipClass = 'merchantCargo';
+
+/** Progressive visual damage states for surface vessels. */
+export type ShipDamageState = 'intact' | 'damaged' | 'heavilyDamaged';
+
+/** Simplified oriented bounding box hull dimensions in ship-local coordinates. */
+export interface ShipCollisionHull {
+  /** Half-beam (local X), metres. */
+  readonly halfBeamM: number;
+  /** Half-length (local Z), metres. */
+  readonly halfLengthM: number;
+  /** Underwater keel depth below waterline (positive downward), metres. */
+  readonly draughtM: number;
+  /** Freeboard above waterline, metres. */
+  readonly freeboardM: number;
+}
+
+/** Reusable naval vessel entity state (static today, ready for moving traffic). */
+export interface NavalShipState {
+  readonly id: string;
+  readonly name: string;
+  readonly shipClass: ShipClass;
+  readonly positionM: Vec2;
+  readonly headingDeg: number;
+  readonly speedMps: number;
+  readonly hull: ShipCollisionHull;
+  readonly hitCount: number;
+  readonly maxHits: number;
+  readonly damageState: ShipDamageState;
+  /** Visual list angle induced by hull damage (degrees, positive = starboard down). */
+  readonly damageListDeg: number;
+  /** Extra hull sinkage induced by flooding (positive downward), metres. */
+  readonly damageSinkM: number;
+}
+
+/** Active underwater test torpedo projectile state. */
+export interface TorpedoState {
+  readonly id: number;
+  readonly positionM: Vec2;
+  readonly depthM: number;
+  readonly targetDepthM: number;
+  readonly headingDeg: number;
+  readonly speedMps: number;
+  readonly ageS: number;
+  readonly maxLifetimeS: number;
+  readonly distanceTravelledM: number;
+  readonly maxRangeM: number;
+  /** Which bow tube fired this projectile (for model-aligned muzzle FX). */
+  readonly tubeSide: 'starboard' | 'port';
+}
+
+/** Recorded torpedo hit against a naval entity, retained briefly so renderers never miss a tick. */
+export interface ImpactEvent {
+  readonly id: number;
+  readonly timeS: number;
+  readonly torpedoId: number;
+  readonly targetId: string;
+  readonly positionM: Vec2;
+  readonly depthM: number;
+  /** Impact position in the target ship's local XZ frame for persistent hull damage decals. */
+  readonly localX: number;
+  readonly localZ: number;
 }
 
 export type Command =
   | { readonly type: 'setHeading'; readonly headingDeg: number }
   | { readonly type: 'setSpeed'; readonly speedMps: number }
-  | { readonly type: 'setDepth'; readonly depthM: number }
+  /** `emergency` orders an alarm (crash) dive: no preparation delay, fast flooding, steep angle. */
+  | { readonly type: 'setDepth'; readonly depthM: number; readonly emergency?: boolean }
+  | { readonly type: 'setPeriscope'; readonly raised: boolean }
+  | { readonly type: 'toggleTorpedoDoor' }
+  | { readonly type: 'launchTorpedo' }
   | { readonly type: 'pause'; readonly paused: boolean };
 
 export type CommandType = Command['type'];
-
-/** Coarse diving status derived from depth and ordered depth. */
-export type DiveState = 'surfaced' | 'diving' | 'surfacing' | 'periscope' | 'submerged';
 
 /** Immutable result of a simulation step. A new object is produced on every step. */
 export interface SimulationSnapshot {
@@ -42,5 +161,9 @@ export interface SimulationSnapshot {
   readonly timeS: number;
   readonly paused: boolean;
   readonly submarine: SubmarineState;
+  /** Same as `submarine.dive.phase` (kept as a top-level shortcut for HUD/gameplay). */
   readonly diveState: DiveState;
+  readonly ships: readonly NavalShipState[];
+  readonly torpedoes: readonly TorpedoState[];
+  readonly impacts: readonly ImpactEvent[];
 }

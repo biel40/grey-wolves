@@ -24,6 +24,15 @@ export const DEFAULT_HELM_SETTINGS: HelmSettings = Object.freeze({
   repeatIntervalS: 0.1,
 });
 
+export interface HelmUpdateOptions {
+  /**
+   * When true (e.g. Free Roam camera active), WASD/QE inputs are reserved for the
+   * camera and must not issue submarine helm orders. Non-conflicting boat controls
+   * (periscope, torpedo door, torpedo launch) remain available for observation.
+   */
+  readonly suppressHelm?: boolean;
+}
+
 /**
  * UI-side helm: converts semantic helm actions into absolute simulation orders.
  * Runs once per fixed tick, so key repeat is deterministic and frame-rate independent.
@@ -54,44 +63,65 @@ export class HelmController {
    * Reads the input for one tick and returns the orders to send to the simulation.
    * The returned array is reused between calls; consume it before the next update.
    */
-  update(input: ActionSource, snapshot: SimulationSnapshot, dtS: number): readonly Command[] {
+  update(
+    input: ActionSource,
+    snapshot: SimulationSnapshot,
+    dtS: number,
+    options?: HelmUpdateOptions,
+  ): readonly Command[] {
     this.#commands.length = 0;
-    const steps = this.#collectSteps(input, dtS, snapshot.paused);
+    const discardHelm = snapshot.paused || Boolean(options?.suppressHelm);
+    const steps = this.#collectSteps(input, dtS, discardHelm);
+    const periscopePresses = input.consumePresses('togglePeriscope');
+    const torpedoDoorPresses = input.consumePresses('toggleTorpedoDoor');
+    const launchPresses = input.consumePresses('launchTorpedo');
     if (snapshot.paused) return this.#commands;
 
     const sub = snapshot.submarine;
-    const speedSteps = steps.speedUp - steps.speedDown;
-    if (speedSteps !== 0) {
-      const { speedStepKnots } = this.#settings;
-      const currentKnots = snapToStep(mpsToKnots(sub.targetSpeedMps), speedStepKnots);
-      const orderedKnots = currentKnots + speedSteps * speedStepKnots;
-      const speedMps = clamp(
-        knotsToMps(orderedKnots),
-        -this.#config.maxReverseSpeedMps,
-        this.#config.maxSpeedSurfacedMps,
-      );
-      if (speedMps !== sub.targetSpeedMps) this.#commands.push({ type: 'setSpeed', speedMps });
+    if (!discardHelm) {
+      const speedSteps = steps.speedUp - steps.speedDown;
+      if (speedSteps !== 0) {
+        const { speedStepKnots } = this.#settings;
+        const currentKnots = snapToStep(mpsToKnots(sub.targetSpeedMps), speedStepKnots);
+        const orderedKnots = currentKnots + speedSteps * speedStepKnots;
+        const speedMps = clamp(
+          knotsToMps(orderedKnots),
+          -this.#config.maxReverseSpeedMps,
+          this.#config.maxSpeedSurfacedMps,
+        );
+        if (speedMps !== sub.targetSpeedMps) this.#commands.push({ type: 'setSpeed', speedMps });
+      }
+
+      const headingSteps = steps.turnStarboard - steps.turnPort;
+      if (headingSteps !== 0) {
+        const { headingStepDeg } = this.#settings;
+        const current = snapToStep(sub.targetHeadingDeg, headingStepDeg);
+        const headingDeg = normalizeHeadingDeg(current + headingSteps * headingStepDeg);
+        this.#commands.push({ type: 'setHeading', headingDeg });
+      }
+
+      const depthSteps = steps.depthDown - steps.depthUp;
+      if (depthSteps !== 0) {
+        const { depthStepM } = this.#settings;
+        const current = snapToStep(sub.targetDepthM, depthStepM);
+        const depthM = clamp(current + depthSteps * depthStepM, 0, this.#config.maxDepthM);
+        if (depthM !== sub.targetDepthM) this.#commands.push({ type: 'setDepth', depthM });
+      }
     }
 
-    const headingSteps = steps.turnStarboard - steps.turnPort;
-    if (headingSteps !== 0) {
-      const { headingStepDeg } = this.#settings;
-      const current = snapToStep(sub.targetHeadingDeg, headingStepDeg);
-      const headingDeg = normalizeHeadingDeg(current + headingSteps * headingStepDeg);
-      this.#commands.push({ type: 'setHeading', headingDeg });
+    if (periscopePresses % 2 === 1) {
+      this.#commands.push({ type: 'setPeriscope', raised: !sub.periscopeRaised });
     }
-
-    const depthSteps = steps.depthDown - steps.depthUp;
-    if (depthSteps !== 0) {
-      const { depthStepM } = this.#settings;
-      const current = snapToStep(sub.targetDepthM, depthStepM);
-      const depthM = clamp(current + depthSteps * depthStepM, 0, this.#config.maxDepthM);
-      if (depthM !== sub.targetDepthM) this.#commands.push({ type: 'setDepth', depthM });
+    if (torpedoDoorPresses > 0) {
+      this.#commands.push({ type: 'toggleTorpedoDoor' });
+    }
+    if (launchPresses > 0) {
+      this.#commands.push({ type: 'launchTorpedo' });
     }
     return this.#commands;
   }
 
-  /** Clears key-repeat timers (e.g. after a restart). */
+  /** Clears key-repeat timers (e.g. after a restart or camera transition). */
   reset(): void {
     this.#repeatTimers.clear();
   }

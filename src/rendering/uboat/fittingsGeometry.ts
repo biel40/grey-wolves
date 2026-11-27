@@ -1,5 +1,5 @@
-import { ATLAS, boxUv, swatchUv, type SwatchName } from './atlas.ts';
-import { surfaceHalfWidth } from './hullGeometry.ts';
+import { ATLAS, boxUv, hullUv, swatchUv, type SwatchName } from './atlas.ts';
+import { arcLengthAt, surfaceHalfWidth, surfacePoint } from './hullGeometry.ts';
 import {
   bezier,
   box,
@@ -20,12 +20,15 @@ import {
   JUMPING_WIRE_TOWER_AFT_HALF_SPREAD,
   JUMPING_WIRE_TOWER_AFT_Y,
   JUMPING_WIRE_TOWER_AFT_Z,
-  JUMPING_WIRE_TOWER_FORE,
+  JUMPING_WIRE_TOWER_FORE_HALF_SPREAD,
+  JUMPING_WIRE_TOWER_FORE_Z,
 } from './towerGeometry.ts';
 import {
   ANCHOR,
   BOW_PLANES,
   BOW_TIP_Z,
+  BOW_TORPEDO_DOORS,
+  BRIDGE_TOP_Y,
   DECK_GUN_Z,
   deckPointAtWorldZ,
   HULL_BOW_STATION_Z,
@@ -36,6 +39,7 @@ import {
   STERN_PLANES,
   STERN_WIRE_POST_Z,
   TOWER,
+  type Side,
 } from './typeVIIC.ts';
 import { DECK_PLANK_THICKNESS_M } from './hullGeometry.ts';
 
@@ -325,79 +329,106 @@ export const DECK_GUN_TRAVERSE_PIVOT = (): Vec3 =>
   vec3(0, deckTop(DECK_GUN_Z).y + 0.66, DECK_GUN_Z);
 export const DECK_GUN_TRUNNION_HEIGHT = 0.6;
 
-/** 2 cm Flak C/30 on its Sockel C/30 pedestal on the tower platform. */
+/** 2 cm Flak C/30 on its Sockel C/30 pedestal in the centre of the circular Wintergarten. */
 function flak(
   detail: number,
   s: MaterialBuilders,
   mount: MaterialBuilders,
   gun: MaterialBuilders,
 ): void {
-  const seg = detail === 0 ? 16 : 8;
+  const seg = detail === 0 ? 18 : 8;
+  // Conical Sockel C/30 pedestal bolted to the cantilevered Wintergarten grating.
   let first = lathe(
     s.paint,
     [
-      [0.26, 0],
-      [0.25, 0.04],
-      [0.12, 0.13],
-      [0.09, 0.78],
-      [0.11, 0.84],
-      [0, 0.841],
+      [0.34, 0],
+      [0.33, 0.05],
+      [0.22, 0.14],
+      [0.14, 0.3],
+      [0.115, 0.92],
+      [0.145, 0.98],
+      [0, 0.982],
     ],
     seg,
   );
-  s.paint.place({ y: TOWER.floorY, z: TOWER.platformCentreZ }, first);
+  s.paint.place({ y: TOWER.platformY, z: TOWER.platformCentreZ }, first);
   s.paint.mapUvs(weathered, first);
+
+  // Traversing yoke, side cheeks, elevation handwheel and curved shoulder-rest braces.
+  first = cylinder(mount.paint, 0.15, 0, 0.07, seg);
+  mount.paint.mapUvs(weathered, first);
   for (const side of [1, -1]) {
-    first = box(mount.paint, 0.035, 0.26, 0.2, 0.01, 1);
-    mount.paint.place({ x: side * 0.11, y: 0.12 }, first);
+    first = box(mount.paint, 0.045, 0.34, 0.28, 0.012, 1);
+    mount.paint.place({ x: side * 0.13, y: 0.17 }, first);
     mount.paint.mapUvs(weathered, first);
     if (detail === 0) {
+      // Twin curved tubular shoulder braces with padded leather/orange rests (matching reference).
       first = tube(
         mount.palette,
         [
-          vec3(side * 0.12, 0.2, -0.05),
-          vec3(side * 0.3, 0.12, -0.42),
-          vec3(side * 0.3, 0.02, -0.55),
+          vec3(side * 0.14, 0.24, -0.06),
+          vec3(side * 0.3, 0.14, -0.44),
+          vec3(side * 0.28, -0.06, -0.58),
         ],
-        0.016,
+        0.017,
         5,
       );
       swatch(mount.palette, first, 'greyPaint');
+      first = box(mount.palette, 0.06, 0.16, 0.09, 0.02, 1);
+      mount.palette.place({ x: side * 0.28, y: -0.06, z: -0.58 }, first);
+      swatch(mount.palette, first, 'rustySteel');
+      // Training/elevation handwheel on each side.
+      const wheel: Vec3[] = [];
+      for (let i = 0; i <= 14; i++) {
+        const a = (i / 14) * Math.PI * 2;
+        wheel.push(vec3(side * 0.24, 0.18 + Math.cos(a) * 0.09, 0.02 + Math.sin(a) * 0.09));
+      }
+      first = tube(mount.palette, wheel, 0.011, 4);
+      swatch(mount.palette, first, 'blackPaint');
     }
   }
-  first = box(gun.palette, 0.12, 0.16, 0.72, 0.02, 1);
+
+  // Elevating 2 cm C/30 receiver, recoil cradle, side magazine, barrel and flash hider.
+  first = box(gun.paint, 0.18, 0.22, 0.78, 0.025, 1);
+  gun.paint.mapUvs(weathered, first);
+  first = cylinder(gun.palette, 0.055, -0.22, 0.56, 10);
+  gun.palette.place({ rx: Math.PI / 2, y: 0.06 }, first);
   swatch(gun.palette, first, 'gunSteel');
-  first = cylinder(gun.palette, 0.022, 0.36, 1.36, 8);
-  gun.palette.place({ rx: Math.PI / 2 }, first);
-  swatch(gun.palette, first, 'gunSteel');
+  // Long slender 2 cm barrel + conical flash suppressor.
   first = lathe(
     gun.palette,
     [
-      [0.024, 1.34],
-      [0.036, 1.38],
-      [0.03, 1.48],
-      [0, 1.481],
+      [0.036, 0.42],
+      [0.028, 0.95],
+      [0.023, 1.72],
+      [0.036, 1.78],
+      [0.044, 1.92],
+      [0.028, 1.93],
+      [0, 1.931],
     ],
-    10,
+    detail === 0 ? 12 : 8,
   );
-  gun.palette.place({ rx: Math.PI / 2 }, first);
+  gun.palette.place({ rx: Math.PI / 2, y: 0.05 }, first);
   swatch(gun.palette, first, 'gunSteel');
-  first = box(gun.palette, 0.05, 0.19, 0.14, 0.01, 1);
-  gun.palette.place({ x: -0.1, y: -0.03, z: 0.06 }, first);
+  // 20-round side box magazine (port side).
+  first = box(gun.palette, 0.06, 0.24, 0.18, 0.01, 1);
+  gun.palette.place({ x: -0.14, y: 0.02, z: 0.12 }, first);
   swatch(gun.palette, first, 'gunSteel');
   if (detail === 0) {
+    // Open spider-web AA ring sight.
     const ring: Vec3[] = [];
     for (let i = 0; i <= 16; i++) {
       const a = (i / 16) * Math.PI * 2;
-      ring.push(vec3(Math.cos(a) * 0.075, 0.17 + Math.sin(a) * 0.075, 0.5));
+      ring.push(vec3(0.08 + Math.cos(a) * 0.085, 0.23 + Math.sin(a) * 0.085, 0.48));
     }
-    first = tube(gun.palette, ring, 0.006, 4);
+    first = tube(gun.palette, ring, 0.007, 4);
     swatch(gun.palette, first, 'gunSteel');
   }
 }
 
-export const FLAK_TRAVERSE_PIVOT = (): Vec3 => vec3(0, TOWER.floorY + 0.84, TOWER.platformCentreZ);
-export const FLAK_TRUNNION_HEIGHT = 0.14;
+export const FLAK_TRAVERSE_PIVOT = (): Vec3 =>
+  vec3(0, TOWER.platformY + 0.98, TOWER.platformCentreZ);
+export const FLAK_TRUNNION_HEIGHT = 0.22;
 
 // ---------------------------------------------------------------------------
 // Bow: net cutters, planes, anchor.
@@ -537,6 +568,160 @@ function anchor(b: MaterialBuilders): void {
   swatch(b.palette, first, 'blackPaint');
 }
 
+/** Hinge pivot on the aft vertical edge of an upper bow torpedo door (model space). */
+function torpedoDoorPivot(side: Side): Vec3 {
+  const { stationZ, y, lengthM } = BOW_TORPEDO_DOORS;
+  const aftZ = stationZ - lengthM * 0.5;
+  const sp = surfacePoint(side, aftZ, y);
+  return vec3(sp.p.x + sp.n.x * 0.025, sp.p.y, sp.p.z + sp.n.z * 0.025);
+}
+
+/**
+ * Static recessed 533 mm muzzle housing + hinge knuckles seated on the bow casing.
+ * Revealed clearly when the animated exterior shutter door swings open.
+ */
+function bowTorpedoMuzzleFrame(side: Side, b: MaterialBuilders): void {
+  const { stationZ, y, lengthM, heightM } = BOW_TORPEDO_DOORS;
+  const sign = side === 'starboard' ? 1 : -1;
+  const center = surfacePoint(side, stationZ, y);
+  const yaw = Math.atan2(center.n.x, center.n.z);
+
+  // Dark inner muzzle collar rim (533 mm circular bore inside the oval outer shutter recess).
+  const ringPts: Vec3[] = [];
+  const segs = 16;
+  const r = 0.23;
+  for (let i = 0; i <= segs; i++) {
+    const a = (i / segs) * Math.PI * 2;
+    ringPts.push(vec3(Math.cos(a) * r, Math.sin(a) * r, 0));
+  }
+  let first = tube(b.palette, ringPts, 0.032, 6);
+  b.palette.place(
+    {
+      ry: yaw,
+      x: center.p.x + center.n.x * 0.02,
+      y: center.p.y,
+      z: center.p.z + center.n.z * 0.02,
+    },
+    first,
+  );
+  swatch(b.palette, first, 'gunSteel');
+
+  // Subtle machined brass inner seating ring for unmistakable underwater contrast.
+  const innerRing: Vec3[] = [];
+  for (let i = 0; i <= segs; i++) {
+    const a = (i / segs) * Math.PI * 2;
+    innerRing.push(vec3(Math.cos(a) * (r - 0.03), Math.sin(a) * (r - 0.03), 0));
+  }
+  first = tube(b.palette, innerRing, 0.015, 5);
+  b.palette.place(
+    {
+      ry: yaw,
+      x: center.p.x + center.n.x * 0.024,
+      y: center.p.y,
+      z: center.p.z + center.n.z * 0.024,
+    },
+    first,
+  );
+  swatch(b.palette, first, 'brass');
+
+  // Aft vertical hinge knuckles welded to the bow casing.
+  const pivot = torpedoDoorPivot(side);
+  for (const hy of [-heightM * 0.34, heightM * 0.34]) {
+    first = cylinder(b.palette, 0.026, -0.055, 0.055, 8);
+    b.palette.place({ x: pivot.x - sign * 0.008, y: pivot.y + hy, z: pivot.z }, first);
+    swatch(b.palette, first, 'bareSteel');
+  }
+
+  // Forward catch latch block.
+  const foreSp = surfacePoint(side, stationZ + lengthM * 0.5, y);
+  first = box(b.palette, 0.04, 0.12, 0.06, 0.01, 1);
+  b.palette.place(
+    { x: foreSp.p.x + foreSp.n.x * 0.015, y: foreSp.p.y, z: foreSp.p.z + foreSp.n.z * 0.015 },
+    first,
+  );
+  swatch(b.palette, first, 'gunSteel');
+}
+
+/**
+ * Curved exterior bow torpedo shutter door contoured to the Type VIIC bow lines.
+ * Built relative to its aft vertical hinge pivot so rotating around Y swings the
+ * forward edge cleanly outward away from the hull without clipping.
+ */
+function bowTorpedoShutter(side: Side, b: MaterialBuilders, pivot: Vec3, local: boolean): void {
+  const { stationZ, y, lengthM, heightM, thicknessM } = BOW_TORPEDO_DOORS;
+  const cols = 6;
+  const rows = 5;
+  const zStart = stationZ - lengthM * 0.5;
+  const yStart = y - heightM * 0.5;
+  const ox = local ? -pivot.x : 0;
+  const oy = local ? -pivot.y : 0;
+  const oz = local ? -pivot.z : 0;
+
+  // Build contoured outer and inner door skins matching the bow curvature.
+  const outerRings: Vec3[][] = [];
+  const innerRings: Vec3[][] = [];
+  const uvGrid: Array<Array<[number, number]>> = [];
+  for (let c = 0; c <= cols; c++) {
+    const z = zStart + (c / cols) * lengthM;
+    const outerCol: Vec3[] = [];
+    const innerCol: Vec3[] = [];
+    const uvCol: Array<[number, number]> = [];
+    for (let r = 0; r <= rows; r++) {
+      const py = yStart + (r / rows) * heightM;
+      const sp = surfacePoint(side, z, py);
+      const liftOuter = 0.022 + thicknessM;
+      const liftInner = 0.022;
+      outerCol.push(
+        vec3(
+          sp.p.x + sp.n.x * liftOuter + ox,
+          sp.p.y + sp.n.y * liftOuter + oy,
+          sp.p.z + sp.n.z * liftOuter + oz,
+        ),
+      );
+      innerCol.push(
+        vec3(
+          sp.p.x + sp.n.x * liftInner + ox,
+          sp.p.y + sp.n.y * liftInner + oy,
+          sp.p.z + sp.n.z * liftInner + oz,
+        ),
+      );
+      uvCol.push(hullUv(side, z, arcLengthAt(side, z, py)));
+    }
+    outerRings.push(outerCol);
+    innerRings.push(innerCol);
+    uvGrid.push(uvCol);
+  }
+
+  // Outer hull-painted face.
+  loft(b.paint, outerRings, {
+    flip: side === 'port',
+    uv: (row, col) => uvGrid[row]![col]!,
+  });
+  // Inner steel face (dark gunmetal, visible when door swings open).
+  const innerFirst = loft(b.palette, innerRings, {
+    flip: side === 'starboard',
+  });
+  swatch(b.palette, innerFirst, 'gunSteel');
+
+  // Four perimeter edge strips closing the door into a solid watertight steel plate.
+  // Winding check (starboard, flip=false): cross(dRing, dLoft) must face outward.
+  const topEdge = [innerRings.map((col) => col[rows]!), outerRings.map((col) => col[rows]!)];
+  const botEdge = [outerRings.map((col) => col[0]!), innerRings.map((col) => col[0]!)];
+  const aftEdge = [outerRings[0]!, innerRings[0]!];
+  const foreEdge = [innerRings[cols]!, outerRings[cols]!];
+  for (const strip of [topEdge, botEdge, aftEdge, foreEdge]) {
+    const first = loft(b.palette, strip, { flip: side === 'port' });
+    swatch(b.palette, first, 'gunSteel');
+  }
+
+  // Hinge barrel straps tying the door to its vertical hinge shaft.
+  for (const hy of [-heightM * 0.28, heightM * 0.28]) {
+    const first = cylinder(b.palette, 0.024, hy - 0.045, hy + 0.045, 8);
+    if (!local) b.palette.place({ x: pivot.x, y: pivot.y, z: pivot.z }, first);
+    swatch(b.palette, first, 'bareSteel');
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Stern: shafts, propellers, planes, rudders.
 // ---------------------------------------------------------------------------
@@ -642,20 +827,55 @@ function wire(
 }
 
 function jumpingWires(detail: number, b: MaterialBuilders): void {
-  const fore = vec3(0, NET_CUTTER.peakY + 0.05, NET_CUTTER.peakZ - 0.05);
-  wire(b.palette, fore, JUMPING_WIRE_TOWER_FORE, 0.3, detail, true);
-  // Lead-in from the forward wire down to the aerial inlet on the tower front.
-  const lead = lerpVec(JUMPING_WIRE_TOWER_FORE, fore, 0.2);
-  if (detail === 0)
-    wire(
-      b.palette,
-      vec3(lead.x, lead.y - 0.02, lead.z),
-      vec3(0.33, 3.12, 5.5),
-      0.02,
-      detail,
-      false,
+  const forePeak = vec3(0, NET_CUTTER.peakY + 0.05, NET_CUTTER.peakZ - 0.05);
+  // Twin-fork forward jumping wire: single cable from bow net cutter splitting into
+  // port and starboard branches at a Y-shackle ahead of the bridge, with ovoid porcelain
+  // insulators on each branch (matching Turm 0 reference).
+  const forkJunction = vec3(0, BRIDGE_TOP_Y + 0.06, 8.6);
+  wire(b.palette, forePeak, forkJunction, 0.24, detail, false);
+  if (detail === 0) {
+    insulatorChain(b.palette, forePeak, forkJunction, detail);
+  }
+  for (const side of [1, -1]) {
+    const corner = vec3(
+      side * JUMPING_WIRE_TOWER_FORE_HALF_SPREAD,
+      BRIDGE_TOP_Y + 0.04,
+      JUMPING_WIRE_TOWER_FORE_Z,
     );
-  // Stern post and the two aft wires.
+    const pts = bezier(
+      forkJunction,
+      lerpVec(forkJunction, corner, 0.5),
+      corner,
+      detail === 0 ? 12 : 6,
+    );
+    const first = tube(b.palette, pts, detail === 0 ? 0.009 : 0.013, detail === 0 ? 4 : 3);
+    swatch(b.palette, first, 'wireRope');
+    if (detail === 0) {
+      // Two spaced brown porcelain insulators along each forward fork branch.
+      const dir = normalize(sub(corner, forkJunction));
+      const pitch = Math.atan2(-dir.y, Math.hypot(dir.x, dir.z));
+      const yaw = Math.atan2(dir.x, dir.z);
+      for (const t of [0.36, 0.72]) {
+        const c = lerpVec(forkJunction, corner, t);
+        const ins = lathe(
+          b.palette,
+          [
+            [0, -0.09],
+            [0.038, -0.065],
+            [0.058, 0],
+            [0.038, 0.065],
+            [0, 0.09],
+          ],
+          10,
+        );
+        b.palette.place({ rx: Math.PI / 2 }, ins);
+        b.palette.place({ rx: pitch, ry: yaw, x: c.x, y: c.y, z: c.z }, ins);
+        swatch(b.palette, ins, 'porcelain');
+      }
+    }
+  }
+
+  // Stern post and the two aft jumping wires sweeping over the flared Wintergarten rail.
   const post = deckTop(STERN_WIRE_POST_Z);
   const postTop = vec3(0, post.y + 0.62, STERN_WIRE_POST_Z);
   let first = cylinder(b.palette, 0.04, post.y, postTop.y, detail === 0 ? 8 : 5);
@@ -667,12 +887,24 @@ function jumpingWires(detail: number, b: MaterialBuilders): void {
       JUMPING_WIRE_TOWER_AFT_Y,
       JUMPING_WIRE_TOWER_AFT_Z,
     );
-    wire(b.palette, start, postTop, 0.35, detail, true);
+    const railGuide = vec3(side * 1.48, TOWER.platformY + 1.12, TOWER.platformCentreZ - 0.15);
+    // Short span from bridge shoulder out to Wintergarten outer rail guide.
+    first = tube(b.palette, [start, railGuide], detail === 0 ? 0.009 : 0.013, detail === 0 ? 4 : 3);
+    swatch(b.palette, first, 'wireRope');
+    // Main aft span from Wintergarten rail guide down to the stern post with porcelain insulators.
+    wire(b.palette, railGuide, postTop, 0.3, detail, true);
     if (side < 0 && detail === 0) {
-      // U 93 - U 98: extra wires around the insulator blocks of the port aft wire.
-      const d = normalize(sub(postTop, start));
-      const s0 = vec3(start.x + d.x * 0.2 - 0.05, start.y + d.y * 0.2 + 0.04, start.z + d.z * 0.2);
-      const s1 = vec3(start.x + d.x * 1.3 - 0.05, start.y + d.y * 1.3 + 0.03, start.z + d.z * 1.3);
+      const d = normalize(sub(postTop, railGuide));
+      const s0 = vec3(
+        railGuide.x + d.x * 0.25 - 0.05,
+        railGuide.y + d.y * 0.25 + 0.04,
+        railGuide.z + d.z * 0.25,
+      );
+      const s1 = vec3(
+        railGuide.x + d.x * 1.35 - 0.05,
+        railGuide.y + d.y * 1.35 + 0.03,
+        railGuide.z + d.z * 1.35,
+      );
       first = tube(b.palette, [s0, s1], 0.006, 3);
       swatch(b.palette, first, 'wireRope');
     }
@@ -683,7 +915,7 @@ function jumpingWires(detail: number, b: MaterialBuilders): void {
 function deckRailings(detail: number, b: MaterialBuilders): void {
   const sides = detail === 0 ? 6 : 4;
   const front = [13.35, 11.9, 10.45, 9.0];
-  const aft = [-3.4, -4.8, -6.2];
+  const aft = [-3.6, -5.0, -6.4];
   const top = 0.95;
   const midH = 0.5;
   for (const side of [1, -1]) {
@@ -828,59 +1060,85 @@ export function buildFittings(lod: FittingsLod): {
       const mount = builders();
       const gun = builders();
       flak(d, s, mount, gun);
+      // Default elevation (barrel raised) and aft traverse baked into the static copy.
+      for (const key of ['paint', 'palette', 'wood'] as const) {
+        mount[key].place({ ry: Math.PI });
+        gun[key].place({ rx: -FLAK_DEFAULT_ELEVATION, ry: Math.PI });
+      }
       placeAll(mount, tPivot);
-      // Default elevation (barrel raised) baked into the static copy.
-      for (const key of ['paint', 'palette', 'wood'] as const)
-        gun[key].place({ rx: -FLAK_DEFAULT_ELEVATION });
       placeAll(gun, ePivot);
       appendAll(s, mount);
       appendAll(s, gun);
     }
   } else if (d === 2) {
-    const first = cylinder(s.paint, 0.12, TOWER.floorY, TOWER.floorY + 0.9, 6);
+    const first = cylinder(s.paint, 0.12, TOWER.platformY, TOWER.platformY + 1.0, 6);
     s.paint.place({ z: TOWER.platformCentreZ }, first);
     s.paint.mapUvs(generic, first);
   }
-  // Periscopes (lowered): tubes above the standards; raise by translating the node.
+  // Periscopes: both include a lower mast shaft deep enough to remain seated inside
+  // their armored tower standards across the full extension travel (no floating gap).
   if (d <= 2) {
-    const sky = group('skyPeriscope', vec3(0, 5.75, TOWER.skyPeriscopeZ));
+    const skyBaseY = PERISCOPE_REST_Y.sky;
+    const sky = group('skyPeriscope', vec3(0, skyBaseY, TOWER.skyPeriscopeZ));
     const skyMark = mark(sky);
-    let first = cylinder(sky.palette, 0.1, 0, 0.5, d === 0 ? 14 : 8);
+    let first = cylinder(sky.palette, 0.085, -2.7, 0.28, d === 0 ? 14 : 8);
     swatch(sky.palette, first, 'periscopeSteel');
-    first = box(sky.palette, 0.24, 0.22, 0.26, 0.05, d === 0 ? 2 : 1);
-    sky.palette.place({ y: 0.6 }, first);
+    first = box(sky.palette, 0.2, 0.18, 0.22, 0.04, d === 0 ? 2 : 1);
+    sky.palette.place({ y: 0.34 }, first);
     swatch(sky.palette, first, 'periscopeSteel');
-    first = box(sky.palette, 0.15, 0.12, 0.03);
-    sky.palette.place({ y: 0.6, z: 0.13 }, first);
+    first = box(sky.palette, 0.12, 0.09, 0.03);
+    sky.palette.place({ y: 0.34, z: 0.11 }, first);
     swatch(sky.palette, first, 'glass');
-    moveBack(sky, skyMark, vec3(0, 5.75, TOWER.skyPeriscopeZ));
-    const attack = group('attackPeriscope', vec3(0, 5.95, TOWER.attackPeriscopeZ));
+    moveBack(sky, skyMark, vec3(0, skyBaseY, TOWER.skyPeriscopeZ));
+
+    const attackBaseY = PERISCOPE_REST_Y.attack;
+    const attack = group('attackPeriscope', vec3(0, attackBaseY, TOWER.attackPeriscopeZ));
     const atMark = mark(attack);
     first = lathe(
       attack.palette,
       [
-        [0.07, 0],
-        [0.07, 0.45],
-        [0.05, 0.62],
-        [0.042, 0.72],
-        [0, 0.73],
+        [0, -3.2],
+        [0.098, -3.2],
+        [0.098, -0.15],
+        [0.095, 0],
+        [0.088, 0.45],
+        [0.072, 1.15],
+        [0.056, 1.78],
+        [0.042, 2.02],
+        [0.048, 2.12],
+        [0.038, 2.2],
+        [0, 2.21],
       ],
-      d === 0 ? 12 : 6,
+      d === 0 ? 14 : 6,
     );
     swatch(attack.palette, first, 'periscopeSteel');
+    first = box(attack.palette, 0.05, 0.07, 0.04);
+    attack.palette.place({ y: 2.12, z: 0.045 }, first);
+    swatch(attack.palette, first, 'glass');
     if (d === 0) {
-      // Anti-vibration wire wound round the top of the attack periscope (fitted during 1940).
+      // Anti-vibration wire wound round the upper attack periscope tube.
       const spiral: Vec3[] = [];
-      for (let i = 0; i <= 40; i++) {
-        const a = i * 0.7;
-        spiral.push(vec3(Math.cos(a) * 0.075, 0.1 + i * 0.008, Math.sin(a) * 0.075));
+      for (let i = 0; i <= 48; i++) {
+        const t = i / 48;
+        const a = i * 0.72;
+        const r = 0.085 - t * 0.032;
+        spiral.push(vec3(Math.cos(a) * r, 0.25 + t * 1.45, Math.sin(a) * r));
       }
-      first = tube(attack.palette, spiral, 0.006, 3);
+      first = tube(attack.palette, spiral, 0.005, 3);
       swatch(attack.palette, first, 'wireRope');
     }
-    moveBack(attack, atMark, vec3(0, 5.95, TOWER.attackPeriscopeZ));
+    moveBack(attack, atMark, vec3(0, attackBaseY, TOWER.attackPeriscopeZ));
   }
   if (d <= 2) netCutters(d, s);
+  // Bow torpedo tube outer shutter doors (independently animated at LOD0) & muzzle bezels.
+  if (d <= 1) {
+    for (const side of ['starboard', 'port'] as const) {
+      if (d === 0) bowTorpedoMuzzleFrame(side, s);
+      const pivot = torpedoDoorPivot(side);
+      const partName = side === 'starboard' ? 'torpedoDoorStarboard' : 'torpedoDoorPort';
+      bowTorpedoShutter(side, group(partName, pivot), pivot, lod.separateAnimated);
+    }
+  }
   // Bow planes.
   {
     const pivot = vec3(0, BOW_PLANES.y, BOW_PLANES.z);
@@ -920,7 +1178,19 @@ export function buildFittings(lod: FittingsLod): {
   return { static: s, animated };
 }
 
-export const FLAK_DEFAULT_ELEVATION = 0.45;
+export const FLAK_DEFAULT_ELEVATION = 0.88;
+
+/** Retracted pivot Y (model space) of each periscope; heads sit stowed above their standards. */
+export const PERISCOPE_REST_Y = Object.freeze({
+  attack: 3.55,
+  sky: 4.44,
+});
+
+/** Maximum vertical travel (m) of each periscope from retracted to fully raised. */
+export const PERISCOPE_TRAVEL_M = Object.freeze({
+  attack: 4.0,
+  sky: 2.2,
+});
 
 function placeAll(g: MaterialBuilders, p: Vec3): void {
   for (const key of ['paint', 'palette', 'wood'] as const) g[key].place({ x: p.x, y: p.y, z: p.z });

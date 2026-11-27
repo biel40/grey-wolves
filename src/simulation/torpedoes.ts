@@ -1,0 +1,245 @@
+import type { SubmarineConfig } from './config.ts';
+import { DEG_TO_RAD, clamp, moveToward } from './math.ts';
+import { applyShipHit, testSegmentShipCollision } from './ships.ts';
+import type {
+  ImpactEvent,
+  NavalShipState,
+  SubmarineState,
+  TorpedoDoorState,
+  TorpedoState,
+} from './types.ts';
+
+/**
+ * Initiates opening or closing the outer bow torpedo door.
+ * Requests during OPENING or CLOSING are ignored to prevent overlapping or
+ * contradictory animations.
+ */
+export function toggleTorpedoDoorState(state: SubmarineState): SubmarineState {
+  if (state.torpedoDoorState === 'CLOSED') {
+    return { ...state, torpedoDoorState: 'OPENING' };
+  }
+  if (state.torpedoDoorState === 'OPEN') {
+    return { ...state, torpedoDoorState: 'CLOSING' };
+  }
+  return state;
+}
+
+/** Advances the outer bow torpedo door animation and launch cooldown by one step. */
+export function stepTorpedoSystems(
+  state: SubmarineState,
+  config: SubmarineConfig,
+  dtS: number,
+): {
+  readonly torpedoDoorState: TorpedoDoorState;
+  readonly torpedoDoorProgress: number;
+  readonly torpedoCooldownS: number;
+} {
+  let doorState = state.torpedoDoorState;
+  let progress = state.torpedoDoorProgress;
+  const step = config.torpedoDoorRatePerS * dtS;
+
+  if (doorState === 'OPENING') {
+    progress = clamp(moveToward(progress, 1, step), 0, 1);
+    if (progress >= 1) {
+      progress = 1;
+      doorState = 'OPEN';
+    }
+  } else if (doorState === 'CLOSING') {
+    progress = clamp(moveToward(progress, 0, step), 0, 1);
+    if (progress <= 0) {
+      progress = 0;
+      doorState = 'CLOSED';
+    }
+  } else if (doorState === 'OPEN') {
+    progress = 1;
+  } else {
+    progress = 0;
+  }
+
+  const torpedoCooldownS = Math.max(0, state.torpedoCooldownS - dtS);
+  return { torpedoDoorState: doorState, torpedoDoorProgress: progress, torpedoCooldownS };
+}
+
+/** True only when the exterior torpedo door is fully OPEN, ammo remains, and cooldown elapsed. */
+export function canLaunchTorpedo(state: SubmarineState): boolean {
+  return (
+    state.torpedoDoorState === 'OPEN' && state.torpedoesRemaining > 0 && state.torpedoCooldownS <= 0
+  );
+}
+
+/**
+ * Computes world launch coordinates from the submarine's model-aligned bow tube
+ * attachment point and creates a new underwater torpedo entity.
+ */
+export function createLaunchedTorpedo(
+  id: number,
+  submarine: SubmarineState,
+  config: SubmarineConfig,
+): { readonly submarine: SubmarineState; readonly torpedo: TorpedoState } {
+  const tubeSide: 'starboard' | 'port' =
+    submarine.torpedoesRemaining % 2 === 0 ? 'starboard' : 'port';
+  const sideSign = tubeSide === 'starboard' ? 1 : -1;
+  const headingRad = submarine.headingDeg * DEG_TO_RAD;
+  const sinH = Math.sin(headingRad);
+  const cosH = Math.cos(headingRad);
+  // Forward = (sinH, cosH), Starboard = (cosH, -sinH).
+  const lateral = sideSign * config.torpedoTubeLateralM;
+  const forward = config.torpedoTubeForwardM;
+  const spawnX = submarine.positionM.x + sinH * forward + cosH * lateral;
+  const spawnZ = submarine.positionM.z + cosH * forward - sinH * lateral;
+  const spawnDepthM = Math.max(
+    config.torpedoTubeDepthOffsetM,
+    // Tube offset is measured from the design waterline; submarine depth is keel depth.
+    submarine.depthM - config.dive.surfacedDraughtM + config.torpedoTubeDepthOffsetM,
+  );
+  const initialSpeedMps = clamp(
+    Math.max(0, submarine.speedMps) + config.torpedoEjectSpeedMps,
+    config.torpedoEjectSpeedMps,
+    config.torpedoCruiseSpeedMps,
+  );
+
+  const torpedo: TorpedoState = {
+    id,
+    positionM: { x: spawnX, z: spawnZ },
+    depthM: spawnDepthM,
+    targetDepthM: config.torpedoRunDepthM,
+    headingDeg: submarine.headingDeg,
+    speedMps: initialSpeedMps,
+    ageS: 0,
+    maxLifetimeS: config.torpedoMaxLifetimeS,
+    distanceTravelledM: 0,
+    maxRangeM: config.torpedoMaxRangeM,
+    tubeSide,
+  };
+
+  const nextSubmarine: SubmarineState = {
+    ...submarine,
+    torpedoesRemaining: Math.max(0, submarine.torpedoesRemaining - 1),
+    torpedoCooldownS: config.torpedoLaunchCooldownS,
+  };
+
+  return { submarine: nextSubmarine, torpedo };
+}
+
+export interface TorpedoStepResult {
+  readonly torpedoes: readonly TorpedoState[];
+  readonly ships: readonly NavalShipState[];
+  readonly impacts: readonly ImpactEvent[];
+  readonly nextImpactId: number;
+}
+
+/**
+ * Advances active torpedoes, checks swept collisions against surface ships,
+ * applies damage states, records impact events, and prunes expired entities.
+ */
+export function stepTorpedoes(
+  torpedoes: readonly TorpedoState[],
+  ships: readonly NavalShipState[],
+  previousImpacts: readonly ImpactEvent[],
+  timeS: number,
+  dtS: number,
+  config: SubmarineConfig,
+  nextImpactId: number,
+): TorpedoStepResult {
+  // Retain recent impact events within the configured retention period.
+  const retainedImpacts: ImpactEvent[] = [];
+  for (let i = 0; i < previousImpacts.length; i++) {
+    const ev = previousImpacts[i];
+    if (ev && timeS - ev.timeS <= config.impactRetentionS) {
+      retainedImpacts.push(ev);
+    }
+  }
+
+  if (torpedoes.length === 0) {
+    return {
+      torpedoes,
+      ships,
+      impacts:
+        retainedImpacts.length === previousImpacts.length ? previousImpacts : retainedImpacts,
+      nextImpactId,
+    };
+  }
+
+  let currentShips = ships;
+  let impactId = nextImpactId;
+  const surviving: TorpedoState[] = [];
+
+  for (let i = 0; i < torpedoes.length; i++) {
+    const torp = torpedoes[i];
+    if (!torp) continue;
+
+    const ageS = torp.ageS + dtS;
+    if (ageS > torp.maxLifetimeS) continue;
+
+    const speedMps = moveToward(
+      torp.speedMps,
+      config.torpedoCruiseSpeedMps,
+      config.torpedoAccelerationMps2 * dtS,
+    );
+    const depthM = moveToward(torp.depthM, torp.targetDepthM, config.torpedoDepthRateMps * dtS);
+    const rad = torp.headingDeg * DEG_TO_RAD;
+    const stepDist = speedMps * dtS;
+    const nextX = torp.positionM.x + Math.sin(rad) * stepDist;
+    const nextZ = torp.positionM.z + Math.cos(rad) * stepDist;
+
+    // Test against all ships; choose earliest impact along the step segment.
+    let bestShipIndex = -1;
+    let bestHit: ReturnType<typeof testSegmentShipCollision> = null;
+    for (let s = 0; s < currentShips.length; s++) {
+      const ship = currentShips[s];
+      if (!ship) continue;
+      const hit = testSegmentShipCollision(
+        torp.positionM.x,
+        torp.positionM.z,
+        nextX,
+        nextZ,
+        depthM,
+        config.torpedoRadiusM,
+        ship,
+      );
+      if (hit && (bestHit === null || hit.t < bestHit.t)) {
+        bestHit = hit;
+        bestShipIndex = s;
+      }
+    }
+
+    if (bestHit !== null && bestShipIndex >= 0) {
+      const struck = currentShips[bestShipIndex];
+      if (struck) {
+        const updatedShip = applyShipHit(struck, bestHit.localX);
+        if (currentShips === ships) currentShips = [...ships];
+        (currentShips as NavalShipState[])[bestShipIndex] = updatedShip;
+        retainedImpacts.push({
+          id: impactId++,
+          timeS,
+          torpedoId: torp.id,
+          targetId: struck.id,
+          positionM: { x: bestHit.worldX, z: bestHit.worldZ },
+          depthM,
+          localX: bestHit.localX,
+          localZ: bestHit.localZ,
+        });
+      }
+      continue;
+    }
+
+    const distanceTravelledM = torp.distanceTravelledM + stepDist;
+    if (distanceTravelledM >= torp.maxRangeM) continue;
+
+    surviving.push({
+      ...torp,
+      positionM: { x: nextX, z: nextZ },
+      depthM,
+      speedMps,
+      ageS,
+      distanceTravelledM,
+    });
+  }
+
+  return {
+    torpedoes: surviving,
+    ships: currentShips,
+    impacts: retainedImpacts,
+    nextImpactId: impactId,
+  };
+}

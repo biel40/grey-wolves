@@ -1,5 +1,11 @@
 import type { SubmarineConfig } from './config.ts';
 import {
+  createDiveDynamics,
+  isSubmergedPhase,
+  normalizeDepthOrder,
+  stepDive,
+} from './diving.ts';
+import {
   DEG_TO_RAD,
   clamp,
   easedRate,
@@ -7,28 +13,86 @@ import {
   normalizeHeadingDeg,
   shortestHeadingDeltaDeg,
 } from './math.ts';
-import type { Command, DiveState, SubmarineState } from './types.ts';
+import { stepTorpedoSystems, toggleTorpedoDoorState } from './torpedoes.ts';
+import type {
+  Command,
+  DiveDynamics,
+  DiveState,
+  SubmarineState,
+  TorpedoDoorState,
+} from './types.ts';
+
+function sanitizeDoorState(
+  state: TorpedoDoorState | undefined,
+  progress: number,
+): { readonly doorState: TorpedoDoorState; readonly doorProgress: number } {
+  if (state === 'OPEN') return { doorState: 'OPEN', doorProgress: 1 };
+  if (state === 'OPENING') return { doorState: 'OPENING', doorProgress: clamp(progress, 0, 1) };
+  if (state === 'CLOSING') return { doorState: 'CLOSING', doorProgress: clamp(progress, 0, 1) };
+  return { doorState: 'CLOSED', doorProgress: 0 };
+}
 
 /** Clamps the hard limits of a state (used for initial states and after commands). */
 export function sanitizeState(state: SubmarineState, config: SubmarineConfig): SubmarineState {
+  const { doorState, doorProgress } = sanitizeDoorState(
+    state.torpedoDoorState,
+    Number.isFinite(state.torpedoDoorProgress) ? state.torpedoDoorProgress : 0,
+  );
+  const rawAmmo = Number.isFinite(state.torpedoesRemaining)
+    ? state.torpedoesRemaining
+    : config.initialTorpedoes;
+  const rawCooldown = Number.isFinite(state.torpedoCooldownS) ? state.torpedoCooldownS : 0;
+  const depthM = clamp(Number.isFinite(state.depthM) ? state.depthM : 0, 0, config.maxDepthM);
+
   return {
     positionM: { x: state.positionM.x, z: state.positionM.z },
     headingDeg: normalizeHeadingDeg(state.headingDeg),
     speedMps: clamp(state.speedMps, -config.maxReverseSpeedMps, config.maxSpeedSurfacedMps),
-    depthM: clamp(state.depthM, 0, config.maxDepthM),
+    depthM,
     targetHeadingDeg: normalizeHeadingDeg(state.targetHeadingDeg),
     targetSpeedMps: clamp(
       state.targetSpeedMps,
       -config.maxReverseSpeedMps,
       config.maxSpeedSurfacedMps,
     ),
-    targetDepthM: clamp(state.targetDepthM, 0, config.maxDepthM),
+    targetDepthM: normalizeDepthOrder(state.targetDepthM, config.dive, config.maxDepthM),
+    periscopeRaised: Boolean(state.periscopeRaised),
+    periscopeExtension: clamp(state.periscopeExtension, 0, 1),
+    torpedoDoorState: doorState,
+    torpedoDoorProgress: doorProgress,
+    torpedoesRemaining: Math.max(0, Math.round(rawAmmo)),
+    torpedoCooldownS: Math.max(0, rawCooldown),
+    dive: sanitizeDive(state.dive, depthM, config),
+  };
+}
+
+/** Keeps a supplied dive state (finite, bounded) or derives one at rest for the depth. */
+function sanitizeDive(
+  dive: DiveDynamics | undefined,
+  depthM: number,
+  config: SubmarineConfig,
+): DiveDynamics {
+  const rest = createDiveDynamics(depthM, config.dive);
+  if (!dive) return rest;
+  const finite = (value: number, fallback: number): number =>
+    Number.isFinite(value) ? value : fallback;
+  return {
+    phase: dive.phase,
+    phaseTimeS: Math.max(0, finite(dive.phaseTimeS, 0)),
+    emergency: Boolean(dive.emergency),
+    verticalSpeedMps: finite(dive.verticalSpeedMps, 0),
+    ballast: clamp(finite(dive.ballast, rest.ballast), 0, 1),
+    pitchDeg: finite(dive.pitchDeg, 0),
+    pitchRateDegPerS: finite(dive.pitchRateDegPerS, 0),
+    rollDeg: finite(dive.rollDeg, 0),
+    rollRateDegPerS: finite(dive.rollRateDegPerS, 0),
+    planeAngle: clamp(finite(dive.planeAngle, 0), -1, 1),
   };
 }
 
 /**
- * Applies a helm order to the state. Orders are clamped to configured limits.
- * Non-finite values are ignored. `pause` is handled by the Simulation, not here.
+ * Applies a helm or boat-system order to the state. Orders are clamped to configured limits.
+ * Non-finite values are ignored. `pause` and `launchTorpedo` are handled by Simulation.
  */
 export function applyHelmCommand(
   state: SubmarineState,
@@ -49,28 +113,43 @@ export function applyHelmCommand(
           config.maxSpeedSurfacedMps,
         ),
       };
-    case 'setDepth':
+    case 'setDepth': {
       if (!Number.isFinite(command.depthM)) return state;
-      return { ...state, targetDepthM: clamp(command.depthM, 0, config.maxDepthM) };
+      const targetDepthM = normalizeDepthOrder(command.depthM, config.dive, config.maxDepthM);
+      // An alarm order latches until the boat settles; any surface order cancels it.
+      const emergency = targetDepthM > 0 && (Boolean(command.emergency) || state.dive.emergency);
+      if (targetDepthM === state.targetDepthM && emergency === state.dive.emergency) return state;
+      return { ...state, targetDepthM, dive: { ...state.dive, emergency } };
+    }
+    case 'setPeriscope':
+      return { ...state, periscopeRaised: Boolean(command.raised) };
+    case 'toggleTorpedoDoor':
+      return toggleTorpedoDoorState(state);
+    case 'launchTorpedo':
     case 'pause':
       return state;
   }
 }
 
-export function isSubmerged(depthM: number, config: SubmarineConfig): boolean {
-  return depthM > config.surfacedDepthM;
+/** Speed limit that applies right now: diesels only while surfaced, electric otherwise. */
+export function currentMaxForwardSpeedMps(phase: DiveState, config: SubmarineConfig): number {
+  return isSubmergedPhase(phase) ? config.maxSpeedSubmergedMps : config.maxSpeedSurfacedMps;
 }
 
-/** Speed limit that applies right now: electric motors only while submerged. */
-export function currentMaxForwardSpeedMps(depthM: number, config: SubmarineConfig): number {
-  return isSubmerged(depthM, config) ? config.maxSpeedSubmergedMps : config.maxSpeedSurfacedMps;
+/** True inside the configured periscope keel-depth band while not surfaced. */
+export function isAtPeriscopeDepth(state: SubmarineState, config: SubmarineConfig): boolean {
+  return (
+    isSubmergedPhase(state.dive.phase) &&
+    state.depthM >= config.periscopeDepthMinM &&
+    state.depthM <= config.periscopeDepthMaxM
+  );
 }
 
 function stepSpeed(state: SubmarineState, config: SubmarineConfig, dtS: number): number {
   const effectiveTarget = clamp(
     state.targetSpeedMps,
     -config.maxReverseSpeedMps,
-    currentMaxForwardSpeedMps(state.depthM, config),
+    currentMaxForwardSpeedMps(state.dive.phase, config),
   );
   const current = state.speedMps;
   // Speeding up (magnitude grows in the same direction) uses acceleration;
@@ -106,13 +185,15 @@ function stepHeading(
     : normalizeHeadingDeg(state.headingDeg + turn);
 }
 
-function stepDepth(state: SubmarineState, config: SubmarineConfig, dtS: number): number {
-  const error = state.targetDepthM - state.depthM;
-  if (error === 0) return state.depthM;
-  const maxRate = error > 0 ? config.diveRateMps : config.surfaceRateMps;
-  const rate = easedRate(error, config.depthGainPerS, config.minDepthRateMps, maxRate);
-  const next = moveToward(state.depthM, state.targetDepthM, Math.abs(rate) * dtS);
-  return clamp(next, 0, config.maxDepthM);
+>>>>
+function stepPeriscope(state: SubmarineState, config: SubmarineConfig, dtS: number): number {
+  const target = state.periscopeRaised ? 1 : 0;
+  if (state.periscopeExtension === target) return target;
+  return clamp(
+    moveToward(state.periscopeExtension, target, config.periscopeExtendRatePerS * dtS),
+    0,
+    1,
+  );
 }
 
 /**
@@ -126,7 +207,19 @@ export function stepSubmarine(
 ): SubmarineState {
   const speedMps = stepSpeed(state, config, dtS);
   const headingDeg = stepHeading(state, config, speedMps, dtS);
-  const depthM = stepDepth(state, config, dtS);
+  const turnRateDegPerS = shortestHeadingDeltaDeg(state.headingDeg, headingDeg) / dtS;
+  const vertical = stepDive(
+    state.dive,
+    state.depthM,
+    state.targetDepthM,
+    speedMps,
+    turnRateDegPerS,
+    config.dive,
+    config.maxDepthM,
+    dtS,
+  );
+  const periscopeExtension = stepPeriscope(state, config, dtS);
+  const torpedo = stepTorpedoSystems(state, config, dtS);
   const headingRad = headingDeg * DEG_TO_RAD;
   const distanceM = speedMps * dtS;
   return {
@@ -136,10 +229,17 @@ export function stepSubmarine(
     },
     headingDeg,
     speedMps,
-    depthM,
+    depthM: vertical.depthM,
     targetHeadingDeg: state.targetHeadingDeg,
     targetSpeedMps: state.targetSpeedMps,
     targetDepthM: state.targetDepthM,
+    periscopeRaised: state.periscopeRaised,
+    periscopeExtension,
+    torpedoDoorState: torpedo.torpedoDoorState,
+    torpedoDoorProgress: torpedo.torpedoDoorProgress,
+    torpedoesRemaining: state.torpedoesRemaining,
+    torpedoCooldownS: torpedo.torpedoCooldownS,
+    dive: vertical.dive,
   };
 }
 

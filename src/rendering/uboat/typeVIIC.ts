@@ -309,21 +309,22 @@ export function hullHalfWidth(z: number, y: number): number {
 // ---------------------------------------------------------------------------
 
 export const TOWER = Object.freeze({
-  baseFrontZ: 6.05,
-  baseAftZ: -3.05,
-  baseHalfWidth: 1.62,
+  baseFrontZ: 5.55,
+  baseAftZ: -3.25,
+  baseHalfWidth: 1.5,
   sprayDeflectorY: 2.95,
-  floorY: 3.45,
-  /** Platform (Wintergarten) circle for the 2 cm C/30. */
-  platformCentreZ: -0.95,
-  platformRadius: 1.3,
-  bulwarkAftZ: -0.05,
-  topFrontZ: 5.18,
-  topHalfWidth: 1.22,
-  skyPeriscopeZ: 2.95,
+  floorY: 3.3,
+  /** Cantilevered circular Wintergarten platform for the 2 cm C/30 Flak. */
+  platformY: 3.05,
+  platformCentreZ: -1.65,
+  platformRadius: 1.48,
+  bulwarkAftZ: 0.35,
+  topFrontZ: 5.32,
+  topHalfWidth: 1.32,
+  skyPeriscopeZ: 2.55,
   attackPeriscopeZ: 1.45,
-  uzoZ: 4.35,
-  hatchZ: 0.3,
+  uzoZ: 3.95,
+  hatchZ: 3.05,
 });
 
 export const DECK_GUN_Z = 10.9;
@@ -340,6 +341,23 @@ export const RUDDERS = Object.freeze({
 });
 export const ANCHOR = Object.freeze({ side: 'starboard' as Side, z: 30.55, y: 0.55 });
 export const STERN_WIRE_POST_Z = -31.0;
+
+/**
+ * Upper bow torpedo tube outer shutter doors (Tubes I starboard & II port) and
+ * model-aligned 533 mm launch muzzle coordinates.
+ */
+export const BOW_TORPEDO_DOORS = Object.freeze({
+  stationZ: 29.95,
+  y: -1.35,
+  lengthM: 1.05,
+  heightM: 0.58,
+  thicknessM: 0.055,
+  /** Maximum outward swing around the aft vertical hinge, radians (~76 deg). */
+  maxOpenAngleRad: 1.32,
+  muzzleLateralM: 0.42,
+  muzzleForwardM: 30.15,
+  muzzleDepthOffsetM: 1.35,
+});
 
 // ---------------------------------------------------------------------------
 // Free-flooding vents (AMP "Type VIIC Free-Flooding Vent Patterns"): counts per

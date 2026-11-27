@@ -1,4 +1,6 @@
-import type { SubmarineState } from '../simulation/types.ts';
+import { DEFAULT_SUBMARINE_CONFIG } from '../simulation/config.ts';
+import { createMerchantShip } from '../simulation/ships.ts';
+import type { NavalShipState, SubmarineState } from '../simulation/types.ts';
 
 /** Data describing a playable scenario. Missions/AI arrive in later milestones. */
 export interface Scenario {
@@ -6,17 +8,19 @@ export interface Scenario {
   readonly title: string;
   readonly summary: string;
   readonly initialSubmarine: SubmarineState;
+  readonly initialShips: readonly NavalShipState[];
 }
 
 /**
- * Milestone 1: free navigation in a fictional stretch of the Atlantic, daylight,
- * moderate sea, no contacts, no combat. The boat starts surfaced and stopped.
+ * Naval testing sandbox in a fictional stretch of the North Atlantic:
+ * Type VIIC submarine, static merchant cargo target off the bow, free-roam
+ * observation camera and test torpedoes.
  */
 export const TRAINING_SCENARIO: Scenario = Object.freeze({
   id: 'training-m1',
-  title: 'Training — North Atlantic',
+  title: 'Naval Sandbox — North Atlantic',
   summary:
-    'Free navigation exercise. Practise helm orders, diving and the external camera. No contacts, no combat.',
+    'Free navigation and naval testing sandbox. Inspect the Type VIIC and merchant freighter with Free Roam (C), operate the bow torpedo door (G) and fire test torpedoes (T).',
   initialSubmarine: Object.freeze({
     positionM: Object.freeze({ x: 0, z: 0 }),
     headingDeg: 90,
@@ -25,5 +29,21 @@ export const TRAINING_SCENARIO: Scenario = Object.freeze({
     targetHeadingDeg: 90,
     targetSpeedMps: 0,
     targetDepthM: 0,
+    periscopeRaised: false,
+    periscopeExtension: 0,
+    torpedoDoorState: 'CLOSED',
+    torpedoDoorProgress: 0,
+    torpedoesRemaining: DEFAULT_SUBMARINE_CONFIG.initialTorpedoes,
+    torpedoCooldownS: 0,
   }),
+  initialShips: Object.freeze([
+    createMerchantShip({
+      id: 'merchant-1',
+      name: 'SS Northwood',
+      positionM: { x: 260, z: 0 },
+      headingDeg: 18,
+      speedMps: 0,
+      maxHits: 2,
+    }),
+  ]),
 });

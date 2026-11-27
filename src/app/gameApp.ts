@@ -88,6 +88,7 @@ export class GameApp implements Disposable {
     if (this.#disposed) return;
     this.#session?.dispose();
     this.#session = null;
+    this.#keyboard.setFreeCameraCapture(false);
     this.actions.reset();
     this.#session = this.#createSession();
   }
@@ -97,6 +98,7 @@ export class GameApp implements Disposable {
     this.#disposed = true;
     this.#session?.dispose();
     this.#session = null;
+    this.#keyboard.setFreeCameraCapture(false);
     this.#touchHelm.dispose();
     this.#keyboard.dispose();
     this.actions.reset();
@@ -122,6 +124,9 @@ export class GameApp implements Disposable {
       },
       onLightingChange: (lighting) => {
         this.#lighting = lighting;
+      },
+      onFreeRoamChange: (active) => {
+        this.#keyboard.setFreeCameraCapture(active);
       },
       debugVisible: this.#session === null ? (o.debugVisible ?? false) : false,
       webGLVersion: o.webGLVersion ?? 0,

@@ -89,10 +89,48 @@ describe('HelmController', () => {
     const { actions, sim, tick } = setup();
     sim.step(DT, [{ type: 'pause', paused: true }]);
     actions.press('speedUp', 'k');
+    actions.press('togglePeriscope', 'k');
     expect(tick()).toEqual([]);
     sim.step(DT, [{ type: 'pause', paused: false }]);
     actions.release('speedUp', 'k');
+    actions.release('togglePeriscope', 'k');
     expect(tick()).toEqual([]); // the press made during pause was discarded
+  });
+
+  it('toggles the periscope once per press without repeating while held', () => {
+    const { actions, sim, tick } = setup();
+    actions.press('togglePeriscope', 'k');
+    expect(tick()).toEqual([{ type: 'setPeriscope', raised: true }]);
+    // Holding for 1 s must not oscillate the periscope.
+    for (let i = 0; i < 30; i++) expect(tick()).toEqual([]);
+    expect(sim.snapshot.submarine.periscopeRaised).toBe(true);
+    actions.release('togglePeriscope', 'k');
+    expect(tick()).toEqual([]);
+
+    actions.press('togglePeriscope', 'k');
+    actions.release('togglePeriscope', 'k');
+    expect(tick()).toEqual([{ type: 'setPeriscope', raised: false }]);
+    expect(sim.snapshot.submarine.periscopeRaised).toBe(false);
+  });
+
+  it('suppresses WASD/QE helm orders while Free Roam is active, yet allows torpedo and periscope controls', () => {
+    const { actions, helm, sim } = setup();
+    actions.press('speedUp', 'k');
+    actions.press('turnStarboard', 'k');
+    actions.press('depthDown', 'k');
+    actions.press('toggleTorpedoDoor', 'k');
+    actions.press('launchTorpedo', 'k');
+
+    const commands = [...helm.update(actions, sim.snapshot, DT, { suppressHelm: true })];
+    expect(commands).toEqual([{ type: 'toggleTorpedoDoor' }, { type: 'launchTorpedo' }]);
+
+    // Releasing keys after exiting Free Roam must not leak queued helm orders.
+    actions.release('speedUp', 'k');
+    actions.release('turnStarboard', 'k');
+    actions.release('depthDown', 'k');
+    actions.release('toggleTorpedoDoor', 'k');
+    actions.release('launchTorpedo', 'k');
+    expect([...helm.update(actions, sim.snapshot, DT, { suppressHelm: false })]).toEqual([]);
   });
 });
 

@@ -58,11 +58,15 @@ export function generateTileableHeightField(
   return field;
 }
 
-/** Converts a wrapping height field into an RGBA8 tangent-space normal map. */
+/**
+ * Converts a wrapping height field into an RGBA8 tangent-space normal map.
+ * When `alphaFromHeight` is true, stores the normalized height in the alpha channel.
+ */
 export function heightFieldToNormalMap(
   field: Float32Array,
   size: number,
   strength: number,
+  alphaFromHeight = false,
 ): Uint8Array {
   const out = new Uint8Array(size * size * 4);
   const h = (x: number, y: number): number =>
@@ -76,7 +80,9 @@ export function heightFieldToNormalMap(
       out[i] = Math.round(((-dx / length) * 0.5 + 0.5) * 255);
       out[i + 1] = Math.round(((-dy / length) * 0.5 + 0.5) * 255);
       out[i + 2] = Math.round(((1 / length) * 0.5 + 0.5) * 255);
-      out[i + 3] = 255;
+      out[i + 3] = alphaFromHeight
+        ? Math.round(Math.min(1, Math.max(0, field[y * size + x] ?? 0)) * 255)
+        : 255;
     }
   }
   return out;

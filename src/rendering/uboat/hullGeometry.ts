@@ -384,8 +384,17 @@ function buildVentDecals(paint: MeshBuilder): void {
       round: false,
       shade: 0.08,
     });
-    // Torpedo doors: faint panel outlines (the doors are flush with the casing).
-    decals.push({ side, z: 29.95, y: -1.35, length: 1.05, height: 0.58, round: false, shade: 0.7 });
+    // Upper bow torpedo tube cavities (dark recesses revealed when the animated shutters open)
+    // plus faint flush panel outlines for the lower bow and stern doors.
+    decals.push({
+      side,
+      z: 29.95,
+      y: -1.35,
+      length: 0.96,
+      height: 0.52,
+      round: false,
+      shade: 0.06,
+    });
     decals.push({ side, z: 29.75, y: -2.55, length: 1.0, height: 0.55, round: false, shade: 0.7 });
     decals.push({
       side,

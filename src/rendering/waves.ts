@@ -56,22 +56,29 @@ function wave(
 }
 
 /**
- * Five-component Beaufort 3–4 North Atlantic swell + wind chop.
- * Fixed count (5) matches the GLSL uniform arrays in the ocean shader.
+ * Eight-component Beaufort 3–4 North Atlantic swell + wind chop.
+ * Non-harmonic wavelengths and varied directions avoid visible tiling.
+ * Fixed count (8) matches the GLSL uniform arrays in the ocean shader.
  */
-export const WAVE_COUNT = 5;
+export const WAVE_COUNT = 8;
 
 export const DEFAULT_WAVE_COMPONENTS: readonly WaveComponent[] = Object.freeze([
   // Primary Atlantic swell (long wavelength, smooth rolling pitch/heave).
-  wave(28, 76, 0.34, 0.22, 1.0, 0.0),
-  // Secondary cross-swell giving realistic gentle roll.
-  wave(118, 44, 0.19, 0.2, 1.0, 1.3),
+  wave(28, 88, 0.34, 0.32, 1.0, 0.0),
+  // Secondary cross-swell giving natural gentle roll.
+  wave(114, 53, 0.2, 0.28, 1.0, 1.3),
   // Mid wind-wave train.
-  wave(62, 23, 0.11, 0.24, 1.05, 2.7),
+  wave(58, 29, 0.12, 0.3, 1.04, 2.7),
+  // Oblique wind-wave train.
+  wave(342, 19.5, 0.08, 0.28, 1.06, 0.4),
   // Short chop.
-  wave(165, 13.5, 0.055, 0.2, 1.1, 0.8),
+  wave(163, 13.2, 0.05, 0.25, 1.1, 0.8),
   // Cross chop.
-  wave(215, 8.2, 0.03, 0.16, 1.15, 4.1),
+  wave(218, 8.7, 0.032, 0.22, 1.14, 4.1),
+  // Steep wind ripple.
+  wave(83, 5.9, 0.02, 0.2, 1.18, 2.1),
+  // Fine surface chop.
+  wave(296, 4.1, 0.012, 0.18, 1.22, 5.3),
 ]);
 
 export function waveNumber(wavelengthM: number): number {
@@ -154,7 +161,7 @@ export function sampleWave(
 /**
  * Packs wave components into two Float32Arrays (vec4 per wave) for GLSL uniforms:
  * - dirAmp:   [dirX, dirZ, amplitudeM, steepness]
- * - freqData: [k, omega, phaseRad, 0]
+ * - freqData: [k, omega, phaseRad, wavelengthM]
  */
 export function packWaveUniforms(components: readonly WaveComponent[] = DEFAULT_WAVE_COMPONENTS): {
   readonly dirAmp: Float32Array;
@@ -175,7 +182,7 @@ export function packWaveUniforms(components: readonly WaveComponent[] = DEFAULT_
     freqData[o] = k;
     freqData[o + 1] = omega;
     freqData[o + 2] = c.phaseRad;
-    freqData[o + 3] = 0;
+    freqData[o + 3] = c.wavelengthM;
   }
   return { dirAmp, freqData };
 }

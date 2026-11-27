@@ -13,7 +13,32 @@ any other project require an explicit licence and relevance review first.
 | Bow foam & stern wake texture                       | generated at runtime | `src/rendering/wake.ts` (seeded value noise)                                  | GREY WOLVES project | Project-owned | No image files                                                   |
 | Sky dome gradient & PBR environment cubemap         | generated at runtime | `src/rendering/environment.ts` (vertex colours & 32×32 procedural cube faces) | GREY WOLVES project | Project-owned | No image files                                                   |
 | Fonts                                               | —                    | System font stacks only                                                       | —                   | —             | No web fonts are bundled                                         |
-| Audio                                               | —                    | None yet (planned for M4)                                                     | —                   | —             | —                                                                |
 
 Third-party code dependencies are tracked in `package.json` / `package-lock.json`
 (Babylon.js: Apache-2.0).
+
+## Draft audio library
+
+The MP3s under `assets/audio/` are available for review ahead of M4. The library lives outside
+`public/` so it stays out of the distribution and offline cache until audio integration.
+
+All files were synthesized and rendered locally for GREY WOLVES. The choir uses synthesized
+wordless voices. No third-party recordings, samples or melodies are included. The cinematic tension
+of Silent Hunter III and the menu, patrol and tension cues of UBOAT informed the direction.
+[Silent Hunter III](https://www.ubisoft.com/en-us/games/silent-hunter-3) ·
+[UBOAT soundtrack](https://michalratkowski.bandcamp.com/album/uboat-official-soundtrack)
+
+| Asset                | Path                                          | Origin                             | Author              | Licence                  | Notes                                                                    |
+| -------------------- | --------------------------------------------- | ---------------------------------- | ------------------- | ------------------------ | ------------------------------------------------------------------------ |
+| The Long Watch       | `assets/audio/music/the-long-watch.mp3`       | Original composition and synthesis | GREY WOLVES project | Original for project use | Menu theme with wordless male choir, brass, strings and field drums      |
+| Beneath the Atlantic | `assets/audio/music/beneath-the-atlantic.mp3` | Original composition and synthesis | GREY WOLVES project | Original for project use | Patrol underscoring with low strings, distant horns and restrained choir |
+| Iron Descent         | `assets/audio/music/iron-descent.mp3`         | Original composition and synthesis | GREY WOLVES project | Original for project use | Tension cue with martial snare, string ostinato and wordless male choir  |
+| Atlantic surface     | `assets/audio/sfx/atlantic-surface.mp3`       | Original sound synthesis           | GREY WOLVES project | Original for project use | 30 s surface bed with breaking waves, spray and wind                     |
+| Submerged hull       | `assets/audio/sfx/submerged-hull.mp3`         | Original sound synthesis           | GREY WOLVES project | Original for project use | 24 s muffled water flow, machinery and metal ticks                       |
+| Diesel idle          | `assets/audio/sfx/diesel-idle.mp3`            | Original sound synthesis           | GREY WOLVES project | Original for project use | 16 s machinery bed                                                       |
+| Sonar ping           | `assets/audio/sfx/sonar-ping.mp3`             | Original sound synthesis           | GREY WOLVES project | Original for project use | Fictional contact cue with a reflection tail                             |
+| Dive alarm           | `assets/audio/sfx/dive-alarm.mp3`             | Original sound synthesis           | GREY WOLVES project | Original for project use | Three mechanical klaxon bursts                                           |
+| Hull creak           | `assets/audio/sfx/hull-creak.mp3`             | Original sound synthesis           | GREY WOLVES project | Original for project use | Layered steel under pressure                                             |
+
+The surface, submerged hull and diesel beds are rendered for looping. Verify the seam in the
+browser audio player during integration since MP3 playback can add a gap between repetitions.

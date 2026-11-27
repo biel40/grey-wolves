@@ -27,16 +27,21 @@ npm run preview    # http://localhost:4173, offline-capable after the first visi
 
 ## Controls
 
-| Input              | Action                                               |
-| ------------------ | ---------------------------------------------------- |
-| `W` / `S`          | Ordered speed up / down (1 knot per step)            |
-| `A` / `D`          | Ordered heading to port / starboard (5° per step)    |
-| `Q` / `E`          | Ordered depth shallower / deeper (5 m per step)      |
-| `C`                | Change camera (external orbit / external chase)      |
-| `Esc`              | Pause menu (resume, restart scenario, controls)      |
-| `` ` ``            | Performance overlay                                  |
-| Mouse drag / wheel | Orbit / zoom the camera                              |
-| Touch              | Drag to orbit, pinch to zoom, on-screen helm buttons |
+| Input              | Action                                                                   |
+| ------------------ | ------------------------------------------------------------------------ |
+| `W` / `S`          | Ordered speed up / down (or Free Roam forward / back)                    |
+| `A` / `D`          | Ordered heading port / starboard (or Free Roam strafe left / right)      |
+| `Q` / `E`          | Ordered depth shallower / deeper (or Free Roam descend / ascend)         |
+| `P`                | Raise / lower periscope                                                  |
+| `G`                | Open / close outer bow torpedo door                                      |
+| `T`                | Launch test torpedo (requires open torpedo door)                         |
+| `C`                | Toggle Free Roam observation camera (restores previous external mode)    |
+| `V`                | Switch external follow camera (`orbit` / `chase`)                        |
+| `Shift` / `Ctrl`   | Free Roam accelerated / precision movement                               |
+| `Esc`              | Pause menu (resume, restart scenario, display settings, controls)        |
+| `` ` ``            | Performance overlay                                                      |
+| Mouse / wheel      | Orbit & zoom (external); pointer-lock / drag look & speed (Free Roam)    |
+| Touch              | Drag to orbit, pinch to zoom, on-screen helm buttons                     |
 
 Hold a helm key to repeat the order. The boat answers gradually: speed, heading and depth ease
 toward the ordered values, and the HUD shows the ordered value (`ORD`) until it is reached.

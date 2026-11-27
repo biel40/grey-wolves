@@ -185,8 +185,44 @@ kbd {
 }
 
 .chip[data-state='diving'],
-.chip[data-state='surfacing'] {
+.chip[data-state='surfacing'],
+.chip[data-state='raising'],
+.chip[data-state='lowering'],
+.chip[data-state='opening'],
+.chip[data-state='closing'] {
   border-style: dashed;
+}
+
+.chip-toggle {
+  color: var(--fog-100);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.chip-toggle:hover {
+  border-color: var(--steel-300);
+}
+
+.chip-toggle:focus-visible {
+  outline: 2px solid var(--brass);
+  outline-offset: 2px;
+}
+
+.chip-toggle[data-state='raised'],
+.chip-toggle[data-state='raising'],
+.chip-toggle[data-state='open'],
+.chip-toggle[data-state='opening'] {
+  border-color: var(--brass);
+  color: var(--brass);
+}
+
+.chip[data-mode='freeRoam'] {
+  border-color: var(--brass);
+  color: var(--brass);
+}
+
+.chip[data-empty='true'] {
+  opacity: 0.6;
 }
 
 .chip-muted {
@@ -530,10 +566,6 @@ kbd {
 .touch-button:active {
   border-color: var(--brass);
   background: rgb(214 189 127 / 0.18);
-}
-
-.touch-button[data-action='cycleCamera'] {
-  grid-column: span 2;
 }
 
 @media (pointer: coarse) {

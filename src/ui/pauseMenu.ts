@@ -48,7 +48,9 @@ const TEMPLATE = /* html */ `
     <section aria-labelledby="controls-title">
       <h3 id="controls-title">Controls</h3>
       <dl class="controls" data-menu="controls"></dl>
-      <p class="pause-note">Mouse / touch: drag to orbit the camera, wheel / pinch to zoom.</p>
+      <p class="pause-note">
+        External camera: drag to orbit, wheel / pinch to zoom. Free Roam: click canvas for pointer-lock look (or drag), wheel adjusts speed.
+      </p>
     </section>
   </form>
 </dialog>`;
