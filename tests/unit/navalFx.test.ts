@@ -121,11 +121,13 @@ describe('naval sound synthesis', () => {
       expect(a).toEqual(b);
       let peak = 0;
       let energy = 0;
+      let finite = true;
       for (const x of a) {
-        expect(Number.isFinite(x)).toBe(true);
+        if (!Number.isFinite(x)) finite = false;
         peak = Math.max(peak, Math.abs(x));
         energy += x * x;
       }
+      expect(finite).toBe(true);
       const rms = Math.sqrt(energy / a.length);
       expect({ sound, peak: peak <= 1 && peak > 0.5, audible: rms > 0.02 }).toEqual({
         sound,

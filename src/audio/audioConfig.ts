@@ -33,7 +33,7 @@ export const AUDIO_CUES = {
 
 export type AudioCue = keyof typeof AUDIO_CUES;
 
-/** Spatial naval sound cues (explosions, falling water, creaking, fire and bubbles). */
+/** Spatial naval sound cues (explosions, falling water, creaking, fire, bubbles and torpedoes). */
 export const NAVAL_SOUNDS = [
   'explosion',
   'waterFall',
@@ -41,6 +41,9 @@ export const NAVAL_SOUNDS = [
   'creak',
   'plunge',
   'steam',
+  'torpedoDoorOpen',
+  'torpedoDoorClose',
+  'torpedoLaunch',
 ] as const;
 export type NavalSound = (typeof NAVAL_SOUNDS)[number];
 
@@ -53,6 +56,9 @@ export const NAVAL_AUDIO = {
     creak: { level: 0.8, refDistanceM: 45 },
     plunge: { level: 0.9, refDistanceM: 50 },
     steam: { level: 0.45, refDistanceM: 18 },
+    torpedoDoorOpen: { level: 0.82, refDistanceM: 34 },
+    torpedoDoorClose: { level: 0.86, refDistanceM: 34 },
+    torpedoLaunch: { level: 1.0, refDistanceM: 45 },
   },
   rolloff: 1,
   maxDistanceM: 8000,
@@ -67,6 +73,8 @@ export const NAVAL_AUDIO = {
   minCutoffHz: 700,
   /** Explosions are felt more than heard underwater. */
   underwaterExplosionBoost: 0.8,
+  /** Submerged tube mechanisms and pneumatic launches conduct strongly through seawater. */
+  underwaterTorpedoBoost: 0.55,
   /** Metal groans reuse the hull creak at a lower pitch for a larger structure. */
   creakPlaybackRate: [0.5, 0.75] as readonly [number, number],
   /** Ambience loops: fire and escaping air (bubbles are mostly heard underwater). */

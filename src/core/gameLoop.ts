@@ -50,6 +50,7 @@ export class GameLoop {
   #lastTimeMs: number | null = null;
   #accumulatorS = 0;
   #droppedSteps = 0;
+  #timeScale = 1;
 
   constructor(
     callbacks: GameLoopCallbacks,
@@ -64,6 +65,20 @@ export class GameLoop {
 
   get running(): boolean {
     return this.#running;
+  }
+
+  /** Simulated seconds per real second (time compression); 1 = real time. */
+  get timeScale(): number {
+    return this.#timeScale;
+  }
+
+  /**
+   * Sets time compression. Real frame time is multiplied by `scale` and the catch-up limit
+   * grows with it, so each frame runs proportionally more fixed ticks (the step is unchanged).
+   */
+  setTimeScale(scale: number): void {
+    if (!(scale > 0) || !Number.isFinite(scale)) throw new RangeError('timeScale must be > 0');
+    this.#timeScale = scale;
   }
 
   /** Ticks discarded by the catch-up limit since start (diagnostics). */
@@ -119,10 +134,11 @@ export class GameLoop {
     if (!(frameDtS > 0)) frameDtS = 0;
     else if (frameDtS > maxFrameDtS) frameDtS = maxFrameDtS;
 
-    this.#accumulatorS += frameDtS;
+    this.#accumulatorS += frameDtS * this.#timeScale;
+    const stepLimit = Math.ceil(maxStepsPerFrame * this.#timeScale);
     let steps = 0;
     while (this.#accumulatorS >= fixedDtS) {
-      if (steps >= maxStepsPerFrame) {
+      if (steps >= stepLimit) {
         this.#droppedSteps += Math.floor(this.#accumulatorS / fixedDtS);
         this.#accumulatorS %= fixedDtS;
         break;

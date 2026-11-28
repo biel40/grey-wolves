@@ -15,6 +15,9 @@ export const NAVAL_SYNTH_SOUNDS = [
   'steam',
   'fireLoop',
   'bubbleLoop',
+  'torpedoDoorOpen',
+  'torpedoDoorClose',
+  'torpedoLaunch',
 ] as const;
 export type NavalSynthSound = (typeof NAVAL_SYNTH_SOUNDS)[number];
 
@@ -27,6 +30,9 @@ export const NAVAL_SYNTH_SECONDS: Readonly<Record<NavalSynthSound, number>> = {
   steam: 2.4,
   fireLoop: 5,
   bubbleLoop: 6,
+  torpedoDoorOpen: 3,
+  torpedoDoorClose: 2.7,
+  torpedoLaunch: 3.8,
 };
 
 const PEAK = 0.9;
@@ -255,6 +261,194 @@ export function synthesizeNaval(
         );
       }
       return normalize(makeLoop(out, rate, 0.4));
+    }
+    case 'torpedoDoorOpen': {
+      // Heavy Type VIIC Mündungsklappe hydraulic/worm-gear opening:
+      // 1) Cast-iron interlock unlatch clank & hull thud + brief pressure-equalizing hiss;
+      // 2) Weighty submerged gear groan & seawater flooding into the bow trough + escaping bubbles;
+      // 3) Heavy steel end-stop bump as shutters settle fully open.
+      ping(out, rate, 0, 58, -0.25, 0.14, 0.85);
+      ping(out, rate, Math.floor(0.012 * rate), 192, -0.04, 0.085, 0.55);
+      ping(out, rate, Math.floor(0.015 * rate), 420, -0.03, 0.048, 0.35);
+      ping(out, rate, Math.floor(0.02 * rate), 780, -0.02, 0.025, 0.22);
+      noise(out, rate, next, 700, 3200, 0.55, (t) =>
+        t < 0.35 ? Math.min(1, t / 0.025) * Math.exp(-t / 0.14) : 0,
+      );
+
+      // Modulated hydraulic / worm-gear mechanical grind (0.14..2.32 s).
+      let gearPhase = 0;
+      let whinePhase = 0;
+      for (let i = 0; i < out.length; i++) {
+        const t = i / rate;
+        if (t < 0.12 || t > 2.38) continue;
+        const rampIn = Math.min(1, (t - 0.12) / 0.22);
+        const rampOut = Math.min(1, (2.38 - t) / 0.2);
+        const env = rampIn * rampOut;
+        const chug = 0.72 + 0.28 * Math.sin(TWO_PI * 10.5 * t);
+        const fBase = 78 + 38 * Math.sin(((t - 0.12) / 2.26) * Math.PI);
+        gearPhase += (TWO_PI * fBase) / rate;
+        whinePhase += (TWO_PI * (fBase * 2.52)) / rate;
+        const mech =
+          (Math.sin(gearPhase) * 0.55 +
+            Math.sin(gearPhase * 2.01) * 0.25 +
+            Math.sin(whinePhase) * 0.16) *
+          chug;
+        out[i] = (out[i] ?? 0) + mech * env * 0.48;
+      }
+      // Submerged metal scrape & water surging into the opened bow recess.
+      noise(out, rate, next, 110, 620, 0.72, (t) => {
+        if (t < 0.14 || t > 2.42) return 0;
+        const a = Math.min(1, (t - 0.14) / 0.24);
+        const b = Math.min(1, (2.42 - t) / 0.28);
+        return a * b * (0.78 + 0.22 * Math.sin(TWO_PI * 8.2 * t));
+      });
+      noise(out, rate, next, 38, 190, 0.65, (t) => {
+        if (t < 0.18 || t > 2.45) return 0;
+        return Math.min(1, (t - 0.18) / 0.3) * Math.min(1, (2.45 - t) / 0.3);
+      });
+      // Rising trapped air bubbles escaping from the opening shutter seams.
+      for (let k = 0; k < 42; k++) {
+        const at = 0.22 + next() * 2.15;
+        ping(
+          out,
+          rate,
+          Math.floor(at * rate),
+          220 + next() * 780,
+          1.35,
+          0.022 + next() * 0.04,
+          0.14 + next() * 0.14,
+        );
+      }
+      // Heavy steel end-stop bump & hull resonance when shutters hit full travel.
+      const stopAt = Math.floor(2.34 * rate);
+      ping(out, rate, stopAt, 48, -0.22, 0.22, 0.95);
+      ping(out, rate, stopAt + Math.floor(0.008 * rate), 175, -0.05, 0.11, 0.58);
+      ping(out, rate, stopAt + Math.floor(0.012 * rate), 360, -0.03, 0.06, 0.32);
+      noise(out, rate, next, 60, 480, 0.55, (t) => (t >= 2.33 ? decay(0.11, 0.004)(t - 2.33) : 0));
+      saturate(out, 1.35);
+      break;
+    }
+    case 'torpedoDoorClose': {
+      // Hydraulic retraction & firm watertight steel seat slam + interlock dog lock:
+      ping(out, rate, 0, 260, -0.05, 0.05, 0.36);
+      ping(out, rate, Math.floor(0.015 * rate), 620, -0.03, 0.028, 0.24);
+      let gearPhase = 0;
+      let whinePhase = 0;
+      for (let i = 0; i < out.length; i++) {
+        const t = i / rate;
+        if (t < 0.1 || t > 2.26) continue;
+        const env = Math.min(1, (t - 0.1) / 0.18) * Math.min(1, (2.26 - t) / 0.16);
+        const chug = 0.74 + 0.26 * Math.sin(TWO_PI * 9.8 * t);
+        const fBase = 112 - 34 * ((t - 0.1) / 2.16);
+        gearPhase += (TWO_PI * fBase) / rate;
+        whinePhase += (TWO_PI * (fBase * 2.48)) / rate;
+        const mech =
+          (Math.sin(gearPhase) * 0.55 +
+            Math.sin(gearPhase * 1.99) * 0.26 +
+            Math.sin(whinePhase) * 0.15) *
+          chug;
+        out[i] = (out[i] ?? 0) + mech * env * 0.46;
+      }
+      noise(out, rate, next, 95, 560, 0.68, (t) => {
+        if (t < 0.12 || t > 2.28) return 0;
+        return Math.min(1, (t - 0.12) / 0.2) * Math.min(1, (2.28 - t) / 0.18);
+      });
+      for (let k = 0; k < 24; k++) {
+        const at = 0.2 + next() * 1.95;
+        ping(
+          out,
+          rate,
+          Math.floor(at * rate),
+          190 + next() * 680,
+          1.2,
+          0.02 + next() * 0.035,
+          0.12 + next() * 0.12,
+        );
+      }
+      // Heavy steel-on-steel seat slam ("KLONK!") + double interlock latch clicks.
+      const slamAt = Math.floor(2.26 * rate);
+      ping(out, rate, slamAt, 45, -0.26, 0.24, 1.15);
+      ping(out, rate, slamAt + Math.floor(0.005 * rate), 158, -0.06, 0.12, 0.72);
+      ping(out, rate, slamAt + Math.floor(0.009 * rate), 385, -0.04, 0.065, 0.44);
+      noise(out, rate, next, 80, 900, 0.8, (t) => (t >= 2.25 ? decay(0.09, 0.003)(t - 2.25) : 0));
+      const dog1 = Math.floor(2.39 * rate);
+      const dog2 = Math.floor(2.47 * rate);
+      ping(out, rate, dog1, 680, -0.03, 0.03, 0.34);
+      ping(out, rate, dog2, 540, -0.04, 0.04, 0.38);
+      saturate(out, 1.45);
+      break;
+    }
+    case 'torpedoLaunch': {
+      // Iconic WWII compressed-air U-boat torpedo launch ("Ausstoßluft"):
+      // 1) Pneumatic firing-valve snap & chest-thumping pressure impulse wave;
+      // 2) Pressurized air ejection blast + brass guide-rail slide resonance as the eel exits;
+      // 3) Churning underwater air-slug boil, cascading rising bubbles & receding twin-screw hum.
+      let thumpPhase = 0;
+      let railPhase = 0;
+      let propPhase = 0;
+      for (let i = 0; i < out.length; i++) {
+        const t = i / rate;
+        // Pneumatic impulse piston thump sweeping down from 105 Hz -> 32 Hz.
+        const fThump = 32 + 73 * Math.exp(-t / 0.11);
+        thumpPhase += (TWO_PI * fThump) / rate;
+        let s = Math.sin(thumpPhase) * decay(0.32, 0.002)(t) * 1.15;
+
+        // Metallic tube-bore / brass rail resonance during the 0.55 s ejection slide.
+        if (t < 0.65) {
+          const fRail = 340 + 180 * (t / 0.65);
+          railPhase += (TWO_PI * fRail) / rate;
+          const slideEnv = Math.min(1, t / 0.03) * Math.exp(-Math.max(0, t - 0.18) / 0.16);
+          s += (Math.sin(railPhase) * 0.2 + Math.sin(railPhase * 1.52) * 0.12) * slideEnv;
+        }
+        // Receding high-RPM twin-propeller cavitation buzz once the tail clears the muzzle.
+        if (t > 0.25) {
+          const tp = t - 0.25;
+          const fProp = 165 - 35 * Math.min(1, tp / 2.8);
+          propPhase += (TWO_PI * fProp) / rate;
+          const propEnv = Math.min(1, tp / 0.22) * Math.exp(-tp / 1.45);
+          s += (Math.sin(propPhase) * 0.12 + Math.sin(propPhase * 2.02) * 0.07) * propEnv;
+        }
+        out[i] = s;
+      }
+      // Sharp pneumatic firing-valve crack.
+      ping(out, rate, 0, 520, -0.18, 0.035, 0.55);
+      noise(out, rate, next, 1200, 6200, 0.85, decay(0.045, 0.001));
+      // Violent compressed-air blast roaring out of the 533 mm tube mouth.
+      noise(
+        out,
+        rate,
+        next,
+        240,
+        3200,
+        1.25,
+        (t) => Math.min(1, t / 0.025) * Math.exp(-Math.max(0, t - 0.12) / 0.38),
+      );
+      // Deep turbulent underwater air-slug roar & cavitation boil.
+      noise(
+        out,
+        rate,
+        next,
+        38,
+        480,
+        1.35,
+        (t) => Math.min(1, t / 0.06) * Math.exp(-Math.max(0, t - 0.25) / 1.15),
+      );
+      // Dense cascading rising bubbles from the expanding air slug (big low glugs + fine chirps).
+      for (let k = 0; k < 165; k++) {
+        const at = 0.06 + next() ** 1.55 * 3.35;
+        const big = k < 45;
+        ping(
+          out,
+          rate,
+          Math.floor(at * rate),
+          big ? 115 + next() * 260 : 340 + next() * 1050,
+          big ? 1.55 : 1.35,
+          big ? 0.045 + next() * 0.055 : 0.018 + next() * 0.032,
+          (big ? 0.24 : 0.16) * Math.exp(-at / 1.65),
+        );
+      }
+      saturate(out, 1.5);
+      break;
     }
   }
   return normalize(out);

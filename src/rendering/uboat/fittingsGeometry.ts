@@ -1,5 +1,5 @@
 import { ATLAS, boxUv, swatchUv, type SwatchName } from './atlas.ts';
-import { surfaceHalfWidth, type BowTorpedoOpening } from './hullGeometry.ts';
+import { surfaceHalfWidth, surfacePoint, type BowTorpedoOpening } from './hullGeometry.ts';
 import {
   bezier,
   box,
@@ -80,6 +80,7 @@ function swatch(b: MeshBuilder, first: number, name: SwatchName): void {
 }
 
 const weathered = boxUv(ATLAS.weatheredPaint, 4.5, 0.7);
+const lowerHull = boxUv(ATLAS.lowerHullPaint, 4.2, 1.3);
 const generic = boxUv(ATLAS.genericPaint, 6, 3.1);
 
 /** World deck-top point at world z on the centreline (wood surface). */
@@ -123,84 +124,102 @@ function foilSection(chord: number, thickness: number, points: number): Array<[n
 }
 
 /**
- * Horizontal foil spanning along +X from `x0` to `x1` (|x| grows outward), leading
- * edge at `zLe`, centred on `y`.
+ * Tapered multi-station horizontal foil spanning along X (stations ordered from inner
+ * to outer, or port to starboard), built with NACA 00xx sections.
  */
-function horizontalFoil(
+function taperedHorizontalFoil(
   b: MeshBuilder,
-  x0: number,
-  x1: number,
-  zLe: number,
-  y: number,
-  chord: number,
-  thickness: number,
+  stations: readonly {
+    readonly x: number;
+    readonly zLe: number;
+    readonly y: number;
+    readonly chord: number;
+    readonly thickness: number;
+  }[],
   pts: number,
 ): number {
-  const section = foilSection(chord, thickness, pts);
-  const rings = [x0, x1].map((x) => section.map(([dz, dy]) => vec3(x, y + dy, zLe + dz)));
+  const rings = stations.map((st) =>
+    foilSection(st.chord, st.thickness, pts).map(([dz, dy]) => vec3(st.x, st.y + dy, st.zLe + dz)),
+  );
   const first = loft(b, rings, { closed: true, orientOutward: true });
-  const tipNormal = vec3(Math.sign(x1 - x0), 0, 0);
-  cap(b, rings[1]!, tipNormal);
-  cap(b, rings[0]!, vec3(-tipNormal.x, 0, 0));
+  const sign = Math.sign(stations[stations.length - 1]!.x - stations[0]!.x) || 1;
+  cap(b, rings[rings.length - 1]!, vec3(sign, 0, 0));
+  cap(b, rings[0]!, vec3(-sign, 0, 0));
   return first;
 }
 
-function verticalFoil(
+/**
+ * Tapered multi-station vertical foil spanning along Y (stations ordered bottom -> top),
+ * built with NACA 00xx sections for authentic Type VIIC spade rudders.
+ */
+function taperedVerticalFoil(
   b: MeshBuilder,
   x: number,
-  y0: number,
-  y1: number,
-  zLe: number,
-  chord: number,
-  thickness: number,
+  stations: readonly {
+    readonly y: number;
+    readonly zLe: number;
+    readonly chord: number;
+    readonly thickness: number;
+  }[],
   pts: number,
 ): number {
-  const section = foilSection(chord, thickness, pts);
-  const rings = [y0, y1].map((y) => section.map(([dz, dx]) => vec3(x + dx, y, zLe + dz)));
+  const rings = stations.map((st) =>
+    foilSection(st.chord, st.thickness, pts).map(([dz, dx]) => vec3(x + dx, st.y, st.zLe + dz)),
+  );
   const first = loft(b, rings, { closed: true, orientOutward: true });
-  cap(b, rings[1]!, vec3(0, 1, 0));
+  cap(b, rings[rings.length - 1]!, vec3(0, 1, 0));
   cap(b, rings[0]!, vec3(0, -1, 0));
   return first;
 }
 
-/** Three-bladed propeller centred at the origin, axis +Z. */
+/**
+ * Three-bladed broad-tip WWII Type VIIC manganese-bronze propeller centred at the origin,
+ * axis +Z (broad skewed cloverleaf blades + tapered conical aft spinner cap).
+ */
 function propeller(b: MeshBuilder, detail: number, handed: 1 | -1): number {
   const first = b.vertexCount;
   const { radius, blades } = PROPELLERS;
-  const seg = detail === 0 ? 16 : 8;
+  const seg = detail === 0 ? 18 : 8;
+  // Conical aft spinner nut + machined bronze boss.
   const hub = lathe(
     b,
     [
-      [0, -0.28],
-      [0.13, -0.25],
-      [0.17, -0.12],
-      [0.17, 0.12],
-      [0.1, 0.26],
-      [0, 0.32],
+      [0, -0.34],
+      [0.09, -0.27],
+      [0.155, -0.14],
+      [0.175, -0.02],
+      [0.17, 0.14],
+      [0.135, 0.25],
+      [0.1, 0.3],
+      [0, 0.31],
     ],
     seg,
   );
   b.place({ rx: Math.PI / 2 }, hub);
-  const sections = detail === 0 ? 9 : 5;
-  const around = detail === 0 ? 10 : 6;
-  const pitch = 1.45; // metres per turn (P/D ~ 0.9, estimated)
+  const sections = detail === 0 ? 11 : detail === 1 ? 6 : 4;
+  const around = detail === 0 ? 12 : detail === 1 ? 6 : 5;
+  const pitch = 1.48; // metres per turn (P/D ~ 0.97)
   for (let k = 0; k < blades; k++) {
     const rings: Vec3[][] = [];
     for (let i = 0; i <= sections; i++) {
       const t = i / sections;
-      const r = 0.15 + t * (radius - 0.15);
-      const chord = 0.46 * Math.sin(Math.PI * (0.25 + 0.6 * t)) * (1 - 0.35 * t * t) + 0.04;
-      const thick = 0.045 * (1 - t) + 0.008;
+      const r = 0.14 + t * (radius - 0.14);
+      // Broad rounded elliptical paddle planform matching U-995 Type VIIC bronze screws.
+      const envelope = Math.pow(Math.sin(Math.PI * (0.17 + 0.78 * t)), 0.68);
+      const chord = 0.56 * envelope * (1 - 0.1 * t * t) + 0.04;
+      const thick = 0.048 * (1 - 0.8 * t) + 0.008;
       const beta = Math.atan2(pitch, 2 * Math.PI * r) * handed;
+      const skewTangential = 0.065 * t * t * handed;
+      const rakeAft = -0.055 * t;
       const ring: Vec3[] = [];
       for (let j = 0; j < around; j++) {
         const a = (j / around) * Math.PI * 2;
         const cx = (Math.cos(a) * chord) / 2;
         const cy = (Math.sin(a) * thick) / 2;
         // Blade section in the plane tangent to the circle of radius r, rotated by pitch.
-        const along = cx * Math.cos(beta) - cy * Math.sin(beta); // tangential
-        const axial = cx * Math.sin(beta) + cy * Math.cos(beta); // along the shaft
-        ring.push(vec3(along, r, axial - 0.05 * t));
+        const along = cx * Math.cos(beta) - cy * Math.sin(beta) + skewTangential;
+        const axial = cx * Math.sin(beta) + cy * Math.cos(beta) + rakeAft;
+        ring.push(vec3(along, r, axial));
       }
       rings.push(ring);
     }
@@ -507,21 +526,41 @@ function netCutters(detail: number, b: MaterialBuilders): void {
 function bowPlanes(detail: number, b: MaterialBuilders, local: boolean): void {
   const { z, y, chordM, spanM } = BOW_PLANES;
   const origin = local ? vec3(0, y, z) : vec3(0, 0, 0);
-  const pts = detail === 0 ? 8 : 5;
+  const pts = detail === 0 ? 9 : detail === 1 ? 5 : 3;
   for (const side of [1, -1] as const) {
-    const root = surfaceHalfWidth(side > 0 ? 'starboard' : 'port', z, y) - 0.1;
-    const first = horizontalFoil(
+    const root = surfaceHalfWidth(side > 0 ? 'starboard' : 'port', z, y) - 0.12;
+    const first = taperedHorizontalFoil(
       b.paint,
-      side * root,
-      side * (root + spanM),
-      z + chordM / 2,
-      y,
-      chordM,
-      0.12,
+      [
+        { x: side * root, zLe: z + chordM * 0.52, y, chord: chordM * 1.04, thickness: 0.13 },
+        {
+          x: side * (root + spanM * 0.68),
+          zLe: z + chordM * 0.48,
+          y,
+          chord: chordM * 0.92,
+          thickness: 0.115,
+        },
+        {
+          x: side * (root + spanM),
+          zLe: z + chordM * 0.34,
+          y,
+          chord: chordM * 0.62,
+          thickness: 0.095,
+        },
+      ],
       pts,
     );
     b.paint.place({ x: -origin.x, y: -origin.y, z: -origin.z }, first);
-    b.paint.mapUvs(weathered, first);
+    b.paint.mapUvs(lowerHull, first);
+    if (detail <= 1) {
+      // Cast fold-hinge knuckle at the root of each bow hydroplane.
+      const hinge = cylinder(b.paint, 0.11, -0.18, 0.18, detail === 0 ? 10 : 6);
+      b.paint.place(
+        { rx: Math.PI / 2, x: side * (root + 0.08) - origin.x, y: y - origin.y, z: z - origin.z },
+        hinge,
+      );
+      b.paint.mapUvs(lowerHull, hinge);
+    }
   }
 }
 
@@ -538,7 +577,7 @@ function bowPlaneGuards(detail: number, b: MaterialBuilders): void {
       vec3(side * (surfaceHalfWidth(sideName, z - 0.95, y) - 0.02), y, z - 0.95),
     ];
     let first = tube(b.paint, path, 0.04, detail === 0 ? 8 : 5);
-    b.paint.mapUvs(weathered, first);
+    b.paint.mapUvs(lowerHull, first);
     if (detail === 0) {
       // Foreplane tensioner wire (earliest VIICs): plane edge to the pressure hull.
       const hullY = y + 1.15;
@@ -556,16 +595,53 @@ function bowPlaneGuards(detail: number, b: MaterialBuilders): void {
   }
 }
 
+/** Sculpted stockless Kriegsmarine bower anchor seated flush in its recessed starboard hawsepipe bolster. */
 function anchor(b: MaterialBuilders): void {
   const sign = ANCHOR.side === 'starboard' ? 1 : -1;
-  const x = sign * (surfaceHalfWidth(ANCHOR.side, ANCHOR.z, ANCHOR.y) + 0.02);
+  const x = sign * (surfaceHalfWidth(ANCHOR.side, ANCHOR.z, ANCHOR.y) + 0.015);
   const z = ANCHOR.z + rakeShift(ANCHOR.z, ANCHOR.y);
-  let first = box(b.palette, 0.1, 0.62, 0.1, 0.02, 1);
-  b.palette.place({ x, y: ANCHOR.y + 0.1, z }, first);
-  swatch(b.palette, first, 'blackPaint');
-  first = box(b.palette, 0.14, 0.12, 0.5, 0.04, 2);
-  b.palette.place({ x, y: ANCHOR.y - 0.22, z }, first);
-  swatch(b.palette, first, 'blackPaint');
+  // Oval steel hawsepipe bolster collar proud of the hull skin.
+  const bolsterPts: Vec3[] = [];
+  for (let i = 0; i <= 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    bolsterPts.push(vec3(x + sign * 0.01, ANCHOR.y + Math.sin(a) * 0.37, z + Math.cos(a) * 0.45));
+  }
+  let first = tube(b.paint, bolsterPts, 0.035, 6);
+  b.paint.mapUvs(weathered, first);
+
+  // Heavy forged shank seated upward into the hawsepipe.
+  first = box(b.palette, 0.085, 0.56, 0.095, 0.02, 1);
+  b.palette.place({ x: x + sign * 0.03, y: ANCHOR.y + 0.06, z, rx: -0.14 }, first);
+  swatch(b.palette, first, 'rustySteel');
+  // Crown block at base of the stockless anchor.
+  first = box(b.palette, 0.13, 0.14, 0.44, 0.035, 2);
+  b.palette.place({ x: x + sign * 0.04, y: ANCHOR.y - 0.22, z }, first);
+  swatch(b.palette, first, 'rustySteel');
+  // Twin swept triangular anchor flukes hugging the bow plating.
+  for (const dz of [-0.18, 0.18]) {
+    first = extrude(
+      b.palette,
+      [
+        [-0.08, -0.04],
+        [0.08, -0.04],
+        [0.055, 0.34],
+        [0, 0.42],
+        [-0.055, 0.34],
+      ],
+      0.048,
+    );
+    b.palette.place(
+      {
+        ry: sign * (Math.PI / 2),
+        rx: dz > 0 ? 0.18 : -0.18,
+        x: x + sign * 0.06,
+        y: ANCHOR.y - 0.18,
+        z: z + dz,
+      },
+      first,
+    );
+    swatch(b.palette, first, 'rustySteel');
+  }
 }
 
 /** Ordered perimeter of a hull patch, starting at its lower aft corner. */
@@ -597,78 +673,251 @@ function muzzleRing(center: Vec3, normal: Vec3, radius: number, inset = 0): Vec3
 const MUZZLE_RADIUS_M = 0.25;
 const MUZZLE_RIM_RADIUS_M = 0.285;
 
-function torpedoMuzzle(b: MeshBuilder, center: Vec3, normal: Vec3, depthM: number): void {
-  const inner = muzzleRing(center, normal, MUZZLE_RADIUS_M);
-  const bottom = muzzleRing(center, normal, MUZZLE_RADIUS_M, depthM);
-  let first = loft(b, [muzzleRing(center, normal, MUZZLE_RIM_RADIUS_M), inner], { closed: true });
+function torpedoMuzzle(
+  b: MeshBuilder,
+  center: Vec3,
+  normal: Vec3,
+  depthM: number,
+  innerRadius = MUZZLE_RADIUS_M,
+  rimRadius = MUZZLE_RIM_RADIUS_M,
+  detailed = true,
+): void {
+  const outer = muzzleRing(center, normal, rimRadius);
+  const inner = muzzleRing(center, normal, innerRadius);
+  const mid = muzzleRing(center, normal, innerRadius, Math.min(0.28, depthM * 0.25));
+  const bottom = muzzleRing(center, normal, innerRadius * 0.96, depthM);
+  // Machined bare-steel muzzle face flange.
+  let first = loft(b, [outer, inner], { closed: true });
   swatch(b, first, 'bareSteel');
-  first = loft(b, [inner, bottom], { closed: true });
+  // Thickened outer collar sleeve so the muzzle catches glancing light inside the recess.
+  const collarBack = muzzleRing(center, normal, rimRadius, 0.08);
+  first = loft(b, [collarBack, outer], { closed: true });
   swatch(b, first, 'gunSteel');
+  // Greased gunSteel front throat transitioning into a deep shadowed black bore.
+  first = loft(b, [inner, mid], { closed: true });
+  swatch(b, first, 'gunSteel');
+  first = loft(b, [mid, bottom], { closed: true });
+  swatch(b, first, 'blackPaint');
   first = cap(b, bottom, normal);
   swatch(b, first, 'blackPaint');
+
+  if (detailed) {
+    // Top and bottom machined bronze guide rails inside the 533 mm tube bore.
+    const railLen = Math.min(depthM * 0.72, 0.95);
+    const railMid = vec3(
+      center.x - normal.x * (railLen * 0.5 + 0.04),
+      center.y,
+      center.z - normal.z * (railLen * 0.5 + 0.04),
+    );
+    const yaw = Math.atan2(normal.x, normal.z);
+    for (const ry of [-1, 1]) {
+      const rail = box(b, 0.036, 0.022, railLen);
+      b.place(
+        {
+          ry: yaw,
+          x: railMid.x,
+          y: railMid.y + ry * (innerRadius - 0.014),
+          z: railMid.z,
+        },
+        rail,
+      );
+      swatch(b, rail, 'bronze');
+    }
+    // 8 machined flange bolt heads around the muzzle ring.
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2 + Math.PI / 8;
+      const rBolt = (innerRadius + rimRadius) * 0.5;
+      const across = Math.cos(a) * rBolt;
+      const bx = center.x + normal.z * across + normal.x * 0.012;
+      const by = center.y + Math.sin(a) * rBolt;
+      const bz = center.z - normal.x * across + normal.z * 0.012;
+      const bolt = box(b, 0.022, 0.022, 0.022);
+      b.place({ x: bx, y: by, z: bz }, bolt);
+      swatch(b, bolt, 'bareSteel');
+    }
+  }
 }
 
 function buildBowTorpedoDoor(
   opening: BowTorpedoOpening,
   staticParts: MaterialBuilders,
   group: (name: string, pivot: Vec3) => MaterialBuilders,
+  detail: number,
 ): void {
-  const { rings, uv, center, normal, side, hinge } = opening;
+  const { rings, uv, center, side, hinge, aftZ, foreZ, y } = opening;
   const port = side === 'port';
   const sign = port ? -1 : 1;
   const rim = openingRim(rings);
-  const recess = rim.map((p) => vec3(p.x - sign * 0.27, p.y, p.z));
+  // Deep armored launch trough carved into the tapered bow casing, leading straight back to the tube.
+  const recess = rim.map((p) => vec3(sign * Math.max(0.06, Math.abs(p.x) - 0.28), p.y, p.z));
   const acrossHull = vec3(sign, 0, 0);
 
-  // Seat a dark lining against the hole in the shell, with a circular muzzle inside.
   const liner = staticParts.palette;
-  let first = loft(liner, [rim, recess], { closed: true, flip: !port });
+  // Subtle recessed dark-steel bezel step around the hull cutout rim so the closed door gap reads crisply.
+  const rimInset = rim.map((p) => vec3(p.x - sign * 0.022, p.y, p.z));
+  let first = loft(liner, [rim, rimInset], { closed: true, flip: !port });
+  swatch(liner, first, 'bareSteel');
+  first = loft(liner, [rimInset, recess], { closed: true, flip: !port });
   swatch(liner, first, 'gunSteel');
   first = cap(liner, recess, acrossHull);
   swatch(liner, first, 'blackPaint');
+
+  // True forward-facing (+Z) 533 mm torpedo tube muzzle seated at the aft end of the bow trough.
+  // Use raked world Z (`hinge.z`) so the bore sits cleanly behind the curved bow shutter.
+  const aftHalfW = surfaceHalfWidth(side, aftZ, y);
+  const rimRadius = Math.min(MUZZLE_RIM_RADIUS_M, Math.max(0.19, aftHalfW * 0.43));
+  const innerRadius = rimRadius * 0.875;
+  const tubeX = sign * Math.max(rimRadius + 0.015, aftHalfW - rimRadius - 0.055);
+  const tubeZ = hinge.z + 0.14;
+  const forwardNormal = vec3(0, 0, 1);
   torpedoMuzzle(
     liner,
-    vec3(center.x - sign * 0.075, center.y, center.z + 0.1),
-    normalize(vec3(normal.x, 0, normal.z)),
-    0.14,
+    vec3(tubeX, y, tubeZ),
+    forwardNormal,
+    1.5,
+    innerRadius,
+    rimRadius,
+    detail === 0,
   );
 
-  const door = group(opening.name, hinge);
-  const inner = rings.map((ring) => ring.map((p) => vec3(p.x - sign * 0.035, p.y, p.z)));
+  // External heavy cast vertical hinge barrels along the aft edge + fore catch lug (off raycast center).
+  const pivot = vec3(hinge.x + sign * 0.024, hinge.y, hinge.z);
+  const hingeOffsets = detail === 0 ? [-0.21, 0, 0.21] : [-0.18, 0.18];
+  for (const hy of hingeOffsets) {
+    const barrel = cylinder(liner, 0.032, y + hy - 0.045, y + hy + 0.045, detail === 0 ? 10 : 6);
+    liner.place({ x: pivot.x, z: pivot.z }, barrel);
+    swatch(liner, barrel, 'gunSteel');
+    if (detail === 0) {
+      const pin = cylinder(liner, 0.016, y + hy - 0.056, y + hy + 0.056, 6);
+      liner.place({ x: pivot.x, z: pivot.z }, pin);
+      swatch(liner, pin, 'bareSteel');
+    }
+  }
+  if (detail === 0) {
+    // Fore locking-dog receiver & internal hydraulic actuator push-rod gland inside the aft trough wall.
+    const forePt = surfacePoint(side, foreZ, y).p;
+    const catchLug = box(liner, 0.035, 0.09, 0.05, 0.008, 1);
+    liner.place({ x: forePt.x - sign * 0.015, y, z: forePt.z + 0.02 }, catchLug);
+    swatch(liner, catchLug, 'gunSteel');
+
+    const gland = cylinder(liner, 0.048, -0.14, 0.04, 8);
+    liner.place(
+      { rz: sign * (Math.PI / 2), x: hinge.x - sign * 0.18, y: y - 0.14, z: hinge.z + 0.1 },
+      gland,
+    );
+    swatch(liner, gland, 'bareSteel');
+  }
+
+  // Hinged curved outer shutter door (Mündungsklappe) with reinforced inner structural frame.
+  const door = group(opening.name, pivot);
+  const thickness = 0.052;
+  const inner = rings.map((ring) => ring.map((p) => vec3(p.x - sign * thickness, p.y, p.z)));
   first = loft(door.paint, rings, { flip: port, uv: (row, col) => uv[row]![col]! });
-  door.paint.shade(() => 0.89, first);
+  door.paint.shade(() => 0.93, first);
   const innerFirst = loft(door.palette, inner, { flip: !port });
   swatch(door.palette, innerFirst, 'gunSteel');
   const edgeFirst = loft(door.palette, [rim, openingRim(inner)], { closed: true, flip: port });
-  swatch(door.palette, edgeFirst, 'gunSteel');
-  const offset = { x: -hinge.x, y: -hinge.y, z: -hinge.z };
+  swatch(door.palette, edgeFirst, 'bareSteel');
+
+  if (detail === 0) {
+    // Internal stiffening ribs, hinge strap arms and actuator clevis bracket visible when open.
+    const midRow = rings[Math.floor(rings.length / 2)]!;
+    const botPt = midRow[0]!;
+    const topPt = midRow[midRow.length - 1]!;
+    const doorHeight = Math.max(0.4, topPt.y - botPt.y - 0.12);
+    const doorLen = foreZ - aftZ;
+    const aftPt = surfacePoint(side, aftZ + 0.08, y).p;
+    const foreEdgePt = surfacePoint(side, foreZ - 0.1, y).p;
+    const doorYaw = Math.atan2(foreEdgePt.x - aftPt.x, foreEdgePt.z - aftPt.z);
+
+    // Twin horizontal cast stiffening ribs along the curved inner face.
+    for (const dy of [-0.16, 0.16]) {
+      const rib = box(door.palette, 0.042, 0.045, doorLen * 0.84, 0.008, 1);
+      door.palette.place(
+        {
+          ry: doorYaw,
+          x: center.x - sign * (thickness + 0.022),
+          y: y + dy,
+          z: center.z,
+        },
+        rib,
+      );
+      swatch(door.palette, rib, 'blackPaint');
+    }
+    // Three vertical structural gussets across the inner door face.
+    for (const frac of [0.22, 0.5, 0.78]) {
+      const sz = aftZ + doorLen * frac;
+      const sp = surfacePoint(side, sz, y).p;
+      const gusset = box(door.palette, 0.048, doorHeight * 0.86, 0.045, 0.008, 1);
+      door.palette.place(
+        {
+          ry: doorYaw,
+          x: sp.x - sign * (thickness + 0.024),
+          y,
+          z: sp.z,
+        },
+        gusset,
+      );
+      swatch(door.palette, gusset, 'blackPaint');
+    }
+    // Cast hinge strap arms tying the door backing to the vertical hinge pintles.
+    for (const hy of [-0.21, 0.21]) {
+      const strap = box(door.palette, 0.038, 0.055, 0.24, 0.008, 1);
+      door.palette.place(
+        {
+          ry: doorYaw,
+          x: pivot.x - sign * 0.032,
+          y: y + hy,
+          z: pivot.z + 0.1,
+        },
+        strap,
+      );
+      swatch(door.palette, strap, 'gunSteel');
+    }
+    // Hydraulic linkage arm stub extending from the door's lower actuator clevis.
+    const clevis = box(door.palette, 0.075, 0.065, 0.1, 0.01, 1);
+    door.palette.place(
+      {
+        ry: doorYaw,
+        x: aftPt.x - sign * (thickness + 0.045),
+        y: y - 0.14,
+        z: aftPt.z + 0.14,
+      },
+      clevis,
+    );
+    swatch(door.palette, clevis, 'bareSteel');
+  }
+
+  const offset = { x: -pivot.x, y: -pivot.y, z: -pivot.z };
   door.paint.place(offset, first);
   door.palette.place(offset, innerFirst);
 }
 
 /**
- * Centerline Tube V (Hecktorpedorohr) fairing & vertical stern skeg emerging cleanly
- * from the hull cut-up (z = -28.1 .. -32.96).
+ * Integrated centerline stern deadwood, Tube V (Hecktorpedorohr) fairing and lower
+ * aft-hydroplane skeg emerging seamlessly from the underside of the cruiser stern hull.
  */
 function sternTubeHousingAndSkeg(detail: number, b: MaterialBuilders): void {
   const { z, y, radiusM } = STERN_TORPEDO_SHUTTER;
   const segs = detail === 0 ? 18 : 10;
-  const tubeRing = (rz: number, r: number): Vec3[] => {
+  // Streamlined Tube V cylindrical housing tucked tightly against the stern belly (keelY ~ -1.60).
+  const tubeRing = (rz: number, r: number, yShift = 0): Vec3[] => {
     const ring: Vec3[] = [];
     for (let i = 0; i < segs; i++) {
       const a = (i / segs) * Math.PI * 2;
-      ring.push(vec3(Math.cos(a) * r, y + Math.sin(a) * r, rz));
+      ring.push(vec3(Math.cos(a) * r, y + yShift + Math.sin(a) * r, rz));
     }
     return ring;
   };
   const rear = tubeRing(z, radiusM);
-  const midAft = tubeRing(z + 0.65, radiusM + 0.015);
-  const mid = tubeRing(z + 2.4, radiusM + 0.035);
-  const fore = tubeRing(-28.1, radiusM + 0.05);
+  const midAft = tubeRing(z + 0.85, radiusM + 0.025, 0.02);
+  const mid = tubeRing(z + 2.2, radiusM + 0.06, 0.04);
+  const fore = tubeRing(-27.6, radiusM + 0.1, 0.06);
   const first = loft(b.paint, [rear, midAft, mid, fore], { closed: true, flip: true });
-  b.paint.mapUvs(weathered, first);
+  b.paint.mapUvs(lowerHull, first);
+  b.paint.shade(() => 0.84, first);
 
-  // Open muzzle bevel from outer tube rim (radiusM) inward to the bare-steel rim.
+  // Subtle painted muzzle bevel bridging outer fairing rim inward to the recessed steel muzzle.
   const rimInner: Vec3[] = [];
   for (let i = 0; i < segs; i++) {
     const a = (i / segs) * Math.PI * 2;
@@ -677,231 +926,332 @@ function sternTubeHousingAndSkeg(detail: number, b: MaterialBuilders): void {
     );
   }
   const bevel = loft(b.paint, [rear, rimInner], { closed: true });
-  b.paint.mapUvs(weathered, bevel);
+  b.paint.mapUvs(lowerHull, bevel);
 
-  // Vertical upper stern skeg / deadwood web fairing the tube up into the overhanging hull keel.
-  const webStations = [-32.6, -31.4, -30.0, -28.4];
-  const webRings: Vec3[][] = webStations.map((sz) => {
+  // Fairing fillet blending the upper flanks of Tube V smoothly into the curved hull underside.
+  const upperStations = [-31.7, -30.7, -29.4, -27.8];
+  const upperRings: Vec3[][] = upperStations.map((sz) => {
     const keelY = hullStation(sz).keelY;
-    const topY = Math.max(y + 0.2, keelY + 0.18);
-    const botY = y + 0.14;
-    const halfW = sz < -31.8 ? 0.065 : sz < -29.5 ? 0.085 : 0.12;
+    const topY = Math.max(y + 0.25, keelY + 0.26);
+    const botY = y + 0.04;
+    const hw = sz < -30.5 ? 0.27 : sz < -29.0 ? 0.32 : 0.38;
     return [
-      vec3(-halfW, botY, sz),
-      vec3(halfW, botY, sz),
-      vec3(halfW * 0.85, topY, sz),
-      vec3(-halfW * 0.85, topY, sz),
+      vec3(-hw, botY, sz),
+      vec3(hw, botY, sz),
+      vec3(hw * 0.9, topY, sz),
+      vec3(-hw * 0.9, topY, sz),
     ];
   });
-  const webFirst = loft(b.paint, webRings, { closed: true, orientOutward: true });
-  b.paint.mapUvs(weathered, webFirst);
+  const upperFirst = loft(b.paint, upperRings, { closed: true, orientOutward: true });
+  b.paint.mapUvs(lowerHull, upperFirst);
+  b.paint.shade(() => 0.82, upperFirst);
 
-  // Reinforcing weld bands around the external stern tube casing.
-  if (detail <= 1) {
-    for (const bz of [-30.6, -32.25]) {
-      const band = tube(
-        b.paint,
-        [vec3(0, y, bz - 0.05), vec3(0, y, bz + 0.05)],
-        radiusM + 0.042,
-        segs,
-        false,
-      );
-      b.paint.mapUvs(weathered, band);
-    }
-  }
+  // Slim lower centerline deadwood / hydroplane drive skeg dropping below Tube V to the plane shaft.
+  const planeY = STERN_PLANES.y;
+  const planeZ = STERN_PLANES.z;
+  const skegStations = [
+    { sz: -27.4, botY: -3.28, topY: -2.05, hw: 0.2 },
+    { sz: -28.8, botY: -3.14, topY: -2.04, hw: 0.16 },
+    { sz: -30.1, botY: -3.08, topY: -2.04, hw: 0.13 },
+    { sz: planeZ - 0.18, botY: planeY - 0.16, topY: -2.06, hw: 0.11 },
+    { sz: planeZ - 0.42, botY: planeY - 0.08, topY: -2.14, hw: 0.05 },
+  ];
+  const skegRings = skegStations.map((st) => [
+    vec3(-st.hw * 0.75, st.botY, st.sz),
+    vec3(st.hw * 0.75, st.botY, st.sz),
+    vec3(st.hw, (st.botY + st.topY) * 0.5, st.sz),
+    vec3(st.hw * 0.85, st.topY, st.sz),
+    vec3(-st.hw * 0.85, st.topY, st.sz),
+    vec3(-st.hw, (st.botY + st.topY) * 0.5, st.sz),
+  ]);
+  const skegFirst = loft(b.paint, skegRings, { closed: true, orientOutward: true });
+  cap(b.paint, skegRings[skegRings.length - 1]!, vec3(0, 0, -1));
+  b.paint.mapUvs(lowerHull, skegFirst);
+  b.paint.shade(() => 0.8, skegFirst);
 }
 
-/** Single aft-facing muzzle & hinged outer shutter door on Tube V. */
+/** Single aft-facing muzzle & flush dark-painted hinged outer shutter door on Tube V. */
 function buildSternTorpedoDoor(
   staticParts: MaterialBuilders,
   group: (name: string, pivot: Vec3) => MaterialBuilders,
+  detail: number,
 ): void {
   const { name, z, y, radiusM } = STERN_TORPEDO_SHUTTER;
   const normal = vec3(0, 0, -1);
   const center = vec3(0, y, z);
-  torpedoMuzzle(staticParts.palette, center, normal, 0.14);
+  torpedoMuzzle(
+    staticParts.palette,
+    center,
+    normal,
+    0.65,
+    MUZZLE_RADIUS_M,
+    MUZZLE_RIM_RADIUS_M,
+    detail === 0,
+  );
 
-  // Subtle machined brass inner seating ring.
-  const brassRing: Vec3[] = [];
-  for (let i = 0; i <= 16; i++) {
-    const a = (i / 16) * Math.PI * 2;
-    brassRing.push(vec3(Math.cos(a) * 0.245, y + Math.sin(a) * 0.245, z - 0.004));
-  }
-  const brassFirst = tube(staticParts.palette, brassRing, 0.012, 5);
-  swatch(staticParts.palette, brassFirst, 'brass');
+  const coverRadius = radiusM - 0.01;
+  const pivot = vec3(-coverRadius - 0.014, y, z - 0.012);
 
-  const coverRadius = radiusM - 0.012;
-  const pivot = vec3(-coverRadius, y, z - 0.008);
-
-  // Port vertical hinge knuckles & starboard catch block.
+  // Heavy cast vertical port hinge knuckles & starboard locking catch block.
   for (const hy of [-0.14, 0.14]) {
-    const k = cylinder(staticParts.palette, 0.02, y + hy - 0.035, y + hy + 0.035, 8);
-    staticParts.palette.place({ x: pivot.x - 0.012, z: pivot.z }, k);
-    swatch(staticParts.palette, k, 'bareSteel');
+    const k = cylinder(
+      staticParts.palette,
+      0.024,
+      y + hy - 0.038,
+      y + hy + 0.038,
+      detail === 0 ? 10 : 6,
+    );
+    staticParts.palette.place({ x: pivot.x, z: pivot.z }, k);
+    swatch(staticParts.palette, k, 'gunSteel');
+    if (detail === 0) {
+      const pin = cylinder(staticParts.palette, 0.012, y + hy - 0.048, y + hy + 0.048, 6);
+      staticParts.palette.place({ x: pivot.x, z: pivot.z }, pin);
+      swatch(staticParts.palette, pin, 'bareSteel');
+    }
   }
   const latch = box(staticParts.palette, 0.045, 0.08, 0.05, 0.008, 1);
-  staticParts.palette.place({ x: coverRadius + 0.015, y, z }, latch);
+  staticParts.palette.place({ x: coverRadius + 0.014, y, z }, latch);
   swatch(staticParts.palette, latch, 'gunSteel');
 
   const door = group(name, pivot);
   const face = muzzleRing(vec3(0, y, pivot.z), normal, coverRadius);
-  const back = muzzleRing(center, normal, coverRadius, 0.024);
+  const back = muzzleRing(center, normal, coverRadius, 0.032);
   const paintUv = (p: Vec3): [number, number] =>
-    ATLAS.weatheredPaint.uv(0.5 + p.x, 0.5 + (p.y - y));
+    ATLAS.lowerHullPaint.uv(0.5 + p.x, 0.5 + (p.y - y));
   const first = cap(door.paint, face, normal, paintUv);
-  door.paint.shade(() => 0.92, first);
+  door.paint.shade(() => 0.88, first);
   const edgeFirst = loft(door.palette, [face, back], { closed: true, flip: true });
   cap(door.palette, back, vec3(0, 0, 1));
-  swatch(door.palette, edgeFirst, 'gunSteel');
+  swatch(door.palette, edgeFirst, 'bareSteel');
+  if (detail === 0) {
+    // Inner structural cross-ribs & hinge straps on the circular stern shutter.
+    const hRib = box(door.palette, coverRadius * 1.45, 0.038, 0.035, 0.006, 1);
+    door.palette.place({ x: 0, y, z: center.z + 0.038 }, hRib);
+    swatch(door.palette, hRib, 'blackPaint');
+    const vRib = box(door.palette, 0.038, coverRadius * 1.45, 0.035, 0.006, 1);
+    door.palette.place({ x: 0, y, z: center.z + 0.038 }, vRib);
+    swatch(door.palette, vRib, 'blackPaint');
+    for (const hy of [-0.14, 0.14]) {
+      const strap = box(door.palette, 0.16, 0.04, 0.028, 0.006, 1);
+      door.palette.place({ x: pivot.x + 0.08, y: y + hy, z: pivot.z + 0.012 }, strap);
+      swatch(door.palette, strap, 'gunSteel');
+    }
+  }
   const offset = { x: -pivot.x, y: -pivot.y, z: -pivot.z };
   door.paint.place(offset, first);
   door.palette.place(offset, edgeFirst);
 }
 
 // ---------------------------------------------------------------------------
-// Stern: shafts, V-struts, propeller guards, skeg frame, planes, rudders.
+// Stern: shaft bossings, sleek A-bracket struts, rudder glands, planes, rudders.
+// Matches U-995 / Type VIIC anatomy: cantilevered twin rudders directly under
+// the broad cruiser stern overhang, tapered aft hydroplanes right behind the
+// twin bronze screws, no boxy external stern truss frame.
 // ---------------------------------------------------------------------------
 
 function shafts(detail: number, b: MaterialBuilders): void {
   const seg = detail === 0 ? 12 : 6;
-  for (const side of [1, -1]) {
+  for (const side of [1, -1] as const) {
     const sideName = side > 0 ? 'starboard' : 'port';
-    const hub = vec3(side * PROPELLERS.x, PROPELLERS.y, PROPELLERS.z + 0.3);
-    // Streamlined shaft bossing emerging from the hull at z = -24.5, fairing cleanly to z = -28.6.
-    const entryZ = -24.5;
-    const entryY = PROPELLERS.y + 0.42;
-    const entry = vec3(side * (surfaceHalfWidth(sideName, entryZ, entryY) - 0.32), entryY, entryZ);
+    const hub = vec3(side * PROPELLERS.x, PROPELLERS.y, PROPELLERS.z + 0.28);
+    // Streamlined shaft bossing emerging from the lower aft quarter (z = -24.2 -> -28.6).
+    const entryZ = -24.2;
+    const entryY = PROPELLERS.y + 0.36;
+    const entry = vec3(
+      side * Math.min(PROPELLERS.x - 0.14, surfaceHalfWidth(sideName, entryZ, entryY) - 0.36),
+      entryY,
+      entryZ,
+    );
     const path = [
       entry,
       lerpVec(entry, hub, 0.38),
-      lerpVec(entry, hub, 0.65),
-      lerpVec(entry, hub, 0.78),
+      lerpVec(entry, hub, 0.66),
+      lerpVec(entry, hub, 0.8),
     ];
-    let first = tube(b.paint, path, (i) => [0.34, 0.25, 0.16, 0.11][i]!, seg, true);
-    b.paint.mapUvs(weathered, first);
-    first = tube(b.palette, [lerpVec(entry, hub, 0.75), hub], 0.082, seg, false);
+    let first = tube(b.paint, path, (i) => [0.3, 0.23, 0.16, 0.115][i]!, seg, true);
+    b.paint.mapUvs(lowerHull, first);
+    b.paint.shade(() => 0.84, first);
+
+    // Exposed machined bare-steel propeller shaft running into the bronze screw hub.
+    first = tube(b.palette, [lerpVec(entry, hub, 0.78), hub], 0.082, seg, false);
     swatch(b.palette, first, 'bareSteel');
-    // V-strut (A-bracket) just ahead of the propeller: upper arm to hull skeg, lower arm to keel shoe.
-    const strutAt = lerpVec(entry, hub, 0.88);
-    first = beam(b.paint, vec3(side * 0.26, -1.85, strutAt.z + 0.25), strutAt, 0.065, 0.26, 0.02);
-    b.paint.mapUvs(weathered, first);
-    first = beam(b.paint, vec3(0, -3.32, strutAt.z + 0.1), strutAt, 0.06, 0.22, 0.02);
-    b.paint.mapUvs(weathered, first);
-    // Shaft bearing barrel around the V-strut junction.
-    first = cylinder(b.paint, 0.115, -0.22, 0.22, detail === 0 ? 10 : 6);
+
+    // Sleek hydrodynamically profiled angled shaft strut (matching U-995 upper A-bracket strut).
+    const strutAt = lerpVec(entry, hub, 0.9);
+    const hullTop = vec3(side * (PROPELLERS.x - 0.24), -1.78, strutAt.z + 0.26);
+    first = beam(b.paint, hullTop, strutAt, 0.072, 0.28, 0.025);
+    b.paint.mapUvs(lowerHull, first);
+    b.paint.shade(() => 0.84, first);
+
+    // Subtle lower horizontal stabilizer strut tying the shaft barrel cleanly to the lower skeg.
+    const skegIn = vec3(side * 0.08, PROPELLERS.y - 0.04, strutAt.z + 0.08);
+    first = beam(b.paint, skegIn, strutAt, 0.055, 0.2, 0.02);
+    b.paint.mapUvs(lowerHull, first);
+    b.paint.shade(() => 0.8, first);
+
+    // Streamlined cylindrical shaft bearing barrel around the strut junction.
+    first = lathe(
+      b.paint,
+      [
+        [0.095, -0.26],
+        [0.132, -0.18],
+        [0.132, 0.18],
+        [0.105, 0.26],
+      ],
+      detail === 0 ? 12 : 6,
+    );
     b.paint.place({ rx: Math.PI / 2, x: strutAt.x, y: strutAt.y, z: strutAt.z }, first);
-    b.paint.mapUvs(weathered, first);
+    b.paint.mapUvs(lowerHull, first);
   }
 }
 
-/** Propeller guard rails (Schraubenschutz), lower keel skeg, sternpost and rudder support frame. */
-function sternFrameAndGuards(detail: number, b: MaterialBuilders): void {
-  const seg = detail === 0 ? 8 : 5;
+/**
+ * Heavy cast cylindrical rudder stock glands emerging directly from the curved stern
+ * hull underside, plus the aft hydroplane shaft housing on the lower skeg.
+ */
+function sternAppendageMounts(detail: number, b: MaterialBuilders): void {
+  const seg = detail === 0 ? 16 : 8;
   const planeY = STERN_PLANES.y;
   const planeZ = STERN_PLANES.z;
-  const guardX = STERN_PLANES.halfSpanM - 0.12;
 
-  // Centerline lower keel shoe / skeg bar running from the hull cut-up back beneath the rudders.
-  const keelPts = [
-    vec3(0, -3.05, -27.8),
-    vec3(0, -3.55, -29.2),
-    vec3(0, -3.66, -30.5),
-    vec3(0, -3.66, RUDDERS.z - 0.1),
-  ];
-  let first = tube(b.paint, keelPts, (i) => [0.11, 0.085, 0.075, 0.07][i]!, seg, true);
-  b.paint.mapUvs(weathered, first);
-
-  // Thin vertical centerline sternpost strut from keel shoe through stern plane center up to Tube V.
-  first = beam(
-    b.paint,
-    vec3(0, -3.66, planeZ - 0.1),
-    vec3(0, STERN_TORPEDO_SHUTTER.y - 0.25, planeZ - 0.1),
-    0.09,
-    0.42,
-    0.02,
-  );
-  b.paint.mapUvs(weathered, first);
-
-  // Lower horizontal rudder cross-tie bar joining the bottom heels of both rudders.
-  first = beam(
-    b.paint,
-    vec3(-RUDDERS.x - 0.08, -3.66, RUDDERS.z + 0.05),
-    vec3(RUDDERS.x + 0.08, -3.66, RUDDERS.z + 0.05),
-    0.16,
-    0.09,
-    0.02,
-  );
-  b.paint.mapUvs(weathered, first);
-
+  // Twin cast cylindrical rudder stock bossings & lower gland collars embedded in the stern hull.
   for (const side of [1, -1] as const) {
-    const sideName = side > 0 ? 'starboard' : 'port';
-    // Propeller guard rail sweeping from hull side out past the propeller tip to the stern plane tip.
-    const hullZ = -27.2;
-    const hullX = side * (surfaceHalfWidth(sideName, hullZ, planeY) - 0.05);
-    const guardPath = [
-      vec3(hullX, planeY, hullZ),
-      vec3(side * (guardX * 0.72), planeY, -28.45),
-      vec3(side * guardX, planeY, -29.65),
-      vec3(side * guardX, planeY, -31.1),
-      vec3(side * (STERN_PLANES.halfSpanM - 0.04), planeY, planeZ),
-    ];
-    first = tube(b.paint, guardPath, (i) => [0.09, 0.065, 0.055, 0.055, 0.07][i]!, seg, true);
-    b.paint.mapUvs(weathered, first);
-
-    if (detail <= 1) {
-      // Forward diagonal brace from shaft bossing area to outer guard bend.
-      first = beam(
-        b.paint,
-        vec3(side * 0.85, planeY + 0.08, -28.45),
-        vec3(side * guardX, planeY, -29.65),
-        0.055,
-        0.09,
-        0.015,
-      );
-      b.paint.mapUvs(weathered, first);
-    }
-
-    // Outer tip bearing pod housing the end of the stern hydroplane.
-    first = box(b.paint, 0.14, 0.2, 0.56, 0.04, 1);
-    b.paint.place({ x: side * (STERN_PLANES.halfSpanM - 0.02), y: planeY, z: planeZ }, first);
-    b.paint.mapUvs(weathered, first);
-
-    // Upper rudder horn bracket connecting top of rudder stock to the overhanging stern / Tube V.
-    first = beam(
+    const rx = side * RUDDERS.x;
+    const rz = RUDDERS.z;
+    const gland = lathe(
       b.paint,
-      vec3(side * RUDDERS.x, RUDDERS.topY + 0.02, RUDDERS.z + 0.08),
-      vec3(side * 0.22, STERN_TORPEDO_SHUTTER.y + 0.18, RUDDERS.z + 0.38),
-      0.085,
-      0.26,
-      0.02,
+      [
+        [0.125, RUDDERS.topY - 0.02],
+        [0.168, RUDDERS.topY + 0.02],
+        [0.168, RUDDERS.topY + 0.1],
+        [0.148, RUDDERS.topY + 0.14],
+        [0.155, -1.12],
+        [0.19, -0.92],
+        [0.19, -0.78],
+      ],
+      seg,
     );
-    b.paint.mapUvs(weathered, first);
+    b.paint.place({ x: rx, z: rz }, gland);
+    b.paint.mapUvs(lowerHull, gland);
+    b.paint.shade((_x, y) => (y < RUDDERS.topY + 0.12 ? 0.72 : 0.84), gland);
 
-    // Lower rudder heel bearing shoe.
-    first = cylinder(b.paint, 0.08, RUDDERS.bottomY - 0.05, RUDDERS.bottomY + 0.04, seg);
-    b.paint.place({ x: side * RUDDERS.x, z: RUDDERS.z }, first);
-    b.paint.mapUvs(weathered, first);
+    if (detail === 0) {
+      // Cast steering-gland bolt flange ring right beneath the hull underside.
+      const ringPts: Vec3[] = [];
+      for (let i = 0; i <= 14; i++) {
+        const a = (i / 14) * Math.PI * 2;
+        ringPts.push(vec3(rx + Math.cos(a) * 0.165, RUDDERS.topY + 0.06, rz + Math.sin(a) * 0.165));
+      }
+      const flange = tube(b.palette, ringPts, 0.018, 5);
+      swatch(b.palette, flange, 'rustySteel');
+    }
+  }
+
+  // Horizontal bearing housing sleeve on the centerline skeg for the aft hydroplane stock.
+  const skegSleeve = cylinder(b.paint, 0.135, -0.24, 0.24, detail === 0 ? 12 : 6);
+  b.paint.place({ rz: Math.PI / 2, y: planeY, z: planeZ + 0.06 }, skegSleeve);
+  b.paint.mapUvs(lowerHull, skegSleeve);
+  b.paint.shade(() => 0.82, skegSleeve);
+}
+
+/** Tapered Type VIIC aft hydroplanes with streamlined underside shaft tube and upper stop lugs. */
+function sternPlanes(detail: number, b: MaterialBuilders, local: boolean): void {
+  const { z, y, chordM, halfSpanM } = STERN_PLANES;
+  const pts = detail === 0 ? 10 : detail === 1 ? 5 : 3;
+  for (const side of [1, -1] as const) {
+    const stations = [
+      { x: side * 0.06, zLe: z + chordM * 0.5, y, chord: chordM * 1.03, thickness: 0.145 },
+      { x: side * 1.32, zLe: z + chordM * 0.47, y, chord: chordM * 0.92, thickness: 0.128 },
+      {
+        x: side * (halfSpanM - 0.24),
+        zLe: z + chordM * 0.36,
+        y,
+        chord: chordM * 0.64,
+        thickness: 0.11,
+      },
+      { x: side * halfSpanM, zLe: z + chordM * 0.22, y, chord: chordM * 0.36, thickness: 0.09 },
+    ];
+    const first = taperedHorizontalFoil(b.paint, stations, pts);
+    if (local) b.paint.place({ y: -y, z: -z }, first);
+    b.paint.mapUvs(lowerHull, first);
+    b.paint.shade(() => 0.88, first);
+
+    if (detail === 0) {
+      // Streamlined horizontal torque shaft bulge along the underside inboard span (visible on U-995).
+      const shaft = cylinder(b.paint, 0.068, 0.12, halfSpanM - 0.26, 8);
+      b.paint.place(
+        {
+          rz: -side * (Math.PI / 2),
+          x: local ? 0 : 0,
+          y: (local ? 0 : y) - 0.055,
+          z: (local ? 0 : z) + 0.14,
+        },
+        shaft,
+      );
+      b.paint.mapUvs(lowerHull, shaft);
+
+      // Small upper-surface stop/linkage lugs and zinc anode tabs along the plane (U-995 photo).
+      for (const lx of [1.22, 1.68, 2.02]) {
+        const lug = box(b.palette, 0.032, 0.075, 0.085, 0.008, 1);
+        b.palette.place(
+          { x: side * lx, y: (local ? 0 : y) + 0.072, z: (local ? 0 : z) + 0.04 },
+          lug,
+        );
+        swatch(b.palette, lug, 'greyPaint');
+      }
+      // Rounded outer tip fairing cap.
+      const tipCap = cylinder(b.paint, 0.042, -0.14, 0.16, 8);
+      b.paint.place(
+        {
+          rx: Math.PI / 2,
+          x: side * (halfSpanM - 0.01),
+          y: local ? 0 : y,
+          z: (local ? 0 : z) + 0.04,
+        },
+        tipCap,
+      );
+      b.paint.mapUvs(lowerHull, tipCap);
+    }
   }
 }
 
-function sternPlanes(detail: number, b: MaterialBuilders, local: boolean): void {
-  const { z, y, chordM, halfSpanM } = STERN_PLANES;
-  const span = halfSpanM - 0.06;
-  const pts = detail === 0 ? 8 : 5;
-  const first = horizontalFoil(b.paint, -span, span, z + chordM / 2, y, chordM, 0.12, pts);
-  if (local) b.paint.place({ y: -y, z: -z }, first);
-  b.paint.mapUvs(weathered, first);
-}
-
+/**
+ * Cantilevered Type VIIC spade rudder (free-hanging bottom tip, beveled top-aft shoulder,
+ * thick downward-tapering NACA foil, painted dark lower-hull grey matching U-995).
+ */
 function rudder(detail: number, b: MaterialBuilders, side: 1 | -1, local: boolean): void {
   const { z, x, bottomY, topY, chordM } = RUDDERS;
-  const pts = detail === 0 ? 8 : 5;
-  const first = verticalFoil(b.paint, side * x, bottomY, topY, z + chordM * 0.3, chordM, 0.13, pts);
-  if (local) b.paint.place({ x: -side * x, z: -z }, first);
-  b.paint.mapUvs(weathered, first);
-  const stock = cylinder(b.palette, 0.042, bottomY - 0.03, topY + 0.08, detail === 0 ? 8 : 5);
-  if (!local) b.palette.place({ x: side * x, z }, stock);
-  swatch(b.palette, stock, 'bareSteel');
+  const pts = detail === 0 ? 10 : detail === 1 ? 5 : 3;
+  const rx = side * x;
+  const stations = [
+    { y: bottomY, zLe: z + chordM * 0.26, chord: chordM * 0.64, thickness: 0.15 },
+    { y: bottomY + 0.82, zLe: z + chordM * 0.3, chord: chordM * 0.84, thickness: 0.175 },
+    { y: topY - 0.28, zLe: z + chordM * 0.33, chord: chordM * 1.02, thickness: 0.195 },
+    { y: topY, zLe: z + chordM * 0.33, chord: chordM * 0.72, thickness: 0.21 },
+  ];
+  const first = taperedVerticalFoil(b.paint, rx, stations, pts);
+  if (local) b.paint.place({ x: -rx, z: -z }, first);
+  b.paint.mapUvs(lowerHull, first);
+  b.paint.shade((_px, py) => (py > topY - 0.22 ? 0.78 : 0.88), first);
+
+  // Recessed machined steel rudder stock spindle extending cleanly up into the hull bossing.
+  const stock = cylinder(b.palette, 0.072, topY - 0.04, topY + 0.16, detail === 0 ? 10 : 6);
+  if (!local) b.palette.place({ x: rx, z }, stock);
+  swatch(b.palette, stock, 'gunSteel');
+
+  if (detail === 0) {
+    // Subtle welded horizontal access-cover / pintle reinforcement pads on both faces of the blade.
+    for (const face of [1, -1]) {
+      for (const py of [topY - 0.52, bottomY + 0.72]) {
+        const pad = box(b.paint, 0.02, 0.11, 0.16, 0.005, 1);
+        b.paint.place(
+          { x: (local ? 0 : rx) + face * 0.088, y: py, z: (local ? 0 : z) - 0.12 },
+          pad,
+        );
+        b.paint.mapUvs(lowerHull, pad);
+      }
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1094,22 +1444,79 @@ function deckRailings(detail: number, b: MaterialBuilders): void {
 }
 
 function deckHardware(detail: number, b: MaterialBuilders): void {
-  // Metal deck hatches painted black (AMP colours article); positions estimated.
-  const hatches: Array<[number, number, number, number]> = [
-    // x, z, length, width
-    [0, 16.4, 1.6, 0.85], // forward torpedo loading hatch
-    [-0.75, DECK_GUN_Z - 1.6, 0.55, 0.45], // pressure-tight 8.8 cm ammunition container (port)
-    [0, -7.6, 0.8, 0.8], // galley hatch
-    [0, -15.2, 1.4, 0.8], // aft torpedo loading hatch
-    [0, -28.4, 0.72, 0.52], // aft steering-gear / stern tube access hatch
+  const seg = detail === 0 ? 14 : 8;
+  // Oblong watertight deck loading hatches (coaming rim + domed lid + hinge & dog-bar).
+  const oblongHatches: Array<[number, number, number, number]> = [
+    [0, 16.4, 1.55, 0.82], // forward torpedo loading hatch
+    [0, -15.2, 1.38, 0.78], // aft torpedo loading hatch
+    [0, -28.4, 0.74, 0.54], // aft steering-gear / stern tube access hatch
   ];
-  for (const [x, z, len, w] of hatches) {
+  for (const [x, z, len, w] of oblongHatches) {
     const d = deckTop(z);
-    const first = box(b.palette, w, 0.05, len, 0.02, 1);
-    b.palette.place({ x, y: d.y + 0.02, z }, first);
+    // Raised steel coaming collar.
+    let first = box(b.palette, w, 0.065, len, 0.025, 1);
+    b.palette.place({ x, y: d.y + 0.032, z }, first);
+    swatch(b.palette, first, 'blackPaint');
+    // Slightly inset beveled watertight lid.
+    first = box(b.palette, w - 0.06, 0.036, len - 0.06, 0.015, 1);
+    b.palette.place({ x, y: d.y + 0.072, z }, first);
+    swatch(b.palette, first, 'gunSteel');
+    if (detail === 0) {
+      // Hinge bar & dog-clamp lugs.
+      first = cylinder(b.palette, 0.02, -w * 0.36, w * 0.36, 6);
+      b.palette.place({ rz: Math.PI / 2, x, y: d.y + 0.085, z: z - len * 0.46 }, first);
+      swatch(b.palette, first, 'bareSteel');
+      first = cylinder(b.palette, 0.095, d.y + 0.085, d.y + 0.115, 8);
+      b.palette.place({ x, z }, first);
+      swatch(b.palette, first, 'blackPaint');
+    }
+  }
+  // Circular galley & escape hatch behind the tower.
+  {
+    const gz = -7.6;
+    const d = deckTop(gz);
+    let first = lathe(
+      b.palette,
+      [
+        [0.44, 0],
+        [0.44, 0.07],
+        [0.4, 0.09],
+        [0.37, 0.11],
+        [0, 0.125],
+      ],
+      seg,
+    );
+    b.palette.place({ y: d.y, z: gz }, first);
+    swatch(b.palette, first, 'blackPaint');
+    if (detail === 0) {
+      const wheel: Vec3[] = [];
+      for (let i = 0; i <= 14; i++) {
+        const a = (i / 14) * Math.PI * 2;
+        wheel.push(vec3(Math.cos(a) * 0.14, d.y + 0.145, gz + Math.sin(a) * 0.14));
+      }
+      first = tube(b.palette, wheel, 0.012, 4);
+      swatch(b.palette, first, 'bareSteel');
+    }
+  }
+  // Pressure-tight cylindrical 8.8 cm ready-use ammunition container (port, aft of deck gun).
+  {
+    const az = DECK_GUN_Z - 1.6;
+    const d = deckTop(az);
+    const first = lathe(
+      b.palette,
+      [
+        [0.24, 0],
+        [0.24, 0.22],
+        [0.26, 0.25],
+        [0.22, 0.29],
+        [0, 0.31],
+      ],
+      seg,
+    );
+    b.palette.place({ x: -0.74, y: d.y, z: az }, first);
     swatch(b.palette, first, 'blackPaint');
   }
-  // Bollards, in pairs.
+  // Bollards, in pairs, plus mooring cleats on LOD0.
   for (const z of [26.3, 7.6, -24.8, -29.0]) {
     const d = deckTop(z);
     for (const side of [1, -1]) {
@@ -1130,12 +1537,19 @@ function deckHardware(detail: number, b: MaterialBuilders): void {
       }
     }
   }
-  // Stern mooring fairlead / chock on the steel aft deck tip.
+  // Stern & bow mooring fairleads (Panama chocks) on the steel deck ends.
   if (detail === 0) {
-    const chockDeck = deckTop(-32.85);
-    const chock = box(b.palette, 0.22, 0.09, 0.14, 0.02, 1);
-    b.palette.place({ y: chockDeck.y + 0.04, z: -32.85 }, chock);
-    swatch(b.palette, chock, 'blackPaint');
+    for (const chockZ of [-32.95, 31.4]) {
+      const chockDeck = deckTop(chockZ);
+      const base = box(b.palette, 0.24, 0.07, 0.16, 0.02, 1);
+      b.palette.place({ y: chockDeck.y + 0.035, z: chockZ }, base);
+      swatch(b.palette, base, 'blackPaint');
+      for (const sx of [-0.075, 0.075]) {
+        const horn = cylinder(b.palette, 0.028, chockDeck.y + 0.05, chockDeck.y + 0.16, 6);
+        b.palette.place({ x: sx, z: chockZ }, horn);
+        swatch(b.palette, horn, 'gunSteel');
+      }
+    }
   }
   // KDB (rotating T on the forward deck, retractable): shown raised.
   const k = deckTop(21.4);
@@ -1287,9 +1701,9 @@ export function buildFittings(
   if (bowTorpedoOpenings.length > 0) {
     const shutter = (name: string, pivot: Vec3) => group(name, pivot, null, true);
     for (const opening of bowTorpedoOpenings) {
-      buildBowTorpedoDoor(opening, s, shutter);
+      buildBowTorpedoDoor(opening, s, shutter, d);
     }
-    buildSternTorpedoDoor(s, shutter);
+    buildSternTorpedoDoor(s, shutter, d);
   }
   // Bow planes.
   {
@@ -1298,11 +1712,11 @@ export function buildFittings(
     bowPlanes(d, g, lod.separateAnimated);
     if (d <= 1) bowPlaneGuards(d, s);
   }
-  // Stern: Tube V housing & skeg, shafts, V-struts, propeller guards, propellers, planes, rudders.
+  // Stern: integrated Tube V deadwood, shaft bossings & struts, rudder glands, screws, planes, rudders.
   if (d <= 2) {
     sternTubeHousingAndSkeg(d, s);
     shafts(d, s);
-    sternFrameAndGuards(d, s);
+    sternAppendageMounts(d, s);
   }
   for (const side of [1, -1] as const) {
     const pivot = vec3(side * PROPELLERS.x, PROPELLERS.y, PROPELLERS.z);

@@ -12,6 +12,7 @@ import { halfSection } from './hullGeometry.ts';
 import { planPoint, TOWER_LEVELS, BULWARK_LEVELS, type PlanShape } from './towerGeometry.ts';
 import {
   ANCHOR,
+  BOW_TORPEDO_ROWS,
   DRAINAGE_AREA,
   deckYAt,
   EXHAUST,
@@ -289,7 +290,62 @@ function hullStreaks(side: Side, rng: () => number): Streak[] {
       rough: rust ? 0.8 : 0.78,
     });
   }
+  // Rust streaks dripping from the anchor hawsepipe and stern overhang/rudder glands.
+  if (side === ANCHOR.side) {
+    for (let k = 0; k < 4; k++) {
+      streaks.push({
+        z: ANCHOR.z - 0.35 + k * 0.24,
+        top: ANCHOR.y - 0.12,
+        length: 0.7 + rng() * 0.9,
+        halfWidth: 0.04 + rng() * 0.05,
+        color: RUST,
+        strength: 0.28 + rng() * 0.22,
+        rough: 0.86,
+      });
+    }
+  }
+  // Rust and mineral water streaks dripping from each bow torpedo shutter hinge and lower sill.
+  for (const row of BOW_TORPEDO_ROWS) {
+    streaks.push({
+      z: row.aftZ + 0.03,
+      top: row.y + row.heightM * 0.42,
+      length: 0.9 + rng() * 0.5,
+      halfWidth: 0.045,
+      color: RUST,
+      strength: 0.34,
+      rough: 0.86,
+    });
+    for (let k = 0; k < 3; k++) {
+      const f = 0.2 + k * 0.3;
+      streaks.push({
+        z: row.aftZ + (row.foreZ - row.aftZ) * f,
+        top: row.y - row.heightM * 0.48,
+        length: 0.55 + rng() * 0.65,
+        halfWidth: 0.05 + rng() * 0.04,
+        color: k === 1 ? SOOT : RUST,
+        strength: 0.24 + rng() * 0.14,
+        rough: 0.85,
+      });
+    }
+  }
+  for (let k = 0; k < 10; k++) {
+    streaks.push({
+      z: -32.8 + k * 0.45 + (rng() - 0.5) * 0.15,
+      top: -0.35 - (k > 5 ? 0.15 : 0),
+      length: 0.45 + rng() * 0.85,
+      halfWidth: 0.04 + rng() * 0.07,
+      color: k % 3 === 0 ? RUST_LIGHT : RUST,
+      strength: 0.16 + rng() * 0.22,
+      rough: 0.84,
+    });
+  }
   return streaks.sort((a, b) => a.z - b.z);
+}
+
+/** Deterministic 0..1 hash for discrete steel hull plate variation. */
+function plateHash(row: number, col: number): number {
+  const h = Math.sin(row * 127.1 + col * 311.7) * 43758.5453;
+  return h - Math.floor(h);
 }
 
 /** Superellipse distance (<1 inside); cheap early-out far from the vent. */
@@ -322,10 +378,15 @@ function paintHullBand(c: Canvas, side: Side, region: AtlasRegion, seed: number)
   const extras: Vent[] = [exhaust];
   if (side === ANCHOR.side)
     extras.push({ side, z: ANCHOR.z, y: ANCHOR.y, length: 0.95, height: 0.75, shape: 'oval' });
-  const doors: Vent[] = [
-    { side, z: 29.95, y: -1.35, length: 1.05, height: 0.58, shape: 'oval' },
-    { side, z: 29.75, y: -2.55, length: 1.0, height: 0.55, shape: 'oval' },
-  ];
+  const doors = BOW_TORPEDO_ROWS.map((row) => ({
+    aftZ: row.aftZ,
+    foreZ: row.foreZ,
+    centerZ: (row.aftZ + row.foreZ) * 0.5,
+    halfLen: (row.foreZ - row.aftZ) * 0.5,
+    y: row.y,
+    halfH: row.heightM * 0.5,
+    cornerR: 0.14,
+  }));
   const drain = DRAINAGE_AREA[side];
   let si = 0;
   for (let px = x0; px < x1; px++) {
@@ -342,7 +403,7 @@ function paintHullBand(c: Canvas, side: Side, region: AtlasRegion, seed: number)
     }
     const inDrain = zc >= drain.aftZ && zc <= drain.foreZ;
     const nearExtras = extras.filter((v) => zc < v.z + v.length && zc > v.z - 2.7);
-    const nearDoors = doors.filter((v) => Math.abs(zc - v.z) < v.length / 2 + 0.02);
+    const nearDoors = doors.filter((d) => Math.abs(zc - d.centerZ) < d.halfLen + 0.14);
     for (let py = y0; py < y1; py++) {
       const i = py * c.size + px;
       const y = heights[py - y0]!;
@@ -355,34 +416,93 @@ function paintHullBand(c: Canvas, side: Side, region: AtlasRegion, seed: number)
       const nLow = sample(low, NOISE_N, nx * 0.35, ny * 0.35);
       const nMid = sample(mid, NOISE_N, nx * 1.7, ny * 1.7);
       const nFine = sample(fine, NOISE_N, nx * 6, ny * 6);
-      // Paint split on the design waterline (no boot-topping), slightly irregular edge.
-      const split = 0.004 * Math.sin(zc * 9.1) + (nMid - 0.5) * 0.012;
+      // Paint split on the design waterline (no boot-topping), softly anti-aliased so the
+      // compressed stern girth stays crisp without stair-stepping.
+      const split = 0.004 * Math.sin(zc * 9.1) + (nMid - 0.5) * 0.01;
       const below = y < split;
-      c.set(i, below ? LOWER : UPPER);
-      c.scale(i, 0.95 + nLow * 0.09 + (nFine - 0.5) * 0.03);
-      c.rough[i] = (below ? 0.72 : 0.6) + (nMid - 0.5) * 0.1;
+      const splitT = Math.min(1, Math.max(0, (y - split + 0.018) / 0.036));
+      const strake = y < -3.2 ? 0 : y < -1.9 ? 1 : y < -0.55 ? 2 : y < 0.02 ? 3 : y < 0.78 ? 4 : 5;
+      const plateCol = Math.floor((zc + strake * 1.37) / 3.05);
+      const pVar = plateHash(strake, plateCol);
+
+      c.set(i, LOWER);
+      c.mix(i, UPPER, splitT);
+      // Individual shipyard steel plate tonal variation + subtle ocean weathering.
+      c.scale(i, 0.93 + pVar * 0.075 + nLow * 0.085 + (nFine - 0.5) * 0.035);
+      // Physical waterline roughness gradient: sun-chalked matte upper casing vs. damp satin lower hull.
+      const baseRough = below
+        ? 0.49 + Math.min(0.16, Math.max(0, (split - y) * 0.06))
+        : 0.63 + Math.min(0.08, Math.max(0, y * 0.05));
+      c.rough[i] = baseRough + (pVar - 0.5) * 0.08 + (nMid - 0.5) * 0.1;
       // Sun-faded upper surfaces, slightly lighter.
       if (y > deckY - 0.5) c.scale(i, 1.0 + 0.04 * Math.min(1, (y - deckY + 0.5) / 0.5));
       // Scum lines at the usual trims, faint.
       const scum =
-        Math.max(0, 1 - Math.abs(y - 0.015) / 0.035) * 0.22 +
-        Math.max(0, 1 - Math.abs(y - 0.2) / 0.02) * 0.08;
+        Math.max(0, 1 - Math.abs(y - 0.015) / 0.038) * 0.25 +
+        Math.max(0, 1 - Math.abs(y - 0.2) / 0.024) * 0.09;
       c.mix(i, [0.24, 0.22, 0.18], scum * (0.6 + nMid * 0.8));
-      // Below the waterline: anti-fouling mottling and faint growth near the waterline.
+      // Below the waterline: anti-fouling mottling, mineral wash and subtle stern overhang rust.
       if (below) {
-        c.mix(i, [0.17, 0.2, 0.18], Math.max(0, 1 - (split - y) / 0.6) * 0.18 * nLow);
+        c.mix(i, [0.16, 0.19, 0.17], Math.max(0, 1 - (split - y) / 0.65) * 0.2 * nLow);
+        if (zc < -29.8 && y < -0.9 && nMid > 0.52) {
+          c.mix(i, RUST, Math.min(0.45, (nMid - 0.52) * 0.85 * ((-29.8 - zc) / 3.6)));
+          c.rough[i] = Math.min(0.88, c.rough[i]! + 0.15);
+        }
       }
-      // Paint wear at the bow near the waterline (restrained).
+      // Subtle chipped paint / worn primer on bow waterline and high-wear shoulders.
       if (zc > 27 && Math.abs(y - 0.1) < 0.6 && nMid > 0.72) {
-        c.mix(i, [0.55, 0.56, 0.55], (nMid - 0.72) * 2.2);
-        c.rough[i] = 0.55;
+        c.mix(i, [0.52, 0.53, 0.52], (nMid - 0.72) * 2.1);
+        c.rough[i] = 0.48;
+        c.metal[i] = Math.min(0.45, (nMid - 0.72) * 1.4);
       }
-      // Plate seams (welded beads): horizontal strakes and staggered butts.
-      let h = (nFine - 0.5) * 0.15;
-      for (const sy of PLATE_SEAMS_Y) h += Math.max(0, 1 - Math.abs(y - sy) / 0.012) * 0.6;
-      const strake = y < -1.9 ? 0 : y < -0.55 ? 1 : y < 0.78 ? 2 : 3;
-      const butt = (((zc + strake * 1.4) % 3.05) + 3.05) % 3.05;
-      if (butt < 0.012 || butt > 3.038) h += 0.5;
+
+      // Steel plate oil-canning ("starving-horse" slight hull rippling between 60 cm internal frames),
+      // slightly crisper on the bow plating where water pressure and flood holes reveal frame ribs.
+      const framePos = (((zc / TYPE_VIIC_DIMENSIONS.frameSpacingM) % 1) + 1) % 1;
+      const bowRibBoost = zc > 24.5 ? 1.35 : 1.0;
+      const oilCan =
+        Math.sin(framePos * Math.PI) *
+        (0.09 + 0.07 * nLow) *
+        (pVar > 0.5 ? 1 : 0.7) *
+        bowRibBoost;
+      let h = (nFine - 0.5) * 0.18 + oilCan;
+
+      // Plate seams (welded beads): horizontal strakes, stern chine seam and staggered butts.
+      for (const sy of PLATE_SEAMS_Y) {
+        const dSeam = Math.abs(y - sy);
+        if (dSeam < 0.022) {
+          h += (1 - dSeam / 0.022) * 0.82;
+          if (y < sy) c.ao[i] = Math.min(c.ao[i]!, 0.84 + (dSeam / 0.022) * 0.16);
+        }
+      }
+      // Crisp horizontal stern chine lap-weld seam matching U-995.
+      if (zc < -26.0) {
+        const chineY = -0.38 - 0.24 * Math.min(1, Math.max(0, (zc - HULL_STERN_STATION_Z) / 7.365));
+        const dChine = Math.abs(y - chineY);
+        if (dChine < 0.028) {
+          h += (1 - dChine / 0.028) * 1.05;
+          if (y < chineY) {
+            c.ao[i] = Math.min(c.ao[i]!, 0.78 + (dChine / 0.028) * 0.22);
+            c.mix(i, RUST, (1 - dChine / 0.028) * 0.16 * nMid);
+          }
+        }
+      }
+      const butt = (((zc + strake * 1.37) % 3.05) + 3.05) % 3.05;
+      if (butt < 0.018 || butt > 3.032) {
+        h += 0.65;
+        c.ao[i] = Math.min(c.ao[i]!, 0.88);
+      }
+      // Rivet rows along outer free-flooding upper casing frame seams.
+      if (y > 0.08 && y < deckY - 0.06) {
+        const nearFrame = Math.min(framePos, 1 - framePos);
+        if (nearFrame < 0.04) {
+          const rivetPulse = Math.pow(Math.max(0, Math.sin(y * 56)), 10);
+          if (rivetPulse > 0.35) {
+            h += 0.42 * rivetPulse;
+            c.ao[i] = Math.min(c.ao[i]!, 0.9);
+          }
+        }
+      }
       // Drainage area: dark free-flooding interior.
       if (inDrain && y > DRAINAGE_AREA.bottomY - 0.005 && y < DRAINAGE_AREA.topY + 0.005) {
         c.scale(i, 0.3);
@@ -414,11 +534,57 @@ function paintHullBand(c: Canvas, side: Side, region: AtlasRegion, seed: number)
           c.rough[i] = 0.75;
         }
       }
-      for (const v of nearDoors) {
-        const d = insideVent(v, zc, y);
-        if (d > 0.88 && d < 1.0) {
-          h -= 0.8;
-          c.scale(i, 0.6);
+      // Outer bow torpedo shutters (Mündungsklappen): deep perimeter seam, bolted steel surround,
+      // riveted flange and distinct weathered door panel matching Type VIIC bow plating.
+      for (const door of nearDoors) {
+        const dz = Math.abs(zc - door.centerZ);
+        const dy = Math.abs(y - door.y);
+        if (dy > door.halfH + 0.14) continue;
+        const qz = dz - (door.halfLen - door.cornerR);
+        const qy = dy - (door.halfH - door.cornerR);
+        const sdf =
+          Math.hypot(Math.max(0, qz), Math.max(0, qy)) + Math.min(0, Math.max(qz, qy)) - door.cornerR;
+
+        if (sdf >= -0.022 && sdf <= 0.02) {
+          // Deep dark watertight gap around the outer shutter door.
+          c.scale(i, 0.2);
+          c.ao[i] = 0.15;
+          c.rough[i] = 0.92;
+          h -= 2.3;
+        } else if (sdf > 0.02 && sdf < 0.09) {
+          // Bolted outer coaming surround ring with periodic perimeter bolts/rivets.
+          const ringT = 1 - Math.abs(sdf - 0.052) / 0.038;
+          h += 0.65 * Math.max(0, ringT);
+          c.ao[i] = Math.min(c.ao[i]!, 0.74);
+          // Perimeter rivets spaced ~0.11 m around the surround.
+          const alongEdge = dz > door.halfLen - door.cornerR ? y : zc;
+          const rivet = Math.pow(Math.max(0, Math.sin(alongEdge * 28.5)), 10);
+          if (rivet > 0.3 && Math.abs(sdf - 0.052) < 0.022) {
+            h += 0.75 * rivet;
+            c.scale(i, 1.08);
+            c.metal[i] = Math.max(c.metal[i]!, 0.35);
+          }
+          if (sdf > 0.075) c.ao[i] = Math.min(c.ao[i]!, 0.65);
+        } else if (sdf < -0.022) {
+          // Hinged shutter face: subtle weathered tonal separation, chamfered rim & stiffening seam.
+          c.scale(i, 0.9);
+          c.rough[i] = Math.max(0.42, c.rough[i]! - 0.04);
+          if (sdf > -0.055) {
+            // Crisp beveled door lip catching underwater light.
+            h += 0.6;
+            c.scale(i, 1.12);
+            c.metal[i] = Math.max(c.metal[i]!, 0.25);
+          }
+          // Recessed horizontal stiffening seam across door mid-line + aft hinge strap rivets.
+          if (Math.abs(y - door.y) < 0.015 && dz < door.halfLen - 0.08) {
+            h -= 0.45;
+            c.ao[i] = Math.min(c.ao[i]!, 0.8);
+          }
+          if (zc < door.aftZ + 0.14 && Math.abs(y - door.y) < door.halfH - 0.05) {
+            h += 0.38;
+            c.scale(i, 0.88);
+            c.ao[i] = Math.min(c.ao[i]!, 0.78);
+          }
         }
       }
       // Streaks running down from their sources.
@@ -578,26 +744,52 @@ function angularDistance(a: number, b: number): number {
   return d > Math.PI ? 2 * Math.PI - d : d;
 }
 
-function paintGeneric(c: Canvas, region: AtlasRegion, base: Rgb, wear: number, seed: number): void {
+function paintGeneric(
+  c: Canvas,
+  region: AtlasRegion,
+  base: Rgb,
+  wear: number,
+  seed: number,
+  baseRoughness = 0.62,
+  underwaterPatina = false,
+): void {
   const { x0, x1, y0, y1 } = regionPixels(region, c.size);
   const { low, mid, fine } = noise();
   const off = seed * 13.7;
+  const w = Math.max(1, x1 - x0);
+  const hSpan = Math.max(1, y1 - y0);
   for (let py = y0; py < y1; py++) {
+    const lv = (py - y0) / hSpan;
     for (let px = x0; px < x1; px++) {
+      const lu = (px - x0) / w;
       const i = py * c.size + px;
       const nx = px * 0.09 + off;
       const ny = py * 0.09 + off;
       const nLow = sample(low, NOISE_N, nx * 0.2, ny * 0.2);
       const nMid = sample(mid, NOISE_N, nx, ny);
       const nFine = sample(fine, NOISE_N, nx * 3, ny * 3);
+      // Discrete welded steel plate grid so appendages & fittings look fabricated, not flat plastic.
+      const row = Math.floor(lv * 4);
+      const col = Math.floor((lu * 3 + row * 0.35) % 3);
+      const pVar = plateHash(row + seed * 7, col);
       c.set(i, base);
-      c.scale(i, 0.94 + nLow * 0.1 + (nFine - 0.5) * 0.04);
-      c.rough[i] = 0.62 + (nMid - 0.5) * 0.12;
-      if (nMid * nLow > 1 - wear) {
-        c.mix(i, RUST, 0.5);
-        c.rough[i] = 0.85;
+      c.scale(i, 0.91 + pVar * 0.08 + nLow * 0.1 + (nFine - 0.5) * 0.045);
+      c.rough[i] = baseRoughness + (pVar - 0.5) * 0.08 + (nMid - 0.5) * 0.12;
+      if (underwaterPatina) {
+        c.mix(i, [0.16, 0.19, 0.17], nLow * 0.16);
       }
-      c.height[i] = (nFine - 0.5) * 0.2;
+      if (nMid * nLow > 1 - wear) {
+        c.mix(i, RUST, 0.48);
+        c.rough[i] = 0.86;
+      }
+      let h = (nFine - 0.5) * 0.22;
+      const fracV = (lv * 4) % 1;
+      const fracU = (lu * 3 + row * 0.35) % 1;
+      if (fracV < 0.018 || fracV > 0.982 || fracU < 0.016 || fracU > 0.984) {
+        h += 0.52;
+        c.ao[i] = Math.min(c.ao[i]!, 0.85);
+      }
+      c.height[i] = h;
     }
   }
 }
@@ -607,10 +799,11 @@ function buildPaintAtlas(size: number): TextureSet {
   paintHullBand(c, 'port', ATLAS.hullPort, 9601);
   paintHullBand(c, 'starboard', ATLAS.hullStarboard, 9602);
   paintTower(c, 9603);
-  paintGeneric(c, ATLAS.genericPaint, UPPER, 0.04, 1);
-  paintGeneric(c, ATLAS.darkPaint, HATCH, 0.06, 2);
-  paintGeneric(c, ATLAS.weatheredPaint, UPPER, 0.1, 3);
-  return c.toSet(size / 512);
+  paintGeneric(c, ATLAS.genericPaint, UPPER, 0.05, 1, 0.62, false);
+  paintGeneric(c, ATLAS.lowerHullPaint, LOWER, 0.11, 4, 0.52, true);
+  paintGeneric(c, ATLAS.darkPaint, HATCH, 0.06, 2, 0.66, false);
+  paintGeneric(c, ATLAS.weatheredPaint, UPPER, 0.12, 3, 0.64, false);
+  return c.toSet((size / 512) * 1.35);
 }
 
 // ---------------------------------------------------------------------------
@@ -694,25 +887,66 @@ function buildWood(size: number): TextureSet {
 
 function buildPalette(size: number): TextureSet {
   const c = new Canvas(size);
-  const { fine } = noise();
+  const { mid, fine } = noise();
   const cell = size / PALETTE_GRID;
-  const byCell = new Map(Object.values(SWATCHES).map((s) => [s.cell, s]));
+  const byCell = new Map(Object.entries(SWATCHES).map(([name, s]) => [s.cell, { name, ...s }]));
   for (let py = 0; py < size; py++) {
     for (let px = 0; px < size; px++) {
       const i = py * size + px;
-      const s = byCell.get(Math.floor(py / cell) * PALETTE_GRID + Math.floor(px / cell));
+      const cellIdx = Math.floor(py / cell) * PALETTE_GRID + Math.floor(px / cell);
+      const s = byCell.get(cellIdx);
+      const lx = (px % cell) / cell;
+      const ly = (py % cell) / cell;
       const n = sample(fine, NOISE_N, px * 0.7, py * 0.7);
+      const nMid = sample(mid, NOISE_N, px * 0.35, py * 0.35);
       if (!s) {
         c.set(i, [0.5, 0.5, 0.5]);
         continue;
       }
       c.set(i, srgb(s.color as [number, number, number]));
-      c.scale(i, 0.94 + n * 0.12);
-      c.rough[i] = Math.min(1, s.roughness + (n - 0.5) * 0.08);
+      c.scale(i, 0.92 + n * 0.14);
+      c.rough[i] = Math.min(1, Math.max(0.05, s.roughness + (n - 0.5) * 0.1));
       c.metal[i] = s.metallic;
+
+      let h = (n - 0.5) * 0.18;
+      if (s.name === 'gratingDark') {
+        // Real perforated steel grating holes with dark AO recess (Wintergarten deck & vents).
+        const gx = ((lx * 6) % 1) - 0.5;
+        const gy = ((ly * 6) % 1) - 0.5;
+        const hole = Math.hypot(gx, gy) < 0.28;
+        if (hole) {
+          c.scale(i, 0.22);
+          c.ao[i] = 0.25;
+          c.rough[i] = 0.92;
+          h = -1.1;
+        } else {
+          h = 0.45 + (n - 0.5) * 0.15;
+        }
+      } else if (s.name === 'bronze' || s.name === 'brass') {
+        // Sea-dulled brushed marine bronze with subtle oxidation mottling.
+        const brush = sample(fine, NOISE_N, px * 0.25, py * 2.2);
+        c.scale(i, 0.94 + brush * 0.12);
+        c.mix(i, [0.22, 0.24, 0.18], Math.max(0, nMid - 0.62) * 0.45);
+        c.rough[i] = Math.min(0.82, s.roughness + (nMid - 0.5) * 0.16);
+        h = (brush - 0.5) * 0.32;
+      } else if (s.name === 'gunSteel' || s.name === 'bareSteel' || s.name === 'periscopeSteel') {
+        const brush = sample(fine, NOISE_N, px * 0.3, py * 1.9);
+        h = (brush - 0.5) * 0.28;
+      } else if (s.name === 'benchWood' || s.name === 'darkWood') {
+        const grain = sample(fine, NOISE_N, px * 2.4, py * 0.35);
+        c.scale(i, 0.88 + grain * 0.22);
+        h = (grain - 0.5) * 0.45;
+      } else if (s.name === 'rustySteel') {
+        c.mix(i, RUST, nMid * 0.45);
+        h = (n - 0.5) * 0.65;
+      } else if (s.name === 'wireRope') {
+        const twist = Math.sin((lx + ly) * Math.PI * 16);
+        h = twist * 0.35;
+      }
+      c.height[i] = h;
     }
   }
-  return c.toSet(0);
+  return c.toSet(size / 256);
 }
 
 /** Babylon detail map: R albedo, G normal Y, B roughness, A normal X (0.5 = neutral). */
@@ -749,7 +983,7 @@ export function generateUboatTextures(paintSize: number, useCache = true): Uboat
   const textures: UboatTextures = {
     paint: buildPaintAtlas(paintSize),
     wood: buildWood(Math.max(256, paintSize / 2)),
-    palette: buildPalette(128),
+    palette: buildPalette(paintSize >= 512 ? 256 : 128),
     detail: buildDetail(256),
   };
   if (useCache) cache.set(paintSize, textures);

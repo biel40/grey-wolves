@@ -220,7 +220,11 @@ export class GameAudio implements Disposable {
     const cue = NAVAL_AUDIO.cues[kind];
     const distance = Math.hypot(x - this.#listener.x, y - this.#listener.y, z - this.#listener.z);
     const boost =
-      kind === 'explosion' ? 1 + NAVAL_AUDIO.underwaterExplosionBoost * this.#listenerBlend : 1;
+      kind === 'explosion'
+        ? 1 + NAVAL_AUDIO.underwaterExplosionBoost * this.#listenerBlend
+        : kind === 'torpedoLaunch' || kind === 'torpedoDoorOpen' || kind === 'torpedoDoorClose'
+          ? 1 + NAVAL_AUDIO.underwaterTorpedoBoost * this.#listenerBlend
+          : 1;
     const level = cue.level * Math.min(2, Math.max(0.2, intensity)) * boost;
     if (navalDistanceGain(distance, cue.refDistanceM) * level < 0.003) return;
     const delayS = navalArrivalDelayS(distance, this.#listenerBlend);
@@ -237,7 +241,10 @@ export class GameAudio implements Disposable {
       return;
     }
     const buffer = this.#navalBuffer(context, kind);
-    const rate = 0.88 + 0.24 * variation;
+    const rate =
+      kind === 'torpedoDoorOpen' || kind === 'torpedoDoorClose'
+        ? 0.96 + 0.08 * variation
+        : 0.88 + 0.24 * variation;
     if (buffer) this.#playSpatial(context, buffer, x, y, z, level, cue.refDistanceM, delayS, rate);
   }
 

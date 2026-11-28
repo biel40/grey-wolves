@@ -87,9 +87,14 @@ export function createLaunchedTorpedo(
   tube: 'bow' | 'stern' = 'bow',
 ): { readonly submarine: SubmarineState; readonly torpedo: TorpedoState } {
   const isStern = tube === 'stern';
+  // Cycle through all four Type VIIC bow tubes: I (upper stbd), II (upper port), III (lower stbd), IV (lower port).
+  const firedBowCount = Math.max(0, config.initialTorpedoes - submarine.torpedoesRemaining);
+  const bowSlot = firedBowCount % 4;
+  const isLowerBow = !isStern && bowSlot >= 2;
+  const tubeIndex: 1 | 2 | 3 | 4 | 5 = isStern ? 5 : ((bowSlot + 1) as 1 | 2 | 3 | 4);
   const tubeSide: TorpedoState['tubeSide'] = isStern
     ? 'stern'
-    : submarine.torpedoesRemaining % 2 === 0
+    : bowSlot % 2 === 0
       ? 'starboard'
       : 'port';
   const sideSign = tubeSide === 'starboard' ? 1 : tubeSide === 'port' ? -1 : 0;
@@ -97,11 +102,18 @@ export function createLaunchedTorpedo(
   const sinH = Math.sin(subHeadingRad);
   const cosH = Math.cos(subHeadingRad);
   // Forward = (sinH, cosH), Starboard = (cosH, -sinH).
-  const lateral = sideSign * config.torpedoTubeLateralM;
-  const forward = isStern ? config.sternTorpedoTubeForwardM : config.torpedoTubeForwardM;
+  const lateral =
+    sideSign * (isLowerBow ? config.lowerTorpedoTubeLateralM : config.torpedoTubeLateralM);
+  const forward = isStern
+    ? config.sternTorpedoTubeForwardM
+    : isLowerBow
+      ? config.lowerTorpedoTubeForwardM
+      : config.torpedoTubeForwardM;
   const depthOffset = isStern
     ? config.sternTorpedoTubeDepthOffsetM
-    : config.torpedoTubeDepthOffsetM;
+    : isLowerBow
+      ? config.lowerTorpedoTubeDepthOffsetM
+      : config.torpedoTubeDepthOffsetM;
   const spawnX = submarine.positionM.x + sinH * forward + cosH * lateral;
   const spawnZ = submarine.positionM.z + cosH * forward - sinH * lateral;
   const spawnDepthM = Math.max(
@@ -136,6 +148,7 @@ export function createLaunchedTorpedo(
     distanceTravelledM: 0,
     maxRangeM: config.torpedoMaxRangeM,
     tubeSide,
+    tubeIndex,
   };
 
   const nextSubmarine: SubmarineState = {

@@ -1,0 +1,6 @@
+# Type VIIC authentic stern and PBR realism
+
+- What: Rebuilt the Type VIIC stern hull lines and appendages to match real U-995 / VIIC anatomy (broad curved cruiser-stern overhang, rounded bluff sternpost with continuous paint split, 3D horizontal chine weld bead, cantilevered tapered twin spade rudders mounted on cast hull glands with no lower crossbar or external truss cage, tapered aft hydroplanes, broad-blade bronze screws, and flush integrated centerline Tube V) and upgraded whole-boat PBR realism (dedicated dark anti-fouling lower-hull paint region, 60 cm frame oil-canning, per-plate variation, riveted seams, normal-mapped fittings palette, sculpted stockless bow anchor, beveled deck hatches, and 64×64 Atlantic IBL cubemap).
+- Why: Owner compared Grey Wolves' stern against a real Type VIIC photo (U-995) and asked for faithful stern geometry and higher overall submarine realism.
+- Where: `src/rendering/uboat/{typeVIIC,atlas,hullGeometry,fittingsGeometry,uboatTextures,uboatMaterials}.ts`, `src/rendering/environment.ts`, `tests/unit/uboatGeometry.test.ts`.
+- Verified: `npm run typecheck`, `npm run lint`, `npm run test:full` (25 files / 221 tests), `npm run build`, and offline 3D software-rasterized views across 4 angles; live WebGL check in the owner's browser remains (Chrome DevTools remote debugging was unavailable).

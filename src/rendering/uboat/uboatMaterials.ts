@@ -224,7 +224,7 @@ export class UboatMaterials {
     const aniso = this.#profile.anisotropy;
     this.#bindSlot('paint', this.paint, textures.paint, false, true, textures.detail, aniso);
     this.#bindSlot('wood', this.wood, textures.wood, true, true, null, aniso);
-    this.#bindSlot('palette', this.palette, textures.palette, false, false, null, aniso);
+    this.#bindSlot('palette', this.palette, textures.palette, false, true, null, aniso);
   }
 
   #bindSlot(
@@ -272,20 +272,20 @@ export class UboatMaterials {
         Texture.WRAP_ADDRESSMODE,
         anisotropy,
       );
-      detail.uScale = 28;
-      detail.vScale = 28;
+      detail.uScale = 32;
+      detail.vScale = 32;
     }
 
     mat.albedoTexture = albedo;
     mat.metallicTexture = orm;
-    if (normal) normal.level = slot === 'wood' ? 0.85 : 0.7;
+    if (normal) normal.level = slot === 'wood' ? 0.9 : slot === 'palette' ? 0.65 : 0.92;
     mat.bumpTexture = normal;
 
     if (detail) {
       mat.detailMap.texture = detail;
-      mat.detailMap.diffuseBlendLevel = 0.22;
-      mat.detailMap.bumpLevel = 0.32;
-      mat.detailMap.roughnessBlendLevel = 0.22;
+      mat.detailMap.diffuseBlendLevel = 0.24;
+      mat.detailMap.bumpLevel = 0.38;
+      mat.detailMap.roughnessBlendLevel = 0.25;
       mat.detailMap.isEnabled = this.#profile.detailMap;
     }
 
@@ -356,9 +356,9 @@ function createPbrMaterial(name: string, scene: Scene): PBRMaterial {
   mat.useRoughnessFromMetallicTextureGreen = true;
   mat.useMetallnessFromMetallicTextureBlue = true;
   mat.useRoughnessFromMetallicTextureAlpha = false;
-  mat.ambientTextureStrength = 0.85;
-  mat.directIntensity = 1.0;
-  mat.environmentIntensity = 0.9;
+  mat.ambientTextureStrength = 1.0;
+  mat.directIntensity = 1.05;
+  mat.environmentIntensity = 0.95;
   mat.maxSimultaneousLights = 2;
   return mat;
 }

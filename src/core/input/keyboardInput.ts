@@ -1,6 +1,7 @@
 import { DisposableBag, type Disposable } from '../lifecycle.ts';
 import { HELM_ACTIONS, type ActionState, type InputAction } from './actions.ts';
-import { DEFAULT_KEY_BINDINGS, type KeyBindings } from './keyBindings.ts';
+import { isActionEnabled, type InputContext } from './inputContext.ts';
+import { DEFAULT_KEY_BINDINGS, SHIFT_CHORD_PREFIX, type KeyBindings } from './keyBindings.ts';
 
 const SOURCE_PREFIX = 'key:';
 const MOVEMENT_ACTIONS: ReadonlySet<InputAction> = new Set<InputAction>(HELM_ACTIONS);
@@ -34,12 +35,32 @@ export function resolveCode(event: Pick<KeyboardEvent, 'code' | 'key'>): string 
   return key;
 }
 
+/**
+ * Resolves the action for a key in a context: an enabled Shift chord wins over the plain key;
+ * a plain key whose action is disabled in the context resolves to nothing (browser default).
+ */
+export function resolveAction(
+  bindings: KeyBindings,
+  code: string,
+  shiftKey: boolean,
+  context: InputContext,
+): InputAction | undefined {
+  if (shiftKey) {
+    const chord = bindings[SHIFT_CHORD_PREFIX + code];
+    if (chord !== undefined && isActionEnabled(context, chord)) return chord;
+  }
+  const action = bindings[code];
+  return action !== undefined && isActionEnabled(context, action) ? action : undefined;
+}
+
 /** Translates keyboard events into semantic actions on an ActionState. */
 export class KeyboardInput implements Disposable {
   readonly #bag = new DisposableBag();
   readonly #actions: ActionState;
   readonly #bindings: KeyBindings;
-  #freeCameraCapture = false;
+  /** Action pressed by each physical key, so keyup releases it even if Shift changed. */
+  readonly #held = new Map<string, InputAction>();
+  #context: InputContext = 'command';
 
   constructor(
     actions: ActionState,
@@ -55,12 +76,23 @@ export class KeyboardInput implements Disposable {
     this.#bag.listen(target.document, 'visibilitychange', this.#releaseAll);
   }
 
+  get context(): InputContext {
+    return this.#context;
+  }
+
+  /** Switches the contextual layer; anything held is released to avoid stuck actions. */
+  setContext(context: InputContext): void {
+    if (context === this.#context) return;
+    this.#releaseAll();
+    this.#context = context;
+  }
+
   /**
-   * When enabled (Free Roam active), allows Ctrl + movement keys (WASD/QE) to drive
-   * precision camera movement instead of passing through as browser shortcuts.
+   * Free Roam shorthand kept for callers that only know about the camera: Ctrl + movement
+   * keys drive precision camera movement instead of passing through as browser shortcuts.
    */
   setFreeCameraCapture(enabled: boolean): void {
-    this.#freeCameraCapture = enabled;
+    this.setContext(enabled ? 'freeRoam' : 'command');
   }
 
   dispose(): void {
@@ -72,30 +104,37 @@ export class KeyboardInput implements Disposable {
     if (event.metaKey || event.altKey) return; // leave OS/browser shortcuts alone
     if (isUiControlTarget(event.target)) return;
     const code = resolveCode(event);
-    const action = this.#bindings[code];
+    const action = resolveAction(this.#bindings, code, event.shiftKey, this.#context);
     if (action === undefined) return;
     const isCtrlModifierKey = code === 'ControlLeft' || code === 'ControlRight';
     if (event.ctrlKey && !isCtrlModifierKey) {
-      if (!this.#freeCameraCapture || !MOVEMENT_ACTIONS.has(action)) return;
+      if (this.#context !== 'freeRoam' || !MOVEMENT_ACTIONS.has(action)) return;
     }
     if (!isCtrlModifierKey && code !== 'ShiftLeft' && code !== 'ShiftRight') {
       event.preventDefault();
     }
     if (event.repeat) return; // OS auto-repeat is ignored; repeat is handled by the helm
+    const previous = this.#held.get(code);
+    if (previous !== undefined && previous !== action) {
+      this.#actions.release(previous, SOURCE_PREFIX + code);
+    }
+    this.#held.set(code, action);
     this.#actions.press(action, SOURCE_PREFIX + code);
   };
 
   readonly #onKeyUp = (event: KeyboardEvent): void => {
     const code = resolveCode(event);
-    const action = this.#bindings[code];
+    const action = this.#held.get(code);
     if (action === undefined) return;
     // Always release, even if focus moved to a UI control meanwhile.
+    this.#held.delete(code);
     this.#actions.release(action, SOURCE_PREFIX + code);
   };
 
   readonly #releaseAll = (): void => {
-    for (const [code, action] of Object.entries(this.#bindings)) {
+    for (const [code, action] of this.#held) {
       this.#actions.release(action, SOURCE_PREFIX + code);
     }
+    this.#held.clear();
   };
 }

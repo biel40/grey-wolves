@@ -1,6 +1,6 @@
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
-import type { Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { CreateBox } from '@babylonjs/core/Meshes/Builders/boxBuilder';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
@@ -27,7 +27,7 @@ import {
   KEEL_Y,
   smoothstep,
   STERN_TORPEDO_SHUTTER,
-  TORPEDO_SHUTTER_TRAVEL_RAD,
+  torpedoShutterAngle,
 } from './typeVIIC.ts';
 import { UboatMaterials } from './uboatMaterials.ts';
 import { buildUboatModel, type ModelMesh } from './uboatModel.ts';
@@ -56,7 +56,10 @@ export class Uboat {
   readonly #navLightMeshes: Mesh[] = [];
   readonly #muzzleStarboard: TransformNode;
   readonly #muzzlePort: TransformNode;
+  readonly #muzzleLowerStarboard: TransformNode;
+  readonly #muzzleLowerPort: TransformNode;
   readonly #muzzleStern: TransformNode;
+  readonly #bowSoundAnchor: TransformNode;
   readonly #waves: readonly WaveComponent[];
   readonly #visual: DiveVisualConfig;
 
@@ -92,7 +95,7 @@ export class Uboat {
     root.rotationQuaternion = null;
     this.mesh = root;
 
-    // Model-aligned bow torpedo launch attachment nodes (starboard Tube I & port Tube II).
+    // Model-aligned torpedo launch attachment nodes (Tubes I-IV bow, Tube V stern).
     this.#muzzleStarboard = new TransformNode('uboat_torpedoMuzzleStarboard', scene);
     this.#muzzleStarboard.parent = root;
     this.#muzzleStarboard.position.set(
@@ -107,9 +110,27 @@ export class Uboat {
       -BOW_TORPEDO_DOORS.muzzleDepthOffsetM,
       BOW_TORPEDO_DOORS.muzzleForwardM,
     );
+    this.#muzzleLowerStarboard = new TransformNode('uboat_torpedoMuzzleLowerStarboard', scene);
+    this.#muzzleLowerStarboard.parent = root;
+    this.#muzzleLowerStarboard.position.set(
+      BOW_TORPEDO_DOORS.lowerMuzzleLateralM,
+      -BOW_TORPEDO_DOORS.lowerMuzzleDepthOffsetM,
+      BOW_TORPEDO_DOORS.lowerMuzzleForwardM,
+    );
+    this.#muzzleLowerPort = new TransformNode('uboat_torpedoMuzzleLowerPort', scene);
+    this.#muzzleLowerPort.parent = root;
+    this.#muzzleLowerPort.position.set(
+      -BOW_TORPEDO_DOORS.lowerMuzzleLateralM,
+      -BOW_TORPEDO_DOORS.lowerMuzzleDepthOffsetM,
+      BOW_TORPEDO_DOORS.lowerMuzzleForwardM,
+    );
     this.#muzzleStern = new TransformNode('uboat_torpedoMuzzleStern', scene);
     this.#muzzleStern.parent = root;
     this.#muzzleStern.position.set(0, STERN_TORPEDO_SHUTTER.y, STERN_TORPEDO_SHUTTER.z);
+
+    this.#bowSoundAnchor = new TransformNode('uboat_bowSoundAnchor', scene);
+    this.#bowSoundAnchor.parent = root;
+    this.#bowSoundAnchor.position.set(0, -2.0, 30.2);
 
     const model = buildUboatModel();
     for (let i = 0; i < model.lods.length; i++) {
@@ -177,17 +198,46 @@ export class Uboat {
   }
 
   /** Copies the model-aligned bow or stern torpedo tube world position into `out` (allocation-free). */
-  getTorpedoMuzzleWorldPosition(side: 'starboard' | 'port' | 'stern', out: Vector3): Vector3 {
-    const node =
-      side === 'starboard'
-        ? this.#muzzleStarboard
-        : side === 'port'
-          ? this.#muzzlePort
-          : this.#muzzleStern;
+  getTorpedoMuzzleWorldPosition(
+    tube: 1 | 2 | 3 | 4 | 5 | 'starboard' | 'port' | 'stern',
+    out: Vector3,
+  ): Vector3 {
+    const node = this.#muzzleNodeFor(tube);
     this.mesh.computeWorldMatrix(true);
     node.computeWorldMatrix(true);
     out.copyFrom(node.getAbsolutePosition());
     return out;
+  }
+
+  /** Copies the world-space muzzle origin and unit firing direction into `outPos` and `outDir`. */
+  getTorpedoMuzzleWorldPose(
+    tube: 1 | 2 | 3 | 4 | 5 | 'starboard' | 'port' | 'stern',
+    outPos: Vector3,
+    outDir: Vector3,
+  ): void {
+    const node = this.#muzzleNodeFor(tube);
+    const world = this.mesh.computeWorldMatrix(true);
+    node.computeWorldMatrix(true);
+    outPos.copyFrom(node.getAbsolutePosition());
+    const dirZ = tube === 5 || tube === 'stern' ? -1 : 1;
+    Vector3.TransformNormalFromFloatsToRef(0, 0, dirZ, world, outDir);
+    outDir.normalize();
+  }
+
+  /** Copies the bow torpedo compartment world position into `out` (allocation-free). */
+  getBowWorldPosition(out: Vector3): Vector3 {
+    this.mesh.computeWorldMatrix(true);
+    this.#bowSoundAnchor.computeWorldMatrix(true);
+    out.copyFrom(this.#bowSoundAnchor.getAbsolutePosition());
+    return out;
+  }
+
+  #muzzleNodeFor(tube: 1 | 2 | 3 | 4 | 5 | 'starboard' | 'port' | 'stern'): TransformNode {
+    if (tube === 1 || tube === 'starboard') return this.#muzzleStarboard;
+    if (tube === 2 || tube === 'port') return this.#muzzlePort;
+    if (tube === 3) return this.#muzzleLowerStarboard;
+    if (tube === 4) return this.#muzzleLowerPort;
+    return this.#muzzleStern;
   }
 
   setQuality(profile: QualityProfile, isHeadless: boolean): void {
@@ -354,16 +404,15 @@ export class Uboat {
 
   #animateTorpedoShutters(progress: number): void {
     const parts = this.#activeLod === 0 ? this.#parts : this.#lod1Parts;
-    const doorAngle = smoothstep(0, 1, progress) * TORPEDO_SHUTTER_TRAVEL_RAD;
     for (let row = 0; row < BOW_TORPEDO_ROWS.length; row++) {
       const { names } = BOW_TORPEDO_ROWS[row]!;
       const starboard = parts.get(names.starboard);
       const port = parts.get(names.port);
-      if (starboard) starboard.rotation.y = doorAngle;
-      if (port) port.rotation.y = -doorAngle;
+      if (starboard) starboard.rotation.y = torpedoShutterAngle(progress, names.starboard);
+      if (port) port.rotation.y = -torpedoShutterAngle(progress, names.port);
     }
     const stern = parts.get(STERN_TORPEDO_SHUTTER.name);
-    if (stern) stern.rotation.y = doorAngle;
+    if (stern) stern.rotation.y = torpedoShutterAngle(progress, STERN_TORPEDO_SHUTTER.name);
   }
 
   #setActiveLod(index: number): void {

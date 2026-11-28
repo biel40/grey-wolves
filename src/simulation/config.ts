@@ -74,6 +74,10 @@ export interface SubmarineConfig {
   readonly torpedoTubeLateralM: number;
   readonly torpedoTubeForwardM: number;
   readonly torpedoTubeDepthOffsetM: number;
+  /** Model-aligned lower bow torpedo tubes (Tubes III/IV) muzzle offsets. */
+  readonly lowerTorpedoTubeLateralM: number;
+  readonly lowerTorpedoTubeForwardM: number;
+  readonly lowerTorpedoTubeDepthOffsetM: number;
   /** Model-aligned stern torpedo tube (Tube V) muzzle offset in boat-local metres (+Z fore, +depth down). */
   readonly sternTorpedoTubeForwardM: number;
   readonly sternTorpedoTubeDepthOffsetM: number;
@@ -236,7 +240,7 @@ export const DEFAULT_SUBMARINE_CONFIG: SubmarineConfig = Object.freeze({
   periscopeDepthMaxM: 14,
   periscopeExtendRatePerS: 0.35,
 
-  torpedoDoorRatePerS: 0.45,
+  torpedoDoorRatePerS: 0.38,
   initialTorpedoes: 6,
   initialSternTorpedoes: 1,
   torpedoLaunchCooldownS: 1.4,
@@ -251,6 +255,9 @@ export const DEFAULT_SUBMARINE_CONFIG: SubmarineConfig = Object.freeze({
   torpedoTubeLateralM: 0.42,
   torpedoTubeForwardM: 30.15,
   torpedoTubeDepthOffsetM: 1.35,
+  lowerTorpedoTubeLateralM: 0.3,
+  lowerTorpedoTubeForwardM: 29.35,
+  lowerTorpedoTubeDepthOffsetM: 2.7,
   sternTorpedoTubeForwardM: -32.96,
   sternTorpedoTubeDepthOffsetM: 1.77,
   impactRetentionS: 10,
@@ -271,3 +278,9 @@ export const DEFAULT_SHIP_DAMAGE_CONFIG: ShipDamageConfig = Object.freeze({
 
 /** Suggested fixed simulation tick (brief section 04). */
 export const DEFAULT_FIXED_DT_S = 1 / 30;
+
+/**
+ * Time-compression factors offered by the time controls. Compression runs more fixed ticks
+ * per frame (the step stays `DEFAULT_FIXED_DT_S`), so the dive model keeps its stability.
+ */
+export const TIME_COMPRESSION_RATES: readonly number[] = Object.freeze([1, 2, 4, 8]);

@@ -39,7 +39,16 @@ import type { ShipClassProfile } from './shipProfiles.ts';
 import { WaterPlumes } from './waterPlume.ts';
 
 /** Sound cues raised by naval effects, positioned in world space (consumed by app audio). */
-export type NavalSoundKind = 'explosion' | 'waterFall' | 'splash' | 'creak' | 'plunge' | 'steam';
+export type NavalSoundKind =
+  | 'explosion'
+  | 'waterFall'
+  | 'splash'
+  | 'creak'
+  | 'plunge'
+  | 'steam'
+  | 'torpedoDoorOpen'
+  | 'torpedoDoorClose'
+  | 'torpedoLaunch';
 export type NavalSoundSink = (
   kind: NavalSoundKind,
   x: number,

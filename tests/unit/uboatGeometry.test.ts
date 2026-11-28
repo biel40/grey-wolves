@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { ATLAS } from '../../src/rendering/uboat/atlas.ts';
 import { PERISCOPE_TRAVEL_M } from '../../src/rendering/uboat/fittingsGeometry.ts';
 import {
   box,
@@ -15,7 +16,17 @@ import {
   planHalfWidthAt,
   TOWER_LODS,
 } from '../../src/rendering/uboat/towerGeometry.ts';
-import { KEEL_Y, TYPE_VIIC_DIMENSIONS, vents } from '../../src/rendering/uboat/typeVIIC.ts';
+import {
+  hullHalfWidth,
+  KEEL_Y,
+  PROPELLERS,
+  RUDDERS,
+  STERN_PLANES,
+  TORPEDO_SHUTTER_TRAVEL_RAD,
+  torpedoShutterAngle,
+  TYPE_VIIC_DIMENSIONS,
+  vents,
+} from '../../src/rendering/uboat/typeVIIC.ts';
 import { buildUboatModel, MATERIAL_SLOTS } from '../../src/rendering/uboat/uboatModel.ts';
 import { generateUboatTextures } from '../../src/rendering/uboat/uboatTextures.ts';
 
@@ -252,7 +263,50 @@ describe('Type VIIC (U 96) model assembly', () => {
     }
   });
 
-  it('generates deterministic procedural PBR texture buffers', () => {
+  it('seats cantilevered twin rudders cleanly beneath the broad cruiser stern with no lower crossbar', () => {
+    // Broad cruiser stern belly overhangs both cylindrical rudder stock glands directly.
+    expect(hullHalfWidth(RUDDERS.z, -0.7)).toBeGreaterThan(RUDDERS.x);
+    // Authentic longitudinal Type VIIC order: screws forward of aft hydroplanes, rudders aftmost.
+    expect(PROPELLERS.z).toBeGreaterThan(STERN_PLANES.z);
+    expect(STERN_PLANES.z).toBeGreaterThan(RUDDERS.z);
+
+    const model = buildUboatModel();
+    const lod0 = model.lods[0]!;
+    const paint = lod0.meshes.find((m) => m.material === 'paint')!;
+    const p = paint.data.positions;
+    // Free-hanging twin rudders: no static lower cross-tie bar or box scaffold between/beneath them.
+    let lowerCrossbarVerts = 0;
+    for (let i = 0; i < p.length; i += 3) {
+      const x = p[i]!;
+      const y = p[i + 1]!;
+      const z = p[i + 2]!;
+      if (z < -31.6 && y < -3.25 && Math.abs(x) < RUDDERS.x - 0.15) lowerCrossbarVerts++;
+    }
+    expect(lowerCrossbarVerts).toBe(0);
+
+    // Tapered spade rudder: bottom chord is clearly narrower than upper blade chord.
+    const rudderPart = lod0.animated.find((a) => a.name === 'rudderStarboard')!;
+    const rp = rudderPart.meshes.find((m) => m.material === 'paint')!.data.positions;
+    let upperMinZ = Infinity;
+    let upperMaxZ = -Infinity;
+    let lowerMinZ = Infinity;
+    let lowerMaxZ = -Infinity;
+    for (let i = 0; i < rp.length; i += 3) {
+      const y = rp[i + 1]!;
+      const z = rp[i + 2]!;
+      if (y > RUDDERS.topY - 0.45 && y < RUDDERS.topY - 0.15) {
+        if (z < upperMinZ) upperMinZ = z;
+        if (z > upperMaxZ) upperMaxZ = z;
+      }
+      if (y < RUDDERS.bottomY + 0.1) {
+        if (z < lowerMinZ) lowerMinZ = z;
+        if (z > lowerMaxZ) lowerMaxZ = z;
+      }
+    }
+    expect(upperMaxZ - upperMinZ).toBeGreaterThan((lowerMaxZ - lowerMinZ) * 1.3);
+  });
+
+  it('generates deterministic procedural PBR texture buffers with darker lower-hull paint', () => {
     const a = generateUboatTextures(64, false);
     const b = generateUboatTextures(64, false);
     expect(a.paint.size).toBe(64);
@@ -264,5 +318,40 @@ describe('Type VIIC (U 96) model assembly', () => {
     expect(a.detail.size).toBe(256);
     expect(a.paint.albedo[100]).toBe(b.paint.albedo[100]);
     expect(a.paint.orm[101]).toBe(b.paint.orm[101]);
+
+    // Underwater appendages region (lowerHullPaint) uses dark Schiffsbodenfarbe, darker than upper grey.
+    const sampleLuma = (u: number, v: number): number => {
+      const x = Math.floor(u * a.paint.size);
+      const y = Math.floor(v * a.paint.size);
+      const idx = (y * a.paint.size + x) * 4;
+      return a.paint.albedo[idx]! + a.paint.albedo[idx + 1]! + a.paint.albedo[idx + 2]!;
+    };
+    const [gu, gv] = ATLAS.genericPaint.uv(0.5, 0.5);
+    const [lu, lv] = ATLAS.lowerHullPaint.uv(0.5, 0.5);
+    expect(sampleLuma(lu, lv)).toBeLessThan(sampleLuma(gu, gv) * 0.7);
+  });
+
+  it('staggers hydraulic torpedo shutters through unlatch, sweep and seated endpoints', () => {
+    const names = [
+      'torpedoDoorStarboard',
+      'torpedoDoorPort',
+      'torpedoDoorLowerStarboard',
+      'torpedoDoorLowerPort',
+      'torpedoDoorStern',
+    ];
+    for (const name of names) {
+      expect(torpedoShutterAngle(0, name)).toBe(0);
+      expect(torpedoShutterAngle(1, name)).toBe(TORPEDO_SHUTTER_TRAVEL_RAD);
+      // Break-seal unlatch creep is slower than mid-travel hydraulic swing.
+      const early = torpedoShutterAngle(0.16, name);
+      const mid = torpedoShutterAngle(0.55, name);
+      expect(early).toBeGreaterThanOrEqual(0);
+      expect(mid).toBeGreaterThan(early);
+      expect(mid).toBeLessThan(TORPEDO_SHUTTER_TRAVEL_RAD);
+    }
+    // Upper starboard door leads the lower port door during opening.
+    expect(torpedoShutterAngle(0.35, 'torpedoDoorStarboard')).toBeGreaterThan(
+      torpedoShutterAngle(0.35, 'torpedoDoorLowerPort'),
+    );
   });
 });

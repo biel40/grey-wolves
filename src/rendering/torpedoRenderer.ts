@@ -3,29 +3,100 @@ import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture';
 import { Texture } from '@babylonjs/core/Materials/Textures/texture';
-import { Color3 } from '@babylonjs/core/Maths/math.color';
-import { Vector3 } from '@babylonjs/core/Maths/math.vector';
-import { CreateSphere } from '@babylonjs/core/Meshes/Builders/sphereBuilder';
+import { Color3, Color4 } from '@babylonjs/core/Maths/math.color';
+import { Vector3, type Matrix } from '@babylonjs/core/Maths/math.vector';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
+import type { Particle } from '@babylonjs/core/Particles/particle';
+import { ParticleSystem } from '@babylonjs/core/Particles/particleSystem';
+// Side effect: registers the particle effect factory on the engine (tree-shaken Babylon).
+// oxlint-disable-next-line import/no-unassigned-import
+import '@babylonjs/core/Particles/particleSystemComponent';
 import type { Scene } from '@babylonjs/core/scene';
 import { DEG_TO_RAD, clamp } from '../simulation/math.ts';
 import type { ImpactEvent, TorpedoState } from '../simulation/types.ts';
 import { depthToWorldY } from './coordinates.ts';
 import type { LightingConfig } from './lighting.ts';
+import type { NavalSoundSink } from './naval/navalEffects.ts';
+import { bubbleAtlas, cloudAtlas, type TextureData } from './naval/navalTextures.ts';
 import { generateTileableHeightField } from './proceduralTextures.ts';
 import type { QualityProfile } from './quality.ts';
 import type { NavalFleetRenderer } from './ships/fleetRenderer.ts';
-import { box, cylinder, lathe, MeshBuilder, type MeshData } from './uboat/meshBuilder.ts';
+import {
+  box,
+  cylinder,
+  lathe,
+  loft,
+  MeshBuilder,
+  vec3,
+  type MeshData,
+  type Vec3,
+} from './uboat/meshBuilder.ts';
+import { smoothstep } from './uboat/typeVIIC.ts';
 import type { Uboat } from './uboat/uboat.ts';
 import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight, type WaveComponent } from './waves.ts';
 
 const TRAIL_NODES = 26;
-const TRAIL_NODE_SPACING_M = 3.4;
+const TRAIL_NODE_SPACING_M = 3.2;
 const SURFACE_TRACK_MAX_DEPTH_M = 8.5;
 const BUBBLE_TEX_SIZE = 64;
-const MUZZLE_BURST_DURATION_S = 1.6;
+const PARTICLE_STEP_S = 1 / 60;
+
+/** Seconds over which a newly fired torpedo slides cleanly out of its 533 mm tube bore. */
+const TORPEDO_EMERGENCE_S = 0.65;
+/** Distance (m) the torpedo centre starts recessed behind the muzzle so its warhead tip peeks out. */
+const TORPEDO_RECESS_OFFSET_M = 3.45;
+/** Age (s) at which the torpedo tail clears the muzzle and the cavitation wake ignites. */
+const WAKE_IGNITE_AGE_S = 0.28;
+
+const MAX_LAUNCH_PLUMES = 8;
+const PLUME_DURATION_S = 3.2;
+const CAPACITY_JET = 420;
+const CAPACITY_BUBBLES = 900;
+const CAPACITY_BOIL = 180;
+const QUEUE_SLOTS = 64;
+
+const K_PLUME = 0;
+const K_DOOR = 1;
+const K_PROP = 2;
+
+/** Allocation-free per-system spawn queue routing Babylon's deferred render-time emissions. */
+class TorpedoSpawnQueue {
+  readonly #kind = new Uint8Array(QUEUE_SLOTS);
+  readonly #index = new Uint8Array(QUEUE_SLOTS);
+  readonly #count = new Uint16Array(QUEUE_SLOTS);
+  #len = 0;
+  #head = 0;
+  total = 0;
+  index = 0;
+
+  clear(): void {
+    this.#len = 0;
+    this.#head = 0;
+    this.total = 0;
+  }
+
+  push(kind: number, index: number, count: number): void {
+    const n = Math.floor(count);
+    if (n <= 0 || this.#len >= QUEUE_SLOTS) return;
+    this.#kind[this.#len] = kind;
+    this.#index[this.#len] = index;
+    this.#count[this.#len] = Math.min(n, 65535);
+    this.#len++;
+    this.total += n;
+  }
+
+  next(): number {
+    while (this.#head < this.#len && (this.#count[this.#head] ?? 0) === 0) this.#head++;
+    if (this.#head >= this.#len) return -1;
+    this.#count[this.#head] = (this.#count[this.#head] ?? 1) - 1;
+    this.index = this.#index[this.#head] ?? 0;
+    return this.#kind[this.#head] ?? -1;
+  }
+}
+
+type TubeKey = 1 | 2 | 3 | 4 | 5 | 'starboard' | 'port' | 'stern';
 
 interface TrailSample {
   x: number;
@@ -38,10 +109,12 @@ interface TrailSample {
 
 interface TorpedoVisual {
   readonly id: number;
+  readonly tube: TubeKey;
   readonly root: TransformNode;
   readonly bodyMesh: Mesh;
   readonly noseMesh: Mesh;
-  readonly propMesh: Mesh;
+  readonly propForeMesh: Mesh;
+  readonly propAftMesh: Mesh;
   readonly underwaterTrailMesh: Mesh;
   readonly surfaceWakeMesh: Mesh;
   readonly uwPositions: Float32Array;
@@ -56,15 +129,36 @@ interface TorpedoVisual {
   lastZ: number;
   propAngle: number;
   uvScroll: number;
+  cavitationCarry: number;
+  tailX: number;
+  tailY: number;
+  tailZ: number;
+  dirX: number;
+  dirZ: number;
   initialized: boolean;
 }
 
-interface MuzzleBurstEffect {
-  readonly root: TransformNode;
-  readonly puffs: Mesh[];
-  readonly offsetsX: Float32Array;
-  readonly offsetsZ: Float32Array;
+/** Pooled compressed-air ejection plume anchored to a launch muzzle. */
+interface LaunchPlume {
+  active: boolean;
+  tube: TubeKey;
   ageS: number;
+  /** World muzzle position at launch (updated during early tube bleed). */
+  x: number;
+  y: number;
+  z: number;
+  /** Unit world firing direction. */
+  dirX: number;
+  dirY: number;
+  dirZ: number;
+  /** Seconds after launch when the rising air slug reaches the wave surface. */
+  breachDelayS: number;
+  /** Fractional emission accumulators (allocation-free). */
+  jetCarry: number;
+  bubbleCarry: number;
+  boilCarry: number;
+  /** True once the secondary tail-clear compressed-air surge has fired. */
+  tailSurgeFired: boolean;
 }
 
 interface TorpedoGeometryCache {
@@ -83,48 +177,72 @@ function getTorpedoGeometry(): TorpedoGeometryCache {
   const hullFirst = lathe(
     body,
     [
-      [0.09, -3.55],
-      [0.16, -3.05],
-      [0.245, -2.15],
+      [0.085, -3.56],
+      [0.145, -3.12],
+      [0.242, -2.18],
       [0.266, -1.55],
       [0.266, 2.25],
       [0, 2.26],
     ],
-    14,
+    16,
   );
   body.place({ rx: Math.PI / 2 }, hullFirst);
 
-  // Cruciform tail stabilizing fins & guard ring.
-  const hFin = box(body, 0.56, 0.035, 0.72, 0.01, 1);
-  body.place({ z: -3.05 }, hFin);
-  const vFin = box(body, 0.035, 0.56, 0.72, 0.01, 1);
-  body.place({ z: -3.05 }, vFin);
+  // Cruciform tail stabilizing fins & small control rudder tabs.
+  const hFin = box(body, 0.56, 0.032, 0.72, 0.008, 1);
+  body.place({ z: -3.02 }, hFin);
+  const vFin = box(body, 0.032, 0.56, 0.72, 0.008, 1);
+  body.place({ z: -3.02 }, vFin);
 
-  // Warhead nose (bronze/dark metallic ogive + impact whiskers).
+  // Protective cylindrical tail shroud ring encircling the cruciform fins.
+  const shroudRing = (rz: number, r: number): Vec3[] => {
+    const pts: Vec3[] = [];
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      pts.push(vec3(Math.cos(a) * r, Math.sin(a) * r, rz));
+    }
+    return pts;
+  };
+  const rOut = 0.275;
+  const rIn = 0.252;
+  const zAft = -3.38;
+  const zFore = -3.12;
+  loft(body, [shroudRing(zAft, rOut), shroudRing(zFore, rOut)], { closed: true, flip: true });
+  loft(body, [shroudRing(zAft, rIn), shroudRing(zFore, rIn)], { closed: true, flip: false });
+  loft(body, [shroudRing(zAft, rOut), shroudRing(zAft, rIn)], { closed: true, flip: false });
+  loft(body, [shroudRing(zFore, rOut), shroudRing(zFore, rIn)], { closed: true, flip: true });
+
+  // Warhead nose (bronze/metallic ogive + magnetic/contact pistol + 4 contact whiskers).
   const nose = new MeshBuilder();
   const noseFirst = lathe(
     nose,
     [
       [0.266, 2.24],
-      [0.26, 2.85],
-      [0.225, 3.22],
-      [0.14, 3.48],
-      [0.05, 3.58],
-      [0, 3.6],
+      [0.261, 2.86],
+      [0.226, 3.24],
+      [0.145, 3.49],
+      [0.055, 3.59],
+      [0, 3.61],
     ],
-    14,
+    16,
   );
   nose.place({ rx: Math.PI / 2 }, noseFirst);
-  const pistol = cylinder(nose, 0.035, 3.55, 3.7, 8);
+  const pistol = cylinder(nose, 0.038, 3.54, 3.7, 10);
   nose.place({ rx: Math.PI / 2 }, pistol);
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    const whisker = box(nose, 0.012, 0.095, 0.012);
+    nose.place({ y: 0.04, rx: 0.45 }, whisker);
+    nose.place({ rz: a, z: 3.64 }, whisker);
+  }
 
-  // Mini spinning brass tail propeller blades.
+  // Four-blade brass tail propeller (instanced twice for counter-rotating twin screws).
   const prop = new MeshBuilder();
-  const hub = cylinder(prop, 0.065, -0.14, 0.14, 8);
+  const hub = cylinder(prop, 0.062, -0.075, 0.075, 10);
   prop.place({ rx: Math.PI / 2 }, hub);
   for (let i = 0; i < 4; i++) {
-    const blade = box(prop, 0.09, 0.24, 0.025);
-    prop.place({ y: 0.13, ry: 0.35 }, blade);
+    const blade = box(prop, 0.085, 0.21, 0.02, 0.004, 1);
+    prop.place({ y: 0.125, ry: 0.42 }, blade);
     prop.place({ rz: (i / 4) * Math.PI * 2 }, blade);
   }
 
@@ -137,10 +255,10 @@ function getTorpedoGeometry(): TorpedoGeometryCache {
 }
 
 /**
- * Decoupled renderer for underwater test torpedoes, aerated bubble wakes and muzzle
- * launch bursts. Impacts are handed to the fleet, whose naval effects draw the explosion.
- * Reuses geometry and GPU materials, avoids per-frame allocations in steady state, and
- * disposes expired effects.
+ * Decoupled renderer for underwater G7 torpedoes, realistic tube emergence, pooled
+ * compressed-air pneumatic launch plumes, shutter-opening bubbles, aerated cavitation wakes
+ * and surface boils. Impacts are handed to the fleet; launch audio cues flow to the sink.
+ * Reuses geometry, textures and particle pools with zero per-frame allocations in steady state.
  */
 export class TorpedoRenderer {
   readonly #scene: Scene;
@@ -149,18 +267,36 @@ export class TorpedoRenderer {
   readonly #bodyMat: PBRMaterial;
   readonly #brassMat: PBRMaterial;
   readonly #bubbleTex: RawTexture;
+  readonly #cloudParticleTex: RawTexture;
+  readonly #bubbleParticleTex: RawTexture;
   readonly #uwTrailMat: StandardMaterial;
   readonly #surfWakeMat: StandardMaterial;
-  readonly #bubbleMat: StandardMaterial;
+
+  readonly #jetSystem: ParticleSystem;
+  readonly #bubbleSystem: ParticleSystem;
+  readonly #boilSystem: ParticleSystem;
 
   readonly #torpedoes = new Map<number, TorpedoVisual>();
+  readonly #torpedoList: TorpedoVisual[] = [];
   readonly #prevById = new Map<number, TorpedoState>();
   readonly #activeIds = new Set<number>();
-  readonly #muzzleBursts: MuzzleBurstEffect[] = [];
+  readonly #plumes: LaunchPlume[];
+  readonly #jetQueue = new TorpedoSpawnQueue();
+  readonly #bubbleQueue = new TorpedoSpawnQueue();
+  readonly #boilQueue = new TorpedoSpawnQueue();
+
   readonly #tmpMuzzlePos = new Vector3();
+  readonly #tmpMuzzleDir = new Vector3();
+  readonly #doorMuzzlePos = new Float32Array(5 * 3);
+  readonly #doorMuzzleDir = new Float32Array(5 * 3);
+
+  #spawnTimeS = 0;
+  #doorBubbleCarry = 0;
+  #doorTubeCursor = 0;
 
   #lastSeenImpactId = 0;
   #wakesEnabled: boolean;
+  #fxScale: number;
   #disposed = false;
 
   constructor(
@@ -172,22 +308,25 @@ export class TorpedoRenderer {
     this.#scene = scene;
     this.#waves = waves;
     this.#wakesEnabled = profile.wakeAndFoam;
+    this.#fxScale = profile.diveEffectsScale;
     this.#geom = getTorpedoGeometry();
 
     // Shared PBR torpedo materials.
     this.#bodyMat = new PBRMaterial('torpedoBodyMat', scene);
-    this.#bodyMat.albedoColor = new Color3(0.24, 0.27, 0.3);
-    this.#bodyMat.metallic = 0.78;
-    this.#bodyMat.roughness = 0.38;
+    this.#bodyMat.albedoColor = new Color3(0.22, 0.25, 0.28);
+    this.#bodyMat.metallic = 0.82;
+    this.#bodyMat.roughness = 0.34;
     this.#bodyMat.maxSimultaneousLights = 2;
 
     this.#brassMat = new PBRMaterial('torpedoBrassMat', scene);
-    this.#brassMat.albedoColor = new Color3(0.68, 0.5, 0.26);
-    this.#brassMat.metallic = 0.9;
-    this.#brassMat.roughness = 0.32;
+    this.#brassMat.albedoColor = new Color3(0.72, 0.54, 0.28);
+    this.#brassMat.metallic = 0.92;
+    this.#brassMat.roughness = 0.28;
     this.#brassMat.maxSimultaneousLights = 2;
 
     this.#bubbleTex = createBubbleTrailTexture(scene);
+    this.#cloudParticleTex = atlasToTexture('torpedoCloudTex', cloudAtlas(64, 4109), scene);
+    this.#bubbleParticleTex = atlasToTexture('torpedoBubbleTex', bubbleAtlas(32, 4409), scene);
 
     // Underwater aerated bubble trail ribbon material.
     this.#uwTrailMat = new StandardMaterial('torpedoUwTrailMat', scene);
@@ -213,13 +352,86 @@ export class TorpedoRenderer {
     this.#surfWakeMat.disableDepthWrite = true;
     this.#surfWakeMat.alpha = 0.78;
 
-    // Muzzle-burst bubbles.
-    this.#bubbleMat = createUnlitEffectMat(
-      'muzzleBubbleMat',
+    this.#plumes = Array.from({ length: MAX_LAUNCH_PLUMES }, () => ({
+      active: false,
+      tube: 1,
+      ageS: 0,
+      x: 0,
+      y: 0,
+      z: 0,
+      dirX: 0,
+      dirY: 0,
+      dirZ: 1,
+      breachDelayS: 0.8,
+      jetCarry: 0,
+      bubbleCarry: 0,
+      boilCarry: 0,
+      tailSurgeFired: false,
+    }));
+
+    // 1. High-pressure compressed-air aerated mist / foam jet erupting from the tube muzzle.
+    this.#jetSystem = createParticlePool(
       scene,
-      new Color3(0.76, 0.9, 0.94),
-      0.58,
+      'torpedoLaunchJet',
+      CAPACITY_JET,
+      this.#cloudParticleTex,
+      2,
     );
+    this.#jetSystem.minLifeTime = 0.85;
+    this.#jetSystem.maxLifeTime = 2.0;
+    this.#jetSystem.minSize = 0.34;
+    this.#jetSystem.maxSize = 0.72;
+    this.#jetSystem.addSizeGradient(0, 0.55);
+    this.#jetSystem.addSizeGradient(0.35, 1.55);
+    this.#jetSystem.addSizeGradient(1, 2.75);
+    this.#jetSystem.addDragGradient(0, 0.62);
+    this.#jetSystem.addDragGradient(0.4, 0.78);
+    this.#jetSystem.addDragGradient(1, 0.88);
+    this.#jetSystem.gravity.set(0, 1.65, 0);
+    this.#jetSystem.minAngularSpeed = -2.2;
+    this.#jetSystem.maxAngularSpeed = 2.2;
+    this.#jetSystem.startPositionFunction = this.#spawnJetParticle;
+
+    // 2. Crisp varied-size bubbles (compressed-air slug, moving shutter doors & prop cavitation).
+    this.#bubbleSystem = createParticlePool(
+      scene,
+      'torpedoLaunchBubbles',
+      CAPACITY_BUBBLES,
+      this.#bubbleParticleTex,
+      2,
+    );
+    this.#bubbleSystem.minLifeTime = 1.2;
+    this.#bubbleSystem.maxLifeTime = 4.4;
+    this.#bubbleSystem.minSize = 0.05;
+    this.#bubbleSystem.maxSize = 0.28;
+    this.#bubbleSystem.addSizeGradient(0, 0.65);
+    this.#bubbleSystem.addSizeGradient(0.4, 1.0);
+    this.#bubbleSystem.addSizeGradient(1, 1.2);
+    this.#bubbleSystem.addDragGradient(0, 0.52);
+    this.#bubbleSystem.addDragGradient(0.35, 0.74);
+    this.#bubbleSystem.addDragGradient(1, 0.84);
+    this.#bubbleSystem.gravity.set(0, 2.1, 0);
+    this.#bubbleSystem.startPositionFunction = this.#spawnBubbleParticle;
+
+    // 3. Whitewater surface boil when the compressed-air slug breaches the waves.
+    this.#boilSystem = createParticlePool(
+      scene,
+      'torpedoSurfaceBoil',
+      CAPACITY_BOIL,
+      this.#cloudParticleTex,
+      2,
+    );
+    this.#boilSystem.minLifeTime = 1.1;
+    this.#boilSystem.maxLifeTime = 2.4;
+    this.#boilSystem.minSize = 0.75;
+    this.#boilSystem.maxSize = 1.65;
+    this.#boilSystem.addSizeGradient(0, 0.45);
+    this.#boilSystem.addSizeGradient(0.4, 1.25);
+    this.#boilSystem.addSizeGradient(1, 2.0);
+    this.#boilSystem.addDragGradient(0, 0.45);
+    this.#boilSystem.addDragGradient(1, 0.82);
+    this.#boilSystem.startPositionFunction = this.#spawnBoilParticle;
+
     this.applyLighting(lighting);
   }
 
@@ -229,6 +441,7 @@ export class TorpedoRenderer {
 
   setQuality(profile: QualityProfile): void {
     this.#wakesEnabled = profile.wakeAndFoam;
+    this.#fxScale = profile.diveEffectsScale;
     for (const vis of this.#torpedoes.values()) {
       vis.surfaceWakeMesh.setEnabled(this.#wakesEnabled);
     }
@@ -236,12 +449,29 @@ export class TorpedoRenderer {
 
   applyLighting(lighting: LightingConfig): void {
     this.#surfWakeMat.emissiveColor.copyFrom(lighting.foamColor);
-    const uwScale = lighting.id === 'night' ? 0.42 : 0.9;
+    const uwScale = lighting.id === 'night' ? 0.44 : 0.92;
     this.#uwTrailMat.emissiveColor.set(0.72 * uwScale, 0.86 * uwScale, 0.9 * uwScale);
-    this.#bubbleMat.emissiveColor.set(0.74 * uwScale, 0.88 * uwScale, 0.92 * uwScale);
+
+    const foam = lighting.foamColor;
+    const water = lighting.underwaterFog;
+    setParticleFade(
+      this.#jetSystem,
+      0.72 * uwScale + water.r * 0.25,
+      0.86 * uwScale + water.g * 0.25,
+      0.92 * uwScale + water.b * 0.25,
+      0.56,
+    );
+    setParticleFade(
+      this.#bubbleSystem,
+      0.66 * uwScale + water.r * 0.35,
+      0.8 * uwScale + water.g * 0.35,
+      0.88 * uwScale + water.b * 0.35,
+      0.72,
+    );
+    setParticleFade(this.#boilSystem, foam.r, foam.g, foam.b, 0.58);
   }
 
-  /** Synchronizes active torpedoes, trails and launch bursts; hands new impacts to the fleet. */
+  /** Synchronizes active torpedoes, tube emergence, pneumatic plumes, door bubbles and impacts. */
   update(
     prevTorpedoes: readonly TorpedoState[],
     currTorpedoes: readonly TorpedoState[],
@@ -251,8 +481,21 @@ export class TorpedoRenderer {
     simDt: number,
     uboat: Uboat,
     fleet: NavalFleetRenderer,
+    doorMoving = false,
+    onSound?: NavalSoundSink,
   ): void {
     if (this.#disposed) return;
+
+    this.#spawnTimeS = timeS;
+    this.#jetQueue.clear();
+    this.#bubbleQueue.clear();
+    this.#boilQueue.clear();
+    this.#torpedoList.length = 0;
+
+    const step = simDt > 0 ? PARTICLE_STEP_S : 0;
+    this.#jetSystem.updateSpeed = step;
+    this.#bubbleSystem.updateSpeed = step;
+    this.#boilSystem.updateSpeed = step;
 
     // 1. Index previous torpedo states for smooth sub-tick interpolation.
     this.#prevById.clear();
@@ -261,38 +504,105 @@ export class TorpedoRenderer {
       if (t) this.#prevById.set(t.id, t);
     }
 
-    // 2. Spawn/update active torpedo meshes and bubble trails.
+    // 2. Spawn/update active torpedo meshes, smooth tube emergence and cavitation trails.
     this.#activeIds.clear();
     for (let i = 0; i < currTorpedoes.length; i++) {
       const curr = currTorpedoes[i];
       if (!curr) continue;
       this.#activeIds.add(curr.id);
 
+      const tube: TubeKey = curr.tubeIndex ?? curr.tubeSide;
       let vis = this.#torpedoes.get(curr.id);
       if (!vis) {
-        vis = this.#createTorpedoVisual(curr);
+        vis = this.#createTorpedoVisual(curr, tube);
         this.#torpedoes.set(curr.id, vis);
-        uboat.getTorpedoMuzzleWorldPosition(curr.tubeSide, this.#tmpMuzzlePos);
-        this.#spawnMuzzleBurst(this.#tmpMuzzlePos);
+        uboat.getTorpedoMuzzleWorldPose(tube, this.#tmpMuzzlePos, this.#tmpMuzzleDir);
+        this.#spawnLaunchPlume(tube, this.#tmpMuzzlePos, this.#tmpMuzzleDir, timeS);
+        onSound?.(
+          'torpedoLaunch',
+          this.#tmpMuzzlePos.x,
+          this.#tmpMuzzlePos.y,
+          this.#tmpMuzzlePos.z,
+          1,
+        );
       }
 
       const prev = this.#prevById.get(curr.id) ?? curr;
-      const x = prev.positionM.x + (curr.positionM.x - prev.positionM.x) * alpha;
-      const z = prev.positionM.z + (curr.positionM.z - prev.positionM.z) * alpha;
+      const simX = prev.positionM.x + (curr.positionM.x - prev.positionM.x) * alpha;
+      const simZ = prev.positionM.z + (curr.positionM.z - prev.positionM.z) * alpha;
       const depthM = prev.depthM + (curr.depthM - prev.depthM) * alpha;
-      const y = depthToWorldY(depthM);
+      const simY = depthToWorldY(depthM);
+      const ageS = prev.ageS + (curr.ageS - prev.ageS) * alpha;
       const headingRad = curr.headingDeg * DEG_TO_RAD;
+      const sinH = Math.sin(headingRad);
+      const cosH = Math.cos(headingRad);
 
-      // Subtle pitch reflecting depth stabilization dive/climb.
+      // Smoothly slide the eel straight out of its 533 mm tube bore during the first 0.65 s,
+      // locked to the boat's actual muzzle pose so it never teleports ahead of the bow or clips.
+      let x = simX;
+      let y = simY;
+      let z = simZ;
       const depthError = curr.targetDepthM - depthM;
-      const pitchRad = clamp(depthError * 0.045, -0.18, 0.18);
+      let pitchRad = clamp(depthError * 0.045, -0.18, 0.18);
+
+      if (ageS < TORPEDO_EMERGENCE_S) {
+        uboat.getTorpedoMuzzleWorldPose(vis.tube, this.#tmpMuzzlePos, this.#tmpMuzzleDir);
+        const u = clamp(ageS / TORPEDO_EMERGENCE_S, 0, 1);
+        const blendToSim = smoothstep(0.18, 1, u);
+        // Quadratic ease-out slide: initial compressed-air impulse accelerates the eel out of the bore.
+        const slideDistM = curr.speedMps * ageS + 2.4 * ageS * ageS - TORPEDO_RECESS_OFFSET_M;
+        const tubeX = this.#tmpMuzzlePos.x + this.#tmpMuzzleDir.x * slideDistM;
+        const tubeY = this.#tmpMuzzlePos.y + this.#tmpMuzzleDir.y * slideDistM;
+        const tubeZ = this.#tmpMuzzlePos.z + this.#tmpMuzzleDir.z * slideDistM;
+        x = tubeX + (simX - tubeX) * blendToSim;
+        y = tubeY + (simY - tubeY) * blendToSim;
+        z = tubeZ + (simZ - tubeZ) * blendToSim;
+        const tubePitch = -Math.asin(clamp(this.#tmpMuzzleDir.y, -0.5, 0.5));
+        pitchRad = tubePitch + (pitchRad - tubePitch) * blendToSim;
+      }
 
       vis.root.position.set(x, y, z);
       vis.root.rotation.set(pitchRad, headingRad, 0);
-      vis.propAngle = (vis.propAngle + curr.speedMps * simDt * 3.8) % (Math.PI * 2);
-      vis.propMesh.rotation.z = vis.propAngle;
 
-      this.#updateTorpedoTrails(vis, x, y, z, depthM, headingRad, curr.speedMps, timeS, simDt);
+      // Twin counter-rotating brass propellers spin up as the torpedo clears the tube.
+      const spinFactor = smoothstep(0.05, 0.45, ageS);
+      vis.propAngle =
+        (vis.propAngle + curr.speedMps * simDt * (1.2 + 3.2 * spinFactor)) % (Math.PI * 2);
+      vis.propForeMesh.rotation.z = vis.propAngle;
+      vis.propAftMesh.rotation.z = -vis.propAngle * 1.05;
+
+      // Tail world position for wake ribbon and cavitation bubble emission.
+      vis.tailX = x - sinH * 3.7;
+      vis.tailY = y + Math.sin(pitchRad) * 3.7;
+      vis.tailZ = z - cosH * 3.7;
+      vis.dirX = sinH;
+      vis.dirZ = cosH;
+
+      const wakeStrength = smoothstep(WAKE_IGNITE_AGE_S, 0.62, ageS);
+      this.#updateTorpedoTrails(
+        vis,
+        x,
+        y,
+        z,
+        depthM,
+        headingRad,
+        curr.speedMps,
+        wakeStrength,
+        timeS,
+        simDt,
+      );
+
+      // Emit crisp 3D cavitation micro-bubbles from the spinning twin brass screws.
+      const visIndex = this.#torpedoList.length;
+      this.#torpedoList.push(vis);
+      if (simDt > 0 && wakeStrength > 0.05 && this.#fxScale > 0) {
+        vis.cavitationCarry += 38 * wakeStrength * this.#fxScale * simDt;
+        const n = Math.floor(vis.cavitationCarry);
+        if (n > 0) {
+          vis.cavitationCarry -= n;
+          this.#bubbleQueue.push(K_PROP, visIndex, n);
+        }
+      }
     }
 
     // 3. Clean up expired or impacted torpedo entities immediately.
@@ -311,8 +621,16 @@ export class TorpedoRenderer {
       fleet.notifyImpact(impact);
     }
 
-    // 5. Step and clean up transient muzzle bursts.
-    this.#updateMuzzleBursts(simDt);
+    // 5. Advance pooled compressed-air launch plumes and emit shutter-opening bubbles.
+    if (simDt > 0 && this.#fxScale > 0) {
+      this.#updateLaunchPlumes(simDt, uboat);
+      if (doorMoving) this.#emitDoorBubbles(simDt, uboat);
+    }
+
+    // 6. Flush per-frame manual particle budgets into the pooled Babylon systems.
+    this.#jetSystem.manualEmitCount = this.#jetQueue.total;
+    this.#bubbleSystem.manualEmitCount = this.#bubbleQueue.total;
+    this.#boilSystem.manualEmitCount = this.#boilQueue.total;
   }
 
   dispose(): void {
@@ -320,12 +638,15 @@ export class TorpedoRenderer {
     this.#disposed = true;
     for (const vis of this.#torpedoes.values()) this.#disposeTorpedoVisual(vis);
     this.#torpedoes.clear();
-    for (const burst of this.#muzzleBursts) burst.root.dispose(false, false);
-    this.#muzzleBursts.length = 0;
+    this.#jetSystem.dispose(false);
+    this.#bubbleSystem.dispose(false);
+    this.#boilSystem.dispose(false);
     this.#bubbleTex.dispose();
+    this.#cloudParticleTex.dispose();
+    this.#bubbleParticleTex.dispose();
   }
 
-  #createTorpedoVisual(state: TorpedoState): TorpedoVisual {
+  #createTorpedoVisual(state: TorpedoState, tube: TubeKey): TorpedoVisual {
     const root = new TransformNode(`torpedo_${state.id}`, this.#scene);
     root.rotationQuaternion = null;
 
@@ -341,12 +662,20 @@ export class TorpedoRenderer {
     noseMesh.parent = root;
     noseMesh.isPickable = false;
 
-    const propMesh = new Mesh(`torpedo_${state.id}_prop`, this.#scene);
-    applyMeshData(propMesh, this.#geom.prop);
-    propMesh.material = this.#brassMat;
-    propMesh.parent = root;
-    propMesh.position.set(0, 0, -3.62);
-    propMesh.isPickable = false;
+    const propForeMesh = new Mesh(`torpedo_${state.id}_prop`, this.#scene);
+    applyMeshData(propForeMesh, this.#geom.prop);
+    propForeMesh.material = this.#brassMat;
+    propForeMesh.parent = root;
+    propForeMesh.position.set(0, 0, -3.54);
+    propForeMesh.isPickable = false;
+
+    const propAftMesh = new Mesh(`torpedo_${state.id}_propAft`, this.#scene);
+    applyMeshData(propAftMesh, this.#geom.prop);
+    propAftMesh.material = this.#brassMat;
+    propAftMesh.parent = root;
+    propAftMesh.position.set(0, 0, -3.68);
+    propAftMesh.scaling.set(0.92, 0.92, -0.92);
+    propAftMesh.isPickable = false;
 
     // Crossed twin-plane underwater trail (horizontal + vertical ribbons = 4 verts/node).
     const uwVerts = TRAIL_NODES * 4;
@@ -362,6 +691,7 @@ export class TorpedoRenderer {
       uwColors,
       buildCrossedStripIndices(TRAIL_NODES),
     );
+    underwaterTrailMesh.setEnabled(false);
 
     // Surface foam track above shallow torpedoes (2 verts/node).
     const surfVerts = TRAIL_NODES * 2;
@@ -377,7 +707,7 @@ export class TorpedoRenderer {
       surfColors,
       buildFlatStripIndices(TRAIL_NODES),
     );
-    surfaceWakeMesh.setEnabled(this.#wakesEnabled);
+    surfaceWakeMesh.setEnabled(false);
 
     const samples: TrailSample[] = Array.from({ length: TRAIL_NODES }, () => ({
       x: state.positionM.x,
@@ -390,10 +720,12 @@ export class TorpedoRenderer {
 
     return {
       id: state.id,
+      tube,
       root,
       bodyMesh,
       noseMesh,
-      propMesh,
+      propForeMesh,
+      propAftMesh,
       underwaterTrailMesh,
       surfaceWakeMesh,
       uwPositions,
@@ -408,6 +740,12 @@ export class TorpedoRenderer {
       lastZ: state.positionM.z,
       propAngle: 0,
       uvScroll: 0,
+      cavitationCarry: 0,
+      tailX: state.positionM.x,
+      tailY: depthToWorldY(state.depthM),
+      tailZ: state.positionM.z,
+      dirX: 0,
+      dirZ: 1,
       initialized: false,
     };
   }
@@ -426,9 +764,16 @@ export class TorpedoRenderer {
     depthM: number,
     headingRad: number,
     speedMps: number,
+    wakeStrength: number,
     timeS: number,
     dt: number,
   ): void {
+    if (wakeStrength <= 0.01) {
+      vis.underwaterTrailMesh.setEnabled(false);
+      vis.surfaceWakeMesh.setEnabled(false);
+      return;
+    }
+
     const sinH = Math.sin(headingRad);
     const cosH = Math.cos(headingRad);
     const rightX = cosH;
@@ -452,14 +797,13 @@ export class TorpedoRenderer {
       }
     }
 
-    vis.uvScroll = (vis.uvScroll + dt * (0.9 + speedMps * 0.12)) % 1000;
+    vis.uvScroll = (vis.uvScroll + dt * (0.95 + speedMps * 0.12)) % 1000;
 
     for (let i = 0; i < TRAIL_NODES; i++) {
       const s = vis.samples[i];
       if (!s) continue;
       s.ageS += dt;
-      // Released underwater bubbles rise gently toward the sea surface.
-      s.y = Math.min(-0.15, s.y + dt * 0.28);
+      s.y = Math.min(-0.15, s.y + dt * 0.3);
     }
 
     const moved = Math.hypot(tailX - vis.lastX, tailZ - vis.lastZ);
@@ -479,7 +823,6 @@ export class TorpedoRenderer {
       head.ageS = 0;
     }
 
-    // Update crossed underwater bubble stream.
     const uwPos = vis.uwPositions;
     const uwUvs = vis.uwUvs;
     const uwCols = vis.uwColors;
@@ -492,11 +835,10 @@ export class TorpedoRenderer {
       const s = vis.samples[(vis.headIndex + i) % TRAIL_NODES];
       if (!s) continue;
       const t = i / (TRAIL_NODES - 1);
-      const halfW = 0.26 + t * 1.45;
+      const halfW = 0.22 + t * 1.48;
       const fade = Math.sin(Math.min(1, t * 7) * (Math.PI / 2)) * Math.pow(1 - t, 1.35);
-      const uwAlpha = clamp(fade * 0.8, 0, 1);
+      const uwAlpha = clamp(fade * 0.78 * wakeStrength, 0, 1);
 
-      // Horizontal plane vertices (indices 0, 1) and vertical plane vertices (indices 2, 3).
       const baseV = i * 4;
       for (let k = 0; k < 4; k++) {
         const v = baseV + k;
@@ -523,7 +865,7 @@ export class TorpedoRenderer {
 
       if (this.#wakesEnabled && surfStrength > 0.02) {
         const surfHalfW = 0.55 + t * 2.5;
-        const surfAlpha = clamp(fade * surfStrength * 0.62, 0, 1);
+        const surfAlpha = clamp(fade * surfStrength * 0.62 * wakeStrength, 0, 1);
         for (let side = 0; side < 2; side++) {
           const sign = side === 0 ? -1 : 1;
           const wx = s.x + s.rightX * sign * surfHalfW;
@@ -546,6 +888,7 @@ export class TorpedoRenderer {
       }
     }
 
+    vis.underwaterTrailMesh.setEnabled(true);
     vis.underwaterTrailMesh.updateVerticesData(VertexBuffer.PositionKind, uwPos);
     vis.underwaterTrailMesh.updateVerticesData(VertexBuffer.UVKind, uwUvs);
     vis.underwaterTrailMesh.updateVerticesData(VertexBuffer.ColorKind, uwCols);
@@ -559,62 +902,330 @@ export class TorpedoRenderer {
     }
   }
 
-  #spawnMuzzleBurst(origin: Vector3): void {
-    const root = new TransformNode(`muzzleBurst_${this.#muzzleBursts.length}`, this.#scene);
-    root.position.copyFrom(origin);
-    const puffs: Mesh[] = [];
-    const offsetsX = new Float32Array(4);
-    const offsetsZ = new Float32Array(4);
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * Math.PI * 2;
-      offsetsX[i] = Math.cos(a) * 0.65;
-      offsetsZ[i] = Math.sin(a) * 0.65;
-      const puff = CreateSphere(`muzzleBubble_${i}`, { diameter: 0.7, segments: 5 }, this.#scene);
-      puff.parent = root;
-      puff.material = this.#bubbleMat;
-      puff.isPickable = false;
-      puffs.push(puff);
+  #spawnLaunchPlume(tube: TubeKey, origin: Vector3, dir: Vector3, timeS: number): void {
+    // Claim a free slot or recycle the oldest active plume.
+    let slotIdx = 0;
+    for (let i = 0; i < this.#plumes.length; i++) {
+      const p = this.#plumes[i]!;
+      if (!p.active) {
+        slotIdx = i;
+        break;
+      }
+      if (p.ageS > this.#plumes[slotIdx]!.ageS) slotIdx = i;
     }
-    this.#muzzleBursts.push({ root, puffs, offsetsX, offsetsZ, ageS: 0 });
+    const slot = this.#plumes[slotIdx]!;
+
+    const surfaceY = sampleWaveHeight(origin.x, origin.z, timeS, this.#waves);
+    const depthM = Math.max(0.3, surfaceY - origin.y);
+    slot.active = true;
+    slot.tube = tube;
+    slot.ageS = 0;
+    slot.x = origin.x;
+    slot.y = origin.y;
+    slot.z = origin.z;
+    slot.dirX = dir.x;
+    slot.dirY = dir.y;
+    slot.dirZ = dir.z;
+    slot.breachDelayS = clamp(depthM / 2.25, 0.18, 2.4);
+    slot.jetCarry = 0;
+    slot.bubbleCarry = 0;
+    slot.boilCarry = 0;
+    slot.tailSurgeFired = false;
+
+    if (this.#fxScale <= 0) return;
+
+    // Immediate initial pneumatic impulse burst right out of the 533 mm muzzle mouth.
+    this.#jetQueue.push(K_PLUME, slotIdx, Math.max(8, Math.round(42 * this.#fxScale)));
+    this.#bubbleQueue.push(K_PLUME, slotIdx, Math.max(16, Math.round(95 * this.#fxScale)));
   }
 
-  #updateMuzzleBursts(dt: number): void {
-    for (let i = this.#muzzleBursts.length - 1; i >= 0; i--) {
-      const b = this.#muzzleBursts[i];
-      if (!b) continue;
-      b.ageS += dt;
-      if (b.ageS >= MUZZLE_BURST_DURATION_S) {
-        b.root.dispose(false, false);
-        this.#muzzleBursts.splice(i, 1);
+  #updateLaunchPlumes(dt: number, uboat: Uboat): void {
+    for (let i = 0; i < this.#plumes.length; i++) {
+      const p = this.#plumes[i];
+      if (!p || !p.active) continue;
+      p.ageS += dt;
+      if (p.ageS >= PLUME_DURATION_S) {
+        p.active = false;
         continue;
       }
-      const t = b.ageS / MUZZLE_BURST_DURATION_S;
-      const scale = 0.6 + t * 2.2;
-      for (let j = 0; j < b.puffs.length; j++) {
-        const puff = b.puffs[j];
-        if (!puff) continue;
-        puff.position.set((b.offsetsX[j] ?? 0) * t * 1.8, t * 2.4, (b.offsetsZ[j] ?? 0) * t * 1.8);
-        const s = scale * (1 - t * 0.35);
-        puff.scaling.set(s, s, s);
+
+      // Track the moving submarine muzzle while compressed air continues venting out of the tube.
+      if (p.ageS < 1.2) {
+        uboat.getTorpedoMuzzleWorldPose(p.tube, this.#tmpMuzzlePos, this.#tmpMuzzleDir);
+        p.x = this.#tmpMuzzlePos.x;
+        p.y = this.#tmpMuzzlePos.y;
+        p.z = this.#tmpMuzzlePos.z;
+        p.dirX = this.#tmpMuzzleDir.x;
+        p.dirY = this.#tmpMuzzleDir.y;
+        p.dirZ = this.#tmpMuzzleDir.z;
+      }
+
+      // Secondary air-slug surge right as the torpedo's tail clears the muzzle (~0.30 s).
+      if (!p.tailSurgeFired && p.ageS >= WAKE_IGNITE_AGE_S) {
+        p.tailSurgeFired = true;
+        this.#jetQueue.push(K_PLUME, i, Math.max(6, Math.round(30 * this.#fxScale)));
+        this.#bubbleQueue.push(K_PLUME, i, Math.max(12, Math.round(65 * this.#fxScale)));
+      }
+
+      // Sustained pneumatic foam jet (0..0.55 s).
+      if (p.ageS < 0.55) {
+        const decay = 1 - p.ageS / 0.55;
+        p.jetCarry += 110 * decay * this.#fxScale * dt;
+        const n = Math.floor(p.jetCarry);
+        if (n > 0) {
+          p.jetCarry -= n;
+          this.#jetQueue.push(K_PLUME, i, n);
+        }
+      }
+
+      // Dense rising bubbles & residual air leaking out of the flooded tube recess (0..2.5 s).
+      if (p.ageS < 2.5) {
+        const decay = Math.pow(1 - p.ageS / 2.5, 1.4);
+        p.bubbleCarry += 140 * decay * this.#fxScale * dt;
+        const n = Math.floor(p.bubbleCarry);
+        if (n > 0) {
+          p.bubbleCarry -= n;
+          this.#bubbleQueue.push(K_PLUME, i, n);
+        }
+      }
+
+      // Churning whitewater surface boil when the compressed-air pocket breaches the sea surface.
+      if (this.#wakesEnabled && p.ageS >= p.breachDelayS && p.ageS < p.breachDelayS + 1.9) {
+        const bt = (p.ageS - p.breachDelayS) / 1.9;
+        const boilEnv = Math.sin(Math.min(1, bt * 3.5) * (Math.PI / 2)) * (1 - bt);
+        p.boilCarry += 48 * boilEnv * this.#fxScale * dt;
+        const n = Math.floor(p.boilCarry);
+        if (n > 0) {
+          p.boilCarry -= n;
+          this.#boilQueue.push(K_PLUME, i, n);
+        }
       }
     }
   }
+
+  #emitDoorBubbles(dt: number, uboat: Uboat): void {
+    this.#doorBubbleCarry += 56 * this.#fxScale * dt;
+    const n = Math.floor(this.#doorBubbleCarry);
+    if (n <= 0) return;
+    this.#doorBubbleCarry -= n;
+    for (let k = 0; k < 5; k++) {
+      const tube = (k + 1) as 1 | 2 | 3 | 4 | 5;
+      uboat.getTorpedoMuzzleWorldPose(tube, this.#tmpMuzzlePos, this.#tmpMuzzleDir);
+      const o = k * 3;
+      this.#doorMuzzlePos[o] = this.#tmpMuzzlePos.x;
+      this.#doorMuzzlePos[o + 1] = this.#tmpMuzzlePos.y;
+      this.#doorMuzzlePos[o + 2] = this.#tmpMuzzlePos.z;
+      this.#doorMuzzleDir[o] = this.#tmpMuzzleDir.x;
+      this.#doorMuzzleDir[o + 1] = this.#tmpMuzzleDir.y;
+      this.#doorMuzzleDir[o + 2] = this.#tmpMuzzleDir.z;
+    }
+    const slot = this.#doorTubeCursor++ % 5;
+    this.#bubbleQueue.push(K_DOOR, slot, n);
+  }
+
+  // --- synchronous particle spawn functions (allocation-free, native Babylon pool) ---------
+
+  readonly #spawnJetParticle = (_world: Matrix, out: Vector3, particle: Particle): void => {
+    const kind = this.#jetQueue.next();
+    const p = kind === K_PLUME ? this.#plumes[this.#jetQueue.index] : undefined;
+    if (!p) {
+      particle.lifeTime = 0;
+      particle.size = 0;
+      return;
+    }
+    const spread = 0.28;
+    const rx = (Math.random() - 0.5) * 2;
+    const ry = (Math.random() - 0.5) * 2;
+    const rz = (Math.random() - 0.5) * 2;
+    const along = Math.random() * 0.45;
+    out.set(
+      p.x + p.dirX * along + rx * spread,
+      p.y + p.dirY * along + ry * spread,
+      p.z + p.dirZ * along + rz * spread,
+    );
+    const surfaceY = sampleWaveHeight(out.x, out.z, this.#spawnTimeS, this.#waves);
+    const depth = surfaceY - out.y;
+    if (depth < 0.08) {
+      particle.lifeTime = 0;
+      particle.size = 0;
+      return;
+    }
+    const jetSpeed = 7.5 + Math.random() * 8.5;
+    const lat = 2.6;
+    const vy = p.dirY * jetSpeed + 0.65 + ry * lat * 0.65;
+    particle.direction.set(p.dirX * jetSpeed + rx * lat, vy, p.dirZ * jetSpeed + rz * lat);
+    particle.lifeTime = Math.min(particle.lifeTime, Math.max(0.25, depth / 1.45));
+  };
+
+  readonly #spawnBubbleParticle = (_world: Matrix, out: Vector3, particle: Particle): void => {
+    const kind = this.#bubbleQueue.next();
+    if (kind === K_DOOR) {
+      const o = this.#bubbleQueue.index * 3;
+      const rx = (Math.random() - 0.5) * 0.7;
+      const ry = (Math.random() - 0.5) * 0.55;
+      const rz = (Math.random() - 0.5) * 0.7;
+      out.set(
+        (this.#doorMuzzlePos[o] ?? 0) + rx,
+        (this.#doorMuzzlePos[o + 1] ?? 0) + ry,
+        (this.#doorMuzzlePos[o + 2] ?? 0) + rz,
+      );
+      const surfaceY = sampleWaveHeight(out.x, out.z, this.#spawnTimeS, this.#waves);
+      const depth = surfaceY - out.y;
+      const rise = 0.7 + Math.random() * 0.9;
+      particle.lifeTime = depth > 0.08 ? Math.min(particle.lifeTime, depth / rise) : 0;
+      const dx = this.#doorMuzzleDir[o] ?? 0;
+      const dz = this.#doorMuzzleDir[o + 2] ?? 0;
+      particle.direction.set(
+        dx * (0.4 + Math.random() * 0.9) + (Math.random() - 0.5) * 0.8,
+        rise,
+        dz * (0.4 + Math.random() * 0.9) + (Math.random() - 0.5) * 0.8,
+      );
+      return;
+    }
+
+    if (kind === K_PROP) {
+      const v = this.#torpedoList[this.#bubbleQueue.index];
+      if (!v) {
+        particle.lifeTime = 0;
+        particle.size = 0;
+        return;
+      }
+      out.set(
+        v.tailX + (Math.random() - 0.5) * 0.28,
+        v.tailY + (Math.random() - 0.5) * 0.28,
+        v.tailZ + (Math.random() - 0.5) * 0.28,
+      );
+      const surfaceY = sampleWaveHeight(out.x, out.z, this.#spawnTimeS, this.#waves);
+      const depth = surfaceY - out.y;
+      const rise = 0.5 + Math.random() * 0.7;
+      particle.lifeTime = depth > 0.08 ? Math.min(particle.lifeTime, depth / rise) : 0;
+      particle.size *= 0.62;
+      particle.direction.set(
+        -v.dirX * (1.2 + Math.random() * 1.4) + (Math.random() - 0.5) * 0.7,
+        rise,
+        -v.dirZ * (1.2 + Math.random() * 1.4) + (Math.random() - 0.5) * 0.7,
+      );
+      return;
+    }
+
+    const p = kind === K_PLUME ? this.#plumes[this.#bubbleQueue.index] : undefined;
+    if (!p) {
+      particle.lifeTime = 0;
+      particle.size = 0;
+      return;
+    }
+    const early = p.ageS < 0.45;
+    const rx = (Math.random() - 0.5) * 2;
+    const ry = (Math.random() - 0.5) * 2;
+    const rz = (Math.random() - 0.5) * 2;
+    const along = early ? Math.random() * 1.1 : Math.random() * 0.45;
+    out.set(
+      p.x + p.dirX * along + rx * 0.32,
+      p.y + p.dirY * along + ry * 0.32,
+      p.z + p.dirZ * along + rz * 0.32,
+    );
+    const surfaceY = sampleWaveHeight(out.x, out.z, this.#spawnTimeS, this.#waves);
+    const depth = surfaceY - out.y;
+    const rise = 0.9 + Math.random() * 1.3;
+    particle.lifeTime = depth > 0.08 ? Math.min(particle.lifeTime, depth / rise) : 0;
+    const speed = early ? 5.5 + Math.random() * 9.5 : 0.6 + Math.random() * 1.8;
+    const spread = early ? 3.2 : 0.95;
+    particle.direction.set(
+      p.dirX * speed + rx * spread,
+      p.dirY * speed + rise + ry * 0.8,
+      p.dirZ * speed + rz * spread,
+    );
+  };
+
+  readonly #spawnBoilParticle = (_world: Matrix, out: Vector3, particle: Particle): void => {
+    const kind = this.#boilQueue.next();
+    const p = kind === K_PLUME ? this.#plumes[this.#boilQueue.index] : undefined;
+    if (!p) {
+      particle.lifeTime = 0;
+      particle.size = 0;
+      return;
+    }
+    const angle = Math.random() * Math.PI * 2;
+    const r = Math.random() * 1.35;
+    const cx = p.x + p.dirX * 2.2 + Math.cos(angle) * r;
+    const cz = p.z + p.dirZ * 2.2 + Math.sin(angle) * r;
+    const wy = sampleWaveHeight(cx, cz, this.#spawnTimeS, this.#waves) + 0.08;
+    out.set(cx, wy, cz);
+    const outSpeed = 0.7 + Math.random() * 1.6;
+    particle.direction.set(
+      Math.cos(angle) * outSpeed,
+      0.14 + Math.random() * 0.25,
+      Math.sin(angle) * outSpeed,
+    );
+  };
 }
 
-function createUnlitEffectMat(
-  name: string,
+function createParticlePool(
   scene: Scene,
-  color: Color3,
+  name: string,
+  capacity: number,
+  texture: RawTexture,
+  grid: number,
+): ParticleSystem {
+  const system = new ParticleSystem(name, capacity, scene);
+  system.emitter = Vector3.Zero();
+  system.particleTexture = texture;
+  system.isAnimationSheetEnabled = grid > 1;
+  if (grid > 1) {
+    system.spriteCellWidth = texture.getSize().width / grid;
+    system.spriteCellHeight = texture.getSize().height / grid;
+    system.startSpriteCellID = 0;
+    system.endSpriteCellID = grid * grid - 1;
+    system.spriteRandomStartCell = true;
+    system.spriteCellChangeSpeed = 0;
+  }
+  system.blendMode = ParticleSystem.BLENDMODE_STANDARD;
+  system.billboardMode = ParticleSystem.BILLBOARDMODE_ALL;
+  system.emitRate = 0;
+  system.manualEmitCount = 0;
+  system.minEmitPower = 1;
+  system.maxEmitPower = 1;
+  system.updateSpeed = PARTICLE_STEP_S;
+  system.disposeOnStop = false;
+  system.start();
+  return system;
+}
+
+function setParticleFade(
+  system: ParticleSystem,
+  r: number,
+  g: number,
+  b: number,
   alpha: number,
-): StandardMaterial {
-  const mat = new StandardMaterial(name, scene);
-  mat.disableLighting = true;
-  mat.diffuseColor = Color3.Black();
-  mat.specularColor = Color3.Black();
-  mat.emissiveColor = color.clone();
-  mat.alpha = alpha;
-  mat.disableDepthWrite = true;
-  return mat;
+): void {
+  const gradients = system.getColorGradients();
+  if (gradients) {
+    for (let i = gradients.length - 1; i >= 0; i--) {
+      const gr = gradients[i];
+      if (gr) system.removeColorGradient(gr.gradient);
+    }
+  }
+  system.addColorGradient(0, new Color4(r, g, b, 0));
+  system.addColorGradient(0.12, new Color4(r, g, b, alpha));
+  system.addColorGradient(0.75, new Color4(r, g, b, alpha * 0.65));
+  system.addColorGradient(1, new Color4(r, g, b, 0));
+}
+
+function atlasToTexture(name: string, atlas: TextureData, scene: Scene): RawTexture {
+  const tex = RawTexture.CreateRGBATexture(
+    atlas.data,
+    atlas.width,
+    atlas.height,
+    scene,
+    true,
+    false,
+    Texture.TRILINEAR_SAMPLINGMODE,
+  );
+  tex.name = name;
+  tex.hasAlpha = true;
+  tex.wrapU = Texture.CLAMP_ADDRESSMODE;
+  tex.wrapV = Texture.CLAMP_ADDRESSMODE;
+  return tex;
 }
 
 function applyMeshData(mesh: Mesh, data: MeshData): void {
@@ -673,7 +1284,6 @@ function buildCrossedStripIndices(rows: number): Uint32Array {
   const indices = new Uint32Array((rows - 1) * 12);
   let k = 0;
   for (let i = 0; i < rows - 1; i++) {
-    // Horizontal strip (offsets 0, 1) and vertical strip (offsets 2, 3).
     for (let plane = 0; plane < 2; plane++) {
       const off = plane * 2;
       const a = i * 4 + off;

@@ -1,6 +1,6 @@
 # Project state
 
-**Cut:** 2026-11-27. The code is the source of truth. Behaviour: [GAME_SYSTEMS](GAME_SYSTEMS.md);
+**Cut:** 2026-11-28. The code is the source of truth. Behaviour: [GAME_SYSTEMS](GAME_SYSTEMS.md);
 contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
 
 ## Milestones

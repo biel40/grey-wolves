@@ -7,8 +7,9 @@ import { STERN_TIP_Z, TYPE_VIIC_DIMENSIONS, type Side } from './typeVIIC.ts';
  *   v 0.00-0.25  port hull side (u along the length, v along the girth from the keel)
  *   v 0.25-0.50  starboard hull side
  *   v 0.50-0.75  conning tower outer skin (u around the plan outline, v up)
- *   v 0.75-1.00  u 0-0.5 generic painted metal, u 0.5-0.75 dark-painted metal (hatches,
- *                steel deck ends), u 0.75-1 weathered paint (gun, small fittings)
+ *   v 0.75-1.00  u 0-0.25 generic upper paint, u 0.25-0.50 lower anti-fouling hull paint
+ *                (rudders, planes, struts, stern fairing), u 0.5-0.75 dark-painted metal
+ *                (hatches, steel deck ends), u 0.75-1 weathered upper paint (gun, fittings)
  * Fittings palette (second small texture, one material): solid swatches for metals,
  * porcelain, rubber and glass.
  */
@@ -48,7 +49,8 @@ export const ATLAS = Object.freeze({
   hullPort: region(0, 0, 1, 0.25),
   hullStarboard: region(0, 0.25, 1, 0.5),
   tower: region(0, 0.5, 1, 0.75),
-  genericPaint: region(0, 0.75, 0.5, 1),
+  genericPaint: region(0, 0.75, 0.25, 1),
+  lowerHullPaint: region(0.25, 0.75, 0.5, 1),
   darkPaint: region(0.5, 0.75, 0.75, 1),
   weatheredPaint: region(0.75, 0.75, 1, 1),
 });
@@ -117,11 +119,11 @@ export interface Swatch {
 
 export const SWATCHES = Object.freeze({
   /** Greased, darkened steel: gun barrel and breech. */
-  gunSteel: { cell: 0, color: [58, 60, 62], roughness: 0.42, metallic: 0.85 },
+  gunSteel: { cell: 0, color: [54, 57, 60], roughness: 0.38, metallic: 0.86 },
   /** Galvanised wire rope (jumping wires, railing wires). */
-  wireRope: { cell: 1, color: [96, 98, 98], roughness: 0.55, metallic: 0.8 },
-  /** Manganese bronze propellers, sea-dulled. */
-  bronze: { cell: 2, color: [146, 108, 66], roughness: 0.38, metallic: 1 },
+  wireRope: { cell: 1, color: [96, 98, 98], roughness: 0.52, metallic: 0.8 },
+  /** Manganese bronze propellers, sea-dulled warm olive-bronze. */
+  bronze: { cell: 2, color: [134, 98, 60], roughness: 0.46, metallic: 0.88 },
   /** Brown-glazed porcelain insulators. */
   porcelain: { cell: 3, color: [104, 62, 40], roughness: 0.22, metallic: 0 },
   rubber: { cell: 4, color: [24, 24, 24], roughness: 0.9, metallic: 0 },

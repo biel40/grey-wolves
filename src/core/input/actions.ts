@@ -1,6 +1,6 @@
 /**
- * Semantic input actions. Devices (keyboard, touch buttons, later gamepad) are
- * translated into these; game code never looks at raw key codes.
+ * Semantic input actions. Devices (keyboard, touch buttons, on-screen HUD controls, later
+ * gamepad) are translated into these; game code never looks at raw key codes.
  */
 export const HELM_ACTIONS = [
   'speedUp',
@@ -19,24 +19,80 @@ export const BOAT_ACTIONS = [
   'crashDive',
 ] as const;
 
+/** Engine-telegraph positions, astern full to ahead flank (see `ENGINE_ORDERS`). */
+export const ENGINE_ORDER_ACTIONS = [
+  'engineAsternFull',
+  'engineAsternStandard',
+  'engineAsternHalf',
+  'engineAsternSlow',
+  'engineStop',
+  'engineAheadSlow',
+  'engineAheadHalf',
+  'engineAheadStandard',
+  'engineAheadFull',
+  'engineAheadFlank',
+] as const;
+
+/** One-shot depth orders (surface, dive, periscope depth, hold the current depth). */
+export const DEPTH_ORDER_ACTIONS = ['orderSurface', 'orderDive', 'orderPeriscopeDepth', 'orderHoldDepth'] as const;
+
+/** Station selection (F-keys and letter alternatives). */
+export const STATION_ACTIONS = [
+  'stationCommand',
+  'stationBridge',
+  'stationPeriscope',
+  'stationChart',
+  'stationHydrophone',
+  'stationWeapons',
+  'stationCrew',
+  'stationOrders',
+  'stationLog',
+  'stationComms',
+] as const;
+
+/** Optics: train the bridge/periscope view and change magnification. */
+export const VIEW_ACTIONS = ['trainLeft', 'trainRight', 'opticZoom', 'binoculars'] as const;
+
 export const CAMERA_ACTIONS = ['cameraBoost', 'cameraPrecision'] as const;
 
 export const SYSTEM_ACTIONS = [
   'toggleFreeRoam',
   'cycleCamera',
   'togglePause',
+  'tacticalPause',
+  'timeFaster',
+  'timeSlower',
+  'toggleHud',
+  'toggleIllumination',
+  'help',
   'toggleDebug',
 ] as const;
 
 export type HelmAction = (typeof HELM_ACTIONS)[number];
 export type BoatAction = (typeof BOAT_ACTIONS)[number];
+export type EngineOrderAction = (typeof ENGINE_ORDER_ACTIONS)[number];
+export type DepthOrderAction = (typeof DEPTH_ORDER_ACTIONS)[number];
+export type StationAction = (typeof STATION_ACTIONS)[number];
+export type ViewAction = (typeof VIEW_ACTIONS)[number];
 export type CameraAction = (typeof CAMERA_ACTIONS)[number];
 export type SystemAction = (typeof SYSTEM_ACTIONS)[number];
-export type InputAction = HelmAction | BoatAction | CameraAction | SystemAction;
+export type InputAction =
+  | HelmAction
+  | BoatAction
+  | EngineOrderAction
+  | DepthOrderAction
+  | StationAction
+  | ViewAction
+  | CameraAction
+  | SystemAction;
 
 export const ALL_ACTIONS: readonly InputAction[] = [
   ...HELM_ACTIONS,
   ...BOAT_ACTIONS,
+  ...ENGINE_ORDER_ACTIONS,
+  ...DEPTH_ORDER_ACTIONS,
+  ...STATION_ACTIONS,
+  ...VIEW_ACTIONS,
   ...CAMERA_ACTIONS,
   ...SYSTEM_ACTIONS,
 ];
@@ -70,6 +126,12 @@ export class ActionState implements ActionSource {
 
   release(action: InputAction, sourceId: string): void {
     this.#holders.get(action)?.delete(sourceId);
+  }
+
+  /** One press immediately followed by a release (on-screen buttons). */
+  trigger(action: InputAction, sourceId = 'ui'): void {
+    this.press(action, sourceId);
+    this.release(action, sourceId);
   }
 
   /** Releases everything held (e.g. window lost focus). Pending presses are kept. */

@@ -12,7 +12,7 @@ import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { Scene } from '@babylonjs/core/scene';
 import type { LightingConfig } from './lighting.ts';
 
-const ENV_CUBE_SIZE = 32;
+const ENV_CUBE_SIZE = 64;
 
 /**
  * Sky dome, directional/hemispheric lights, offline procedural PBR environment
@@ -269,9 +269,15 @@ function createProceduralEnvironmentCube(scene: Scene, lighting: LightingConfig)
           b = lerp(lerp(horizonHaze.b, skyLowerBand.b, t1), skyZenith.b, t2);
           const sunDot = Math.max(0, dx * sunX + dy * sunY + dz * sunZ);
           const lobe = Math.pow(sunDot, 16) * sunIntensity * 0.45;
-          r += sunColor.r * lobe;
-          g += sunColor.g * lobe;
-          b += sunColor.b * lobe;
+          const glint = Math.pow(sunDot, 96) * sunIntensity * 0.65;
+          // Subtle Atlantic overcast cloud-band variation so metallic reflections feel organic.
+          const cloud =
+            (Math.sin(dx * 5.2 + dz * 3.7) * Math.cos(dz * 4.1 - dy * 7.3) * 0.5 + 0.5) *
+            (1 - Math.min(1, dy * 1.4)) *
+            0.09;
+          r += sunColor.r * (lobe + glint) + cloud;
+          g += sunColor.g * (lobe + glint) + cloud;
+          b += sunColor.b * (lobe + glint) + cloud * 1.04;
         } else {
           const t = Math.min(1, -dy / 0.35);
           r = lerp(horizonHaze.r * 0.55, seaDeep.r, t);

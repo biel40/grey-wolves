@@ -8,13 +8,14 @@ import {
   FreeRoamCameraController,
   type FreeRoamConfig,
 } from './freeRoamCamera.ts';
+import { StationCamera, type StationView } from './stationCamera.ts';
 
 /** External follow camera modes tethered to the submarine. */
 export const FOLLOW_CAMERA_MODES = ['orbit', 'chase'] as const;
 export type FollowCameraMode = (typeof FOLLOW_CAMERA_MODES)[number];
 
 /** All available camera modes, including independent 3D Free Roam observation. */
-export const CAMERA_MODES = ['orbit', 'chase', 'freeRoam'] as const;
+export const CAMERA_MODES = ['orbit', 'chase', 'freeRoam', 'bridge', 'periscope'] as const;
 export type CameraMode = (typeof CAMERA_MODES)[number];
 
 export interface CameraRigOptions {
@@ -34,6 +35,8 @@ const CHASE_EASE_PER_S = 1.6;
 export class CameraRig {
   readonly camera: ArcRotateCamera;
   readonly freeRoam: FreeRoamCameraController;
+  /** Bridge watch and attack-periscope optics. */
+  readonly station: StationCamera;
   readonly #scene: Scene;
   readonly #attachControls: boolean;
   readonly #savedTarget = new Vector3();
@@ -73,6 +76,7 @@ export class CameraRig {
       options.attachControls,
       options.freeRoamConfig ?? DEFAULT_FREE_ROAM_CONFIG,
     );
+    this.station = new StationCamera(scene, target, options.attachControls);
   }
 
   get mode(): CameraMode {
@@ -87,23 +91,42 @@ export class CameraRig {
     return this.freeRoam.baseSpeedMps;
   }
 
+  /** True while the bridge or periscope view is active. */
+  get isStationView(): boolean {
+    return this.#mode === 'bridge' || this.#mode === 'periscope';
+  }
+
   /** World position of whichever camera is currently active. */
   get activePosition(): Vector3 {
-    return this.#mode === 'freeRoam' ? this.freeRoam.camera.position : this.camera.position;
+    if (this.#mode === 'freeRoam') return this.freeRoam.camera.position;
+    if (this.isStationView) return this.station.camera.position;
+    return this.camera.position;
   }
 
   setMode(mode: CameraMode): void {
     if (mode === this.#mode) return;
     if (mode === 'freeRoam') {
+      if (this.isStationView) this.#exitStation();
       this.#enterFreeRoam();
+      return;
+    }
+    if (mode === 'bridge' || mode === 'periscope') {
+      this.#enterStation(mode);
       return;
     }
     this.#previousFollowMode = mode;
     if (this.#mode === 'freeRoam') {
       this.#exitFreeRoam();
+    } else if (this.isStationView) {
+      this.#exitStation();
     } else {
       this.#mode = mode;
     }
+  }
+
+  /** Returns to the last external follow mode (orbit or chase). */
+  returnToFollow(): void {
+    this.setMode(this.#previousFollowMode);
   }
 
   /** Press C: toggles between the current external camera mode and Free Roam. */
@@ -111,6 +134,7 @@ export class CameraRig {
     if (this.#mode === 'freeRoam') {
       this.#exitFreeRoam();
     } else {
+      if (this.isStationView) this.#exitStation();
       this.#enterFreeRoam();
     }
     return this.#mode;
@@ -122,6 +146,7 @@ export class CameraRig {
    */
   inspectFrom(eye: Vector3, target: Vector3): boolean {
     const entered = this.#mode !== 'freeRoam';
+    if (this.isStationView) this.#exitStation();
     if (entered) this.#enterFreeRoam(false);
     this.freeRoam.activateFrom(eye, target, false);
     return entered;
@@ -131,7 +156,7 @@ export class CameraRig {
   cycleMode(): CameraMode {
     const nextFollow: FollowCameraMode = this.#previousFollowMode === 'orbit' ? 'chase' : 'orbit';
     this.#previousFollowMode = nextFollow;
-    if (this.#mode !== 'freeRoam') {
+    if (this.#mode === 'orbit' || this.#mode === 'chase') {
       this.#mode = nextFollow;
     }
     return this.#mode;
@@ -142,9 +167,19 @@ export class CameraRig {
   }
 
   /** Per-frame update. Allocation-free. */
-  update(headingRad: number, frameDtS: number, input?: ActionSource, paused = false): void {
+  update(
+    headingRad: number,
+    frameDtS: number,
+    input?: ActionSource,
+    paused = false,
+    periscopeExtension = 0,
+  ): void {
     if (this.#mode === 'freeRoam') {
       this.freeRoam.update(input, frameDtS, paused);
+      return;
+    }
+    if (this.isStationView) {
+      this.station.update(headingRad, periscopeExtension, frameDtS, input, paused);
       return;
     }
     if (this.#mode !== 'chase' || frameDtS <= 0 || paused) return;
@@ -161,12 +196,13 @@ export class CameraRig {
   }
 
   dispose(): void {
+    this.station.dispose();
     this.freeRoam.dispose();
     this.camera.detachControl();
   }
 
   #enterFreeRoam(lockPointer = true): void {
-    if (this.#mode !== 'freeRoam') {
+    if (this.#mode === 'orbit' || this.#mode === 'chase') {
       this.#previousFollowMode = this.#mode;
     }
     // Ensure ArcRotateCamera world position is up to date before handoff.
@@ -176,6 +212,25 @@ export class CameraRig {
     this.#mode = 'freeRoam';
     this.freeRoam.activateFrom(this.camera.globalPosition, this.#savedTarget, lockPointer);
     this.#scene.activeCamera = this.freeRoam.camera;
+  }
+
+  #enterStation(view: StationView): void {
+    if (this.#mode === 'freeRoam') {
+      this.freeRoam.deactivate();
+    } else if (this.#mode === 'orbit' || this.#mode === 'chase') {
+      this.#previousFollowMode = this.#mode;
+      this.camera.detachControl();
+    }
+    this.#mode = view;
+    this.station.activate(view);
+    this.#scene.activeCamera = this.station.camera;
+  }
+
+  #exitStation(): void {
+    this.station.deactivate();
+    this.#mode = this.#previousFollowMode;
+    this.#scene.activeCamera = this.camera;
+    if (this.#attachControls) this.camera.attachControl();
   }
 
   #exitFreeRoam(): void {

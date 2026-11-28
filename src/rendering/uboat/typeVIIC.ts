@@ -63,24 +63,28 @@ export const PAINT = Object.freeze({
 // ---------------------------------------------------------------------------
 
 export const HULL_BOW_STATION_Z = 32.56;
-export const HULL_STERN_STATION_Z = -33.265;
-/** Forward rake of the stem (dz per metre of height) and aft rake of the stern. */
+export const HULL_STERN_STATION_Z = -33.365;
+/** Forward rake of the stem (dz per metre of height) and subtle aft rake of the stern. */
 const BOW_RAKE = 0.36;
-const STERN_RAKE = 0.3;
+const STERN_RAKE = 0.11;
+/** Rounded aft protrusion of the bluff cruiser sternpost nose at the stern station. */
+export const STERN_NOSE_BULGE_M = 0.08;
 
 type Table = readonly (readonly [number, number])[];
 
 const KEEL_TABLE: Table = [
-  [-33.265, -0.78],
-  [-32.4, -1.04],
-  [-31.2, -1.26],
-  [-29.8, -1.52],
-  [-28.6, -2.45],
-  [-27.2, -3.35],
-  [-25.0, -4.0],
-  [-22, -4.45],
-  [-17, -4.7],
-  [-12, -4.74],
+  [-33.365, -0.68],
+  [-33.0, -1.08],
+  [-32.45, -1.42],
+  [-31.8, -1.6],
+  [-30.8, -1.82],
+  [-29.9, -2.02],
+  [-28.8, -2.56],
+  [-27.2, -3.32],
+  [-25.0, -3.98],
+  [-22.0, -4.45],
+  [-17.0, -4.7],
+  [-12.0, -4.74],
   [20, -4.74],
   [24, -4.66],
   [27, -4.4],
@@ -91,8 +95,8 @@ const KEEL_TABLE: Table = [
 ];
 
 const DECK_TABLE: Table = [
-  [-33.25, 0.95],
-  [-30, 1.02],
+  [-33.365, 0.96],
+  [-30.0, 1.03],
   [-20, 1.1],
   [-10, 1.15],
   [8, 1.15],
@@ -104,11 +108,12 @@ const DECK_TABLE: Table = [
 ];
 
 const DECK_HALF_WIDTH_TABLE: Table = [
-  [-33.25, 0.03],
-  [-31, 0.35],
-  [-28, 0.65],
-  [-22, 1.0],
-  [-14, 1.3],
+  [-33.365, 0.15],
+  [-32.4, 0.42],
+  [-30.8, 0.68],
+  [-28.0, 0.88],
+  [-22.0, 1.08],
+  [-14, 1.32],
   [-6, 1.55],
   [0, 1.65],
   [6, 1.62],
@@ -121,14 +126,15 @@ const DECK_HALF_WIDTH_TABLE: Table = [
 ];
 
 const BODY_HALF_WIDTH_TABLE: Table = [
-  [-33.265, 0.04],
-  [-32.0, 0.25],
-  [-30.5, 0.52],
-  [-29.0, 0.85],
-  [-26.5, 1.36],
-  [-23.5, 1.75],
-  [-20, 1.98],
-  [-14, 2.3],
+  [-33.365, 0.23],
+  [-32.85, 0.72],
+  [-32.1, 1.12],
+  [-31.0, 1.36],
+  [-29.5, 1.56],
+  [-26.5, 1.82],
+  [-23.5, 2.02],
+  [-20, 2.16],
+  [-14, 2.32],
   [-8, 2.35],
   [6, 2.35],
   [12, 2.25],
@@ -141,12 +147,13 @@ const BODY_HALF_WIDTH_TABLE: Table = [
 ];
 
 const BODY_MAX_Y_TABLE: Table = [
-  [-33.265, -0.15],
-  [-32.0, -0.45],
-  [-30.2, -0.78],
-  [-28.5, -1.28],
-  [-26.0, -1.72],
-  [-22, -1.9],
+  [-33.365, -0.38],
+  [-32.6, -0.56],
+  [-31.5, -0.78],
+  [-29.8, -1.06],
+  [-27.5, -1.48],
+  [-24.5, -1.8],
+  [-21, -1.92],
   [-14, -2.0],
   [14, -2.0],
   [24, -1.7],
@@ -154,10 +161,11 @@ const BODY_MAX_Y_TABLE: Table = [
   [32.56, -0.2],
 ];
 
-/** Fullness of the lower section (superellipse exponent): round amidships, V at the ends. */
+/** Fullness of the lower section (superellipse exponent): broad cruiser stern, round amidships, V bow. */
 const LOWER_FULLNESS_TABLE: Table = [
-  [-33.25, 1.5],
-  [-27, 1.7],
+  [-33.365, 2.1],
+  [-31.5, 2.35],
+  [-27.5, 2.15],
   [-18, 2.3],
   [16, 2.3],
   [27, 1.75],
@@ -165,8 +173,9 @@ const LOWER_FULLNESS_TABLE: Table = [
 ];
 
 const UPPER_FULLNESS_TABLE: Table = [
-  [-33.25, 1.6],
-  [-20, 2.1],
+  [-33.365, 2.0],
+  [-26, 2.15],
+  [-18, 2.1],
   [18, 2.1],
   [32.56, 1.5],
 ];
@@ -337,14 +346,14 @@ export const TOWER = Object.freeze({
 export const DECK_GUN_Z = 10.9;
 export const NET_CUTTER = Object.freeze({ peakZ: 28.6, peakY: 4.55, rearLegZ: 28.1, midT: 0.45 });
 export const BOW_PLANES = Object.freeze({ z: 27.15, y: -3.05, chordM: 1.15, spanM: 1.75 });
-export const PROPELLERS = Object.freeze({ z: -30.35, y: -2.9, x: 1.32, radius: 0.78, blades: 3 });
-export const STERN_PLANES = Object.freeze({ z: -31.85, y: -2.9, chordM: 1.05, halfSpanM: 2.48 });
+export const PROPELLERS = Object.freeze({ z: -30.05, y: -2.92, x: 0.94, radius: 0.76, blades: 3 });
+export const STERN_PLANES = Object.freeze({ z: -31.05, y: -2.92, chordM: 1.02, halfSpanM: 2.34 });
 export const RUDDERS = Object.freeze({
-  z: -32.65,
-  x: 1.32,
-  bottomY: -3.72,
-  topY: -2.08,
-  chordM: 1.05,
+  z: -32.15,
+  x: 0.94,
+  bottomY: -3.76,
+  topY: -1.66,
+  chordM: 1.04,
 });
 export const ANCHOR = Object.freeze({ side: 'starboard' as Side, z: 30.55, y: 0.55 });
 export const STERN_WIRE_POST_Z = -31.0;
@@ -354,6 +363,9 @@ export const BOW_TORPEDO_DOORS = Object.freeze({
   muzzleLateralM: 0.42,
   muzzleForwardM: 30.15,
   muzzleDepthOffsetM: 1.35,
+  lowerMuzzleLateralM: 0.3,
+  lowerMuzzleForwardM: 29.35,
+  lowerMuzzleDepthOffsetM: 2.7,
 });
 
 /** Approximate exterior shutter locations fitted to the procedural hull. */
@@ -368,7 +380,7 @@ export const BOW_TORPEDO_ROWS = [
   {
     aftZ: 29.37,
     foreZ: 30.86,
-    y: -2.7,
+    y: -BOW_TORPEDO_DOORS.lowerMuzzleDepthOffsetM,
     heightM: 0.7,
     names: { starboard: 'torpedoDoorLowerStarboard', port: 'torpedoDoorLowerPort' },
   },
@@ -376,13 +388,60 @@ export const BOW_TORPEDO_ROWS = [
 
 export const STERN_TORPEDO_SHUTTER = Object.freeze({
   name: 'torpedoDoorStern',
-  z: -32.96,
+  z: -31.85,
   y: -1.77,
-  radiusM: 0.33,
+  radiusM: 0.3,
 });
 
-/** Visual travel around each vertical hinge, towards amidships. */
-export const TORPEDO_SHUTTER_TRAVEL_RAD = 1.95;
+/** Visual travel around each vertical hinge, sweeping outward and aft alongside the hull (~140°). */
+export const TORPEDO_SHUTTER_TRAVEL_RAD = 2.45;
+
+/**
+ * Staggered hydraulic open/close windows [start, end] in [0, 1] for each outer shutter.
+ * Upper bow doors lead slightly, lower bow and stern Tube V follow with subtle real-world asymmetry.
+ */
+export const TORPEDO_SHUTTER_STAGGER: Readonly<Record<string, readonly [number, number]>> =
+  Object.freeze({
+    torpedoDoorStarboard: [0.0, 0.88],
+    torpedoDoorPort: [0.03, 0.91],
+    torpedoDoorLowerStarboard: [0.07, 0.96],
+    torpedoDoorLowerPort: [0.1, 0.99],
+    torpedoDoorStern: [0.05, 0.94],
+  });
+
+/**
+ * Heavy hydraulic shutter kinematic profile:
+ * 1. Initial unlatch / break-seal creep (0..0.14) against sea pressure;
+ * 2. Weighty damped hydraulic swing (0.14..0.92);
+ * 3. Subtle mechanical end-stop bumper settle (0.92..1.0), resting strictly at 0 or `travelRad`.
+ */
+export function torpedoShutterAngle(
+  masterProgress: number,
+  doorName: string,
+  travelRad = TORPEDO_SHUTTER_TRAVEL_RAD,
+): number {
+  if (masterProgress <= 0) return 0;
+  if (masterProgress >= 1) return travelRad;
+  const [start, end] = TORPEDO_SHUTTER_STAGGER[doorName] ?? [0, 1];
+  const u = Math.min(1, Math.max(0, (masterProgress - start) / Math.max(1e-6, end - start)));
+  if (u <= 0) return 0;
+  if (u >= 1) return travelRad;
+  // Stage 1: break-seal unlatch creep (first 3.5% of travel).
+  if (u < 0.14) {
+    const k = u / 0.14;
+    return travelRad * 0.035 * k * k * (2 - k);
+  }
+  // Stage 2: weighty S-curve hydraulic sweep against water drag.
+  if (u < 0.92) {
+    const k = (u - 0.14) / 0.78;
+    const ease = k * k * k * (k * (k * 6 - 15) + 10);
+    return travelRad * (0.035 + 0.965 * ease);
+  }
+  // Stage 3: tiny damped bumper recoil (~1.6 deg) settling onto the mechanical stop.
+  const k = (u - 0.92) / 0.08;
+  const bounce = 0.014 * Math.sin(k * Math.PI) * (1 - k);
+  return travelRad * (1 + bounce);
+}
 
 // ---------------------------------------------------------------------------
 // Free-flooding vents (AMP "Type VIIC Free-Flooding Vent Patterns"): counts per
@@ -507,14 +566,18 @@ function sideVents(side: Side): Vent[] {
   vents.push({ side, z: 31.72, y: -0.48, length: 0.2, height: 0.1, shape: 'oval' });
   if (side === 'port')
     vents.push({ side, z: 31.44, y: -0.4, length: 0.2, height: 0.1, shape: 'oval' });
-  // Behind the bow planes and along the stern cut-up / overhang (pattern after U 995; approximate).
+  // Behind the bow planes and along the stern quarters / overhang (matched to U-995 stern photos).
   vents.push(...row(side, 7, 26.45, -0.24, at(-2.35), { length: 0.18, height: 0.08 }));
   vents.push(...row(side, 7, 26.45, -0.24, at(-2.6), { length: 0.18, height: 0.08 }));
-  vents.push(...row(side, 6, -27.9, -0.26, at(-0.36), { length: 0.18, height: 0.08 }));
-  vents.push(...row(side, 6, -27.9, -0.26, at(-0.62), { length: 0.18, height: 0.08 }));
-  // Two sets of three on the aft stern overhang above the cut-up.
-  vents.push(...row(side, 3, -31.55, -0.27, at(0.28), { length: 0.2, height: 0.09 }));
-  vents.push(...row(side, 3, -31.55, -0.27, at(-0.28), { length: 0.2, height: 0.09 }));
+  // Lower aft bilge limber vents above the shaft bossings & forward of the propellers.
+  vents.push(...row(side, 6, -27.55, -0.28, at(-1.62), { length: 0.18, height: 0.075 }));
+  vents.push(...row(side, 6, -27.55, -0.28, at(-1.88), { length: 0.18, height: 0.075 }));
+  // Upper light-grey stern casing vents (3 slots aft of rear main line) and lower rudder-bossing vents.
+  vents.push(...row(side, 3, -29.85, -0.24, at(0.24), { length: 0.17, height: 0.085 }));
+  // Clustered limber slots tucked directly above the rudder stock bossing in the dark stern curve.
+  vents.push({ side, z: -31.82, y: -0.92, length: 0.2, height: 0.085, shape: 'oval' });
+  vents.push({ side, z: -32.12, y: -0.92, length: 0.19, height: 0.085, shape: 'oval' });
+  vents.push({ side, z: -31.95, y: -1.1, length: 0.2, height: 0.085, shape: 'oval' });
   return vents;
 }
 

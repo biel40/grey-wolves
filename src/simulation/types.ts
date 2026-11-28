@@ -135,6 +135,8 @@ export interface TorpedoState {
   readonly maxRangeM: number;
   /** Which tube fired this projectile (for model-aligned muzzle FX). */
   readonly tubeSide: 'starboard' | 'port' | 'stern';
+  /** Specific Type VIIC tube number (1-2 upper bow, 3-4 lower bow, 5 stern). */
+  readonly tubeIndex?: 1 | 2 | 3 | 4 | 5;
 }
 
 /** Recorded torpedo hit against a naval entity, retained briefly so renderers never miss a tick. */

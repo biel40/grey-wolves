@@ -3,6 +3,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NAVAL_AUDIO } from '../../src/audio/audioConfig.ts';
 import { GameAudio } from '../../src/audio/gameAudio.ts';
+import {
+  NAVAL_SYNTH_RATE,
+  NAVAL_SYNTH_SECONDS,
+  synthesizeNaval,
+} from '../../src/audio/navalSynth.ts';
 import type { SimulationSnapshot } from '../../src/simulation/types.ts';
 
 class FakeNode {
@@ -210,5 +215,30 @@ describe('GameAudio naval cues', () => {
     audio.setListenerWater(1);
     audio.setNavalAmbience(0, 0, 0, 0, 1, 0, -4, 0);
     expect(context.gains.at(-1)!.gain.value).toBeGreaterThan(inAir);
+  });
+
+  it('synthesizes and spatializes torpedo door open/close and pneumatic launch cues', () => {
+    for (const kind of ['torpedoDoorOpen', 'torpedoDoorClose', 'torpedoLaunch'] as const) {
+      const pcm = synthesizeNaval(kind, 1, NAVAL_SYNTH_RATE);
+      expect(pcm.length).toBe(Math.round(NAVAL_SYNTH_SECONDS[kind] * NAVAL_SYNTH_RATE));
+      let peak = 0;
+      for (let i = 0; i < pcm.length; i++) peak = Math.max(peak, Math.abs(pcm[i] ?? 0));
+      expect(peak).toBeGreaterThan(0.5);
+      expect(peak).toBeLessThanOrEqual(1);
+    }
+
+    audio.setListenerPose(0, -2, 25, 0, 0, 1);
+    audio.setListenerWater(1);
+    audio.playNaval('torpedoDoorOpen', 0, -2, 30.2, 1);
+    const openSource = context.sources.at(-1)!;
+    const openPanner = context.panners.at(-1)!;
+    expect(openPanner.refDistance).toBe(NAVAL_AUDIO.cues.torpedoDoorOpen.refDistanceM);
+    expect(openSource.playbackRate.value).toBeGreaterThanOrEqual(0.95);
+    expect(openSource.playbackRate.value).toBeLessThanOrEqual(1.05);
+
+    audio.playNaval('torpedoLaunch', 0.42, -1.35, 30.15, 1);
+    const launchPanner = context.panners.at(-1)!;
+    expect(launchPanner.refDistance).toBe(NAVAL_AUDIO.cues.torpedoLaunch.refDistanceM);
+    expect(launchPanner.positionZ.value).toBeCloseTo(30.15, 4);
   });
 });

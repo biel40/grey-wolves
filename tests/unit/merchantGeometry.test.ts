@@ -84,5 +84,14 @@ describe('WWII merchant cargo ship model', () => {
     expect(DEFAULT_SUBMARINE_CONFIG.torpedoTubeDepthOffsetM).toBe(
       BOW_TORPEDO_DOORS.muzzleDepthOffsetM,
     );
+    expect(DEFAULT_SUBMARINE_CONFIG.lowerTorpedoTubeLateralM).toBe(
+      BOW_TORPEDO_DOORS.lowerMuzzleLateralM,
+    );
+    expect(DEFAULT_SUBMARINE_CONFIG.lowerTorpedoTubeForwardM).toBe(
+      BOW_TORPEDO_DOORS.lowerMuzzleForwardM,
+    );
+    expect(DEFAULT_SUBMARINE_CONFIG.lowerTorpedoTubeDepthOffsetM).toBe(
+      BOW_TORPEDO_DOORS.lowerMuzzleDepthOffsetM,
+    );
   });
 });

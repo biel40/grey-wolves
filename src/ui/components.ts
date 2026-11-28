@@ -1,0 +1,170 @@
+/**
+ * Reusable naval UI primitives: mechanical buttons, indicator lamps, SVG helpers and the
+ * original station pictograms. Pure DOM, no framework; created once, updated in place.
+ */
+
+export const SVG_NS = 'http://www.w3.org/2000/svg';
+
+export function svg<K extends keyof SVGElementTagNameMap>(
+  tag: K,
+  attrs: Readonly<Record<string, string | number>> = {},
+  parent?: Element,
+): SVGElementTagNameMap[K] {
+  const element = document.createElementNS(SVG_NS, tag);
+  for (const [name, value] of Object.entries(attrs)) element.setAttribute(name, String(value));
+  parent?.append(element);
+  return element;
+}
+
+export interface MechButtonOptions {
+  readonly label: string;
+  /** Accessible name when the visible label is an abbreviation or icon. */
+  readonly ariaLabel?: string;
+  readonly tip?: string;
+  readonly keyHint?: string;
+  readonly className?: string;
+  /** Toggle buttons expose aria-pressed. */
+  readonly toggle?: boolean;
+  readonly onPress: () => void;
+}
+
+/** A recessed mechanical push-button with an optional key cap and tooltip. */
+export function mechButton(options: MechButtonOptions, signal: AbortSignal): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = options.className ? `mech ${options.className}` : 'mech';
+  const text = document.createElement('span');
+  text.textContent = options.label;
+  button.append(text);
+  if (options.keyHint) {
+    const kbd = document.createElement('kbd');
+    kbd.textContent = options.keyHint;
+    button.append(kbd);
+  }
+  if (options.ariaLabel) button.setAttribute('aria-label', options.ariaLabel);
+  if (options.tip) setTip(button, options.tip, options.keyHint);
+  if (options.toggle) button.setAttribute('aria-pressed', 'false');
+  button.addEventListener(
+    'click',
+    () => {
+      options.onPress();
+    },
+    { signal },
+  );
+  return button;
+}
+
+/** Tooltip text (CSS-rendered) including the key binding when there is one. */
+export function setTip(element: HTMLElement, tip: string, keyHint?: string): void {
+  const text = keyHint ? `${tip} [${keyHint}]` : tip;
+  if (element.dataset['tip'] !== text) element.dataset['tip'] = text;
+}
+
+export type LampState = 'off' | 'on' | 'ok' | 'warn' | 'alert';
+
+export function lamp(state: LampState = 'off'): HTMLSpanElement {
+  const element = document.createElement('span');
+  element.className = 'lamp';
+  element.dataset['lamp'] = state;
+  element.setAttribute('aria-hidden', 'true');
+  return element;
+}
+
+export function setLamp(element: HTMLElement, state: LampState): void {
+  if (element.dataset['lamp'] !== state) element.dataset['lamp'] = state;
+}
+
+export function setPressed(element: Element, pressed: boolean): void {
+  const value = String(pressed);
+  if (element.getAttribute('aria-pressed') !== value) element.setAttribute('aria-pressed', value);
+}
+
+export function setDisabled(button: HTMLButtonElement, disabled: boolean): void {
+  if (button.disabled !== disabled) button.disabled = disabled;
+}
+
+/**
+ * Continuous needle angle: returns the angle equivalent to `targetDeg` (mod 360) closest to
+ * `previousDeg`, so a CSS rotation from 359 deg to 1 deg turns 2 deg instead of 358.
+ */
+export function unwrapDeg(previousDeg: number, targetDeg: number): number {
+  if (!Number.isFinite(previousDeg)) return targetDeg;
+  const delta = ((((targetDeg - previousDeg) % 360) + 540) % 360) - 180;
+  return previousDeg + delta;
+}
+
+/** Point on a circle; 0 deg is up (north), clockwise positive. */
+export function polar(radius: number, deg: number): { x: number; y: number } {
+  const rad = (deg * Math.PI) / 180;
+  return { x: radius * Math.sin(rad), y: -radius * Math.cos(rad) };
+}
+
+/** SVG arc path between two dial angles (0 = up, clockwise). */
+export function arcPath(radius: number, fromDeg: number, toDeg: number): string {
+  const a = polar(radius, fromDeg);
+  const b = polar(radius, toDeg);
+  const large = Math.abs(toDeg - fromDeg) > 180 ? 1 : 0;
+  const sweep = toDeg > fromDeg ? 1 : 0;
+  return `M${a.x.toFixed(2)} ${a.y.toFixed(2)}A${radius} ${radius} 0 ${large} ${sweep} ${b.x.toFixed(2)} ${b.y.toFixed(2)}`;
+}
+
+/** Dial angle (0 = up, clockwise) of a pointer event relative to an element's centre. */
+export function pointerAngleDeg(element: Element, clientX: number, clientY: number): number {
+  const rect = element.getBoundingClientRect();
+  const dx = clientX - (rect.left + rect.width / 2);
+  const dy = clientY - (rect.top + rect.height / 2);
+  const deg = (Math.atan2(dx, -dy) * 180) / Math.PI;
+  return (deg + 360) % 360;
+}
+
+/** Shared SVG gradients (brass bezel) referenced by every dial; mounted once per HUD. */
+export function sharedDefs(): SVGSVGElement {
+  const root = svg('svg', { width: 0, height: 0, 'aria-hidden': 'true', focusable: 'false' });
+  root.style.position = 'absolute';
+  const defs = svg('defs', {}, root);
+  const brass = svg('linearGradient', { id: 'gw-brass', x1: 0, y1: 0, x2: 1, y2: 1 }, defs);
+  svg('stop', { offset: '0', 'stop-color': '#d2b97f' }, brass);
+  svg('stop', { offset: '0.45', 'stop-color': '#a18a57' }, brass);
+  svg('stop', { offset: '1', 'stop-color': '#5e4f2f' }, brass);
+  return root;
+}
+
+/**
+ * Original station pictograms (stroke-only, 24 x 24 grid). Drawn for this project; they
+ * evoke period stencilled plates without copying any existing game icon.
+ */
+export const PICTOGRAMS: Readonly<Record<string, string>> = {
+  command:
+    '<circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5M5 5l3.5 3.5M15.5 15.5L19 19M19 5l-3.5 3.5M8.5 15.5L5 19"/>',
+  bridge:
+    '<path d="M4 19h16M6 19l1.5-8h9L18 19M9 11V7h6v4"/><circle cx="10" cy="15" r="1.4"/><circle cx="14" cy="15" r="1.4"/>',
+  periscope:
+    '<path d="M9 21V8h-4V4h8v17"/><path d="M13 7h5"/><circle cx="19" cy="7" r="1.5"/><path d="M6 21h10"/>',
+  chart:
+    '<path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z"/><path d="M9 4v14M15 6v14"/><path d="M5.5 12.5l2 1.5 3-4 3 2.5 3-3.5"/>',
+  hydrophone:
+    '<path d="M5 14v-2a7 7 0 0 1 14 0v2"/><rect x="3" y="13" width="4" height="6" rx="1"/><rect x="17" y="13" width="4" height="6" rx="1"/>',
+  weapons:
+    '<path d="M3 12h13l3-2v4l-3-2"/><path d="M3 10v4"/><path d="M19.5 9.5l1.5-1.5M19.5 14.5l1.5 1.5"/><path d="M7 10.5v3M11 10.5v3"/>',
+  crew: '<circle cx="12" cy="7.5" r="3"/><path d="M6 20v-3a6 6 0 0 1 12 0v3"/><path d="M8.5 5.5h7l-1-2h-5z"/>',
+  damage:
+    '<path d="M14.5 6.5a4 4 0 0 0-5.3 5.3L4 17l3 3 5.2-5.2a4 4 0 0 0 5.3-5.3l-2.4 2.4-2.6-.6-.6-2.6z"/>',
+  log: '<path d="M6 3h10l3 3v15H6z"/><path d="M16 3v3h3"/><path d="M9 10h7M9 13h7M9 16h5"/>',
+  external:
+    '<path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.6"/><path d="M12 3V1.5M20 5l1-1M4 5L3 4"/>',
+};
+
+export function pictogram(name: string): SVGSVGElement {
+  const icon = svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false' });
+  icon.innerHTML = PICTOGRAMS[name] ?? '';
+  return icon;
+}
+
+/** Formats seconds as HH:MM:SS (simulated time). */
+export function formatClock(totalS: number): string {
+  const s = Math.max(0, Math.floor(totalS));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+}

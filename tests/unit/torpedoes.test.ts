@@ -221,4 +221,20 @@ describe('torpedo movement, collision, ship damage and expiration', () => {
     expect(hitSnap.impacts.length).toBe(1);
     expect(hitSnap.ships[0]!.hitCount).toBe(1);
   });
+
+  it('cycles bow launches across all four Type VIIC tubes (I-IV) with upper and lower depths', () => {
+    const sim = new Simulation(baseSub({ torpedoDoorState: 'OPEN', torpedoDoorProgress: 1 }), CFG);
+    const tubes: Array<{ idx: number | undefined; side: string; depth: number }> = [];
+    for (let shot = 0; shot < 4; shot++) {
+      const snap = sim.step(DT, [{ type: 'launchTorpedo' }]);
+      const t = snap.torpedoes.at(-1)!;
+      tubes.push({ idx: t.tubeIndex, side: t.tubeSide, depth: t.depthM });
+      for (let i = 0; i < 50; i++) sim.step(DT);
+    }
+    expect(tubes.map((t) => t.idx)).toEqual([1, 2, 3, 4]);
+    expect(tubes.map((t) => t.side)).toEqual(['starboard', 'port', 'starboard', 'port']);
+    // Lower tubes III and IV start deeper than upper tubes I and II.
+    expect(tubes[2]!.depth).toBeGreaterThan(tubes[0]!.depth + 0.8);
+    expect(tubes[3]!.depth).toBeGreaterThan(tubes[1]!.depth + 0.8);
+  });
 });

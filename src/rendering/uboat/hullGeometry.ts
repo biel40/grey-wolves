@@ -1,5 +1,5 @@
-import { box, cylinder, loft, MeshBuilder, vec3, type Vec3 } from './meshBuilder.ts';
-import { ATLAS, hullUv } from './atlas.ts';
+import { box, cap, cylinder, loft, MeshBuilder, tube, vec3, type Vec3 } from './meshBuilder.ts';
+import { ATLAS, boxUv, hullUv } from './atlas.ts';
 import {
   ANCHOR,
   bodyHalfWidth,
@@ -18,6 +18,8 @@ import {
   SADDLE_TANK,
   saddleBulge,
   saddleHalfHeight,
+  smoothstep,
+  STERN_NOSE_BULGE_M,
   STERN_TIP_Z,
   vents,
   type Side,
@@ -232,6 +234,10 @@ export function hullStations(side: Side, lod: HullLod): number[] {
 export interface BowTorpedoOpening {
   readonly name: string;
   readonly side: Side;
+  readonly aftZ: number;
+  readonly foreZ: number;
+  readonly y: number;
+  readonly heightM: number;
   readonly rings: readonly (readonly Vec3[])[];
   readonly uv: readonly (readonly [number, number][])[];
   readonly center: Vec3;
@@ -270,14 +276,20 @@ export function buildHull(lod: HullLod): {
     port: { aft: [], fore: [] },
     starboard: { aft: [], fore: [] },
   };
+  const endArcS: { aft: number[]; fore: number[] } = { aft: [], fore: [] };
   for (const side of ['starboard', 'port'] as const) {
     const zs = hullStations(side, lod);
     const rings: Vec3[][] = [];
     const ringUv: Array<Array<[number, number]>> = [];
-    for (const z of zs) {
+    for (let idx = 0; idx < zs.length; idx++) {
+      const z = zs[idx]!;
       const section = halfSection(side, z, lod.segments);
       rings.push(section.map((p) => toWorld(side, z, p)));
       ringUv.push(section.map((p) => hullUv(side, z, p.s)));
+      if (side === 'starboard') {
+        if (idx === 0) endArcS.aft = section.map((p) => p.s);
+        if (idx === zs.length - 1) endArcS.fore = section.map((p) => p.s);
+      }
     }
     endRings[side].aft = rings[0]!;
     endRings[side].fore = rings[rings.length - 1]!;
@@ -297,6 +309,10 @@ export function buildHull(lod: HullLod): {
         bowTorpedoOpenings.push({
           name: spec.names[side],
           side,
+          aftZ: spec.aftZ,
+          foreZ: spec.foreZ,
+          y: spec.y,
+          heightM: spec.heightM,
           rings: rings.slice(aft, fore + 1).map((ring) => ring.slice(bottom, top + 1)),
           uv: ringUv.slice(aft, fore + 1).map((uv) => uv.slice(bottom, top + 1)),
           center: center.p,
@@ -316,31 +332,122 @@ export function buildHull(lod: HullLod): {
         return false;
       },
     });
-    // Keep the keel seam continuous between the two halves.
-    paint.shade((_x, y) => cavityShade(y), first);
+    // Baked ambient occlusion: drainage recess, saddle undersides, stern belly & keel.
+    paint.shade((x, y, z) => cavityShade(side, x, y, z), first);
   }
-  closeEnds(paint, endRings);
+  closeEnds(paint, endRings, endArcS, lod);
   buildDeckEnds(paint, lod);
   buildWoodDeck(wood, lod);
   if (lod.ribs) buildDrainageRibs(paint, lod.vents);
-  if (lod.vents) buildVentDecals(paint);
+  if (lod.vents) {
+    buildSternChineBead(paint);
+    buildVentDecals(paint);
+  }
   return { paint, wood, bowTorpedoOpenings };
 }
 
-/** Slight baked occlusion under the deck edge and in the recess band. */
-function cavityShade(y: number): number {
-  if (y > DRAINAGE_AREA.bottomY && y < DRAINAGE_AREA.topY) return 0.55;
-  return 1;
+/** Baked ambient occlusion inside the drainage recess, under the saddle tanks and stern belly. */
+function cavityShade(side: Side, _x: number, y: number, z: number): number {
+  if (y > DRAINAGE_AREA.bottomY && y < DRAINAGE_AREA.topY && drainageDepth(side, z) > 0) {
+    return 0.55;
+  }
+  let shade = 1;
+  // Subtle underside grounding under the overhanging stern belly above the rudders & screws.
+  if (z < -28.5 && y < -0.95) {
+    const aft = smoothstep(-28.5, -32.4, z);
+    const low = smoothstep(-0.95, -1.75, y);
+    shade *= 1 - 0.22 * aft * low;
+  }
+  // Soft shadow crease along the bottom edge of the saddle tanks and deep keel.
+  if (z > SADDLE_TANK.aftZ && z < SADDLE_TANK.foreZ && y < -2.65 && y > -3.5) {
+    shade *= 0.9;
+  }
+  if (y < -4.2) {
+    shade *= 0.88 + 0.12 * smoothstep(-4.74, -4.2, y);
+  }
+  return shade;
 }
 
-/** Thin stem and stern faces joining the two halves (the half-sections never reach x = 0 at the top). */
-function closeEnds(paint: MeshBuilder, rings: Record<Side, { aft: Vec3[]; fore: Vec3[] }>): void {
-  const darkUv = (): [number, number] => ATLAS.darkPaint.uv(0.5, 0.5);
+/**
+ * Rounded bluff sternpost nose and sleek stem closure joining both hull halves.
+ * Mapped with continuous hull UVs so the waterline paint split and seams wrap seamlessly.
+ */
+function closeEnds(
+  paint: MeshBuilder,
+  rings: Record<Side, { aft: Vec3[]; fore: Vec3[] }>,
+  arcS: { aft: number[]; fore: number[] },
+  lod: HullLod,
+): void {
+  const aftSteps = lod.vents ? 6 : lod.ribs ? 4 : 2;
+  const foreSteps = lod.vents ? 4 : lod.ribs ? 2 : 1;
+
   for (const end of ['aft', 'fore'] as const) {
     const star = rings.starboard[end];
     const port = rings.port[end];
-    loft(paint, end === 'fore' ? [port, star] : [star, port], { uv: () => darkUv(), flip: true });
+    const sArr = arcS[end];
+    const stationZ = end === 'aft' ? HULL_STERN_STATION_Z : HULL_BOW_STATION_Z;
+    const steps = end === 'aft' ? aftSteps : foreSteps;
+    const maxBulge = end === 'aft' ? STERN_NOSE_BULGE_M : 0.015;
+    const signZ = end === 'aft' ? -1 : 1;
+    const bulgeRefW = end === 'aft' ? 0.06 : 0.03;
+
+    const cols: Vec3[][] = [];
+    for (let k = 0; k <= steps; k++) {
+      // Aft runs starboard (+PI/2) -> port (-PI/2); fore runs port (-PI/2) -> starboard (+PI/2).
+      const t = k / steps;
+      const theta = end === 'aft' ? (0.5 - t) * Math.PI : (t - 0.5) * Math.PI;
+      const sinT = Math.sin(theta);
+      const cosT = Math.cos(theta);
+      const col: Vec3[] = [];
+      for (let i = 0; i < star.length; i++) {
+        const sp = star[i]!;
+        const pp = port[i]!;
+        const w = Math.abs(sp.x);
+        const y = (sp.y + pp.y) * 0.5;
+        const zBase = (sp.z + pp.z) * 0.5;
+        const bulge = maxBulge * Math.min(1, w / bulgeRefW);
+        col.push(vec3(w * sinT, y, zBase + signZ * bulge * cosT));
+      }
+      cols.push(col);
+    }
+    const first = loft(paint, cols, {
+      flip: true,
+      uv: (_row, col) => hullUv('starboard', stationZ, sArr[col] ?? 0),
+    });
+    paint.shade((x, y, z) => cavityShade('starboard', x, y, z), first);
   }
+}
+
+/** Raised 3D horizontal lap-weld chine bead wrapping around the lower stern nose (LOD0). */
+function buildSternChineBead(paint: MeshBuilder): void {
+  const lowerUv = boxUv(ATLAS.lowerHullPaint, 3.8, 1.1);
+  const stbdPts: Vec3[] = [];
+  const portPts: Vec3[] = [];
+  const chineY = (z: number): number => -0.38 - 0.24 * smoothstep(HULL_STERN_STATION_Z, -26.0, z);
+  const n = 22;
+  for (let i = 0; i <= n; i++) {
+    const z = -26.2 + ((HULL_STERN_STATION_Z - -26.2) * i) / n;
+    const y = chineY(z);
+    const sp = surfacePoint('starboard', z, y);
+    const pp = surfacePoint('port', z, y);
+    stbdPts.push(vec3(sp.p.x + sp.n.x * 0.006, sp.p.y + sp.n.y * 0.006, sp.p.z + sp.n.z * 0.006));
+    portPts.push(vec3(pp.p.x + pp.n.x * 0.006, pp.p.y + pp.n.y * 0.006, pp.p.z + pp.n.z * 0.006));
+  }
+  // Wrap continuously around the rounded bluff stern nose from starboard to port.
+  const yTip = chineY(HULL_STERN_STATION_Z);
+  const wTip = surfaceHalfWidth('starboard', HULL_STERN_STATION_Z, yTip) + 0.006;
+  const zTipBase = HULL_STERN_STATION_Z + rakeShift(HULL_STERN_STATION_Z, yTip);
+  const nosePts: Vec3[] = [];
+  for (let k = 1; k < 6; k++) {
+    const theta = (0.5 - k / 6) * Math.PI;
+    nosePts.push(
+      vec3(wTip * Math.sin(theta), yTip, zTipBase - (STERN_NOSE_BULGE_M + 0.006) * Math.cos(theta)),
+    );
+  }
+  const fullPath = [...stbdPts, ...nosePts, ...portPts.toReversed()];
+  const first = tube(paint, fullPath, 0.02, 6, true);
+  paint.mapUvs(lowerUv, first);
+  paint.shade(() => 0.9, first);
 }
 
 /** Steel deck at the extreme bow and stern (painted dark, per the colours article). */
@@ -365,6 +472,19 @@ function buildDeckEnds(paint: MeshBuilder, lod: HullLod): void {
         ATLAS.darkPaint.uv(0.5 + p.x / 4, (p.z - STERN_TIP_Z) / (BOW_TIP_Z - STERN_TIP_Z)),
     });
   }
+  // Rounded steel deck cap closing the top of the bluff cruiser stern nose.
+  const yS = deckYAt(HULL_STERN_STATION_Z);
+  const wS = Math.max(0, deckHalfWidthAtZ(HULL_STERN_STATION_Z) - DECK_MARGIN_M);
+  const zzS = HULL_STERN_STATION_Z + rakeShift(HULL_STERN_STATION_Z, yS);
+  const capPts: Vec3[] = [];
+  const capSteps = lod.vents ? 6 : 4;
+  for (let k = 0; k <= capSteps; k++) {
+    const theta = (-0.5 + k / capSteps) * Math.PI;
+    capPts.push(vec3(wS * Math.sin(theta), yS, zzS - STERN_NOSE_BULGE_M * Math.cos(theta)));
+  }
+  cap(paint, capPts, vec3(0, 1, 0), (p) =>
+    ATLAS.darkPaint.uv(0.5 + p.x / 4, (p.z - STERN_TIP_Z) / (BOW_TIP_Z - STERN_TIP_Z)),
+  );
 }
 
 /** Wooden planked deck (tiling texture in metres) with a shallow edge face. */
@@ -528,6 +648,24 @@ function buildVentDecals(paint: MeshBuilder): void {
       else paint.triangle(c0, b, a);
     }
     for (let i = 0; i <= k; i++) paint.setNormal(first + i, centre.n.x, centre.n.y, centre.n.z);
+  }
+  // 3D raised oval steel exhaust cowling flange on both flanks at EXHAUST_Z.
+  const darkUv = boxUv(ATLAS.darkPaint, 1.5, 0.4);
+  for (const side of ['starboard', 'port'] as const) {
+    const ey = deckYAt(EXHAUST_Z) - EXHAUST.offsetBelowDeck;
+    const flangePts: Vec3[] = [];
+    const segs = 16;
+    for (let i = 0; i <= segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      const c = Math.cos(a);
+      const s = Math.sin(a);
+      const dz = (Math.sign(c) * Math.pow(Math.abs(c), 2 / 3.2) * (EXHAUST.length + 0.05)) / 2;
+      const dy = (Math.sign(s) * Math.pow(Math.abs(s), 2 / 3.2) * (EXHAUST.height + 0.04)) / 2;
+      const { p, n } = surfacePoint(side, EXHAUST_Z + dz, ey + dy);
+      flangePts.push(vec3(p.x + n.x * 0.025, p.y + n.y * 0.025, p.z + n.z * 0.025));
+    }
+    const f = tube(paint, flangePts, 0.022, 6, false);
+    paint.mapUvs(darkUv, f);
   }
 }
 

@@ -9,12 +9,17 @@ import {
   type GraphicsQuality,
   type LightingPreset,
 } from '../core/visualSettings.ts';
-import type { SimulationSnapshot } from '../simulation/types.ts';
+import type { SimulationSnapshot, TorpedoDoorState } from '../simulation/types.ts';
 import { CameraRig, type CameraMode } from './cameraRig.ts';
 import { createPose, interpolatePose } from './coordinates.ts';
 import { Environment } from './environment.ts';
 import { getLightingConfig } from './lighting.ts';
-import { NavalEffects, type NavalAmbience, type NavalSoundSink } from './naval/navalEffects.ts';
+import {
+  NavalEffects,
+  type NavalAmbience,
+  type NavalSoundKind,
+  type NavalSoundSink,
+} from './naval/navalEffects.ts';
 import { NavalSandbox } from './naval/navalSandbox.ts';
 import type { SinkingPhase } from './naval/sinkingController.ts';
 import { Ocean } from './ocean.ts';
@@ -84,6 +89,16 @@ export class GameRenderer implements Disposable {
   readonly #pose = createPose();
   readonly #listener: ListenerPose = { x: 0, y: 0, z: 0, forwardX: 0, forwardY: 0, forwardZ: 1 };
   readonly #forward = new Vector3();
+  readonly #bowPos = new Vector3();
+  readonly #subSounds: Array<{
+    kind: NavalSoundKind;
+    x: number;
+    y: number;
+    z: number;
+    intensity: number;
+  }> = [];
+  #subSoundCount = 0;
+  #lastDoorState: TorpedoDoorState | null = null;
   #sandbox: NavalSandbox | null = null;
   #quality: GraphicsQuality;
   #lighting: LightingPreset;
@@ -159,10 +174,32 @@ export class GameRenderer implements Disposable {
     return this.#sandbox;
   }
 
-  /** Hands this frame's naval sound cues (world positions) to `sink`. */
+  /** Hands this frame's naval and submarine sound cues (world positions) to `sink`. */
   drainNavalSounds(sink: NavalSoundSink): void {
     this.#naval.drainSounds(sink);
+    for (let i = 0; i < this.#subSoundCount; i++) {
+      const s = this.#subSounds[i];
+      if (s) sink(s.kind, s.x, s.y, s.z, s.intensity);
+    }
+    this.#subSoundCount = 0;
   }
+
+  readonly #queueSubSound: NavalSoundSink = (kind, x, y, z, intensity) => {
+    const idx = this.#subSoundCount;
+    if (idx >= 16) return;
+    let slot = this.#subSounds[idx];
+    if (!slot) {
+      slot = { kind, x, y, z, intensity };
+      this.#subSounds[idx] = slot;
+    } else {
+      slot.kind = kind;
+      slot.x = x;
+      slot.y = y;
+      slot.z = z;
+      slot.intensity = intensity;
+    }
+    this.#subSoundCount = idx + 1;
+  };
 
   get cameraMode(): CameraMode {
     return this.#cameraRig.mode;
@@ -190,6 +227,44 @@ export class GameRenderer implements Disposable {
 
   cycleCamera(): CameraMode {
     return this.#cameraRig.cycleMode();
+  }
+
+  /** Selects a camera (follow modes, Free Roam, bridge or periscope view). */
+  setCameraMode(mode: CameraMode): void {
+    this.#cameraRig.setMode(mode);
+  }
+
+  /** Leaves Free Roam or a station view for the last external follow camera. */
+  returnToFollowCamera(): void {
+    this.#cameraRig.returnToFollow();
+  }
+
+  /** Bridge/periscope line of sight relative to the bow, degrees. */
+  get opticBearingDeg(): number {
+    return this.#cameraRig.station.relativeBearingDeg;
+  }
+
+  /** Current bridge/periscope magnification (1 when no optic is in use). */
+  get opticMagnification(): number {
+    return this.#cameraRig.isStationView ? this.#cameraRig.station.magnification : 1;
+  }
+
+  get binoculars(): boolean {
+    return this.#cameraRig.station.binoculars;
+  }
+
+  /** Cycles periscope magnification, or toggles binoculars on the bridge. */
+  cycleOpticZoom(): void {
+    this.#cameraRig.station.cycleZoom();
+  }
+
+  setBinoculars(on: boolean): void {
+    this.#cameraRig.station.setBinoculars(on);
+  }
+
+  /** Trains the bridge/periscope optic to a bearing relative to the bow, degrees. */
+  setOpticBearing(relativeDeg: number): void {
+    this.#cameraRig.station.setRelativeBearing(relativeDeg);
   }
 
   setQuality(quality: GraphicsQuality): void {
@@ -226,6 +301,7 @@ export class GameRenderer implements Disposable {
     alpha: number,
     frameDtS: number,
     input?: ActionSource,
+    timeScale = 1,
   ): void {
     if (this.#disposed) return;
     const pose = interpolatePose(
@@ -236,12 +312,19 @@ export class GameRenderer implements Disposable {
       this.#pose,
     );
     const timeS = previous.timeS + (current.timeS - previous.timeS) * alpha;
-    const simDt = current.paused ? 0 : frameDtS;
+    // Effects run on simulated time, so time compression speeds them up with the world.
+    const simDt = current.paused ? 0 : frameDtS * timeScale;
 
     // 1. Update submarine pose first so follow camera target stays locked without 1-frame lag.
     this.#submarine.update(pose, timeS, simDt, this.#cameraRig.activePosition);
     // 2. Update active camera (Free Roam or Orbit/Chase) before ocean/underwater checks.
-    this.#cameraRig.update(pose.headingRad, frameDtS, input, current.paused);
+    this.#cameraRig.update(
+      pose.headingRad,
+      frameDtS,
+      input,
+      current.paused,
+      pose.periscopeExtension,
+    );
     const camPos = this.#cameraRig.activePosition;
 
     // 3. Re-centre high-detail ocean mesh on the camera in Free Roam, or on the boat in follow mode.
@@ -252,6 +335,22 @@ export class GameRenderer implements Disposable {
     this.#diveEffects.update(pose, timeS, simDt);
 
     // 4. Update naval surface entities, active torpedoes, bubble trails and impact VFX.
+    const doorState = current.submarine.torpedoDoorState;
+    if (this.#lastDoorState !== null && doorState !== this.#lastDoorState && !current.paused) {
+      if (doorState === 'OPENING' || doorState === 'CLOSING') {
+        this.#submarine.getBowWorldPosition(this.#bowPos);
+        this.#queueSubSound(
+          doorState === 'OPENING' ? 'torpedoDoorOpen' : 'torpedoDoorClose',
+          this.#bowPos.x,
+          this.#bowPos.y,
+          this.#bowPos.z,
+          1,
+        );
+      }
+    }
+    this.#lastDoorState = doorState;
+
+    const doorMoving = doorState === 'OPENING' || doorState === 'CLOSING';
     this.#fleet.update(current.ships, timeS, simDt);
     this.#torpedoes.update(
       previous.torpedoes,
@@ -262,6 +361,8 @@ export class GameRenderer implements Disposable {
       simDt,
       this.#submarine,
       this.#fleet,
+      doorMoving,
+      this.#queueSubSound,
     );
     // Explosions, splashes, smoke, fire, bubbles and foam for everything updated above.
     this.#naval.update(timeS, simDt, camPos);

@@ -1,5 +1,6 @@
-import type { ActionSource, HelmAction } from '../core/input/actions.ts';
-import { HELM_ACTIONS } from '../core/input/actions.ts';
+import type { ActionSource, EngineOrderAction, HelmAction } from '../core/input/actions.ts';
+import { ENGINE_ORDER_ACTIONS, HELM_ACTIONS } from '../core/input/actions.ts';
+import { isSubmergedPhase } from '../simulation/diving.ts';
 import type { SubmarineConfig } from '../simulation/config.ts';
 import { clamp, normalizeHeadingDeg } from '../simulation/math.ts';
 import type { Command, SimulationSnapshot } from '../simulation/types.ts';
@@ -14,6 +15,65 @@ export interface HelmSettings {
   readonly repeatDelayS: number;
   /** Interval between repeats while held. */
   readonly repeatIntervalS: number;
+  /** Keel depth ordered by the "Dive" command when no deeper order exists, metres. */
+  readonly diveOrderDepthM: number;
+}
+
+/** One engine-telegraph position. `fraction` scales max ahead (> 0) or max astern (< 0) speed. */
+export interface EngineOrder {
+  readonly action: EngineOrderAction;
+  readonly label: string;
+  /** Short dial engraving. */
+  readonly mark: string;
+  readonly fraction: number;
+}
+
+/** Telegraph positions, astern full to ahead flank (provisional balance values). */
+export const ENGINE_ORDERS: readonly EngineOrder[] = Object.freeze([
+  { action: 'engineAsternFull', label: 'Full astern', mark: 'FULL', fraction: -1 },
+  { action: 'engineAsternStandard', label: 'Standard astern', mark: 'STD', fraction: -0.75 },
+  { action: 'engineAsternHalf', label: 'Half astern', mark: '½', fraction: -0.5 },
+  { action: 'engineAsternSlow', label: 'Slow astern', mark: 'SLOW', fraction: -0.25 },
+  { action: 'engineStop', label: 'All stop', mark: 'STOP', fraction: 0 },
+  { action: 'engineAheadSlow', label: 'Ahead slow', mark: 'SLOW', fraction: 0.2 },
+  { action: 'engineAheadHalf', label: 'Ahead half', mark: '½', fraction: 0.4 },
+  { action: 'engineAheadStandard', label: 'Ahead standard', mark: 'STD', fraction: 0.6 },
+  { action: 'engineAheadFull', label: 'Ahead full', mark: 'FULL', fraction: 0.8 },
+  { action: 'engineAheadFlank', label: 'Ahead flank', mark: 'FLANK', fraction: 1 },
+]);
+
+/** Ordered speed of a telegraph position, m/s. */
+export function engineOrderSpeedMps(order: EngineOrder, config: SubmarineConfig): number {
+  return order.fraction >= 0
+    ? order.fraction * config.maxSpeedSurfacedMps
+    : order.fraction * config.maxReverseSpeedMps;
+}
+
+/**
+ * Continuous telegraph position for an ordered speed: index into ENGINE_ORDERS, interpolated
+ * between neighbouring positions so W/S speed steps move the handle between notches.
+ */
+export function engineOrderPosition(speedMps: number, config: SubmarineConfig): number {
+  const last = ENGINE_ORDERS.length - 1;
+  if (speedMps <= engineOrderSpeedMps(ENGINE_ORDERS[0]!, config)) return 0;
+  for (let i = 1; i <= last; i++) {
+    const hi = engineOrderSpeedMps(ENGINE_ORDERS[i]!, config);
+    if (speedMps <= hi) {
+      const lo = engineOrderSpeedMps(ENGINE_ORDERS[i - 1]!, config);
+      return i - 1 + (hi === lo ? 1 : (speedMps - lo) / (hi - lo));
+    }
+  }
+  return last;
+}
+
+/** Keel depth to hold right now: the current depth once under way down, the surface otherwise. */
+export function holdDepthOrder(snapshot: SimulationSnapshot, config: SubmarineConfig): number {
+  if (!isSubmergedPhase(snapshot.diveState) || snapshot.diveState === 'preparingDive') return 0;
+  return clamp(
+    Math.round(snapshot.submarine.depthM),
+    config.dive.minSubmergedDepthM,
+    config.maxDepthM,
+  );
 }
 
 export const DEFAULT_HELM_SETTINGS: HelmSettings = Object.freeze({
@@ -22,6 +82,7 @@ export const DEFAULT_HELM_SETTINGS: HelmSettings = Object.freeze({
   depthStepM: 5,
   repeatDelayS: 0.35,
   repeatIntervalS: 0.1,
+  diveOrderDepthM: 30,
 });
 
 export interface HelmUpdateOptions {
@@ -77,6 +138,14 @@ export class HelmController {
     const launchPresses = input.consumePresses('launchTorpedo');
     const launchSternPresses = input.consumePresses('launchSternTorpedo');
     const crashPresses = input.consumePresses('crashDive');
+    let engineOrder: EngineOrder | null = null;
+    for (let i = 0; i < ENGINE_ORDER_ACTIONS.length; i++) {
+      if (input.consumePresses(ENGINE_ORDER_ACTIONS[i]!) > 0) engineOrder = ENGINE_ORDERS[i]!;
+    }
+    const surfacePresses = input.consumePresses('orderSurface');
+    const divePresses = input.consumePresses('orderDive');
+    const periscopeDepthPresses = input.consumePresses('orderPeriscopeDepth');
+    const holdPresses = input.consumePresses('orderHoldDepth');
     if (snapshot.paused) return this.#commands;
 
     const sub = snapshot.submarine;
@@ -113,6 +182,21 @@ export class HelmController {
         );
         if (depthM !== sub.targetDepthM) this.#commands.push({ type: 'setDepth', depthM });
       }
+    }
+
+    if (engineOrder !== null) {
+      const speedMps = engineOrderSpeedMps(engineOrder, this.#config);
+      this.#commands.push({ type: 'setSpeed', speedMps });
+    }
+    if (surfacePresses > 0) {
+      this.#commands.push({ type: 'setDepth', depthM: 0 });
+    } else if (periscopeDepthPresses > 0) {
+      this.#commands.push({ type: 'setDepth', depthM: this.#config.dive.minSubmergedDepthM });
+    } else if (divePresses > 0) {
+      const depthM = Math.max(sub.targetDepthM, this.#settings.diveOrderDepthM);
+      this.#commands.push({ type: 'setDepth', depthM });
+    } else if (holdPresses > 0) {
+      this.#commands.push({ type: 'setDepth', depthM: holdDepthOrder(snapshot, this.#config) });
     }
 
     if (crashPresses > 0) {
