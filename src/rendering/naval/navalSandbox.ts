@@ -2,16 +2,19 @@ import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import type { CameraRig } from '../cameraRig.ts';
 import type { PreviewDamage } from '../ships/merchantShip.ts';
 import type { NavalFleetRenderer } from '../ships/fleetRenderer.ts';
+import type { NavalEffects } from './navalEffects.ts';
+import type { NavalFxLayer } from './navalFxConfig.ts';
 import type { ShipProfileId, SinkingVariant } from './shipProfiles.ts';
 import type { SinkingPhase } from './sinkingController.ts';
 
-/** Viewpoints for inspecting effects above, at and below the waterline. */
-export const NAVAL_INSPECT_VIEWS = ['above', 'waterline', 'below'] as const;
+/** Viewpoints for inspecting effects above, close-up, at and below the waterline. */
+export const NAVAL_INSPECT_VIEWS = ['above', 'closeup', 'waterline', 'below'] as const;
 export type NavalInspectView = (typeof NAVAL_INSPECT_VIEWS)[number];
 
 /** Eye offsets from the test vessel: (starboard, up, forward) metres; target height above it. */
 const VIEWS: Readonly<Record<NavalInspectView, readonly [number, number, number, number]>> = {
   above: [150, 60, -70, 4],
+  closeup: [58, 13, -18, 12],
   waterline: [105, 2.2, -25, 7],
   below: [115, -14, -45, -4],
 };
@@ -24,12 +27,14 @@ const VIEWS: Readonly<Record<NavalInspectView, readonly [number, number, number,
 export class NavalSandbox {
   readonly #fleet: NavalFleetRenderer;
   readonly #cameraRig: CameraRig;
+  readonly #naval: NavalEffects;
   readonly #eye = new Vector3();
   readonly #target = new Vector3();
 
-  constructor(fleet: NavalFleetRenderer, cameraRig: CameraRig) {
+  constructor(fleet: NavalFleetRenderer, cameraRig: CameraRig, naval: NavalEffects) {
     this.#fleet = fleet;
     this.#cameraRig = cameraRig;
+    this.#naval = naval;
   }
 
   get phase(): SinkingPhase | null {
@@ -53,6 +58,18 @@ export class NavalSandbox {
     this.#fleet.replayExplosion();
   }
 
+  salvo(): void {
+    this.#fleet.previewSalvo();
+  }
+
+  setLayerEnabled(layer: NavalFxLayer, enabled: boolean): void {
+    this.#naval.setLayerEnabled(layer, enabled);
+  }
+
+  isLayerEnabled(layer: NavalFxLayer): boolean {
+    return this.#naval.isLayerEnabled(layer);
+  }
+
   setProfile(profile: ShipProfileId, variant: SinkingVariant | undefined): void {
     this.#fleet.setPreview({ profile, variant });
   }
@@ -66,6 +83,7 @@ export class NavalSandbox {
   }
 
   reset(): void {
+    this.#naval.resetLayers();
     this.#fleet.resetPreview();
   }
 

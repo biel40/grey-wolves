@@ -9,6 +9,9 @@ export const NAVAL_SYNTH_RATE = 22_050;
 
 export const NAVAL_SYNTH_SOUNDS = [
   'explosion',
+  'explosionRumble',
+  'explosionMetal',
+  'waterDisplacement',
   'waterFall',
   'splash',
   'plunge',
@@ -23,7 +26,10 @@ export type NavalSynthSound = (typeof NAVAL_SYNTH_SOUNDS)[number];
 
 /** Seconds per sound (loops are rendered for seamless repetition). */
 export const NAVAL_SYNTH_SECONDS: Readonly<Record<NavalSynthSound, number>> = {
-  explosion: 5.5,
+  explosion: 1.8,
+  explosionRumble: 4.5,
+  explosionMetal: 2.2,
+  waterDisplacement: 2.6,
   waterFall: 4.2,
   splash: 1.1,
   plunge: 6,
@@ -168,6 +174,65 @@ export function synthesizeNaval(
         );
       }
       saturate(out, 1.6);
+      break;
+    }
+    case 'explosionRumble': {
+      // Deep seismic sub-bass ocean pressure wave and long rolling thunder tail.
+      let phase = 0;
+      for (let i = 0; i < out.length; i++) {
+        const t = i / rate;
+        const f = 26 + 38 * Math.exp(-t / 0.45);
+        phase += (TWO_PI * f) / rate;
+        out[i] = Math.sin(phase) * Math.min(1, t / 0.05) * Math.exp(-t / 1.4) * 1.15;
+      }
+      noise(out, rate, next, 18, 160, 1.8, (t) => Math.min(1, t / 0.08) * Math.exp(-t / 1.9));
+      noise(out, rate, next, 60, 320, 0.85, (t) => Math.min(1, t / 0.14) * Math.exp(-t / 1.3));
+      saturate(out, 1.4);
+      break;
+    }
+    case 'explosionMetal': {
+      // Tearing steel hull plates, rivet snaps and low structural bulkhead resonance.
+      noise(out, rate, next, 180, 2600, 1.0, decay(0.45, 0.01));
+      noise(out, rate, next, 65, 420, 0.9, decay(0.85, 0.02));
+      for (let k = 0; k < 18; k++) {
+        const at = next() * 0.95;
+        ping(
+          out,
+          rate,
+          Math.floor(at * rate),
+          140 + next() * 780,
+          -0.08,
+          0.08 + next() * 0.16,
+          0.32 * Math.exp(-at / 0.8),
+        );
+      }
+      saturate(out, 1.5);
+      break;
+    }
+    case 'waterDisplacement': {
+      // Surging column of displaced seawater erupting from the hull side.
+      noise(
+        out,
+        rate,
+        next,
+        45,
+        1400,
+        1.2,
+        (t) => Math.min(1, t / 0.12) * Math.exp(-Math.max(0, t - 0.35) / 0.85),
+      );
+      noise(out, rate, next, 240, 3400, 0.75, decay(0.65, 0.06));
+      for (let k = 0; k < 95; k++) {
+        const at = next() ** 1.3 * 2.1;
+        ping(
+          out,
+          rate,
+          Math.floor(at * rate),
+          180 + next() * 900,
+          1.2,
+          0.02 + next() * 0.04,
+          0.14 * Math.exp(-at / 1.1),
+        );
+      }
       break;
     }
     case 'waterFall': {

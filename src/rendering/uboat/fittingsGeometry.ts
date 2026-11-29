@@ -683,55 +683,99 @@ function torpedoMuzzle(
   detailed = true,
 ): void {
   const outer = muzzleRing(center, normal, rimRadius);
+  const gasketOuter = muzzleRing(center, normal, innerRadius + (rimRadius - innerRadius) * 0.42);
   const inner = muzzleRing(center, normal, innerRadius);
-  const mid = muzzleRing(center, normal, innerRadius, Math.min(0.28, depthM * 0.25));
+  const throat = muzzleRing(center, normal, innerRadius, Math.min(0.32, depthM * 0.24));
+  const midBore = muzzleRing(center, normal, innerRadius * 0.985, Math.min(0.92, depthM * 0.62));
   const bottom = muzzleRing(center, normal, innerRadius * 0.96, depthM);
-  // Machined bare-steel muzzle face flange.
-  let first = loft(b, [outer, inner], { closed: true });
+
+  // Machined bare-steel muzzle face flange + recessed watertight rubber sealing ring.
+  let first = loft(b, [outer, gasketOuter], { closed: true });
   swatch(b, first, 'bareSteel');
+  first = loft(b, [gasketOuter, inner], { closed: true });
+  swatch(b, first, 'rubber');
+
   // Thickened outer collar sleeve so the muzzle catches glancing light inside the recess.
-  const collarBack = muzzleRing(center, normal, rimRadius, 0.08);
+  const collarBack = muzzleRing(center, normal, rimRadius + 0.008, 0.1);
   first = loft(b, [collarBack, outer], { closed: true });
   swatch(b, first, 'gunSteel');
-  // Greased gunSteel front throat transitioning into a deep shadowed black bore.
-  first = loft(b, [inner, mid], { closed: true });
+
+  // Multi-zone recessed cylindrical bore (graduated shading instead of a flat black void).
+  first = loft(b, [inner, throat], { closed: true });
   swatch(b, first, 'gunSteel');
-  first = loft(b, [mid, bottom], { closed: true });
+  b.shade(() => 0.92, first);
+
+  first = loft(b, [throat, midBore], { closed: true });
+  swatch(b, first, 'gunSteel');
+  b.shade(() => 0.62, first);
+
+  first = loft(b, [midBore, bottom], { closed: true });
   swatch(b, first, 'blackPaint');
+  b.shade(() => 0.48, first);
+
+  // Rear inner breech bulkhead cap with raised circular breech boss.
   first = cap(b, bottom, normal);
-  swatch(b, first, 'blackPaint');
+  swatch(b, first, 'gunSteel');
+  b.shade(() => 0.36, first);
 
   if (detailed) {
-    // Top and bottom machined bronze guide rails inside the 533 mm tube bore.
-    const railLen = Math.min(depthM * 0.72, 0.95);
-    const railMid = vec3(
-      center.x - normal.x * (railLen * 0.5 + 0.04),
+    // Four internal circumferential machined stiffening / guide rings catching depth light in the bore.
+    for (const inset of [0.16, 0.42, 0.72, 1.05]) {
+      if (inset >= depthM - 0.14) continue;
+      const rA = muzzleRing(center, normal, innerRadius * 0.978, inset);
+      const rB = muzzleRing(center, normal, innerRadius * 0.942, inset + 0.012);
+      const rC = muzzleRing(center, normal, innerRadius * 0.942, inset + 0.038);
+      const rD = muzzleRing(center, normal, innerRadius * 0.978, inset + 0.05);
+      const ribFirst = loft(b, [rA, rB, rC, rD], { closed: true });
+      swatch(b, ribFirst, 'bareSteel');
+      const shadeVal = Math.max(0.28, 0.82 - inset * 0.34);
+      b.shade(() => shadeVal, ribFirst);
+    }
+
+    // Recessed circular breech door boss at the far rear end of the tube bore.
+    const breechCenter = vec3(
+      center.x - normal.x * (depthM - 0.03),
       center.y,
-      center.z - normal.z * (railLen * 0.5 + 0.04),
+      center.z - normal.z * (depthM - 0.03),
+    );
+    const breechRing = muzzleRing(breechCenter, normal, innerRadius * 0.42);
+    const breechBack = muzzleRing(breechCenter, normal, innerRadius * 0.48, 0.035);
+    const breechFirst = loft(b, [breechBack, breechRing], { closed: true });
+    cap(b, breechRing, normal);
+    swatch(b, breechFirst, 'bareSteel');
+    b.shade(() => 0.44, breechFirst);
+
+    // Top and bottom machined bronze torpedo guide rails inside the 533 mm tube bore.
+    const railLen = Math.min(depthM * 0.78, 1.25);
+    const railMid = vec3(
+      center.x - normal.x * (railLen * 0.5 + 0.045),
+      center.y,
+      center.z - normal.z * (railLen * 0.5 + 0.045),
     );
     const yaw = Math.atan2(normal.x, normal.z);
     for (const ry of [-1, 1]) {
-      const rail = box(b, 0.036, 0.022, railLen);
+      const rail = box(b, 0.034, 0.022, railLen);
       b.place(
         {
           ry: yaw,
           x: railMid.x,
-          y: railMid.y + ry * (innerRadius - 0.014),
+          y: railMid.y + ry * (innerRadius - 0.015),
           z: railMid.z,
         },
         rail,
       );
       swatch(b, rail, 'bronze');
     }
-    // 8 machined flange bolt heads around the muzzle ring.
-    for (let k = 0; k < 8; k++) {
-      const a = (k / 8) * Math.PI * 2 + Math.PI / 8;
-      const rBolt = (innerRadius + rimRadius) * 0.5;
+
+    // 10 machined hex flange bolts around the outer muzzle ring.
+    for (let k = 0; k < 10; k++) {
+      const a = (k / 10) * Math.PI * 2 + Math.PI / 10;
+      const rBolt = innerRadius + (rimRadius - innerRadius) * 0.72;
       const across = Math.cos(a) * rBolt;
-      const bx = center.x + normal.z * across + normal.x * 0.012;
+      const bx = center.x + normal.z * across + normal.x * 0.008;
       const by = center.y + Math.sin(a) * rBolt;
-      const bz = center.z - normal.x * across + normal.z * 0.012;
-      const bolt = box(b, 0.022, 0.022, 0.022);
+      const bz = center.z - normal.x * across + normal.z * 0.008;
+      const bolt = box(b, 0.016, 0.016, 0.012);
       b.place({ x: bx, y: by, z: bz }, bolt);
       swatch(b, bolt, 'bareSteel');
     }
@@ -744,148 +788,179 @@ function buildBowTorpedoDoor(
   group: (name: string, pivot: Vec3) => MaterialBuilders,
   detail: number,
 ): void {
-  const { rings, uv, center, side, hinge, aftZ, foreZ, y } = opening;
+  const {
+    rings,
+    uv,
+    side,
+    hinge,
+    aftZ,
+    foreZ,
+    y,
+    tubeLateralM,
+    tubeForwardM,
+    innerRadiusM,
+    rimRadiusM,
+  } = opening;
   const port = side === 'port';
   const sign = port ? -1 : 1;
   const rim = openingRim(rings);
-  // Deep armored launch trough carved into the tapered bow casing, leading straight back to the tube.
-  const recess = rim.map((p) => vec3(sign * Math.max(0.06, Math.abs(p.x) - 0.28), p.y, p.z));
+
+  // Carve the compact armored launch recess cleanly to the centerline longitudinal bulkhead
+  // so the 533 mm circular torpedo tube mouth fills the aperture as the clear focal point.
+  const recess = rim.map((p) => vec3(sign * Math.min(0.028, Math.abs(p.x) * 0.45), p.y, p.z));
   const acrossHull = vec3(sign, 0, 0);
 
   const liner = staticParts.palette;
-  // Subtle recessed dark-steel bezel step around the hull cutout rim so the closed door gap reads crisply.
+  // Tight machined steel surround bezel framing the recessed tube aperture.
   const rimInset = rim.map((p) => vec3(p.x - sign * 0.022, p.y, p.z));
   let first = loft(liner, [rim, rimInset], { closed: true, flip: !port });
   swatch(liner, first, 'bareSteel');
+  liner.shade(() => 0.72, first);
+
   first = loft(liner, [rimInset, recess], { closed: true, flip: !port });
   swatch(liner, first, 'gunSteel');
-  first = cap(liner, recess, acrossHull);
-  swatch(liner, first, 'blackPaint');
+  liner.shade(() => 0.7, first);
 
-  // True forward-facing (+Z) 533 mm torpedo tube muzzle seated at the aft end of the bow trough.
-  // Use raked world Z (`hinge.z`) so the bore sits cleanly behind the curved bow shutter.
-  const aftHalfW = surfaceHalfWidth(side, aftZ, y);
-  const rimRadius = Math.min(MUZZLE_RIM_RADIUS_M, Math.max(0.19, aftHalfW * 0.43));
-  const innerRadius = rimRadius * 0.875;
-  const tubeX = sign * Math.max(rimRadius + 0.015, aftHalfW - rimRadius - 0.055);
-  const tubeZ = hinge.z + 0.14;
+  first = cap(liner, recess, acrossHull);
+  swatch(liner, first, 'gunSteel');
+  liner.shade(() => 0.52, first);
+
+  // Exact forward-facing (+Z) 533 mm torpedo tube muzzle seated prominently in the compact recess.
+  const tubeX = sign * tubeLateralM;
+  const tubeZ = tubeForwardM;
   const forwardNormal = vec3(0, 0, 1);
   torpedoMuzzle(
     liner,
     vec3(tubeX, y, tubeZ),
     forwardNormal,
-    1.5,
-    innerRadius,
-    rimRadius,
+    1.75,
+    innerRadiusM,
+    rimRadiusM,
     detail === 0,
   );
 
-  // External heavy cast vertical hinge barrels along the aft edge + fore catch lug (off raycast center).
-  const pivot = vec3(hinge.x + sign * 0.024, hinge.y, hinge.z);
-  const hingeOffsets = detail === 0 ? [-0.21, 0, 0.21] : [-0.18, 0.18];
-  for (const hy of hingeOffsets) {
-    const barrel = cylinder(liner, 0.032, y + hy - 0.045, y + hy + 0.045, detail === 0 ? 10 : 6);
-    liner.place({ x: pivot.x, z: pivot.z }, barrel);
-    swatch(liner, barrel, 'gunSteel');
-    if (detail === 0) {
-      const pin = cylinder(liner, 0.016, y + hy - 0.056, y + hy + 0.056, 6);
-      liner.place({ x: pivot.x, z: pivot.z }, pin);
-      swatch(liner, pin, 'bareSteel');
-    }
-  }
   if (detail === 0) {
-    // Fore locking-dog receiver & internal hydraulic actuator push-rod gland inside the aft trough wall.
-    const forePt = surfacePoint(side, foreZ, y).p;
-    const catchLug = box(liner, 0.035, 0.09, 0.05, 0.008, 1);
-    liner.place({ x: forePt.x - sign * 0.015, y, z: forePt.z + 0.02 }, catchLug);
-    swatch(liner, catchLug, 'gunSteel');
+    // Recessed vertical structural ribs along the inner centerline bulkhead & hull-hugging guide tracks.
+    const midRow = rings[Math.floor(rings.length / 2)]!;
+    const botY = midRow[0]!.y;
+    const topY = midRow[midRow.length - 1]!.y;
+    const troughH = Math.max(0.36, topY - botY - 0.06);
+    for (const frac of [0.25, 0.52, 0.78]) {
+      const sz = aftZ + (foreZ - aftZ) * frac;
+      const sp = surfacePoint(side, sz, y).p;
+      const rib = box(liner, 0.026, troughH, 0.036, 0.005, 1);
+      liner.place({ x: sign * 0.042, y, z: sp.z }, rib);
+      swatch(liner, rib, 'bareSteel');
+      liner.shade(() => 0.64, rib);
+    }
 
-    const gland = cylinder(liner, 0.048, -0.14, 0.04, 8);
-    liner.place(
-      { rz: sign * (Math.PI / 2), x: hinge.x - sign * 0.18, y: y - 0.14, z: hinge.z + 0.1 },
-      gland,
-    );
-    swatch(liner, gland, 'bareSteel');
+    // Curved upper & lower stainless shutter guide rails hugging the bow hull across full retraction travel.
+    const railStartZ = aftZ + opening.retractDzM * 0.96;
+    const railEndZ = foreZ - 0.04;
+    const railSamples = 6;
+    for (const railY of [botY + 0.022, topY - 0.022]) {
+      const railPts: Vec3[] = [];
+      for (let i = 0; i <= railSamples; i++) {
+        const rz = railStartZ + ((railEndZ - railStartZ) * i) / railSamples;
+        const sp = surfacePoint(side, rz, railY);
+        railPts.push(vec3(sp.p.x + sign * 0.007, sp.p.y, sp.p.z));
+      }
+      const rail = tube(liner, railPts, 0.011, 6, true);
+      swatch(liner, rail, 'gunSteel');
+    }
+
+    // Compact fore locking-dog catch lug tucked inside the forward rim.
+    const forePt = surfacePoint(side, foreZ, y).p;
+    const catchLug = box(liner, 0.026, 0.065, 0.036, 0.006, 1);
+    liner.place({ x: forePt.x - sign * 0.018, y, z: forePt.z + 0.014 }, catchLug);
+    swatch(liner, catchLug, 'gunSteel');
   }
 
-  // Hinged curved outer shutter door (Mündungsklappe) with reinforced inner structural frame.
+  // Top-hinged recessed circular inner pressure door (Mündungsklappe) at LOD0.
+  // Swings cleanly UPWARD strictly inside the recessed bay ceiling (zero outward projection).
+  if (detail === 0) {
+    const innerDoorRadius = innerRadiusM * 0.96;
+    const innerPivot = vec3(tubeX, y + rimRadiusM + 0.008, tubeZ + 0.02);
+    const innerDoor = group(opening.innerName, innerPivot);
+    const backZ = tubeZ + 0.006;
+    const frontZ = tubeZ + 0.032;
+    const domeZ = tubeZ + 0.042;
+    const backRing = muzzleRing(vec3(tubeX, y, backZ), forwardNormal, innerDoorRadius);
+    const frontRing = muzzleRing(vec3(tubeX, y, frontZ), forwardNormal, innerDoorRadius);
+    const domeRing = muzzleRing(vec3(tubeX, y, domeZ), forwardNormal, innerDoorRadius * 0.7);
+
+    const innerStart = innerDoor.palette.vertexCount;
+    const rimSide = loft(innerDoor.palette, [backRing, frontRing], { closed: true });
+    swatch(innerDoor.palette, rimSide, 'bareSteel');
+    const bevelFace = loft(innerDoor.palette, [frontRing, domeRing], { closed: true });
+    swatch(innerDoor.palette, bevelFace, 'gunSteel');
+    const domeCap = cap(innerDoor.palette, domeRing, forwardNormal);
+    swatch(innerDoor.palette, domeCap, 'gunSteel');
+    const backCap = cap(innerDoor.palette, backRing, vec3(0, 0, -1));
+    swatch(innerDoor.palette, backCap, 'rubber');
+    // Bronze central spindle nut + recessed cross stiffeners.
+    const hub = cylinder(innerDoor.palette, 0.042, domeZ - 0.004, domeZ + 0.018, 10);
+    innerDoor.palette.place({ rx: Math.PI / 2, x: tubeX, y }, hub);
+    swatch(innerDoor.palette, hub, 'bronze');
+    for (const rotZ of [0, Math.PI / 2]) {
+      const bar = box(innerDoor.palette, innerDoorRadius * 1.28, 0.022, 0.014, 0.003, 1);
+      innerDoor.palette.place({ rz: rotZ, x: tubeX, y, z: domeZ + 0.003 }, bar);
+      swatch(innerDoor.palette, bar, 'blackPaint');
+    }
+    // Compact horizontal top hinge barrel on the upper rim of the inner pressure door.
+    const topHinge = cylinder(innerDoor.palette, 0.016, -0.075, 0.075, 8);
+    innerDoor.palette.place(
+      { rz: Math.PI / 2, x: innerPivot.x, y: innerPivot.y, z: innerPivot.z },
+      topHinge,
+    );
+    swatch(innerDoor.palette, topHinge, 'bareSteel');
+
+    innerDoor.palette.place({ x: -innerPivot.x, y: -innerPivot.y, z: -innerPivot.z }, innerStart);
+  }
+
+  // Compact flush external hull shutter (Außenklappe) that unseats subtly and retracts aft
+  // tightly along the curved bow plating (zero wing-like lateral projection).
+  const pivot = vec3(hinge.x, hinge.y, hinge.z);
   const door = group(opening.name, pivot);
-  const thickness = 0.052;
+  const thickness = 0.036;
   const inner = rings.map((ring) => ring.map((p) => vec3(p.x - sign * thickness, p.y, p.z)));
   first = loft(door.paint, rings, { flip: port, uv: (row, col) => uv[row]![col]! });
-  door.paint.shade(() => 0.93, first);
+  // Match surrounding bow hull shading (1.0) so closed shutters blend seamlessly into the hull.
+  door.paint.shade(() => 1.0, first);
   const innerFirst = loft(door.palette, inner, { flip: !port });
   swatch(door.palette, innerFirst, 'gunSteel');
   const edgeFirst = loft(door.palette, [rim, openingRim(inner)], { closed: true, flip: port });
   swatch(door.palette, edgeFirst, 'bareSteel');
 
   if (detail === 0) {
-    // Internal stiffening ribs, hinge strap arms and actuator clevis bracket visible when open.
-    const midRow = rings[Math.floor(rings.length / 2)]!;
-    const botPt = midRow[0]!;
-    const topPt = midRow[midRow.length - 1]!;
-    const doorHeight = Math.max(0.4, topPt.y - botPt.y - 0.12);
-    const doorLen = foreZ - aftZ;
-    const aftPt = surfacePoint(side, aftZ + 0.08, y).p;
-    const foreEdgePt = surfacePoint(side, foreZ - 0.1, y).p;
-    const doorYaw = Math.atan2(foreEdgePt.x - aftPt.x, foreEdgePt.z - aftPt.z);
-
-    // Twin horizontal cast stiffening ribs along the curved inner face.
-    for (const dy of [-0.16, 0.16]) {
-      const rib = box(door.palette, 0.042, 0.045, doorLen * 0.84, 0.008, 1);
-      door.palette.place(
-        {
-          ry: doorYaw,
-          x: center.x - sign * (thickness + 0.022),
-          y: y + dy,
-          z: center.z,
-        },
-        rib,
-      );
-      swatch(door.palette, rib, 'blackPaint');
+    // Slim spline-curved inner stiffening ribs and guide shoes strictly inside the door thickness.
+    const rowCount = rings.length;
+    const colCount = rings[0]?.length ?? 0;
+    const ribInset = thickness + 0.012;
+    if (rowCount >= 2 && colCount >= 3) {
+      for (const colFrac of [0.25, 0.75]) {
+        const colIdx = Math.max(1, Math.min(colCount - 2, Math.round((colCount - 1) * colFrac)));
+        const ribPath: Vec3[] = [];
+        for (let r = 0; r < rowCount; r++) {
+          const p = rings[r]![colIdx]!;
+          ribPath.push(vec3(p.x - sign * ribInset, p.y, p.z));
+        }
+        const rib = tube(door.palette, ribPath, 0.012, 6, true);
+        swatch(door.palette, rib, 'blackPaint');
+      }
+      for (const rowFrac of [0.3, 0.7]) {
+        const rowIdx = Math.max(1, Math.min(rowCount - 2, Math.round((rowCount - 1) * rowFrac)));
+        const gussetPath: Vec3[] = [];
+        for (let c = 1; c < colCount - 1; c++) {
+          const p = rings[rowIdx]![c]!;
+          gussetPath.push(vec3(p.x - sign * ribInset, p.y, p.z));
+        }
+        if (gussetPath.length >= 2) {
+          const gusset = tube(door.palette, gussetPath, 0.012, 6, true);
+          swatch(door.palette, gusset, 'blackPaint');
+        }
+      }
     }
-    // Three vertical structural gussets across the inner door face.
-    for (const frac of [0.22, 0.5, 0.78]) {
-      const sz = aftZ + doorLen * frac;
-      const sp = surfacePoint(side, sz, y).p;
-      const gusset = box(door.palette, 0.048, doorHeight * 0.86, 0.045, 0.008, 1);
-      door.palette.place(
-        {
-          ry: doorYaw,
-          x: sp.x - sign * (thickness + 0.024),
-          y,
-          z: sp.z,
-        },
-        gusset,
-      );
-      swatch(door.palette, gusset, 'blackPaint');
-    }
-    // Cast hinge strap arms tying the door backing to the vertical hinge pintles.
-    for (const hy of [-0.21, 0.21]) {
-      const strap = box(door.palette, 0.038, 0.055, 0.24, 0.008, 1);
-      door.palette.place(
-        {
-          ry: doorYaw,
-          x: pivot.x - sign * 0.032,
-          y: y + hy,
-          z: pivot.z + 0.1,
-        },
-        strap,
-      );
-      swatch(door.palette, strap, 'gunSteel');
-    }
-    // Hydraulic linkage arm stub extending from the door's lower actuator clevis.
-    const clevis = box(door.palette, 0.075, 0.065, 0.1, 0.01, 1);
-    door.palette.place(
-      {
-        ry: doorYaw,
-        x: aftPt.x - sign * (thickness + 0.045),
-        y: y - 0.14,
-        z: aftPt.z + 0.14,
-      },
-      clevis,
-    );
-    swatch(door.palette, clevis, 'bareSteel');
   }
 
   const offset = { x: -pivot.x, y: -pivot.y, z: -pivot.z };
@@ -983,57 +1058,68 @@ function buildSternTorpedoDoor(
     staticParts.palette,
     center,
     normal,
-    0.65,
+    0.72,
     MUZZLE_RADIUS_M,
     MUZZLE_RIM_RADIUS_M,
     detail === 0,
   );
 
-  const coverRadius = radiusM - 0.01;
-  const pivot = vec3(-coverRadius - 0.014, y, z - 0.012);
+  // Seat the circular hinged pressure shutter cleanly aft of the static muzzle face (z = -31.85)
+  // so there is zero flange interpenetration when closed and clear rudder spacing when open.
+  const coverRadius = radiusM - 0.008;
+  const backZ = z - 0.006;
+  const outerZ = z - 0.048;
+  const domeZ = z - 0.062;
+  const pivot = vec3(-coverRadius - 0.016, y, z - 0.022);
 
   // Heavy cast vertical port hinge knuckles & starboard locking catch block.
   for (const hy of [-0.14, 0.14]) {
     const k = cylinder(
       staticParts.palette,
-      0.024,
-      y + hy - 0.038,
-      y + hy + 0.038,
+      0.022,
+      y + hy - 0.036,
+      y + hy + 0.036,
       detail === 0 ? 10 : 6,
     );
     staticParts.palette.place({ x: pivot.x, z: pivot.z }, k);
     swatch(staticParts.palette, k, 'gunSteel');
     if (detail === 0) {
-      const pin = cylinder(staticParts.palette, 0.012, y + hy - 0.048, y + hy + 0.048, 6);
+      const pin = cylinder(staticParts.palette, 0.011, y + hy - 0.046, y + hy + 0.046, 6);
       staticParts.palette.place({ x: pivot.x, z: pivot.z }, pin);
       swatch(staticParts.palette, pin, 'bareSteel');
     }
   }
-  const latch = box(staticParts.palette, 0.045, 0.08, 0.05, 0.008, 1);
-  staticParts.palette.place({ x: coverRadius + 0.014, y, z }, latch);
+  const latch = box(staticParts.palette, 0.042, 0.075, 0.048, 0.008, 1);
+  staticParts.palette.place({ x: coverRadius + 0.014, y, z: z - 0.018 }, latch);
   swatch(staticParts.palette, latch, 'gunSteel');
 
   const door = group(name, pivot);
-  const face = muzzleRing(vec3(0, y, pivot.z), normal, coverRadius);
-  const back = muzzleRing(center, normal, coverRadius, 0.032);
+  const face = muzzleRing(vec3(0, y, outerZ), normal, coverRadius);
+  const dome = muzzleRing(vec3(0, y, domeZ), normal, coverRadius * 0.72);
+  const back = muzzleRing(vec3(0, y, backZ), normal, coverRadius);
   const paintUv = (p: Vec3): [number, number] =>
     ATLAS.lowerHullPaint.uv(0.5 + p.x, 0.5 + (p.y - y));
-  const first = cap(door.paint, face, normal, paintUv);
-  door.paint.shade(() => 0.88, first);
+  // Beveled painted outer pressure dish matching Tube V housing shading (0.84).
+  const first = loft(door.paint, [face, dome], { closed: true, flip: true });
+  door.paint.mapUvs((px, py) => ATLAS.lowerHullPaint.uv(0.5 + px, 0.5 + (py - y)), first);
+  cap(door.paint, dome, normal, paintUv);
+  door.paint.shade(() => 0.84, first);
+
   const edgeFirst = loft(door.palette, [face, back], { closed: true, flip: true });
-  cap(door.palette, back, vec3(0, 0, 1));
   swatch(door.palette, edgeFirst, 'bareSteel');
+  const backCap = cap(door.palette, back, vec3(0, 0, 1));
+  swatch(door.palette, backCap, 'rubber');
   if (detail === 0) {
-    // Inner structural cross-ribs & hinge straps on the circular stern shutter.
-    const hRib = box(door.palette, coverRadius * 1.45, 0.038, 0.035, 0.006, 1);
-    door.palette.place({ x: 0, y, z: center.z + 0.038 }, hRib);
-    swatch(door.palette, hRib, 'blackPaint');
-    const vRib = box(door.palette, 0.038, coverRadius * 1.45, 0.035, 0.006, 1);
-    door.palette.place({ x: 0, y, z: center.z + 0.038 }, vRib);
-    swatch(door.palette, vRib, 'blackPaint');
+    // Recessed inner structural cross-ribs (strictly aft of static muzzle face) & hinge straps.
+    const hRib = box(door.palette, coverRadius * 1.38, 0.032, 0.012, 0.003, 1);
+    door.palette.place({ x: 0, y, z: backZ - 0.002 }, hRib);
+    swatch(door.palette, hRib, 'gunSteel');
+    const vRib = box(door.palette, 0.032, coverRadius * 1.38, 0.012, 0.003, 1);
+    door.palette.place({ x: 0, y, z: backZ - 0.002 }, vRib);
+    swatch(door.palette, vRib, 'gunSteel');
     for (const hy of [-0.14, 0.14]) {
-      const strap = box(door.palette, 0.16, 0.04, 0.028, 0.006, 1);
-      door.palette.place({ x: pivot.x + 0.08, y: y + hy, z: pivot.z + 0.012 }, strap);
+      const strap = box(door.palette, 0.15, 0.036, 0.024, 0.006, 1);
+      door.palette.place({ x: pivot.x + 0.08, y: y + hy, z: pivot.z - 0.004 }, strap);
       swatch(door.palette, strap, 'gunSteel');
     }
   }

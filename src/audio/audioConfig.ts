@@ -33,9 +33,159 @@ export const AUDIO_CUES = {
 
 export type AudioCue = keyof typeof AUDIO_CUES;
 
+/** Listening perspective for torpedo & hull-conducted spatial audio shaping. */
+export type AudioPerspective = 'aboveWater' | 'underwater' | 'interior';
+
+/** Spatial emitter binding distinguishing submarine-bound, water-column, and torpedo-bound cues. */
+export type TorpedoAudioBinding = 'submarine' | 'water' | 'torpedo';
+
+/** Separate recorded audio assets for the torpedo tube & launch overhaul (10 clips). */
+export const TORPEDO_AUDIO_CUES = {
+  torpedoUnlock: {
+    file: 'sfx/torpedo/unlock.mp3',
+    level: 0.78,
+    refDistanceM: 28,
+    loop: false,
+    category: 'mechanical' as const,
+    binding: 'submarine' as TorpedoAudioBinding,
+    fallback: 'torpedoDoorOpen' as const,
+  },
+  torpedoDoorOpening: {
+    file: 'sfx/torpedo/door-opening.mp3',
+    level: 0.62,
+    refDistanceM: 32,
+    loop: false,
+    category: 'mechanical' as const,
+    binding: 'submarine' as TorpedoAudioBinding,
+    fallback: 'torpedoDoorOpen' as const,
+  },
+  torpedoOpenComplete: {
+    file: 'sfx/torpedo/open-complete.mp3',
+    level: 0.82,
+    refDistanceM: 34,
+    loop: false,
+    category: 'mechanical' as const,
+    binding: 'submarine' as TorpedoAudioBinding,
+    fallback: 'torpedoDoorOpen' as const,
+  },
+  torpedoLaunchImpact: {
+    file: 'sfx/torpedo/launch-impact.mp3',
+    level: 0.96,
+    refDistanceM: 48,
+    loop: false,
+    category: 'launch' as const,
+    binding: 'submarine' as TorpedoAudioBinding,
+    fallback: 'torpedoLaunch' as const,
+  },
+  torpedoLaunchTransient: {
+    file: 'sfx/torpedo/launch-transient.mp3',
+    level: 0.92,
+    refDistanceM: 44,
+    loop: false,
+    category: 'waterTransient' as const,
+    binding: 'water' as TorpedoAudioBinding,
+    fallback: 'torpedoLaunch' as const,
+  },
+  torpedoTurbulence: {
+    file: 'sfx/torpedo/underwater-turbulence.mp3',
+    level: 0.85,
+    refDistanceM: 38,
+    loop: false,
+    category: 'water' as const,
+    binding: 'water' as TorpedoAudioBinding,
+    fallback: 'bubbleLoop' as const,
+  },
+  torpedoInteriorResonance: {
+    file: 'sfx/torpedo/interior-resonance.mp3',
+    level: 0.88,
+    refDistanceM: 40,
+    loop: false,
+    category: 'interiorResonance' as const,
+    binding: 'submarine' as TorpedoAudioBinding,
+    fallback: 'torpedoDoorClose' as const,
+  },
+  torpedoPropulsion: {
+    file: 'sfx/torpedo/propulsion-loop.mp3',
+    level: 0.54,
+    refDistanceM: 36,
+    loop: true,
+    category: 'propulsion' as const,
+    binding: 'torpedo' as TorpedoAudioBinding,
+    fallback: 'bubbleLoop' as const,
+  },
+  torpedoDoorClosing: {
+    file: 'sfx/torpedo/door-closing.mp3',
+    level: 0.62,
+    refDistanceM: 32,
+    loop: false,
+    category: 'mechanical' as const,
+    binding: 'submarine' as TorpedoAudioBinding,
+    fallback: 'torpedoDoorClose' as const,
+  },
+  torpedoCloseComplete: {
+    file: 'sfx/torpedo/close-complete.mp3',
+    level: 0.88,
+    refDistanceM: 34,
+    loop: false,
+    category: 'mechanical' as const,
+    binding: 'submarine' as TorpedoAudioBinding,
+    fallback: 'torpedoDoorClose' as const,
+  },
+} as const;
+
+export type TorpedoAudioCue = keyof typeof TORPEDO_AUDIO_CUES;
+export type TorpedoAudioCategory = (typeof TORPEDO_AUDIO_CUES)[TorpedoAudioCue]['category'];
+
+/** Configurable acoustic shaping per listening perspective (underwater, above-water, interior). */
+export const TORPEDO_PERSPECTIVE_MIX: Readonly<
+  Record<
+    AudioPerspective,
+    Readonly<Record<TorpedoAudioCategory, { readonly gain: number; readonly cutoffHz: number }>>
+  >
+> = Object.freeze({
+  underwater: Object.freeze({
+    mechanical: Object.freeze({ gain: 1.0, cutoffHz: 2400 }),
+    launch: Object.freeze({ gain: 1.05, cutoffHz: 2800 }),
+    waterTransient: Object.freeze({ gain: 1.08, cutoffHz: 1150 }),
+    water: Object.freeze({ gain: 1.05, cutoffHz: 2400 }),
+    interiorResonance: Object.freeze({ gain: 0, cutoffHz: 600 }),
+    propulsion: Object.freeze({ gain: 1.0, cutoffHz: 2200 }),
+  }),
+  aboveWater: Object.freeze({
+    mechanical: Object.freeze({ gain: 0.46, cutoffHz: 1050 }),
+    launch: Object.freeze({ gain: 0.58, cutoffHz: 1250 }),
+    waterTransient: Object.freeze({ gain: 0.36, cutoffHz: 540 }),
+    water: Object.freeze({ gain: 0.34, cutoffHz: 920 }),
+    interiorResonance: Object.freeze({ gain: 0, cutoffHz: 600 }),
+    propulsion: Object.freeze({ gain: 0.24, cutoffHz: 820 }),
+  }),
+  interior: Object.freeze({
+    mechanical: Object.freeze({ gain: 0.92, cutoffHz: 1550 }),
+    launch: Object.freeze({ gain: 0.94, cutoffHz: 1750 }),
+    waterTransient: Object.freeze({ gain: 0.54, cutoffHz: 500 }),
+    water: Object.freeze({ gain: 0.44, cutoffHz: 740 }),
+    interiorResonance: Object.freeze({ gain: 0.92, cutoffHz: 1850 }),
+    propulsion: Object.freeze({ gain: 0.4, cutoffHz: 700 }),
+  }),
+});
+
+export const TORPEDO_AUDIO_CONFIG = Object.freeze({
+  /** Minimum interval (s) before an identical cue can re-trigger on the same tube. */
+  dedupeWindowS: 0.12,
+  /** Fade-out time (s) when stopping an interrupted door-movement or propulsion emitter. */
+  emitterStopFadeS: 0.14,
+  /** Maximum concurrent tracked torpedo propulsion loops. */
+  maxPropulsionEmitters: 6,
+  /** Max audible range (m) for continuous torpedo propulsion tracking. */
+  propulsionMaxDistanceM: 700,
+});
+
 /** Spatial naval sound cues (explosions, falling water, creaking, fire, bubbles and torpedoes). */
 export const NAVAL_SOUNDS = [
   'explosion',
+  'explosionRumble',
+  'explosionMetal',
+  'waterDisplacement',
   'waterFall',
   'splash',
   'creak',
@@ -47,15 +197,63 @@ export const NAVAL_SOUNDS = [
 ] as const;
 export type NavalSound = (typeof NAVAL_SOUNDS)[number];
 
+/** Recorded local audio clips for the layered torpedo impact & water explosion overhaul. */
+export const NAVAL_IMPACT_AUDIO_CUES = {
+  explosion: 'sfx/impact/impact-transient.mp3',
+  explosionRumble: 'sfx/impact/impact-rumble.mp3',
+  explosionMetal: 'sfx/impact/impact-metal.mp3',
+  waterDisplacement: 'sfx/impact/water-displacement.mp3',
+  waterFall: 'sfx/impact/water-fall.mp3',
+  splash: 'sfx/impact/water-splash.mp3',
+} as const satisfies Partial<Record<NavalSound, string>>;
+
+export type NavalImpactAudioCue = keyof typeof NAVAL_IMPACT_AUDIO_CUES;
+
+/** Perspective-based acoustic shaping for layered torpedo impact sounds. */
+export const NAVAL_IMPACT_PERSPECTIVE_MIX: Readonly<
+  Record<
+    AudioPerspective,
+    Readonly<Record<NavalImpactAudioCue, { readonly gain: number; readonly cutoffHz: number }>>
+  >
+> = Object.freeze({
+  aboveWater: Object.freeze({
+    explosion: Object.freeze({ gain: 1.55, cutoffHz: 12_000 }),
+    explosionRumble: Object.freeze({ gain: 1.62, cutoffHz: 860 }),
+    explosionMetal: Object.freeze({ gain: 0.96, cutoffHz: 2100 }),
+    waterDisplacement: Object.freeze({ gain: 1.52, cutoffHz: 4600 }),
+    waterFall: Object.freeze({ gain: 1.55, cutoffHz: 8200 }),
+    splash: Object.freeze({ gain: 1.25, cutoffHz: 6800 }),
+  }),
+  underwater: Object.freeze({
+    explosion: Object.freeze({ gain: 1.75, cutoffHz: 2400 }),
+    explosionRumble: Object.freeze({ gain: 1.9, cutoffHz: 520 }),
+    explosionMetal: Object.freeze({ gain: 1.08, cutoffHz: 1350 }),
+    waterDisplacement: Object.freeze({ gain: 1.62, cutoffHz: 1450 }),
+    waterFall: Object.freeze({ gain: 0.72, cutoffHz: 780 }),
+    splash: Object.freeze({ gain: 0.52, cutoffHz: 660 }),
+  }),
+  interior: Object.freeze({
+    explosion: Object.freeze({ gain: 1.25, cutoffHz: 1150 }),
+    explosionRumble: Object.freeze({ gain: 1.65, cutoffHz: 420 }),
+    explosionMetal: Object.freeze({ gain: 0.85, cutoffHz: 920 }),
+    waterDisplacement: Object.freeze({ gain: 1.05, cutoffHz: 720 }),
+    waterFall: Object.freeze({ gain: 0.55, cutoffHz: 560 }),
+    splash: Object.freeze({ gain: 0.36, cutoffHz: 480 }),
+  }),
+});
+
 export const NAVAL_AUDIO = {
   /** Per-cue level and distance where attenuation starts, metres (inverse distance model). */
   cues: {
-    explosion: { level: 1, refDistanceM: 70 },
-    waterFall: { level: 0.75, refDistanceM: 40 },
-    splash: { level: 0.32, refDistanceM: 14 },
-    creak: { level: 0.8, refDistanceM: 45 },
-    plunge: { level: 0.9, refDistanceM: 50 },
-    steam: { level: 0.45, refDistanceM: 18 },
+    explosion: { level: 2.3, refDistanceM: 95 },
+    explosionRumble: { level: 2.4, refDistanceM: 145 },
+    explosionMetal: { level: 1.15, refDistanceM: 75 },
+    waterDisplacement: { level: 2.2, refDistanceM: 90 },
+    waterFall: { level: 2.1, refDistanceM: 85 },
+    splash: { level: 1.0, refDistanceM: 42 },
+    creak: { level: 0.9, refDistanceM: 65 },
+    plunge: { level: 1.25, refDistanceM: 90 },
+    steam: { level: 0.65, refDistanceM: 30 },
     torpedoDoorOpen: { level: 0.82, refDistanceM: 34 },
     torpedoDoorClose: { level: 0.86, refDistanceM: 34 },
     torpedoLaunch: { level: 1.0, refDistanceM: 45 },
@@ -63,7 +261,9 @@ export const NAVAL_AUDIO = {
   rolloff: 1,
   maxDistanceM: 8000,
   /** Concurrent spatial one-shots; extra cues are dropped (splashes first). */
-  maxVoices: 12,
+  maxVoices: 18,
+  /** Minimum interval (s) before an identical cue at nearly the same spot can stack. */
+  dedupeWindowS: 0.045,
   /** Speed of sound in air and sea water, m/s (delays the cue by distance). */
   airSoundSpeedMps: 343,
   waterSoundSpeedMps: 1480,
@@ -72,7 +272,7 @@ export const NAVAL_AUDIO = {
   maxCutoffHz: 16_000,
   minCutoffHz: 700,
   /** Explosions are felt more than heard underwater. */
-  underwaterExplosionBoost: 0.8,
+  underwaterExplosionBoost: 0.5,
   /** Submerged tube mechanisms and pneumatic launches conduct strongly through seawater. */
   underwaterTorpedoBoost: 0.55,
   /** Metal groans reuse the hull creak at a lower pitch for a larger structure. */

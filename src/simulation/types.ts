@@ -121,6 +121,9 @@ export interface NavalShipState {
   readonly founderingS: number;
 }
 
+/** Historical WWII German 533 mm torpedo propulsion variants (visual wake differentiation). */
+export type TorpedoType = 'G7a' | 'G7e';
+
 /** Active underwater test torpedo projectile state. */
 export interface TorpedoState {
   readonly id: number;
@@ -137,6 +140,10 @@ export interface TorpedoState {
   readonly tubeSide: 'starboard' | 'port' | 'stern';
   /** Specific Type VIIC tube number (1-2 upper bow, 3-4 lower bow, 5 stern). */
   readonly tubeIndex?: 1 | 2 | 3 | 4 | 5;
+  /** Torpedo propulsion type for visual wake differentiation (G7a steam vs G7e electric). */
+  readonly torpedoType?: TorpedoType;
+  /** Normalized propulsion & warhead power buildup in [0, 1] (ramps to 1.0 over `torpedoPowerRampS`). */
+  readonly powerFraction?: number;
 }
 
 /** Recorded torpedo hit against a naval entity, retained briefly so renderers never miss a tick. */
@@ -150,6 +157,8 @@ export interface ImpactEvent {
   /** Impact position in the target ship's local XZ frame for persistent hull damage decals. */
   readonly localX: number;
   readonly localZ: number;
+  /** Effective blast power fraction in [torpedoMinPowerFraction, 1] based on charge time at impact. */
+  readonly powerFraction?: number;
 }
 
 export type Command =

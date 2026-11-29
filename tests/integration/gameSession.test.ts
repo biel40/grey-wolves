@@ -206,24 +206,25 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
   it('G animates all five torpedo doors through opening and closing', () => {
     const session = app!.session!;
     const scene = session.scene;
-    const doorDirections = [
+    const bowSpecs = [
       ['torpedoDoorStarboard', 1],
       ['torpedoDoorPort', -1],
       ['torpedoDoorLowerStarboard', 1],
       ['torpedoDoorLowerPort', -1],
-      ['torpedoDoorStern', 1],
     ] as const;
-    const doors = doorDirections.map(([name, direction]) => ({
-      node: scene.getTransformNodeByName(`uboat_${name}`)!,
-      direction,
-    }));
-    for (const { node } of doors) expect(node.rotation.y).toBeCloseTo(0);
+    const bowDoors = bowSpecs.map(([name, sideSign]) => {
+      const node = scene.getTransformNodeByName(`uboat_${name}`)!;
+      return { name, node, sideSign, restX: node.position.x, restZ: node.position.z };
+    });
+    const sternNode = scene.getTransformNodeByName('uboat_torpedoDoorStern')!;
+    const allDoorNodes = [...bowDoors.map((d) => d.node), sternNode];
+    for (const node of allDoorNodes) expect(node.rotation.y).toBeCloseTo(0);
 
     const views = [
-      new Ray(new Vector3(3, -1.35, 30.09), new Vector3(-1, 0, 0)),
-      new Ray(new Vector3(-3, -1.35, 30.09), new Vector3(1, 0, 0)),
-      new Ray(new Vector3(3, -2.7, 29.45), new Vector3(-1, 0, 0)),
-      new Ray(new Vector3(-3, -2.7, 29.45), new Vector3(1, 0, 0)),
+      new Ray(new Vector3(3, -1.35, 29.95), new Vector3(-1, 0, 0)),
+      new Ray(new Vector3(-3, -1.35, 29.95), new Vector3(1, 0, 0)),
+      new Ray(new Vector3(3, -2.7, 29.25), new Vector3(-1, 0, 0)),
+      new Ray(new Vector3(-3, -2.7, 29.25), new Vector3(1, 0, 0)),
       new Ray(new Vector3(0, -1.77, -36), new Vector3(0, 0, 1)),
     ];
     const hull = scene.getMeshByName('submarine')!;
@@ -233,30 +234,47 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
         (mesh) => mesh.name.startsWith('uboat') && mesh.isEnabled(),
       )?.pickedMesh?.name;
     for (const [i, view] of views.entries()) {
-      expect(visiblePart(view)).toBe(`${doors[i]!.node.name}_paint`);
+      expect(visiblePart(view)).toBe(`${allDoorNodes[i]!.name}_paint`);
     }
 
     tap('KeyC', scheduler);
     tap('KeyG', scheduler);
     scheduler.frames(60, FRAME_MS);
-    const openingAngles = doors.map(({ node, direction }) => node.rotation.y * direction);
+    const openingBowSlides = bowDoors.map((d) => d.restZ - d.node.position.z);
+    const openingSternAngle = sternNode.rotation.y;
     expect(session.snapshot.submarine.torpedoDoorState).toBe('OPENING');
     scheduler.frames(120, FRAME_MS);
-    const openAngles = doors.map(({ node, direction }) => node.rotation.y * direction);
-    for (const [i, angle] of openAngles.entries()) {
-      expect(openingAngles[i]).toBeGreaterThan(0);
-      expect(angle).toBeGreaterThan(openingAngles[i]!);
-      expect(angle).toBeGreaterThan(Math.PI / 2);
+
+    // Bow shutters retract compactly aft along the bow plating (low cant, no oversized wing flaps).
+    const openBowSlides = bowDoors.map((d) => d.restZ - d.node.position.z);
+    for (const [i, d] of bowDoors.entries()) {
+      expect(openingBowSlides[i]).toBeGreaterThan(0);
+      expect(openBowSlides[i]).toBeGreaterThan(openingBowSlides[i]!);
+      expect(openBowSlides[i]).toBeGreaterThan(0.65);
+      // Restrained hull-parallel cant (< 5 deg) rather than wide lateral wing rotation.
+      expect(Math.abs(d.node.rotation.y)).toBeLessThan(0.1);
+      // Hull-hugging lateral shift following the curved bow taper as the full shutter retracts aft.
+      expect(Math.abs(d.node.position.x - d.restX)).toBeLessThan(0.36);
     }
+    // Stern Tube V circular door swings cleanly with restrained angle (~81 deg).
+    const openSternAngle = sternNode.rotation.y;
+    expect(openingSternAngle).toBeGreaterThan(0);
+    expect(openSternAngle).toBeGreaterThan(openingSternAngle);
+    expect(openSternAngle).toBeGreaterThan(1.2);
+    expect(openSternAngle).toBeLessThan(1.6);
+
     for (const view of views) expect(visiblePart(view)).toBe('uboatLod0_palette');
 
     session.setQuality('medium');
     scheduler.frames(2, FRAME_MS);
-    for (const [i, [name, direction]] of doorDirections.entries()) {
-      const distantDoor = scene.getTransformNodeByName(`uboatLod1_${name}`)!;
+    for (const [i, d] of bowDoors.entries()) {
+      const distantDoor = scene.getTransformNodeByName(`uboatLod1_${d.name}`)!;
       expect(distantDoor.isEnabled()).toBe(true);
-      expect(distantDoor.rotation.y * direction).toBeCloseTo(openAngles[i]!);
+      expect(d.restZ - distantDoor.position.z).toBeCloseTo(openBowSlides[i]!);
     }
+    const distantStern = scene.getTransformNodeByName('uboatLod1_torpedoDoorStern')!;
+    expect(distantStern.isEnabled()).toBe(true);
+    expect(distantStern.rotation.y).toBeCloseTo(openSternAngle);
     for (const view of views) expect(visiblePart(view)).toBe('uboatLod1_palette');
     session.setQuality('high');
     scheduler.frames(2, FRAME_MS);
@@ -264,16 +282,23 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
     tap('KeyG', scheduler);
     scheduler.frames(60, FRAME_MS);
     expect(session.snapshot.submarine.torpedoDoorState).toBe('CLOSING');
-    for (const [i, { node, direction }] of doors.entries()) {
-      expect(node.rotation.y * direction).toBeGreaterThan(0);
-      expect(node.rotation.y * direction).toBeLessThan(openAngles[i]!);
+    for (const [i, d] of bowDoors.entries()) {
+      const slide = d.restZ - d.node.position.z;
+      expect(slide).toBeGreaterThan(0);
+      expect(slide).toBeLessThan(openBowSlides[i]!);
     }
+    expect(sternNode.rotation.y).toBeGreaterThan(0);
+    expect(sternNode.rotation.y).toBeLessThan(openSternAngle);
     scheduler.frames(120, FRAME_MS);
     expect(session.snapshot.submarine.torpedoDoorState).toBe('CLOSED');
-    for (const [i, { node }] of doors.entries()) {
-      expect(node.rotation.y).toBeCloseTo(0);
-      expect(visiblePart(views[i]!)).toBe(`${node.name}_paint`);
+    for (const [i, d] of bowDoors.entries()) {
+      expect(d.node.position.x).toBeCloseTo(d.restX);
+      expect(d.node.position.z).toBeCloseTo(d.restZ);
+      expect(d.node.rotation.y).toBeCloseTo(0);
+      expect(visiblePart(views[i]!)).toBe(`${d.node.name}_paint`);
     }
+    expect(sternNode.rotation.y).toBeCloseTo(0);
+    expect(visiblePart(views[4]!)).toBe(`${sternNode.name}_paint`);
   });
 
   it('T launches a visible test torpedo through the opened bow doors, impacts the merchant ship and cleans up', () => {
@@ -281,6 +306,8 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
     const scene = session.scene;
     const doorStbd = scene.getTransformNodeByName('uboat_torpedoDoorStarboard')!;
     const doorPort = scene.getTransformNodeByName('uboat_torpedoDoorPort')!;
+    const restStbdZ = doorStbd.position.z;
+    const restPortZ = doorPort.position.z;
 
     expect(hudText('[data-hud="torpedo-door"]')).toBe('Tube doors · closed');
     expect(hudText('[data-hud="torpedoes"]')).toBe('Torpedoes · 6/6');
@@ -300,19 +327,21 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
     scheduler.frames(60 * 3, FRAME_MS);
     expect(session.snapshot.submarine.torpedoDoorState).toBe('OPEN');
     expect(hudText('[data-hud="torpedo-door"]')).toBe('Tube doors · open');
-    expect(doorStbd.rotation.y).toBeGreaterThan(1.2);
-    expect(doorPort.rotation.y).toBeLessThan(-1.2);
+    expect(restStbdZ - doorStbd.position.z).toBeGreaterThan(0.65);
+    expect(restPortZ - doorPort.position.z).toBeGreaterThan(0.65);
 
-    // Launch a test torpedo from Free Roam so we verify end-to-end observation.
+    // Launch a test torpedo from Free Roam so we verify end-to-end observation and seamless handoff.
     tap('KeyC', scheduler);
     tap('KeyT', scheduler);
     expect(session.snapshot.torpedoes.length).toBe(1);
     expect(hudText('[data-hud="torpedoes"]')).toBe('Torpedoes · 5/6');
     expect(scene.getTransformNodeByName('torpedo_1')).not.toBeNull();
     expect(scene.getMeshByName('torpedo_1_uwTrail')).not.toBeNull();
+    // Seated warhead nose in Tube I hides on the exact launch frame (no double-mesh overlap).
+    expect(scene.getMeshByName('torpedoTubeLoaded_1')?.isEnabled()).toBe(false);
 
-    // Advance until impact against the merchant ship (220 m away at 18 m/s ~= 13 s).
-    for (let i = 0; i < 60 * 18 && session.snapshot.impacts.length === 0; i++) {
+    // Advance until impact against the merchant ship (342 m away with acceleration ramp ~= 22 s).
+    for (let i = 0; i < 60 * 28 && session.snapshot.impacts.length === 0; i++) {
       scheduler.frame(FRAME_MS);
     }
     expect(session.snapshot.impacts.length).toBe(1);

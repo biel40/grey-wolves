@@ -30,12 +30,17 @@ Observable behaviour per system. Numbers live in code: simulation limits and rat
 - The helm always answers, even at very low speed (accessibility aid).
 - The periscope mast is raised and lowered manually (`P`, HUD toggle chip, or touch `PER`) and
   eases smoothly at the configured rate (`periscopeExtendRatePerS`).
-- The five outer torpedo shutters open and close together in the sandbox (`G`, HUD chip or touch
-  `TUB`). Vertical hinges swing the bow shutters aft and the stern shutter to port, revealing
-  four recessed bow muzzles and one aft-facing stern muzzle in the two nearest LODs.
-- `T` launches test torpedoes from the upper bow pair and `R` (touch `STR`) launches the
-  dedicated stern Tube V torpedo astern once the shutters are fully open. The underwater
-  projectiles leave wakes and trigger impact effects against surface ships.
+- Each of the five torpedo tubes (bow I–IV, stern V) runs an independent deterministic visual
+  state machine (`CLOSED → OPENING → OPEN → FIRING → EMPTY_OPEN → CLOSING`, `TorpedoTubeController`)
+  driven by `G`, the HUD chip or touch `TUB` with configurable open/close durations and subtle
+  hydraulic stagger. Compact flush bow shutters (`Außenklappen`) unseat slightly and retract aft
+  along hull-hugging guide tracks (minimal lateral silhouette), while top-hinged circular inner
+  muzzle doors (`Mündungsklappen`) pivot upward inside the recessed bay at LOD0 to expose
+  multi-ring steel bores, bronze guide rails and seated warhead noses (hidden once fired).
+- `T` cycles test launches through bow tubes I–IV and `R` (touch `STR`) fires stern Tube V astern
+  once open. Torpedoes slide strictly down their bore axis before blending onto the simulation run,
+  emitting restrained localized underwater turbulence, short-lived bubble clusters and counter-rotating
+  propeller wakes.
 - Pause freezes the simulation; a hidden tab pauses automatically.
 
 ## Controls
@@ -151,6 +156,9 @@ never written back. Tuning: `src/rendering/naval/navalFxConfig.ts`; per-class lo
 - Breaches above water smoke and burn (oil tankers black), steam when they go under; escaping air
   bubbles and hull foam follow the flooding rate and linger over the wreck. Wave motion fades as
   the hull floods. A mortally hit ship loses way gradually.
+- Scorch marks stay on the struck hull sections through listing, breakup and sinking. From above,
+  the wave surface clips the submerged part of each mark. Underwater, the same marks follow the
+  wreck with the scene's lighting and fog.
 - Effects live in world space (camera switches never reset them) and draw after the ocean while
   sharing its depth. Budgets scale with graphics quality and camera distance.
 - Dev sandbox (`?navalfx`, development builds only): vessel profile, sinking variant, explosion
@@ -170,6 +178,13 @@ never written back. Tuning: `src/rendering/naval/navalFxConfig.ts`; per-class lo
   attenuation, air absorption, a speed-of-sound delay (faster with the camera underwater) and the
   camera's underwater low-pass; fire crackle and escaping-air loops follow the strongest source.
   They are synthesized at runtime (`src/audio/navalSynth.ts`); tuning in `NAVAL_AUDIO`.
+- Torpedo tube and launch cues use eight separately preloaded local PD / CC BY 4.0 recordings
+  (`public/assets/audio/sfx/torpedo/`, manifest in [ASSETS](ASSETS.md#torpedo-tube--launch-audio-manifest)):
+  unlock, door opening, open complete, launch impact, underwater turbulence, continuous looping
+  torpedo propulsion attached to each moving torpedo's tail, door closing and close complete.
+  Spatial emitters attach to each tube muzzle / torpedo with distance attenuation, deduplication,
+  clean disposal and perspective-aware filtering (`underwater`, `aboveWater` and hull-conducted
+  `interior` station listening).
 - **Audio** in the pause menu provides **Master volume** and **Mute audio**. Both preferences
   persist locally across restarts and reloads. Pausing or hiding the tab suspends playback.
 - The MP3s are [bundled locally](ASSETS.md#audio-library) and precached in production.

@@ -33,3 +33,7 @@ Template:
 - [2026-11-28 Type VIIC authentic stern and PBR realism](2026-11-28-type-viic-stern-realism.md)
 - [2026-11-29 Naval UI/UX overhaul](2026-11-29-naval-ui-overhaul.md)
 - [2026-11-29 Merchant freighter visual overhaul and realistic structural breakup](2026-11-29-merchant-overhaul-and-breakup.md)
+- [2026-11-29 Torpedo tube animation, launch presentation & spatial audio overhaul](2026-11-29-torpedo-tube-overhaul.md)
+- [2026-11-29 Torpedo launch audiovisual polish & shutter dimension correction](2026-11-29-torpedo-launch-polish.md)
+- [2026-11-29 Torpedo impact marks at the waterline](2026-11-29-torpedo-scorch-waterline.md)
+- [2026-11-29 Torpedo impact, water explosion & ship physics overhaul](2026-11-29-torpedo-impact-overhaul.md)

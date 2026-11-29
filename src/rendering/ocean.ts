@@ -9,6 +9,7 @@ import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import type { Scene } from '@babylonjs/core/scene';
 import type { LightingConfig } from './lighting.ts';
 import { NAVAL_FX_CONFIG } from './naval/navalFxConfig.ts';
+import { OCEAN_BLAST_GLSL, OCEAN_WAVE_GLSL } from './oceanWaveGlsl.ts';
 import { generateTileableHeightField, heightFieldToNormalMap } from './proceduralTextures.ts';
 import type { QualityProfile } from './quality.ts';
 import {
@@ -49,25 +50,30 @@ uniform mat4 world;
 uniform mat4 viewProjection;
 uniform float uTime;
 uniform vec2 uFocusPos;
+uniform float uDetailLevel;
 uniform vec4 uWaveDirAmp[${WAVE_COUNT}];
 uniform vec4 uWaveFreq[${WAVE_COUNT}];
+// Shared naval disturbance patches: A=(x, z, radius, foam), B=(ringR, ringW, rippleR, rippleAmp),
+// D=(displaceM, turbulence, seed, enabled).
+uniform vec4 uNavalA[${NAVAL_PATCHES}];
+uniform vec4 uNavalB[${NAVAL_PATCHES}];
+uniform vec4 uNavalD[${NAVAL_PATCHES}];
 
 varying vec3 vWorldPos;
 varying vec3 vNormal;
 varying float vCrest;
 
+${OCEAN_WAVE_GLSL}
+${OCEAN_BLAST_GLSL}
+
 void main(void) {
   vec4 wp = world * vec4(position, 1.0);
-  float wx = wp.x;
-  float wz = wp.z;
 
   // World-space distance from focus point so snapping never shifts attenuation.
   float radialDist = length(wp.xz - uFocusPos);
-  float globalAtten = 1.0 - smoothstep(1400.0, 3800.0, radialDist);
+  float globalAtten = oceanWaveGlobalFade(radialDist);
 
-  float dispX = 0.0;
-  float dispY = 0.0;
-  float dispZ = 0.0;
+  vec3 displacement = vec3(0.0);
   float maxAmp = 0.0;
 
   // Gerstner tangent (Z) and binormal (X) accumulators for exact analytical normals.
@@ -75,47 +81,35 @@ void main(void) {
   vec3 binormal = vec3(1.0, 0.0, 0.0);
 
   for (int i = 0; i < ${WAVE_COUNT}; i++) {
-    vec4 da = uWaveDirAmp[i];
-    vec4 fr = uWaveFreq[i];
-    float waveLen = fr.w;
-    // Attenuate short waves before triangle size exceeds half-wavelength (Nyquist).
-    float waveFade = 1.0 - smoothstep(waveLen * 10.0, waveLen * 26.0, radialDist);
-    float atten = waveFade * globalAtten;
+    OceanWaveSample wave = sampleOceanWave(
+      uWaveDirAmp[i], uWaveFreq[i], wp.xz, radialDist, globalAtten
+    );
+    displacement += wave.displacement;
+    maxAmp += wave.fadedAmplitude;
 
-    float amp = da.z * atten;
-    float steep = da.w;
-    float horiz = steep * amp;
-    float k = fr.x;
-    float phase = k * (da.x * wx + da.y * wz) - fr.y * uTime + fr.z;
-    float s = sin(phase);
-    float c = cos(phase);
+    vec2 dir = wave.direction;
+    binormal.x -= dir.x * dir.x * wave.horizontalSlope;
+    binormal.y += dir.x * wave.verticalSlope;
+    binormal.z -= dir.x * dir.y * wave.horizontalSlope;
 
-    dispX += da.x * horiz * c;
-    dispY += amp * s;
-    dispZ += da.y * horiz * c;
-    maxAmp += da.z * waveFade;
-
-    float wa = k * amp;
-    float qwa = k * horiz;
-    binormal.x -= da.x * da.x * qwa * s;
-    binormal.y += da.x * wa * c;
-    binormal.z -= da.x * da.y * qwa * s;
-
-    tangent.x -= da.x * da.y * qwa * s;
-    tangent.y += da.y * wa * c;
-    tangent.z -= da.y * da.y * qwa * s;
+    tangent.x -= dir.x * dir.y * wave.horizontalSlope;
+    tangent.y += dir.y * wave.verticalSlope;
+    tangent.z -= dir.y * dir.y * wave.horizontalSlope;
   }
 
-  wp.x += dispX;
-  wp.y = dispY;
-  wp.z += dispZ;
+  OceanBlastSample blast = oceanBlastDisplacement(wp.xz);
+  binormal.y += blast.slope.x;
+  tangent.y += blast.slope.y;
+
+  wp.xz += displacement.xz;
+  wp.y = displacement.y + blast.height;
   vWorldPos = wp.xyz;
 
   // Left-handed Y-up cross(tangent, binormal) points upward (+Y).
   vNormal = normalize(cross(tangent, binormal));
-  float normH = maxAmp > 0.001 ? (dispY / maxAmp + 1.0) * 0.5 : 0.5;
+  float normH = maxAmp > 0.001 ? (wp.y / maxAmp + 1.0) * 0.5 : 0.5;
   float slopeSteep = clamp(1.0 - vNormal.y, 0.0, 1.0);
-  vCrest = clamp((normH - 0.55) / 0.45 + slopeSteep * 1.4, 0.0, 1.0) * globalAtten;
+  vCrest = clamp((normH - 0.55) / 0.45 + slopeSteep * 1.4 + blast.crest, 0.0, 1.0) * globalAtten;
 
   gl_Position = viewProjection * wp;
 }
@@ -127,6 +121,7 @@ precision highp float;
 uniform sampler2D uRippleNormal;
 uniform vec3 uCameraPos;
 uniform float uTime;
+uniform float uDetailLevel;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform vec3 uSeaDeep;
@@ -140,11 +135,13 @@ uniform vec3 uFogColor;
 uniform float uFogDensity;
 uniform float uBaseAlpha;
 uniform float uUnderwater;
-// Naval foam/ripple patches: A = (x, z, radius, foam), B = (ring radius, ring width,
-// ripple radius, ripple amplitude), C = (cos heading, sin heading, aspect, ring strength).
+// Naval foam/ripple/displacement patches:
+// A = (x, z, radius, foam), B = (ringR, ringW, rippleR, rippleAmp),
+// C = (cosH, sinH, aspect, ringStrength), D = (displaceM, turbulence, seed, enabled).
 uniform vec4 uNavalA[${NAVAL_PATCHES}];
 uniform vec4 uNavalB[${NAVAL_PATCHES}];
 uniform vec4 uNavalC[${NAVAL_PATCHES}];
+uniform vec4 uNavalD[${NAVAL_PATCHES}];
 // Explosion flash lighting the sea: (x, y, z, intensity).
 uniform vec4 uNavalFlash;
 uniform vec3 uFlashColor;
@@ -162,48 +159,73 @@ void main(void) {
   float dist = length(toCam);
   vec3 V = toCam / max(dist, 0.0001);
 
-  // Four rotated, multi-scale normal+height layers faded by distance to prevent sparkle/tiling.
+  // Quality-scalable multi-scale normal+height layers faded by distance to prevent sparkle/tiling.
   float midFade = 1.0 - smoothstep(180.0, 1400.0, dist);
-  float nearFade = 1.0 - smoothstep(45.0, 320.0, dist);
+  float nearFade = (1.0 - smoothstep(45.0, 320.0, dist)) * smoothstep(0.15, 0.85, uDetailLevel + 0.25);
 
   vec2 uv1 = vWorldPos.xz / 37.0 + vec2(uTime * 0.009, uTime * 0.005);
   vec2 uv2 = rot2(vWorldPos.xz / 14.5, 0.788, 0.616) + vec2(-uTime * 0.014, uTime * 0.011);
-  vec2 uv3 = rot2(vWorldPos.xz / 5.8, -0.292, 0.956) + vec2(uTime * 0.021, -uTime * 0.016);
-  vec2 uv4 = rot2(vWorldPos.xz / 2.3, -0.927, 0.375) + vec2(-uTime * 0.026, -uTime * 0.019);
-
   vec4 s1 = texture2D(uRippleNormal, uv1);
   vec4 s2 = texture2D(uRippleNormal, uv2);
-  vec4 s3 = texture2D(uRippleNormal, uv3);
-  vec4 s4 = texture2D(uRippleNormal, uv4);
-
   vec2 n1 = s1.xy * 2.0 - 1.0;
   vec2 n2 = s2.xy * 2.0 - 1.0;
-  vec2 n3 = s3.xy * 2.0 - 1.0;
-  vec2 n4 = s4.xy * 2.0 - 1.0;
+
+  vec4 s3 = s2;
+  vec4 s4 = s1;
+  vec2 n3 = vec2(0.0);
+  vec2 n4 = vec2(0.0);
+  if (nearFade > 0.01) {
+    vec2 uv3 = rot2(vWorldPos.xz / 5.8, -0.292, 0.956) + vec2(uTime * 0.021, -uTime * 0.016);
+    vec2 uv4 = rot2(vWorldPos.xz / 2.3, -0.927, 0.375) + vec2(-uTime * 0.026, -uTime * 0.019);
+    s3 = texture2D(uRippleNormal, uv3);
+    s4 = texture2D(uRippleNormal, uv4);
+    n3 = s3.xy * 2.0 - 1.0;
+    n4 = s4.xy * 2.0 - 1.0;
+  }
 
   vec3 N = normalize(vNormal);
   vec2 rippleSlope = (n1 * 0.20 + n2 * 0.16) * midFade + (n3 * 0.12 + n4 * 0.08) * nearFade;
   N = normalize(vec3(N.x + rippleSlope.x, N.y, N.z + rippleSlope.y));
 
-  // Explosion foam, shock rings and capillary ripples, and foam around flooding hulls,
-  // drawn on the displaced surface itself so they always follow the waves.
+  // Explosion irregular foam, shockwave rings, concentric capillary ripples, and falling-water
+  // turbulence drawn directly on the displaced sea surface.
   float navalFoam = 0.0;
+  float navalTurb = 0.0;
   vec2 navalSlope = vec2(0.0);
+  float warpNoise = (s1.a * 0.55 + s2.a * 0.45) - 0.5;
   for (int i = 0; i < ${NAVAL_PATCHES}; i++) {
     vec4 na = uNavalA[i];
     vec4 nb = uNavalB[i];
     vec4 nc = uNavalC[i];
-    if (na.w + nb.w + nc.w <= 0.001) continue;
+    vec4 nd = uNavalD[i];
+    if (nd.w < 0.5 || na.w + nb.w + nc.w + nd.y <= 0.001) continue;
     vec2 d = vWorldPos.xz - na.xy;
     vec2 lp = vec2(nc.x * d.x - nc.y * d.y, (nc.y * d.x + nc.x * d.y) / max(nc.z, 1.0));
     float r = length(lp);
-    float body = (1.0 - smoothstep(na.z * 0.3, na.z, r)) * na.w;
-    float ringDist = (r - nb.x) / max(nb.y, 0.5);
+
+    // Irregular angular + noise warping breaks symmetrical circular discs into jagged patches.
+    float ang = atan(lp.y, lp.x);
+    float lobe = sin(ang * 3.0 + nd.z) * 0.12 + cos(ang * 5.0 - nd.z * 1.7) * 0.08;
+    float rWarped = r * (1.0 + lobe + warpNoise * 0.34);
+
+    float body = (1.0 - smoothstep(na.z * 0.22, na.z, rWarped)) * na.w;
+    // Frothy aerated outer rim where falling water curtains crash back onto the surface.
+    float ringDist = (rWarped - nb.x) / max(nb.y, 0.5);
     float ring = exp(-ringDist * ringDist) * nc.w;
     navalFoam = max(navalFoam, max(body, ring));
+
+    // Expanding multi-crest concentric ripple train + inner boil turbulence.
     float rr = r - nb.z;
-    float envelope = exp(-rr * rr / 70.0) * nb.w;
-    navalSlope += d / max(length(d), 0.5) * sin(rr * 1.25) * envelope * 0.32;
+    float env = exp(-rr * rr / 95.0) * nb.w;
+    vec2 rDir = d / max(length(d), 0.5);
+    navalSlope += rDir * (sin(rr * 1.35) * 0.3 + sin(rr * 2.7 - uTime * 2.0) * 0.1) * env;
+
+    // Localized surface chop & aerated churn inside the active splashdown/falling-water zone.
+    float turbZone = (1.0 - smoothstep(na.z * 0.15, na.z * 1.15, rWarped)) * nd.y;
+    if (turbZone > 0.01) {
+      navalTurb = max(navalTurb, turbZone);
+      navalSlope += (n2 * 0.32 + n3 * 0.28) * turbZone;
+    }
   }
   N = normalize(vec3(N.x + navalSlope.x, N.y, N.z + navalSlope.y));
 
@@ -222,14 +244,14 @@ void main(void) {
     ? mix(uSkyHorizon, uSkyLowerBand, ry / 0.25)
     : mix(uSkyLowerBand, uSkyZenith, smoothstep(0.25, 0.85, ry));
 
-  // Water body colour with depth absorption and subsurface scattering through sunlit crests.
+  // Water body colour with depth absorption, subsurface scattering and turquoise aerated churn.
   vec3 L = normalize(-uSunDir);
   float NdotL = max(dot(N, L), 0.0);
   float sss = pow(max(dot(V, -L + N * 0.5), 0.0), 3.2) * vCrest * 0.45;
-  float bodyMix = clamp(0.18 + vCrest * 0.52 + (1.0 - NdotV) * 0.12, 0.0, 1.0);
+  float bodyMix = clamp(0.18 + vCrest * 0.52 + navalTurb * 0.42 + (1.0 - NdotV) * 0.12, 0.0, 1.0);
   vec3 body = mix(uSeaDeep, uSeaShallow, bodyMix);
   body += uSeaDeep * (0.35 * NdotL);
-  body += uSeaShallow * uSunColor * sss;
+  body += uSeaShallow * uSunColor * (sss + navalTurb * 0.22);
 
   vec3 color = mix(body, skyRefl, clamp(fresnel * 0.9, 0.0, 0.95));
 
@@ -251,16 +273,15 @@ void main(void) {
     * 0.72;
   color = mix(color, uFoamColor, foamMask * (1.0 - uUnderwater));
 
-  // Aerated naval foam: strength is coverage, thresholded against the ripple heightfield so
-  // it tears into lace and streaks instead of a flat disc (never fully solid).
-  float lace = s1.a * 0.5 + s3.a * 0.3 + s4.a * 0.2;
-  float coverage = navalFoam * 0.82;
-  float navalMask = smoothstep(1.0 - coverage, 1.18 - coverage, lace + 0.08) * min(1.0, navalFoam * 1.6);
-  color = mix(color, uFoamColor * 0.95, navalMask * 0.9 * (1.0 - uUnderwater * 0.45));
+  // Aerated naval foam: lacy streaked coverage + bubbly turbulence highlight (never a flat disc).
+  float lace = s1.a * 0.46 + s3.a * 0.32 + s4.a * 0.22;
+  float coverage = clamp(navalFoam * 0.86 + navalTurb * 0.25, 0.0, 0.95);
+  float navalMask = smoothstep(1.0 - coverage, 1.18 - coverage, lace + 0.09) * min(1.0, (navalFoam + navalTurb * 0.45) * 1.6);
+  color = mix(color, uFoamColor * 0.96, navalMask * 0.92 * (1.0 - uUnderwater * 0.45));
 
-  // Explosion flash reflected and scattered by the surrounding sea.
+  // Intense orange-gold explosion fireball reflected and scattered across surrounding Atlantic waves.
   vec3 toFlash = uNavalFlash.xyz - vWorldPos;
-  color += uFlashColor * uNavalFlash.w * 1.6 / (1.0 + dot(toFlash, toFlash) / 1600.0);
+  color += uFlashColor * uNavalFlash.w * 2.4 / (1.0 + dot(toFlash, toFlash) / 3200.0);
 
   // Exponential-squared fog matching Babylon Scene.FOGMODE_EXP2.
   float fogArg = dist * uFogDensity;
@@ -283,9 +304,9 @@ function registerOceanShader(): void {
 }
 
 /**
- * Displaced North Atlantic ocean driven by the exact shared wave spectrum in waves.ts.
- * Uses a single non-uniform square grid (high density around the boat, stretching to
- * the horizon) and one GPU ShaderMaterial => 1 draw call.
+ * Displaced North Atlantic ocean driven by the exact shared wave spectrum in waves.ts
+ * plus localized naval blast displacement, shock rings, ripples and irregular foam.
+ * Uses a single non-uniform square grid and one GPU ShaderMaterial => 1 draw call.
  */
 export class Ocean {
   mesh: Mesh;
@@ -296,10 +317,19 @@ export class Ocean {
   readonly #cameraPos = new Vector3();
   readonly #focusPos = new Vector2();
   readonly #flash = new Vector4(0, 0, 0, 0);
+  readonly #waveDirAmp: number[];
+  readonly #waveFreq: number[];
+  readonly #maxWaveHeight: number;
+  #navalA: number[];
+  #navalB: number[];
+  #navalD: number[];
+  #detailLevel: number;
   #subdivisions: number;
   #snapStepM = 4;
   #lighting: LightingConfig;
   #underwater = false;
+  #timeS = 0;
+  #cameraDepthM = 0;
 
   constructor(
     scene: Scene,
@@ -312,6 +342,7 @@ export class Ocean {
     this.#options = options;
     this.#subdivisions = profile.oceanSubdivisions;
     this.#lighting = lighting;
+    this.#detailLevel = detailLevelFor(profile);
 
     registerOceanShader();
 
@@ -342,6 +373,7 @@ export class Ocean {
           'viewProjection',
           'uTime',
           'uFocusPos',
+          'uDetailLevel',
           'uWaveDirAmp',
           'uWaveFreq',
           'uCameraPos',
@@ -361,6 +393,7 @@ export class Ocean {
           'uNavalA',
           'uNavalB',
           'uNavalC',
+          'uNavalD',
           'uNavalFlash',
           'uFlashColor',
         ],
@@ -372,15 +405,26 @@ export class Ocean {
     mat.setTexture('uRippleNormal', this.#ripples);
     mat.setFloat('uBaseAlpha', options.baseAlpha);
     mat.setFloat('uUnderwater', 0);
+    mat.setFloat('uDetailLevel', this.#detailLevel);
 
     const packed = packWaveUniforms(waves);
-    mat.setArray4('uWaveDirAmp', Array.from(packed.dirAmp));
-    mat.setArray4('uWaveFreq', Array.from(packed.freqData));
+    this.#waveDirAmp = Array.from(packed.dirAmp);
+    this.#waveFreq = Array.from(packed.freqData);
+    let maxWaveHeight = 0;
+    for (let i = 2; i < this.#waveDirAmp.length; i += 4) {
+      maxWaveHeight += Math.abs(this.#waveDirAmp[i] ?? 0);
+    }
+    this.#maxWaveHeight = maxWaveHeight;
+    mat.setArray4('uWaveDirAmp', this.#waveDirAmp);
+    mat.setArray4('uWaveFreq', this.#waveFreq);
     const noPatches = Array.from({ length: NAVAL_PATCHES * 4 }, () => 0);
+    this.#navalA = noPatches;
+    this.#navalB = noPatches;
+    this.#navalD = noPatches;
     this.#material = mat;
-    this.bindNavalPatches(noPatches, noPatches, noPatches);
+    this.bindNavalPatches(noPatches, noPatches, noPatches, noPatches);
     mat.setVector4('uNavalFlash', this.#flash);
-    mat.setColor3('uFlashColor', new Color3(1, 0.58, 0.26));
+    mat.setColor3('uFlashColor', new Color3(1, 0.56, 0.24));
 
     this.mesh = this.#buildGrid(this.#subdivisions);
     this.applyLighting(lighting);
@@ -388,6 +432,8 @@ export class Ocean {
 
   setQuality(profile: QualityProfile): void {
     this.#ripples.anisotropicFilteringLevel = profile.anisotropy;
+    this.#detailLevel = detailLevelFor(profile);
+    this.#material.setFloat('uDetailLevel', this.#detailLevel);
     if (profile.oceanSubdivisions !== this.#subdivisions) {
       const prevX = this.mesh.position.x;
       const prevZ = this.mesh.position.z;
@@ -414,13 +460,19 @@ export class Ocean {
   }
 
   /**
-   * Binds the naval foam/ripple patch tables (`NAVAL_PATCHES` vec4 each, see the fragment
-   * shader). The arrays are read by reference every frame, so callers mutate them in place.
+   * Binds the naval foam/ripple/displacement patch tables (`NAVAL_PATCHES` vec4 each).
+   * The arrays are read by reference every frame, so callers mutate them in place.
    */
-  bindNavalPatches(a: number[], b: number[], c: number[]): void {
+  bindNavalPatches(a: number[], b: number[], c: number[], d?: number[]): void {
+    this.#navalA = a;
+    this.#navalB = b;
     this.#material.setArray4('uNavalA', a);
     this.#material.setArray4('uNavalB', b);
     this.#material.setArray4('uNavalC', c);
+    if (d) {
+      this.#navalD = d;
+      this.#material.setArray4('uNavalD', d);
+    }
   }
 
   /** Lights the sea around an explosion flash (intensity 0 = off). Allocation-free. */
@@ -436,16 +488,50 @@ export class Ocean {
   }
 
   /** Re-centres the grid under the focus point and advances shader time. Allocation-free. */
-  update(focusX: number, focusZ: number, timeS: number, cameraPos?: Vector3): void {
+  update(
+    focusX: number,
+    focusZ: number,
+    timeS: number,
+    cameraPos?: Vector3,
+    cameraDepthM = 0,
+  ): void {
     const snap = this.#snapStepM;
     this.mesh.position.x = Math.round(focusX / snap) * snap;
     this.mesh.position.z = Math.round(focusZ / snap) * snap;
     this.#focusPos.set(focusX, focusZ);
+    this.#timeS = timeS;
+    this.#cameraDepthM = cameraDepthM;
     this.#material.setVector2('uFocusPos', this.#focusPos);
     this.#material.setFloat('uTime', timeS);
     if (cameraPos) {
       this.#cameraPos.copyFrom(cameraPos);
       this.#material.setVector3('uCameraPos', this.#cameraPos);
+    }
+  }
+
+  /** Supplies the same frame, wave spectrum and disturbances used to draw the surface. */
+  bindScorchWaterline(effect: Effect): void {
+    effect.setFloat('uTime', this.#timeS);
+    effect.setVector2('uFocusPos', this.#focusPos);
+    effect.setArray4('uWaveDirAmp', this.#waveDirAmp);
+    effect.setArray4('uWaveFreq', this.#waveFreq);
+
+    // Conservative bound for fast rejection outside the wave band. Live patch tables are
+    // updated by NavalEffects after Ocean.update and before the scene draws.
+    let blastHeight = 0;
+    for (let i = 0; i < this.#navalD.length; i += 4) {
+      const displacement = this.#navalD[i] ?? 0;
+      if (displacement > 0 && (this.#navalD[i + 3] ?? 0) >= 0.5) {
+        blastHeight += displacement * (1 + Math.abs(this.#navalB[i + 3] ?? 0));
+      }
+    }
+    effect.setFloat2('uScorchWaterline', this.#cameraDepthM, this.#maxWaveHeight + blastHeight);
+    effect.setFloat('uMaxBlastDisplacement', blastHeight);
+    if (blastHeight > 0) {
+      effect.setFloat('uDetailLevel', this.#detailLevel);
+      effect.setArray4('uNavalA', this.#navalA);
+      effect.setArray4('uNavalB', this.#navalB);
+      effect.setArray4('uNavalD', this.#navalD);
     }
   }
 
@@ -527,4 +613,10 @@ export class Ocean {
     mesh.doNotSyncBoundingInfo = true;
     return mesh;
   }
+}
+
+function detailLevelFor(profile: QualityProfile): number {
+  if (profile.id === 'low') return 0;
+  if (profile.id === 'medium') return 0.55;
+  return 1;
 }

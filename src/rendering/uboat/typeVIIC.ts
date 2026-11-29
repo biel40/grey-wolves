@@ -358,31 +358,55 @@ export const RUDDERS = Object.freeze({
 export const ANCHOR = Object.freeze({ side: 'starboard' as Side, z: 30.55, y: 0.55 });
 export const STERN_WIRE_POST_Z = -31.0;
 
-/** Upper bow attachment points for the sandbox test launches. */
+/** Exact model-aligned 533 mm torpedo muzzle coordinates for bow tubes I-IV. */
 export const BOW_TORPEDO_DOORS = Object.freeze({
-  muzzleLateralM: 0.42,
-  muzzleForwardM: 30.15,
+  muzzleLateralM: 0.31,
+  muzzleForwardM: 29.55,
   muzzleDepthOffsetM: 1.35,
-  lowerMuzzleLateralM: 0.3,
-  lowerMuzzleForwardM: 29.35,
+  muzzleInnerRadiusM: 0.242,
+  muzzleRimRadiusM: 0.27,
+  lowerMuzzleLateralM: 0.23,
+  lowerMuzzleForwardM: 28.92,
   lowerMuzzleDepthOffsetM: 2.7,
+  lowerMuzzleInnerRadiusM: 0.19,
+  lowerMuzzleRimRadiusM: 0.214,
 });
 
-/** Approximate exterior shutter locations fitted to the procedural hull. */
+/**
+ * Exterior bow shutter apertures & hull-hugging retraction vectors.
+ * Proportioned to properly cover the 533 mm circular tube muzzles, recessed bays
+ * and inner pressure doors, matching the surrounding Type VIIC bow hull curvature
+ * and vent bands while retracting cleanly aft along the plating without wing-like protrusion.
+ */
 export const BOW_TORPEDO_ROWS = [
   {
-    aftZ: 29.67,
-    foreZ: 31.12,
+    aftZ: 29.65,
+    foreZ: 31.08,
     y: -BOW_TORPEDO_DOORS.muzzleDepthOffsetM,
     heightM: 0.7,
+    tubeLateralM: BOW_TORPEDO_DOORS.muzzleLateralM,
+    tubeForwardM: BOW_TORPEDO_DOORS.muzzleForwardM,
+    innerRadiusM: BOW_TORPEDO_DOORS.muzzleInnerRadiusM,
+    rimRadiusM: BOW_TORPEDO_DOORS.muzzleRimRadiusM,
+    /** World aft/outboard hull-slope slide vector when fully retracted (metres). */
+    retractDzM: -1.36,
+    retractDxM: 0.272,
     names: { starboard: 'torpedoDoorStarboard', port: 'torpedoDoorPort' },
+    innerNames: { starboard: 'torpedoInnerDoorStarboard', port: 'torpedoInnerDoorPort' },
   },
   {
-    aftZ: 29.37,
-    foreZ: 30.86,
+    aftZ: 29.35,
+    foreZ: 30.72,
     y: -BOW_TORPEDO_DOORS.lowerMuzzleDepthOffsetM,
-    heightM: 0.7,
+    heightM: 0.68,
+    tubeLateralM: BOW_TORPEDO_DOORS.lowerMuzzleLateralM,
+    tubeForwardM: BOW_TORPEDO_DOORS.lowerMuzzleForwardM,
+    innerRadiusM: BOW_TORPEDO_DOORS.lowerMuzzleInnerRadiusM,
+    rimRadiusM: BOW_TORPEDO_DOORS.lowerMuzzleRimRadiusM,
+    retractDzM: -1.2,
+    retractDxM: 0.272,
     names: { starboard: 'torpedoDoorLowerStarboard', port: 'torpedoDoorLowerPort' },
+    innerNames: { starboard: 'torpedoInnerDoorLowerStarboard', port: 'torpedoInnerDoorLowerPort' },
   },
 ] as const;
 
@@ -393,8 +417,11 @@ export const STERN_TORPEDO_SHUTTER = Object.freeze({
   radiusM: 0.3,
 });
 
-/** Visual travel around each vertical hinge, sweeping outward and aft alongside the hull (~140°). */
-export const TORPEDO_SHUTTER_TRAVEL_RAD = 2.45;
+/** Restrained hull-parallel cant applied during bow shutter aft retraction (~2.1 deg). */
+export const TORPEDO_SHUTTER_TRAVEL_RAD = 0.036;
+
+/** Restrained vertical-hinge swing for stern Tube V circular shutter (~81 deg, clear of rudder). */
+export const STERN_TORPEDO_SHUTTER_TRAVEL_RAD = 1.42;
 
 /**
  * Staggered hydraulic open/close windows [start, end] in [0, 1] for each outer shutter.

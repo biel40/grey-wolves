@@ -36,16 +36,23 @@ export function stepTorpedoSystems(
 } {
   let doorState = state.torpedoDoorState;
   let progress = state.torpedoDoorProgress;
-  const step = config.torpedoDoorRatePerS * dtS;
+  const openRate =
+    config.torpedoDoorOpenDurationS > 0
+      ? 1 / config.torpedoDoorOpenDurationS
+      : config.torpedoDoorRatePerS;
+  const closeRate =
+    config.torpedoDoorCloseDurationS > 0
+      ? 1 / config.torpedoDoorCloseDurationS
+      : config.torpedoDoorRatePerS;
 
   if (doorState === 'OPENING') {
-    progress = clamp(moveToward(progress, 1, step), 0, 1);
+    progress = clamp(moveToward(progress, 1, openRate * dtS), 0, 1);
     if (progress >= 1) {
       progress = 1;
       doorState = 'OPEN';
     }
   } else if (doorState === 'CLOSING') {
-    progress = clamp(moveToward(progress, 0, step), 0, 1);
+    progress = clamp(moveToward(progress, 0, closeRate * dtS), 0, 1);
     if (progress <= 0) {
       progress = 0;
       doorState = 'CLOSED';
@@ -149,6 +156,9 @@ export function createLaunchedTorpedo(
     maxRangeM: config.torpedoMaxRangeM,
     tubeSide,
     tubeIndex,
+    // Historical U 96 load mix: G7a steam torpedoes in bow tubes, G7e electric in stern Tube V.
+    torpedoType: isStern ? 'G7e' : 'G7a',
+    powerFraction: 0,
   };
 
   const nextSubmarine: SubmarineState = {
@@ -215,11 +225,11 @@ export function stepTorpedoes(
     const ageS = torp.ageS + dtS;
     if (ageS > torp.maxLifetimeS) continue;
 
-    const speedMps = moveToward(
-      torp.speedMps,
-      config.torpedoCruiseSpeedMps,
-      config.torpedoAccelerationMps2 * dtS,
-    );
+    // Propulsion & warhead arming ramp progressively to 100% power over `torpedoPowerRampS`.
+    const powerFraction =
+      config.torpedoPowerRampS > 0 ? clamp(ageS / config.torpedoPowerRampS, 0, 1) : 1;
+    const effectiveAccel = config.torpedoAccelerationMps2 * (0.45 + 0.55 * powerFraction);
+    const speedMps = moveToward(torp.speedMps, config.torpedoCruiseSpeedMps, effectiveAccel * dtS);
     const depthM = moveToward(torp.depthM, torp.targetDepthM, config.torpedoDepthRateMps * dtS);
     const rad = torp.headingDeg * DEG_TO_RAD;
     const stepDist = speedMps * dtS;
@@ -253,6 +263,8 @@ export function stepTorpedoes(
         const updatedShip = applyShipHit(struck, bestHit.localX);
         if (currentShips === ships) currentShips = [...ships];
         (currentShips as NavalShipState[])[bestShipIndex] = updatedShip;
+        const impactPower =
+          config.torpedoMinPowerFraction + (1 - config.torpedoMinPowerFraction) * powerFraction;
         retainedImpacts.push({
           id: impactId++,
           timeS,
@@ -262,6 +274,7 @@ export function stepTorpedoes(
           depthM,
           localX: bestHit.localX,
           localZ: bestHit.localZ,
+          powerFraction: impactPower,
         });
       }
       continue;
@@ -277,6 +290,7 @@ export function stepTorpedoes(
       speedMps,
       ageS,
       distanceTravelledM,
+      powerFraction,
     });
   }
 

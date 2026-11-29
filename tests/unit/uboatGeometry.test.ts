@@ -17,16 +17,20 @@ import {
   TOWER_LODS,
 } from '../../src/rendering/uboat/towerGeometry.ts';
 import {
+  BOW_TORPEDO_DOORS,
   hullHalfWidth,
   KEEL_Y,
   PROPELLERS,
   RUDDERS,
   STERN_PLANES,
+  STERN_TORPEDO_SHUTTER,
+  STERN_TORPEDO_SHUTTER_TRAVEL_RAD,
   TORPEDO_SHUTTER_TRAVEL_RAD,
   torpedoShutterAngle,
   TYPE_VIIC_DIMENSIONS,
   vents,
 } from '../../src/rendering/uboat/typeVIIC.ts';
+import { DEFAULT_SUBMARINE_CONFIG } from '../../src/simulation/config.ts';
 import { buildUboatModel, MATERIAL_SLOTS } from '../../src/rendering/uboat/uboatModel.ts';
 import { generateUboatTextures } from '../../src/rendering/uboat/uboatTextures.ts';
 
@@ -203,6 +207,10 @@ describe('Type VIIC (U 96) model assembly', () => {
         'torpedoDoorLowerStarboard',
         'torpedoDoorLowerPort',
         'torpedoDoorStern',
+        'torpedoInnerDoorStarboard',
+        'torpedoInnerDoorPort',
+        'torpedoInnerDoorLowerStarboard',
+        'torpedoInnerDoorLowerPort',
       ]),
     );
     const gunElev = animated.find((a) => a.name === 'deckGunElevation')!;
@@ -353,5 +361,66 @@ describe('Type VIIC (U 96) model assembly', () => {
     expect(torpedoShutterAngle(0.35, 'torpedoDoorStarboard')).toBeGreaterThan(
       torpedoShutterAngle(0.35, 'torpedoDoorLowerPort'),
     );
+  });
+
+  it('aligns model torpedo muzzles with simulation config and keeps open stern door clear of the port rudder', () => {
+    expect(DEFAULT_SUBMARINE_CONFIG.torpedoTubeLateralM).toBe(BOW_TORPEDO_DOORS.muzzleLateralM);
+    expect(DEFAULT_SUBMARINE_CONFIG.torpedoTubeForwardM).toBe(BOW_TORPEDO_DOORS.muzzleForwardM);
+    expect(DEFAULT_SUBMARINE_CONFIG.lowerTorpedoTubeLateralM).toBe(
+      BOW_TORPEDO_DOORS.lowerMuzzleLateralM,
+    );
+    expect(DEFAULT_SUBMARINE_CONFIG.lowerTorpedoTubeForwardM).toBe(
+      BOW_TORPEDO_DOORS.lowerMuzzleForwardM,
+    );
+    expect(DEFAULT_SUBMARINE_CONFIG.sternTorpedoTubeForwardM).toBe(STERN_TORPEDO_SHUTTER.z);
+
+    // Verify stern Tube V shutter stays strictly clear of the port rudder even at max 0.48 rad deflection.
+    const model = buildUboatModel();
+    const sternDoor = model.lods[0]!.animated.find((a) => a.name === STERN_TORPEDO_SHUTTER.name)!;
+    const cosT = Math.cos(STERN_TORPEDO_SHUTTER_TRAVEL_RAD);
+    const sinT = Math.sin(STERN_TORPEDO_SHUTTER_TRAVEL_RAD);
+    let minWorldX = Infinity;
+    for (const m of sternDoor.meshes) {
+      const pos = m.data.positions;
+      for (let i = 0; i < pos.length; i += 3) {
+        const lx = pos[i]!;
+        const lz = pos[i + 2]!;
+        const wx = sternDoor.pivot.x + lx * cosT + lz * sinT;
+        if (wx < minWorldX) minWorldX = wx;
+      }
+    }
+    const maxRudderInboardX = -RUDDERS.x + RUDDERS.chordM * 0.5 * Math.sin(0.48);
+    expect(minWorldX).toBeGreaterThan(maxRudderInboardX + 0.12);
+
+    // Closed bow outer shutters match surrounding bow hull vertex shading (1.0), properly cover
+    // their openings (~1.15-1.45 m long, ~0.58-0.78 m tall) without wing-like excess, and stay
+    // clear of the hull skin throughout retraction.
+    for (const doorName of [
+      'torpedoDoorStarboard',
+      'torpedoDoorPort',
+      'torpedoDoorLowerStarboard',
+      'torpedoDoorLowerPort',
+    ]) {
+      const part = model.lods[0]!.animated.find((a) => a.name === doorName)!;
+      const paint = part.meshes.find((m) => m.material === 'paint')!;
+      expect(paint.data.colors[0]).toBeCloseTo(1, 5);
+      let minY = Infinity;
+      let maxY = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      for (let i = 0; i < paint.data.positions.length; i += 3) {
+        const y = paint.data.positions[i + 1]!;
+        const z = paint.data.positions[i + 2]!;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+        if (z < minZ) minZ = z;
+        if (z > maxZ) maxZ = z;
+      }
+      // Believable Type VIIC raked bow shutter envelope (~1.15-1.35 m horizontal, <= 1.62 m raked Z span).
+      expect(maxZ - minZ).toBeGreaterThan(1.1);
+      expect(maxZ - minZ).toBeLessThan(1.62);
+      expect(maxY - minY).toBeGreaterThan(0.58);
+      expect(maxY - minY).toBeLessThan(0.82);
+    }
   });
 });

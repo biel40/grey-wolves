@@ -8,13 +8,15 @@ import { fromTemplate, requireElement, setText } from './dom.ts';
 import './navalSandboxPanel.css';
 
 export type SandboxDamage = 'gameplay' | 'intact' | 'damaged' | 'heavilyDamaged';
-export type SandboxView = 'above' | 'waterline' | 'below';
+export type SandboxView = 'above' | 'closeup' | 'waterline' | 'below';
 
 /** What the development naval VFX sandbox can do (cosmetic; gameplay is never touched). */
 export interface NavalSandboxControls {
   readonly profiles: readonly { readonly id: string; readonly label: string }[];
   /** Sinking variants by id; the panel adds a "seeded" choice. */
   readonly variants: readonly string[];
+  /** Inspectable effect layers that can be toggled on/off independently. */
+  readonly layers: readonly string[];
   quality(): GraphicsQuality;
   setQuality(quality: GraphicsQuality): void;
   setProfile(profile: string, variant: string | undefined): void;
@@ -22,6 +24,9 @@ export interface NavalSandboxControls {
   setTimeScale(scale: number): void;
   explode(): void;
   replay(): void;
+  salvo(): void;
+  isLayerEnabled(layer: string): boolean;
+  setLayerEnabled(layer: string, enabled: boolean): void;
   reset(): void;
   inspect(view: SandboxView): void;
   /** One-line presentation state of the test vessel. */
@@ -33,6 +38,16 @@ const VARIANT_LABELS: Readonly<Record<string, string>> = {
   sternFirst: 'Stern first',
   horizontal: 'Even keel',
   capsize: 'Capsize',
+};
+const LAYER_LABELS: Readonly<Record<string, string>> = {
+  plume: 'Plume',
+  spray: 'Spray',
+  mist: 'Mist',
+  smoke: 'Smoke',
+  fire: 'Fire',
+  bubbles: 'Bubbles',
+  debris: 'Debris',
+  ocean: 'Ocean',
 };
 const TIME_SCALES = [1, 4, 10] as const;
 const STATUS_INTERVAL_S = 0.25;
@@ -66,6 +81,14 @@ export class NavalSandboxPanel implements Disposable {
       (q) => `<option value="${q}">${QUALITY_LABELS[q]}</option>`,
     ).join('');
     const scales = TIME_SCALES.map((s) => `<option value="${s}">×${s}</option>`).join('');
+    const layerToggles = controls.layers
+      .map(
+        (layer) =>
+          `<label class="naval-sandbox__layer"><input type="checkbox" data-sandbox-layer="${layer}" ${
+            controls.isLayerEnabled(layer) ? 'checked' : ''
+          }/>${LAYER_LABELS[layer] ?? layer}</label>`,
+      )
+      .join('');
     this.element = fromTemplate<HTMLElement>(`
       <section class="naval-sandbox" aria-label="Naval VFX sandbox (development)">
         <header>Naval VFX sandbox <span>dev</span></header>
@@ -74,6 +97,7 @@ export class NavalSandboxPanel implements Disposable {
         <div class="naval-sandbox__row">
           <button type="button" data-sandbox="explode">Explosion</button>
           <button type="button" data-sandbox="replay">Replay</button>
+          <button type="button" data-sandbox="salvo">Salvo ×3</button>
         </div>
         <div class="naval-sandbox__row">
           <button type="button" data-sandbox="damaged">Damage</button>
@@ -83,8 +107,13 @@ export class NavalSandboxPanel implements Disposable {
         <button type="button" data-sandbox="gameplay">Follow gameplay damage</button>
         <label>Sinking speed <select data-sandbox="time">${scales}</select></label>
         <label>Quality <select data-sandbox="quality">${qualities}</select></label>
+        <fieldset class="naval-sandbox__layers">
+          <legend>Layers</legend>
+          ${layerToggles}
+        </fieldset>
         <div class="naval-sandbox__row">
           <button type="button" data-sandbox="above">Above</button>
+          <button type="button" data-sandbox="closeup">Close-up</button>
           <button type="button" data-sandbox="waterline">Waterline</button>
           <button type="button" data-sandbox="below">Below</button>
         </div>
@@ -99,6 +128,14 @@ export class NavalSandboxPanel implements Disposable {
     const quality = requireElement(el, '[data-sandbox="quality"]', HTMLSelectElement);
     const time = requireElement(el, '[data-sandbox="time"]', HTMLSelectElement);
     quality.value = controls.quality();
+    const layerChecks: HTMLInputElement[] = [];
+    for (const layer of controls.layers) {
+      const input = requireElement(el, `[data-sandbox-layer="${layer}"]`, HTMLInputElement);
+      layerChecks.push(input);
+      this.#bag.listen(input, 'change', () =>
+        this.#act(() => controls.setLayerEnabled(layer, input.checked)),
+      );
+    }
 
     const applyProfile = (): void =>
       controls.setProfile(this.#profile.value, this.#variant.value || undefined);
@@ -114,11 +151,16 @@ export class NavalSandboxPanel implements Disposable {
     const buttons: Record<string, () => void> = {
       explode: () => controls.explode(),
       replay: () => controls.replay(),
+      salvo: () => controls.salvo(),
       damaged: () => controls.setDamage('damaged'),
       sink: () => controls.setDamage('heavilyDamaged'),
-      reset: () => controls.reset(),
+      reset: () => {
+        controls.reset();
+        for (const check of layerChecks) check.checked = true;
+      },
       gameplay: () => controls.setDamage('gameplay'),
       above: () => controls.inspect('above'),
+      closeup: () => controls.inspect('closeup'),
       waterline: () => controls.inspect('waterline'),
       below: () => controls.inspect('below'),
     };

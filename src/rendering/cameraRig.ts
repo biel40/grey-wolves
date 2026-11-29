@@ -42,6 +42,11 @@ export class CameraRig {
   readonly #savedTarget = new Vector3();
   #mode: CameraMode = 'orbit';
   #previousFollowMode: FollowCameraMode = 'orbit';
+  #shakeAmp = 0;
+  #shakeTimeS = 0;
+  #shakeMode: CameraMode | null = null;
+  #shakeX = 0;
+  #shakeY = 0;
 
   constructor(scene: Scene, target: TransformNode, options: CameraRigOptions) {
     this.#scene = scene;
@@ -105,6 +110,7 @@ export class CameraRig {
 
   setMode(mode: CameraMode): void {
     if (mode === this.#mode) return;
+    this.#clearShakeOffset();
     if (mode === 'freeRoam') {
       if (this.isStationView) this.#exitStation();
       this.#enterFreeRoam();
@@ -145,6 +151,7 @@ export class CameraRig {
    * Returns true when Free Roam was entered by this call.
    */
   inspectFrom(eye: Vector3, target: Vector3): boolean {
+    this.#clearShakeOffset();
     const entered = this.#mode !== 'freeRoam';
     if (this.isStationView) this.#exitStation();
     if (entered) this.#enterFreeRoam(false);
@@ -166,6 +173,13 @@ export class CameraRig {
     this.freeRoam.setPaused(paused);
   }
 
+  /** Adds a damped cinematic shockwave camera shake from a nearby torpedo detonation. */
+  addBlastShake(intensity: number): void {
+    if (!(intensity > 0)) return;
+    this.#shakeAmp = Math.min(1.5, this.#shakeAmp * 0.45 + intensity);
+    this.#shakeTimeS = 0;
+  }
+
   /** Per-frame update. Allocation-free. */
   update(
     headingRad: number,
@@ -174,20 +188,19 @@ export class CameraRig {
     paused = false,
     periscopeExtension = 0,
   ): void {
+    this.#clearShakeOffset();
     if (this.#mode === 'freeRoam') {
       this.freeRoam.update(input, frameDtS, paused);
-      return;
-    }
-    if (this.isStationView) {
+    } else if (this.isStationView) {
       this.station.update(headingRad, periscopeExtension, frameDtS, input, paused);
-      return;
+    } else if (this.#mode === 'chase' && frameDtS > 0 && !paused) {
+      // ArcRotate places the camera at (cos a, sin a) on the XZ plane around the target;
+      // astern of a boat heading h is (-sin h, -cos h).
+      const desiredAlpha = Math.atan2(-Math.cos(headingRad), -Math.sin(headingRad));
+      const delta = wrapPi(desiredAlpha - this.camera.alpha);
+      this.camera.alpha += delta * (1 - Math.exp(-frameDtS * CHASE_EASE_PER_S));
     }
-    if (this.#mode !== 'chase' || frameDtS <= 0 || paused) return;
-    // ArcRotate places the camera at (cos a, sin a) on the XZ plane around the target;
-    // astern of a boat heading h is (-sin h, -cos h).
-    const desiredAlpha = Math.atan2(-Math.cos(headingRad), -Math.sin(headingRad));
-    const delta = wrapPi(desiredAlpha - this.camera.alpha);
-    this.camera.alpha += delta * (1 - Math.exp(-frameDtS * CHASE_EASE_PER_S));
+    this.#applyShakeOffset(paused ? 0 : frameDtS);
   }
 
   /** True when the active camera eye is below the local sea surface. */
@@ -234,10 +247,55 @@ export class CameraRig {
   }
 
   #exitFreeRoam(): void {
+    this.#clearShakeOffset();
     this.freeRoam.deactivate();
     this.#mode = this.#previousFollowMode;
     this.#scene.activeCamera = this.camera;
     if (this.#attachControls) this.camera.attachControl();
+  }
+
+  #clearShakeOffset(): void {
+    if (this.#shakeMode === null || (this.#shakeX === 0 && this.#shakeY === 0)) return;
+    if (this.#shakeMode === 'freeRoam') {
+      this.freeRoam.camera.rotation.x -= this.#shakeX;
+      this.freeRoam.camera.rotation.y -= this.#shakeY;
+    } else if (this.#shakeMode === 'bridge' || this.#shakeMode === 'periscope') {
+      this.station.camera.rotation.x -= this.#shakeX;
+      this.station.camera.rotation.y -= this.#shakeY;
+    } else {
+      this.camera.beta -= this.#shakeX;
+      this.camera.alpha -= this.#shakeY;
+    }
+    this.#shakeX = 0;
+    this.#shakeY = 0;
+    this.#shakeMode = null;
+  }
+
+  #applyShakeOffset(dtS: number): void {
+    if (this.#shakeAmp <= 0) return;
+    this.#shakeTimeS += Math.max(0, dtS);
+    const env = this.#shakeAmp * Math.exp(-this.#shakeTimeS / 0.48);
+    if (env < 0.002) {
+      this.#shakeAmp = 0;
+      return;
+    }
+    const t = this.#shakeTimeS;
+    const scale = this.isStationView ? 0.008 : 0.015;
+    const dx = env * scale * (Math.sin(t * 31) + 0.55 * Math.sin(t * 53 + 1.2));
+    const dy = env * scale * 0.85 * (Math.sin(t * 24 + 0.7) + 0.5 * Math.sin(t * 47 + 2.1));
+    if (this.#mode === 'freeRoam') {
+      this.freeRoam.camera.rotation.x += dx;
+      this.freeRoam.camera.rotation.y += dy;
+    } else if (this.isStationView) {
+      this.station.camera.rotation.x += dx;
+      this.station.camera.rotation.y += dy;
+    } else {
+      this.camera.beta += dx;
+      this.camera.alpha += dy;
+    }
+    this.#shakeX = dx;
+    this.#shakeY = dy;
+    this.#shakeMode = this.#mode;
   }
 }
 

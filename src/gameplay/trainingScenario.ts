@@ -46,7 +46,7 @@ export const TRAINING_SCENARIO: Scenario = Object.freeze({
     createMerchantShip({
       id: 'merchant-1',
       name: 'SS Northwood',
-      positionM: { x: 260, z: 0 },
+      positionM: { x: 380, z: 0 },
       headingDeg: 18,
       speedMps: 0,
       maxHits: 2,

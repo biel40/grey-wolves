@@ -92,7 +92,7 @@ export const BREAKUP_CONFIG = Object.freeze({
   /** Sinking progress at which foremast and mainmast buckle and topple. */
   mastProgressRange: [0.14, 0.48] as Range,
   /** Longitudinal blast radius (m) within which a torpedo hit blows a cargo hatch off. */
-  hatchBlastRadiusM: 13.5,
+  hatchBlastRadiusM: 22.0,
   /** List angle range (deg) and sinking progress where lifeboats break free from davits. */
   lifeboatRollDeg: [13, 25] as Range,
   lifeboatProgressRange: [0.14, 0.55] as Range,

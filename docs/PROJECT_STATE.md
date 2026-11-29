@@ -1,6 +1,6 @@
 # Project state
 
-**Cut:** 2026-11-28. The code is the source of truth. Behaviour: [GAME_SYSTEMS](GAME_SYSTEMS.md);
+**Cut:** 2026-11-29. The code is the source of truth. Behaviour: [GAME_SYSTEMS](GAME_SYSTEMS.md);
 contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
 
 ## Milestones
@@ -29,12 +29,23 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   and procedural sinking presentation.
 - Gameplay foundering: mortally damaged ships sink after a configurable time and stop taking
   hits; further hits hurry them. See [naval effects](GAME_SYSTEMS.md#naval-effects).
-- Naval explosions and sinking: layered explosion VFX, seeded sinking variants, persistent smoke,
-  fire, bubbles and foam, spatial synthesized sounds, seven ship presentation profiles and a
-  dev-only sandbox (`?navalfx`). See [naval effects](GAME_SYSTEMS.md#naval-effects).
-- Naval sandbox with five hinged torpedo shutters (four bow, one stern, operated together with
-  `G`) and test launches from the upper bow pair (`T`) and stern Tube V (`R`) once open.
-  See [navigation](GAME_SYSTEMS.md#navigation).
+- Naval explosions and sinking: 5-phase overlapping torpedo impact lifecycle with hybrid 3D
+  thin-instanced water plume (opaque core, churning base boil dome, quality-scaled branching jets
+  and collapsing water curtains), ocean shader blast displacement with analytical normals and
+  irregular foam/turbulence, class-scaled damped structural hull vibration & inertial heave/roll
+  response, aerodynamic pooled 3D wreckage, 6 preloaded PD / CC BY recorded spatial impact clips
+  with bus limiting and perspective filtering, seven ship presentation profiles and a dev-only
+  sandbox (`?navalfx` with single/replay/salvo ×3, close-up view and per-layer isolation toggles).
+  See [naval effects](GAME_SYSTEMS.md#naval-effects) and
+  [ASSETS](ASSETS.md#torpedo-impact--water-explosion-audio-manifest).
+- Torpedo tube & launch polish: independent 6-state per-tube visual state machines (bow I–IV,
+  stern V), hull-proportioned flush outer shutters with curved guide rails plus recessed circular
+  inner muzzle doors (`90°` clear) and multi-ring bore interiors, C1/C2 bore-aligned torpedo
+  emergence with seamless brass warhead handoff and anti-aliased twin propellers, pooled irregular
+  bubble clusters/micro-fizz/turbulence veils and `G7a`/`G7e` wakes responding to underwater
+  lighting, and 10 preloaded PD / CC BY 4.0 spatial audio clips (submarine-, water-column-, and
+  torpedo-bound, including muffled underwater launch transient and interior metallic resonance).
+  See [navigation](GAME_SYSTEMS.md#navigation) and [ASSETS](ASSETS.md#torpedo-tube--launch-audio-manifest).
 - Displaced ocean shader sharing the wave spectrum with vessel buoyancy (heave, pitch, roll),
   dynamic bow foam collar, curved stern wake and clear-coat hull wetness.
 - Four lighting presets (`day`, `overcast`, `sunset`, `night`) with procedural PBR IBL cubemap
@@ -63,7 +74,8 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
 - Waves move the boat only in rendering (heave/pitch/roll layer that fades with depth); the
   simulation itself does not see waves.
 - Only the merchant model exists; the other six ship profiles are presentation-only (sandbox).
-  Naval sounds are synthesized, not recorded (owner to source licensed recordings).
+  Remaining naval ambient loops (fire, bubbles, steam, plunge) use synthesized fallbacks while
+  torpedo launch and impact cues use licensed Wikimedia Commons recordings.
 - Naval VFX were reviewed in a hidden browser pane (~1 FPS); the look and feel at 60 FPS, the
   audio mix and frame cost still need the owner's check in a visible browser.
 - PWA installability not verified (needs a real HTTPS deployment).

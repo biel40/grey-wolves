@@ -1,66 +1,141 @@
 import { clamp } from '../../simulation/math.ts';
 
 /**
- * Tunables and pure timeline helpers for naval explosions, smoke, foam and bubbles
- * (no Babylon). Values are provisional and artistic; quality scaling lives in `quality.ts`.
+ * Tunables and pure timeline helpers for naval explosions, water plumes, ocean
+ * surface interaction, smoke, foam and bubbles (no Babylon). Values are provisional
+ * and artistic; quality scaling lives in `quality.ts`.
  */
 export const NAVAL_FX_CONFIG = Object.freeze({
   /** Concurrent explosions; the oldest is recycled beyond this. */
   maxExplosions: 6,
-  /** Ocean foam/ripple patches available to the ocean shader. */
+  /** Ocean foam/ripple/displacement patches available to the ocean shader. */
   maxFoamPatches: 10,
   /** Particle pool capacities (allocated once per scene; emission scales with quality). */
   capacity: Object.freeze({
-    spray: 1600,
-    mist: 520,
-    smoke: 900,
-    oilSmoke: 520,
-    fire: 420,
-    bubbles: 900,
-    debris: 260,
+    spray: 3800,
+    mist: 1200,
+    smoke: 1250,
+    oilSmoke: 720,
+    fire: 1250,
+    bubbles: 1500,
+    debris: 520,
   }),
-  /** Artistic gravity multiplier for thrown water (snappier than real at game scale). */
-  waterGravityScale: 1.35,
+  /** Artistic gravity multiplier for thrown water (weighty, crisp rise and heavy fall). */
+  waterGravityScale: 1.24,
   /** Wind for smoke and mist drift, m/s (world X/Z). */
   windXMps: 3.4,
   windZMps: -1.6,
   /** Distance LOD: full detail inside `lodNearM`, `lodMinScale` beyond `lodFarM`. */
-  lodNearM: 260,
-  lodFarM: 2200,
-  lodMinScale: 0.25,
-  /** Explosion core timings (seconds at scale 1; larger blasts stretch by sqrt(scale)). */
-  flashS: 0.32,
-  sprayBurstS: 0.55,
-  mistS: 1.8,
-  smokeS: 9,
+  lodNearM: 380,
+  lodFarM: 2600,
+  lodMinScale: 0.28,
+  /** Phased explosion timings (seconds at scale 1; larger blasts stretch by sqrt(scale)). */
+  flashS: 0.85,
+  sprayBurstS: 0.98,
+  mistS: 3.5,
+  /** Delay before heavy blast smoke vents from the breach (overlapping the fireball). */
+  smokeDelayS: 0.28,
+  smokeS: 12.5,
   /** Water column apex for a merchant hit, metres, and its base radius. */
-  plumeHeightM: 46,
-  plumeRadiusM: 5.5,
-  /** Explosion slot lifetime (plume, scheduled splashes, audio cues), seconds. */
-  explosionLifeS: 16,
-  /** Particle counts per explosion at scale 1, high quality. */
-  sprayCount: 220,
-  mistCount: 110,
-  smokeCount: 60,
-  fireCount: 46,
-  bubbleCount: 160,
-  /** Secondary splashes scheduled from thrown water landing back on the sea. */
-  maxSplashes: 48,
-  splashSprayCount: 7,
-  /** Explosion foam: spread radius, persistence and the expanding shock/ripple rings. */
-  foamRadiusM: 30,
-  foamGrowS: 3.2,
-  foamLifeS: 55,
-  shockRingSpeedMps: 18,
-  shockRingLifeS: 3.5,
-  rippleSpeedMps: 7,
-  rippleLifeS: 9,
+  plumeHeightM: 68,
+  plumeRadiusM: 10.0,
+  /** Explosion slot lifetime (plume, falling water, scheduled splashes, audio cues), seconds. */
+  explosionLifeS: 17,
+  /** Particle counts per explosion at scale 1, high quality (massive water + intense fireball & debris). */
+  sprayCount: 620,
+  mistCount: 295,
+  smokeCount: 120,
+  fireCount: 185,
+  bubbleCount: 340,
+  /** Secondary splashes scheduled from falling water curtains and debris landing on the waves. */
+  maxSplashes: 130,
+  splashSprayCount: 16,
+  /** Explosion foam, surface heave/displacement, shockwave ring and expanding ripple rings. */
+  foamRadiusM: 54,
+  foamGrowS: 3.7,
+  foamLifeS: 68,
+  shockRingSpeedMps: 24,
+  shockRingLifeS: 4.2,
+  rippleSpeedMps: 9.0,
+  rippleLifeS: 13.0,
+  /** Peak vertical ocean surface displacement of the initial blast dome/swell, metres. */
+  surfaceDisplaceM: 4.2,
   /** Flash point-light peak intensity and range, metres. */
-  flashIntensity: 9,
-  flashRangeM: 160,
+  flashIntensity: 34,
+  flashRangeM: 320,
 });
 
 export type NavalFxConfig = typeof NAVAL_FX_CONFIG;
+
+/** Inspectable individual effect layers (used by the dev sandbox & regression tests). */
+export const NAVAL_FX_LAYERS = [
+  'plume',
+  'spray',
+  'mist',
+  'smoke',
+  'fire',
+  'bubbles',
+  'debris',
+  'ocean',
+] as const;
+export type NavalFxLayer = (typeof NAVAL_FX_LAYERS)[number];
+
+/** Overlapping phase weights in [0, 1] describing the 5-stage naval torpedo impact sequence. */
+export interface ExplosionPhaseWeights {
+  /** Phase 1: Initial impact flash & sea surface dome disturbance. */
+  readonly flash: number;
+  /** Phase 2: Rapid upward water plume & branching jet expansion. */
+  readonly plumeRise: number;
+  /** Phase 3: Crown apex hang, collapse & heavy falling water curtains. */
+  readonly plumeCollapse: number;
+  /** Phase 4: Secondary splashes, expanding ripples & surface turbulence. */
+  readonly surfaceTurbulence: number;
+  /** Phase 5: Residual dark hull smoke & localized breach embers. */
+  readonly residualSmoke: number;
+}
+
+/**
+ * Evaluates the five overlapping visual phases of a naval torpedo explosion at `ageS`.
+ * Pure, deterministic and allocation-free.
+ */
+export function explosionPhaseWeights(
+  ageS: number,
+  scale = 1,
+  cfg: NavalFxConfig = NAVAL_FX_CONFIG,
+): ExplosionPhaseWeights {
+  if (ageS < 0) {
+    return { flash: 0, plumeRise: 0, plumeCollapse: 0, surfaceTurbulence: 0, residualSmoke: 0 };
+  }
+  const s = Math.max(0.2, scale);
+  const stretch = Math.sqrt(s);
+  const fall = plumeFallS(s, cfg);
+  const tPeak = fall * 0.5;
+
+  const flash = flashEnvelope(ageS, cfg);
+  // Phase 2 peaks quickly as the column shoots upward, overlapping into apex hang.
+  const riseIn = clamp(ageS / (0.14 * stretch), 0, 1);
+  const riseOut = 1 - clamp((ageS - tPeak * 0.65) / (tPeak * 0.75), 0, 1);
+  const plumeRise = riseIn * riseOut;
+
+  // Phase 3 ramps as the crown stalls and sheds heavy falling curtains back onto the sea.
+  const colIn = clamp((ageS - tPeak * 0.55) / (tPeak * 0.55), 0, 1);
+  const colOut = 1 - clamp((ageS - fall * 1.05) / (fall * 0.85), 0, 1);
+  const plumeCollapse = colIn * colOut;
+
+  // Phase 4 grows from initial shockwave through falling-water splashdowns and lingering churn.
+  const turbIn = clamp(ageS / (0.5 * stretch), 0, 1);
+  const turbOut = Math.pow(1 - clamp(ageS / (cfg.rippleLifeS * stretch), 0, 1), 1.4);
+  const surfaceTurbulence = turbIn * turbOut;
+
+  // Phase 5 vents dark blast smoke after the initial water dome clears the hull breach.
+  const smokeAge = ageS - cfg.smokeDelayS * stretch;
+  const smokeIn = clamp(smokeAge / (0.9 * stretch), 0, 1);
+  const smokeOut =
+    1 - clamp((smokeAge - cfg.smokeS * stretch * 0.3) / (cfg.smokeS * stretch), 0, 1);
+  const residualSmoke = smokeAge > 0 ? smokeIn * smokeOut : 0;
+
+  return { flash, plumeRise, plumeCollapse, surfaceTurbulence, residualSmoke };
+}
 
 /** Particle emission multiplier for an effect `distanceM` from the camera. */
 export function navalLodScale(
@@ -77,8 +152,8 @@ export function navalLodScale(
 /** Brief explosion flash envelope in [0, 1]: instant attack, fast exponential decay. */
 export function flashEnvelope(ageS: number, cfg: NavalFxConfig = NAVAL_FX_CONFIG): number {
   if (ageS < 0 || ageS > cfg.flashS * 3) return 0;
-  const attack = clamp(ageS / 0.03, 0, 1);
-  return attack * Math.exp(-ageS / (cfg.flashS * 0.35));
+  const attack = clamp(ageS / 0.028, 0, 1);
+  return attack * Math.exp(-ageS / (cfg.flashS * 0.34));
 }
 
 /**
@@ -99,7 +174,7 @@ export function plumeFallS(scale: number, cfg: NavalFxConfig = NAVAL_FX_CONFIG):
   return (2 * v0) / g;
 }
 
-/** Mutable foam/ripple patch parameters consumed by the ocean shader. */
+/** Mutable foam/ripple/displacement patch parameters consumed by the ocean vertex & fragment shaders. */
 export interface FoamPatchShape {
   /** Filled foam radius, metres, and its strength [0, 1]. */
   radiusM: number;
@@ -107,18 +182,29 @@ export interface FoamPatchShape {
   /** Expanding shock ring radius and width, metres. */
   ringM: number;
   ringWidthM: number;
-  /** Expanding capillary ripple radius and amplitude [0, 1]. */
+  /** Expanding capillary/swell ripple radius and amplitude [0, 1]. */
   rippleM: number;
   rippleAmp: number;
+  /** Temporary localized surface displacement amplitude, metres (upward dome + crater rim). */
+  displaceM: number;
 }
 
 export function createFoamPatchShape(): FoamPatchShape {
-  return { radiusM: 0, intensity: 0, ringM: 0, ringWidthM: 1, rippleM: 0, rippleAmp: 0 };
+  return {
+    radiusM: 0,
+    intensity: 0,
+    ringM: 0,
+    ringWidthM: 1,
+    rippleM: 0,
+    rippleAmp: 0,
+    displaceM: 0,
+  };
 }
 
 /**
- * Explosion foam over time: grows quickly, then thins and fades over `foamLifeS`; the shock
- * ring and ripples run ahead of it. Pure and allocation-free (writes into `out`).
+ * Explosion ocean-surface disturbance over time: initial upward surface dome & crater surge,
+ * expanding shockwave ring, travelling swell ripples, and irregular foam that lingers over
+ * `foamLifeS`. Pure and allocation-free (writes into `out`).
  */
 export function explosionFoamAt(
   ageS: number,
@@ -131,21 +217,34 @@ export function explosionFoamAt(
   if (ageS < 0 || ageS >= life) {
     out.intensity = 0;
     out.rippleAmp = 0;
+    out.displaceM = 0;
     return out;
   }
   const grow = 1 - Math.exp(-ageS / (cfg.foamGrowS * 0.45));
-  // Foam keeps spreading slowly as it thins out.
-  out.radiusM = cfg.foamRadiusM * s * (0.25 + 0.75 * grow + 0.004 * ageS);
-  const fadeIn = clamp(ageS / 0.6, 0, 1);
-  const fadeOut = Math.pow(1 - ageS / life, 1.6);
+  // Foam spreads outward across the impact zone and thins naturally over time.
+  out.radiusM = cfg.foamRadiusM * s * (0.24 + 0.76 * grow + 0.004 * ageS);
+  const fadeIn = clamp(ageS / 0.45, 0, 1);
+  const fadeOut = Math.pow(1 - ageS / life, 1.55);
   out.intensity = fadeIn * fadeOut;
+
   const ringT = ageS / cfg.shockRingLifeS;
   out.ringM = cfg.shockRingSpeedMps * Math.sqrt(s) * ageS;
-  out.ringWidthM = 1.5 + 2.5 * s + ageS * 1.2;
+  out.ringWidthM = 1.6 + 2.6 * s + ageS * 1.25;
   if (ringT >= 1) out.ringWidthM = 1;
+
   const rippleT = ageS / cfg.rippleLifeS;
   out.rippleM = cfg.rippleSpeedMps * Math.sqrt(s) * ageS;
-  out.rippleAmp = rippleT < 1 ? (1 - rippleT) * (1 - rippleT) * Math.min(1, s) : 0;
+  out.rippleAmp = rippleT < 1 ? (1 - rippleT) * (1 - rippleT) * Math.min(1.15, s) : 0;
+
+  // Vertical water displacement: fast dome surge on impact, decaying smoothly as the swell radiates.
+  const dispLife = cfg.rippleLifeS * 0.9 * Math.sqrt(s);
+  if (ageS < dispLife) {
+    const attack = clamp(ageS / 0.14, 0, 1);
+    const decay = Math.exp(-ageS / (2.2 * Math.sqrt(s)));
+    out.displaceM = cfg.surfaceDisplaceM * Math.min(1.5, Math.sqrt(s)) * attack * decay;
+  } else {
+    out.displaceM = 0;
+  }
   return out;
 }
 

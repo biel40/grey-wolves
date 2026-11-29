@@ -27,6 +27,7 @@ import {
   type SinkingInput,
   type SinkingPhase,
 } from '../naval/sinkingController.ts';
+import type { Ocean } from '../ocean.ts';
 import type { QualityProfile } from '../quality.ts';
 import type { MeshData } from '../uboat/meshBuilder.ts';
 import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight, type WaveComponent } from '../waves.ts';
@@ -38,6 +39,7 @@ import {
   type MerchantPartId,
 } from './merchantGeometry.ts';
 import { getMerchantTextures, type MerchantTextureLayer } from './merchantTextures.ts';
+import { ScorchWaterline } from './scorchWaterline.ts';
 import type { ShipDebrisPool } from './shipDebris.ts';
 
 /** Wave sampling arms across the 118 m hull for heavy, weighty merchant ship buoyancy. */
@@ -75,7 +77,7 @@ export interface NavalEntityView {
   readonly phase: SinkingPhase;
   update(state: NavalShipState, timeS: number, dtS: number): void;
   /** Hull hit: jagged breach, fire/smoke source, 3D debris and shudder. Never resets sinking. */
-  registerImpact(localX: number, localZ: number, depthM: number): void;
+  registerImpact(localX: number, localZ: number, depthM: number, power?: number): void;
   applyLighting(lighting: LightingConfig): void;
   setQuality(profile: QualityProfile): void;
   dispose(): void;
@@ -89,7 +91,7 @@ export class MerchantMaterialSet {
   readonly #textures: RawTexture[] = [];
   #disposed = false;
 
-  constructor(scene: Scene, profile: QualityProfile, isHeadless: boolean) {
+  constructor(scene: Scene, profile: QualityProfile, isHeadless: boolean, ocean: Ocean) {
     const texSize = isHeadless ? 64 : profile.id === 'low' ? 512 : 1024;
     const bundle = getMerchantTextures(texSize);
 
@@ -176,6 +178,8 @@ export class MerchantMaterialSet {
     scorch.emissiveColor = new Color3(0.015, 0.01, 0.008);
     scorch.disableDepthWrite = true;
     scorch.zOffset = -2;
+    const waterline = new ScorchWaterline(scorch, ocean);
+    waterline.enable();
     this.scorchMaterial = scorch;
 
     // Glowing smoldering ember core inside freshly blasted torpedo breaches.
@@ -465,8 +469,9 @@ export class MerchantShip implements NavalEntityView {
     // Shared materials handle anisotropy, detail maps and clear-coat via MerchantMaterialSet.
   }
 
-  registerImpact(localX: number, localZ: number, depthM: number): void {
+  registerImpact(localX: number, localZ: number, depthM: number, power = 1): void {
     if (this.#disposed) return;
+    const pwr = clamp(power, 0.25, 1.5);
     const slot = this.#breaches[this.#scarCount % MAX_IMPACT_SCARS];
     this.#scarCount++;
     const clampedZ = clamp(localZ, -50, 50);
@@ -504,34 +509,45 @@ export class MerchantShip implements NavalEntityView {
       slot.ageS = 0;
     }
 
-    // Fire and smoke break out on deck above the breach.
-    this.#emitter.addDamagePoint(side * 3.2, this.#profile.hull.deckM + 0.5, clampedZ);
-    this.#controller.applyImpact(localX, localZ, 1);
-    this.#breakup.recordImpact(localX, clampedZ, 1);
+    // Fire and smoke break out across the struck hold and deckhouse above the breach.
+    this.#emitter.addDamagePoint(side * 3.4, this.#profile.hull.deckM + 0.5, clampedZ);
+    this.#emitter.addDamagePoint(
+      side * 1.1,
+      this.#profile.hull.deckM + 1.1,
+      clamp(clampedZ + side * 4.5, -48, 48),
+    );
+    this.#controller.applyImpact(localX, localZ, pwr);
+    this.#breakup.recordImpact(localX, clampedZ, pwr);
     this.#previewSide = side;
 
-    // Launch 3D physical tumbling timber planks, crates & torn steel plates from the blast site.
+    // Launch a dramatic burst of 3D tumbling timber planks, crates & twisted steel hull plates.
     if (this.#debris) {
       const m = this.root.getWorldMatrix();
       Vector3.TransformCoordinatesFromFloatsToRef(
         side * merchantHalfWidth(clampedZ, 2.5),
-        2.6,
+        2.8,
         clampedZ,
         m,
         this.#tmpVec,
       );
       const outX = (m.m[0] ?? 1) * side;
       const outZ = (m.m[2] ?? 0) * side;
+      const total = Math.round(28 * this.#profile.explosion.scale * pwr);
+      const woodRatio = this.#profile.explosion.woodRatio;
+      const woodTotal = Math.round(total * woodRatio);
+      const crateCount = Math.max(1, Math.round(woodTotal * 0.34));
+      const woodCount = Math.max(1, woodTotal - crateCount);
+      const steelCount = Math.max(4, total - woodTotal);
       this.#debris.spawnBurst(
         this.#tmpVec.x,
         this.#tmpVec.y,
         this.#tmpVec.z,
         outX,
         outZ,
-        7,
-        3,
-        6,
-        1,
+        woodCount,
+        crateCount,
+        steelCount,
+        1.24 * Math.sqrt(this.#profile.explosion.scale * pwr),
       );
     }
   }
@@ -676,13 +692,13 @@ export class MerchantShip implements NavalEntityView {
 
     // Waves move the hull less and less as it floods; the sinking pose takes over.
     const coupling = c.waveCoupling;
-    const pitch = this.#pitchRad * coupling + c.pitchRad;
+    const pitch = this.#pitchRad * coupling + c.pitchRad + c.vibrationPitchRad;
     // Presentation roll is positive starboard down; Babylon +rz lifts starboard.
-    const roll = this.#rollRad * coupling - c.rollRad;
+    const roll = this.#rollRad * coupling - c.rollRad - c.vibrationRollRad;
     pivotRootOffset(pitch, headingRad, c.pivotZ, this.#offset);
     this.root.position.set(
       x + this.#offset.x,
-      this.#heaveM * coupling - c.sinkM + this.#offset.y,
+      this.#heaveM * coupling - c.sinkM + this.#offset.y + c.vibrationY,
       z + this.#offset.z,
     );
     this.root.rotation.set(pitch, headingRad, roll);
@@ -816,6 +832,8 @@ export class MerchantShip implements NavalEntityView {
       scorch.material = this.#materials.scorchMaterial;
       scorch.parent = breachRoot;
       scorch.isPickable = false;
+      // Composite the lit scorch onto the opaque hull before the displaced ocean blends over it.
+      scorch.alphaIndex = 0;
 
       const ember = CreateBox(
         `${this.id}_breachEmber_${i}`,
@@ -948,15 +966,15 @@ export class MerchantShip implements NavalEntityView {
       dp.vrx = 0.25;
       dp.vry = side * 0.35;
       dp.vrz = -side * 0.55;
-    } else if (intensity > 0.7) {
-      // Torpedo blast directly under the hold: rocketing upward & spinning through the plume!
+    } else if (intensity > 0.55) {
+      // Torpedo blast directly under the hold: rocketing high & tumbling through the plume!
       const side = (slotIndex % 2 === 0 ? 1 : -1) * this.#previewSide;
-      dp.vx = rightX * side * (4.5 + intensity * 2.5) + fwdX * (slotIndex - 1.5) * 1.4;
-      dp.vy = 9.5 + intensity * 4.5;
-      dp.vz = rightZ * side * (4.5 + intensity * 2.5) + fwdZ * (slotIndex - 1.5) * 1.4;
-      dp.vrx = 2.6 * side;
-      dp.vry = 1.9;
-      dp.vrz = -2.2 * side;
+      dp.vx = rightX * side * (6.2 + intensity * 3.8) + fwdX * (slotIndex - 1.5) * 2.2;
+      dp.vy = 14 + intensity * 6.5;
+      dp.vz = rightZ * side * (6.2 + intensity * 3.8) + fwdZ * (slotIndex - 1.5) * 2.2;
+      dp.vrx = 3.4 * side;
+      dp.vry = 2.6;
+      dp.vrz = -3.1 * side;
     } else {
       // Deck wash-off during sinking: lifts gently off the flooded coaming and drifts away.
       const side = slotIndex % 2 === 0 ? 1 : -1;
@@ -1060,15 +1078,15 @@ export class MerchantShip implements NavalEntityView {
       const pos = slot.root.getAbsolutePosition();
       const seaY = sampleWaveHeight(pos.x, pos.z, timeS, this.#waves);
       const aboveWater = pos.y > seaY - 0.4;
-      const alive = aboveWater && (this.#controller.fire > 0.15 || slot.ageS < 14);
+      const alive = aboveWater && (this.#controller.fire > 0.15 || slot.ageS < 22);
       slot.ember.setEnabled(alive);
       if (alive) {
-        const flicker = 0.7 + 0.3 * Math.sin(timeS * 11 + i * 2.3);
-        const freshBoost = Math.exp(-slot.ageS / 6) * 0.6;
-        hottest = Math.max(hottest, (0.45 + freshBoost) * flicker);
+        const flicker = 0.72 + 0.28 * Math.sin(timeS * 11 + i * 2.3);
+        const freshBoost = Math.exp(-slot.ageS / 9) * 0.85;
+        hottest = Math.max(hottest, (0.58 + freshBoost) * flicker);
       }
     }
-    this.#materials.emberMaterial.emissiveColor.set(0.95 * hottest, 0.32 * hottest, 0.05 * hottest);
+    this.#materials.emberMaterial.emissiveColor.set(1.35 * hottest, 0.44 * hottest, 0.08 * hottest);
   }
 
   #sinkingInput(state: NavalShipState): SinkingInput {

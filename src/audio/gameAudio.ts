@@ -7,13 +7,31 @@ import {
   AUDIO_STORAGE_KEY,
   DEFAULT_AUDIO_SETTINGS,
   NAVAL_AUDIO,
+  NAVAL_IMPACT_AUDIO_CUES,
+  NAVAL_IMPACT_PERSPECTIVE_MIX,
+  TORPEDO_AUDIO_CONFIG,
+  TORPEDO_AUDIO_CUES,
+  TORPEDO_PERSPECTIVE_MIX,
   navalAbsorptionHz,
   navalArrivalDelayS,
   navalDistanceGain,
   type AudioCue,
+  type AudioPerspective,
+  type NavalImpactAudioCue,
   type NavalSound,
+  type TorpedoAudioCue,
 } from './audioConfig.ts';
 import { NAVAL_SYNTH_RATE, synthesizeNaval, type NavalSynthSound } from './navalSynth.ts';
+
+export interface SpatialEmitterPose {
+  readonly id: number;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly intensity: number;
+  readonly speedMps?: number;
+  readonly torpedoType?: 'G7a' | 'G7e';
+}
 
 interface AudioSettings {
   readonly volume: number;
@@ -30,7 +48,18 @@ interface Voice {
   /** Extra nodes of a spatial voice (absorption filter, panner), disconnected on release. */
   readonly nodes?: readonly AudioNode[];
   readonly panner?: PannerNode;
+  readonly filter?: BiquadFilterNode;
   readonly naval?: boolean;
+}
+
+interface TrackedPropulsion {
+  readonly voice: Voice;
+  readonly baseRate: number;
+  level: number;
+  rate: number;
+  x: number;
+  y: number;
+  z: number;
 }
 
 /** A looping spatial ambience (fire, escaping air) whose level follows the scene. */
@@ -81,6 +110,16 @@ export class GameAudio implements Disposable {
   readonly #host: Window;
   readonly #bag = new DisposableBag();
   readonly #loads = new Map<AudioCue, ClipLoad>();
+  readonly #torpedoLoads = new Map<TorpedoAudioCue, ClipLoad>();
+  readonly #torpedoBuffers = new Map<TorpedoAudioCue, AudioBuffer>();
+  readonly #impactLoads = new Map<NavalImpactAudioCue, ClipLoad>();
+  readonly #impactBuffers = new Map<NavalImpactAudioCue, AudioBuffer>();
+  readonly #navalLastCue = new Map<NavalSound, { t: number; x: number; z: number }>();
+  readonly #tubeMoveVoices = new Map<number, Voice>();
+  readonly #submarineTubeVoices = new Map<number, Set<Voice>>();
+  readonly #tubeLastCueTime = new Map<string, number>();
+  readonly #propulsionEmitters = new Map<number, TrackedPropulsion>();
+  readonly #seenPropulsionIds = new Set<number>();
   readonly #voices = new Set<Voice>();
   readonly #pendingEffects = new Set<EffectCue>();
   readonly #tracks: Record<TrackSlot, Track | null> = { music: null, water: null, engine: null };
@@ -93,6 +132,7 @@ export class GameAudio implements Disposable {
   #settings: AudioSettings;
   #context: AudioContext | null = null;
   #master: GainNode | null = null;
+  #limiter: DynamicsCompressorNode | null = null;
   /** Low-pass for sounds heard from outside the hull; swept by the camera's water blend. */
   #outside: BiquadFilterNode | null = null;
   #unlocked = false;
@@ -105,6 +145,7 @@ export class GameAudio implements Disposable {
   #patrolling = false;
   #listenerBlend = 0;
   #listenerUnderwater = false;
+  #perspective: AudioPerspective = 'aboveWater';
   #appliedBlend = -1;
 
   constructor(host: Window) {
@@ -138,6 +179,7 @@ export class GameAudio implements Disposable {
     // Until the renderer reports the camera, assume it follows the boat.
     this.#listenerUnderwater = this.#submerged;
     this.#listenerBlend = this.#submerged ? 1 : 0;
+    this.#perspective = this.#submerged ? 'underwater' : 'aboveWater';
     this.update(snapshot);
     this.#applyListenerFilter();
     this.#syncTransport();
@@ -210,22 +252,281 @@ export class GameAudio implements Disposable {
     }
   }
 
+  /** Active listening perspective: aboveWater, underwater, or interior (hull-conducted). */
+  get listenerPerspective(): AudioPerspective {
+    return this.#perspective;
+  }
+
+  /** Updates listening perspective and reshapes any active continuous torpedo emitters. */
+  setListenerPerspective(perspective: AudioPerspective): void {
+    if (this.#perspective === perspective) return;
+    this.#perspective = perspective;
+    const context = this.#context;
+    if (!context) return;
+    const now = context.currentTime;
+    const mechShape = TORPEDO_PERSPECTIVE_MIX[perspective].mechanical;
+    for (const voice of this.#tubeMoveVoices.values()) {
+      if (voice.filter) {
+        voice.filter.frequency.setTargetAtTime(mechShape.cutoffHz, now, AUDIO_MIX.cutoffTimeS);
+      }
+    }
+    const propShape = TORPEDO_PERSPECTIVE_MIX[perspective].propulsion;
+    for (const em of this.#propulsionEmitters.values()) {
+      if (em.voice.filter) {
+        const dist = Math.hypot(
+          em.x - this.#listener.x,
+          em.y - this.#listener.y,
+          em.z - this.#listener.z,
+        );
+        em.voice.filter.frequency.setTargetAtTime(
+          Math.min(propShape.cutoffHz, navalAbsorptionHz(dist)),
+          now,
+          AUDIO_MIX.cutoffTimeS,
+        );
+      }
+    }
+  }
+
+  /**
+   * Plays a spatialized torpedo tube audio cue attached to a specific tube's world muzzle,
+   * shaped by the active listening perspective (underwater / aboveWater / interior).
+   * Distinguishes submarine-bound cues (tracked with the moving boat) from water-column cues,
+   * deduplicates rapid repeated triggers and prevents overlapping movement loops per tube.
+   */
+  playTorpedoTubeCue(
+    cue: TorpedoAudioCue,
+    tube: number,
+    x: number,
+    y: number,
+    z: number,
+    concurrentCount = 1,
+    gainScale = 1,
+    extraDelayS = 0,
+  ): void {
+    const context = this.#context;
+    if (!this.#playing || !context) return;
+
+    const spec = TORPEDO_AUDIO_CUES[cue];
+    const shape = TORPEDO_PERSPECTIVE_MIX[this.#perspective][spec.category];
+    if (shape.gain <= 0 || gainScale <= 0) return;
+
+    const now = context.currentTime;
+    const dedupeKey = `${tube}:${cue}`;
+    const lastAt = this.#tubeLastCueTime.get(dedupeKey);
+    if (lastAt !== undefined && now - lastAt < TORPEDO_AUDIO_CONFIG.dedupeWindowS) return;
+    this.#tubeLastCueTime.set(dedupeKey, now);
+
+    const distance = Math.hypot(x - this.#listener.x, y - this.#listener.y, z - this.#listener.z);
+    const groupScale = concurrentCount > 1 ? 1 / Math.sqrt(concurrentCount) : 1;
+    const level = spec.level * shape.gain * groupScale * gainScale;
+    if (navalDistanceGain(distance, spec.refDistanceM) * level < 0.003) return;
+
+    const isMove = cue === 'torpedoDoorOpening' || cue === 'torpedoDoorClosing';
+    if (isMove) this.stopTorpedoTubeMove(tube);
+
+    const buffer = this.#torpedoBuffers.get(cue) ?? this.#navalBuffer(context, spec.fallback);
+    if (!buffer) return;
+
+    // Hull-conducted interior listening hears submarine-bound mechanisms & resonance immediately.
+    const propagationDelayS =
+      this.#perspective === 'interior' && spec.binding === 'submarine'
+        ? 0
+        : navalArrivalDelayS(distance, this.#perspective === 'underwater' ? 1 : 0);
+    const delayS = propagationDelayS + Math.max(0, extraDelayS);
+    const tubePitch = 1 + (tube - 3) * 0.022 + (this.#nextVariation() - 0.5) * 0.03;
+    const cutoffHz = Math.min(shape.cutoffHz, navalAbsorptionHz(distance));
+
+    const isSubmarineBound = spec.binding === 'submarine';
+    const voice = this.#playSpatial(
+      context,
+      buffer,
+      x,
+      y,
+      z,
+      level,
+      spec.refDistanceM,
+      delayS,
+      tubePitch,
+      spec.loop,
+      false,
+      cutoffHz,
+      () => {
+        if (isMove && this.#tubeMoveVoices.get(tube) === voice) this.#tubeMoveVoices.delete(tube);
+        if (isSubmarineBound && voice) {
+          const set = this.#submarineTubeVoices.get(tube);
+          set?.delete(voice);
+          if (set && set.size === 0) this.#submarineTubeVoices.delete(tube);
+        }
+      },
+    );
+    if (isMove && voice) {
+      this.#tubeMoveVoices.set(tube, voice);
+    }
+    if (isSubmarineBound && voice) {
+      let set = this.#submarineTubeVoices.get(tube);
+      if (!set) {
+        set = new Set();
+        this.#submarineTubeVoices.set(tube, set);
+      }
+      set.add(voice);
+    }
+  }
+
+  /** Updates the world position of all active submarine-bound voices attached to `tube`. */
+  updateTorpedoTubePosition(tube: number, x: number, y: number, z: number): void {
+    const moveVoice = this.#tubeMoveVoices.get(tube);
+    if (moveVoice?.panner) setPannerPosition(moveVoice.panner, x, y, z);
+    const bound = this.#submarineTubeVoices.get(tube);
+    if (bound) {
+      for (const voice of bound) {
+        if (voice !== moveVoice && voice.panner) setPannerPosition(voice.panner, x, y, z);
+      }
+    }
+  }
+
+  /** Smoothly stops and releases any active door-movement voice on `tube`. */
+  stopTorpedoTubeMove(tube: number): void {
+    const voice = this.#tubeMoveVoices.get(tube);
+    if (!voice) return;
+    this.#tubeMoveVoices.delete(tube);
+    this.#fadeStopVoice(voice, TORPEDO_AUDIO_CONFIG.emitterStopFadeS);
+  }
+
+  /**
+   * Synchronizes continuous spatial propulsion emitters with all active running torpedoes.
+   * Starts once per torpedo, tracks world tail position, and disposes cleanly on expiry/impact.
+   */
+  syncTorpedoPropulsion(emitters: readonly SpatialEmitterPose[]): void {
+    const context = this.#context;
+    if (!context || !this.#playing) {
+      if (this.#propulsionEmitters.size > 0) this.#stopAllPropulsion();
+      return;
+    }
+
+    const seen = this.#seenPropulsionIds;
+    seen.clear();
+    const spec = TORPEDO_AUDIO_CUES.torpedoPropulsion;
+    const shape = TORPEDO_PERSPECTIVE_MIX[this.#perspective].propulsion;
+    const now = context.currentTime;
+
+    for (let i = 0; i < emitters.length; i++) {
+      const em = emitters[i];
+      if (!em || em.intensity <= 0.04) continue;
+      const dist = Math.hypot(
+        em.x - this.#listener.x,
+        em.y - this.#listener.y,
+        em.z - this.#listener.z,
+      );
+      if (dist > TORPEDO_AUDIO_CONFIG.propulsionMaxDistanceM) continue;
+      seen.add(em.id);
+
+      const isElectric = em.torpedoType === 'G7e';
+      const typeGain = isElectric ? 0.72 : 1.0;
+      const typeCutoff = isElectric ? 0.78 : 1.0;
+      const speedFrac = Math.min(1.15, Math.max(0.35, (em.speedMps ?? 18) / 18));
+      const targetLevel =
+        spec.level * shape.gain * typeGain * Math.min(1, Math.max(0, em.intensity));
+      const cutoffHz = Math.min(shape.cutoffHz * typeCutoff, navalAbsorptionHz(dist));
+      let tracked = this.#propulsionEmitters.get(em.id);
+      if (!tracked) {
+        if (this.#propulsionEmitters.size >= TORPEDO_AUDIO_CONFIG.maxPropulsionEmitters) continue;
+        const buffer =
+          this.#torpedoBuffers.get('torpedoPropulsion') ??
+          this.#navalBuffer(context, spec.fallback);
+        if (!buffer) continue;
+        const baseRate = (isElectric ? 0.86 : 0.96) + 0.08 * this.#nextVariation();
+        const initialRate = baseRate * (0.86 + 0.16 * speedFrac);
+        const voice = this.#playSpatial(
+          context,
+          buffer,
+          em.x,
+          em.y,
+          em.z,
+          0.001,
+          spec.refDistanceM,
+          0,
+          initialRate,
+          true,
+          false,
+          cutoffHz,
+          () => {
+            if (this.#propulsionEmitters.get(em.id)?.voice === voice) {
+              this.#propulsionEmitters.delete(em.id);
+            }
+          },
+        );
+        if (!voice) continue;
+        tracked = { voice, baseRate, level: 0, rate: initialRate, x: em.x, y: em.y, z: em.z };
+        this.#propulsionEmitters.set(em.id, tracked);
+      }
+
+      if (
+        Math.abs(em.x - tracked.x) + Math.abs(em.y - tracked.y) + Math.abs(em.z - tracked.z) >
+        0.35
+      ) {
+        tracked.x = em.x;
+        tracked.y = em.y;
+        tracked.z = em.z;
+        if (tracked.voice.panner) setPannerPosition(tracked.voice.panner, em.x, em.y, em.z);
+        if (tracked.voice.filter) {
+          tracked.voice.filter.frequency.setTargetAtTime(cutoffHz, now, AUDIO_MIX.cutoffTimeS);
+        }
+      }
+      const targetRate = tracked.baseRate * (0.86 + 0.16 * speedFrac);
+      if (Math.abs(targetRate - tracked.rate) > 0.015 && tracked.voice.source.playbackRate) {
+        tracked.rate = targetRate;
+        tracked.voice.source.playbackRate.setTargetAtTime(targetRate, now, 0.15);
+      }
+      if (Math.abs(targetLevel - tracked.level) > 0.02) {
+        tracked.level = targetLevel;
+        tracked.voice.gain.gain.setTargetAtTime(targetLevel, now, 0.12);
+      }
+    }
+
+    // Stop and dispose emitters whose torpedoes have impacted or expired.
+    for (const [id, tracked] of this.#propulsionEmitters) {
+      if (!seen.has(id)) {
+        this.#propulsionEmitters.delete(id);
+        this.#fadeStopVoice(tracked.voice, TORPEDO_AUDIO_CONFIG.emitterStopFadeS);
+      }
+    }
+  }
+
   /**
    * Spatial one-shot at a world position: distance attenuation, air absorption, arrival delay
-   * at the speed of sound and the camera's underwater muffling. Ignored while silent.
+   * at the speed of sound, perspective shaping and anti-stacking headroom protection.
    */
   playNaval(kind: NavalSound, x: number, y: number, z: number, intensity: number): void {
     const context = this.#context;
     if (!this.#playing || !context || this.#navalVoices >= NAVAL_AUDIO.maxVoices) return;
+
+    const now = context.currentTime;
+    const isHeavyImpact = isImpactAudioCue(kind) && kind !== 'splash';
+    if (isHeavyImpact) {
+      const prev = this.#navalLastCue.get(kind);
+      if (
+        prev &&
+        now - prev.t < NAVAL_AUDIO.dedupeWindowS &&
+        Math.hypot(x - prev.x, z - prev.z) < 8
+      ) {
+        return;
+      }
+      this.#navalLastCue.set(kind, { t: now, x, z });
+    }
+
     const cue = NAVAL_AUDIO.cues[kind];
     const distance = Math.hypot(x - this.#listener.x, y - this.#listener.y, z - this.#listener.z);
-    const boost =
-      kind === 'explosion'
-        ? 1 + NAVAL_AUDIO.underwaterExplosionBoost * this.#listenerBlend
-        : kind === 'torpedoLaunch' || kind === 'torpedoDoorOpen' || kind === 'torpedoDoorClose'
-          ? 1 + NAVAL_AUDIO.underwaterTorpedoBoost * this.#listenerBlend
-          : 1;
-    const level = cue.level * Math.min(2, Math.max(0.2, intensity)) * boost;
+    const impactShape = isImpactAudioCue(kind)
+      ? NAVAL_IMPACT_PERSPECTIVE_MIX[this.#perspective][kind]
+      : null;
+    const boost = impactShape
+      ? impactShape.gain
+      : kind === 'torpedoLaunch' || kind === 'torpedoDoorOpen' || kind === 'torpedoDoorClose'
+        ? 1 + NAVAL_AUDIO.underwaterTorpedoBoost * this.#listenerBlend
+        : 1;
+    // Gentle multi-explosion headroom scaling: full punch for a single impact, tapered on salvos.
+    const stackScale = 1 / Math.sqrt(1 + Math.max(0, this.#navalVoices - 4) * 0.14);
+    const level = cue.level * Math.min(1.8, Math.max(0.2, intensity)) * boost * stackScale;
     if (navalDistanceGain(distance, cue.refDistanceM) * level < 0.003) return;
     const delayS = navalArrivalDelayS(distance, this.#listenerBlend);
     const variation = this.#nextVariation();
@@ -240,12 +541,33 @@ export class GameAudio implements Disposable {
       });
       return;
     }
-    const buffer = this.#navalBuffer(context, kind);
+    const recorded = isImpactAudioCue(kind) ? this.#impactBuffers.get(kind) : undefined;
+    const buffer = recorded ?? this.#navalBuffer(context, kind);
     const rate =
       kind === 'torpedoDoorOpen' || kind === 'torpedoDoorClose'
         ? 0.96 + 0.08 * variation
-        : 0.88 + 0.24 * variation;
-    if (buffer) this.#playSpatial(context, buffer, x, y, z, level, cue.refDistanceM, delayS, rate);
+        : kind === 'explosionRumble'
+          ? 0.92 + 0.16 * variation
+          : 0.88 + 0.24 * variation;
+    const cutoffHz = impactShape
+      ? Math.min(impactShape.cutoffHz, navalAbsorptionHz(distance))
+      : undefined;
+    if (buffer) {
+      this.#playSpatial(
+        context,
+        buffer,
+        x,
+        y,
+        z,
+        level,
+        cue.refDistanceM,
+        delayS,
+        rate,
+        false,
+        true,
+        cutoffHz,
+      );
+    }
   }
 
   /** Persistent fire and escaping-air ambience levels in [0, 1] at world positions. */
@@ -297,6 +619,11 @@ export class GameAudio implements Disposable {
     this.#tracks.water = null;
     this.#tracks.engine = null;
     this.#pendingEffects.clear();
+    this.#tubeMoveVoices.clear();
+    this.#submarineTubeVoices.clear();
+    this.#tubeLastCueTime.clear();
+    this.#navalLastCue.clear();
+    this.#propulsionEmitters.clear();
     for (const voice of this.#voices) {
       voice.source.stop();
       this.#releaseVoice(voice);
@@ -306,6 +633,10 @@ export class GameAudio implements Disposable {
     this.#fire.level = 0;
     this.#bubbles.level = 0;
     for (const cue of this.#loads.keys()) this.#forgetClip(cue);
+    for (const clip of this.#torpedoLoads.values()) clip.request.abort();
+    this.#torpedoLoads.clear();
+    for (const clip of this.#impactLoads.values()) clip.request.abort();
+    this.#impactLoads.clear();
     this.#syncTransport();
   }
 
@@ -315,8 +646,10 @@ export class GameAudio implements Disposable {
     this.endSession();
     this.#outside?.disconnect();
     this.#master?.disconnect();
+    this.#limiter?.disconnect();
     void this.#context?.close().catch(() => {});
     this.#master = null;
+    this.#limiter = null;
     this.#outside = null;
     this.#context = null;
   }
@@ -342,7 +675,20 @@ export class GameAudio implements Disposable {
         this.#context = context;
         this.#master = context.createGain();
         this.#master.gain.value = this.#settings.volume;
-        this.#master.connect(context.destination);
+        // Peak safety limiter protects against digital clipping without squashing explosion punch.
+        if (typeof context.createDynamicsCompressor === 'function') {
+          const limiter = context.createDynamicsCompressor();
+          limiter.threshold.value = -2;
+          limiter.knee.value = 6;
+          limiter.ratio.value = 12;
+          limiter.attack.value = 0.002;
+          limiter.release.value = 0.14;
+          this.#master.connect(limiter);
+          limiter.connect(context.destination);
+          this.#limiter = limiter;
+        } else {
+          this.#master.connect(context.destination);
+        }
         this.#outside = context.createBiquadFilter();
         this.#outside.type = 'lowpass';
         this.#outside.frequency.value = listenerCutoffHz(this.#listenerBlend);
@@ -403,11 +749,112 @@ export class GameAudio implements Disposable {
       return;
     }
     void this.#context.resume().catch(() => {});
+    this.#preloadTorpedoAudio(this.#context);
+    this.#preloadImpactAudio(this.#context);
     this.#startTrack('music');
     this.#startTrack('water');
     this.#startTrack('engine');
     for (const cue of this.#pendingEffects) this.#playEffect(cue);
     this.#pendingEffects.clear();
+  }
+
+  /** Preloads and decodes all 8 recorded torpedo clips once per AudioContext to prevent first-launch hitches. */
+  #preloadTorpedoAudio(context: AudioContext): void {
+    const cues = Object.keys(TORPEDO_AUDIO_CUES) as TorpedoAudioCue[];
+    for (let i = 0; i < cues.length; i++) {
+      const cue = cues[i]!;
+      if (this.#torpedoBuffers.has(cue) || this.#torpedoLoads.has(cue)) continue;
+      const request = new XMLHttpRequest();
+      const buffer = new Promise<AudioBuffer | null>((resolve) => {
+        request.open(
+          'GET',
+          `${import.meta.env.BASE_URL}assets/audio/${TORPEDO_AUDIO_CUES[cue].file}`,
+        );
+        request.responseType = 'arraybuffer';
+        request.timeout = 15_000;
+        request.addEventListener(
+          'load',
+          () => {
+            if (request.status !== 200 || !(request.response instanceof ArrayBuffer)) {
+              resolve(null);
+              return;
+            }
+            void context.decodeAudioData(request.response).then(
+              (decoded) => {
+                if (this.#context === context) this.#torpedoBuffers.set(cue, decoded);
+                resolve(decoded);
+              },
+              () => resolve(null),
+            );
+          },
+          { once: true },
+        );
+        for (const event of ['error', 'abort', 'timeout']) {
+          request.addEventListener(event, () => resolve(null), { once: true });
+        }
+        request.send();
+      }).catch(() => null);
+      this.#torpedoLoads.set(cue, { request, buffer });
+    }
+  }
+
+  /** Preloads and decodes all 6 recorded torpedo impact clips once per AudioContext. */
+  #preloadImpactAudio(context: AudioContext): void {
+    const cues = Object.keys(NAVAL_IMPACT_AUDIO_CUES) as NavalImpactAudioCue[];
+    for (let i = 0; i < cues.length; i++) {
+      const cue = cues[i]!;
+      if (this.#impactBuffers.has(cue) || this.#impactLoads.has(cue)) continue;
+      const request = new XMLHttpRequest();
+      const buffer = new Promise<AudioBuffer | null>((resolve) => {
+        request.open(
+          'GET',
+          `${import.meta.env.BASE_URL}assets/audio/${NAVAL_IMPACT_AUDIO_CUES[cue]}`,
+        );
+        request.responseType = 'arraybuffer';
+        request.timeout = 15_000;
+        request.addEventListener(
+          'load',
+          () => {
+            if (request.status !== 200 || !(request.response instanceof ArrayBuffer)) {
+              resolve(null);
+              return;
+            }
+            void context.decodeAudioData(request.response).then(
+              (decoded) => {
+                if (this.#context === context) this.#impactBuffers.set(cue, decoded);
+                resolve(decoded);
+              },
+              () => resolve(null),
+            );
+          },
+          { once: true },
+        );
+        for (const event of ['error', 'abort', 'timeout']) {
+          request.addEventListener(event, () => resolve(null), { once: true });
+        }
+        request.send();
+      }).catch(() => null);
+      this.#impactLoads.set(cue, { request, buffer });
+    }
+  }
+
+  #fadeStopVoice(voice: Voice, fadeS: number): void {
+    const context = this.#context;
+    if (!context || !this.#voices.has(voice)) return;
+    const now = context.currentTime;
+    try {
+      voice.gain.gain.setTargetAtTime(0, now, Math.max(0.01, fadeS / 4));
+      voice.source.stop(now + fadeS);
+    } catch {
+      this.#releaseVoice(voice);
+    }
+  }
+
+  #stopAllPropulsion(): void {
+    for (const [id, tracked] of this.#propulsionEmitters) {
+      this.#propulsionEmitters.delete(id);
+      this.#fadeStopVoice(tracked.voice, TORPEDO_AUDIO_CONFIG.emitterStopFadeS);
+    }
   }
 
   #select(slot: TrackSlot, cue: AudioCue | null): void {
@@ -534,6 +981,8 @@ export class GameAudio implements Disposable {
     rate: number,
     loop = false,
     muffled = true,
+    cutoffOverrideHz?: number,
+    onDone?: () => void,
   ): Voice | null {
     const master = this.#master;
     if (!master) return null;
@@ -547,7 +996,7 @@ export class GameAudio implements Disposable {
     gain.gain.value = level;
     absorb.type = 'lowpass';
     const distance = Math.hypot(x - this.#listener.x, y - this.#listener.y, z - this.#listener.z);
-    absorb.frequency.value = navalAbsorptionHz(distance);
+    absorb.frequency.value = cutoffOverrideHz ?? navalAbsorptionHz(distance);
     source.connect(gain);
     gain.connect(absorb);
     let panner: PannerNode | undefined;
@@ -569,9 +1018,13 @@ export class GameAudio implements Disposable {
       source,
       gain,
       nodes,
+      filter: absorb,
       ...(panner ? { panner } : {}),
       naval: true,
-      onEnded: () => this.#releaseVoice(voice),
+      onEnded: () => {
+        this.#releaseVoice(voice);
+        onDone?.();
+      },
     };
     source.addEventListener('ended', voice.onEnded, { once: true });
     this.#voices.add(voice);
@@ -655,6 +1108,10 @@ export class GameAudio implements Disposable {
     this.#loads.delete(cue);
     clip?.request.abort();
   }
+}
+
+function isImpactAudioCue(kind: NavalSound): kind is NavalImpactAudioCue {
+  return kind in NAVAL_IMPACT_AUDIO_CUES;
 }
 
 function setPannerPosition(panner: PannerNode, x: number, y: number, z: number): void {

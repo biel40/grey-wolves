@@ -14,18 +14,23 @@ import { CameraRig, type CameraMode } from './cameraRig.ts';
 import { createPose, interpolatePose } from './coordinates.ts';
 import { Environment } from './environment.ts';
 import { getLightingConfig } from './lighting.ts';
-import {
-  NavalEffects,
-  type NavalAmbience,
-  type NavalSoundKind,
-  type NavalSoundSink,
-} from './naval/navalEffects.ts';
+import { NavalEffects, type NavalAmbience, type NavalSoundSink } from './naval/navalEffects.ts';
 import { NavalSandbox } from './naval/navalSandbox.ts';
 import type { SinkingPhase } from './naval/sinkingController.ts';
 import { Ocean } from './ocean.ts';
 import { getQualityProfile } from './quality.ts';
 import { NavalFleetRenderer } from './ships/fleetRenderer.ts';
-import { TorpedoRenderer } from './torpedoRenderer.ts';
+import {
+  TorpedoRenderer,
+  type ActiveTorpedoAudioEmitter,
+  type TorpedoLaunchFxConfig,
+} from './torpedoRenderer.ts';
+import {
+  TorpedoTubeController,
+  type TorpedoTubeAnimConfig,
+  type TorpedoTubeEventKind,
+  type TorpedoTubeIndex,
+} from './uboat/torpedoTubeStateMachine.ts';
 import { Uboat } from './uboat/uboat.ts';
 import { DiveEffects } from './diveEffects.ts';
 import {
@@ -43,6 +48,18 @@ export interface GameRendererOptions {
   readonly attachCameraControls: boolean;
   readonly quality?: GraphicsQuality;
   readonly lighting?: LightingPreset;
+  readonly torpedoTubeConfig?: Partial<TorpedoTubeAnimConfig>;
+  readonly torpedoLaunchFxConfig?: TorpedoLaunchFxConfig;
+}
+
+/** Synchronized spatial audio event emitted by an individual torpedo tube's state machine. */
+export interface TorpedoTubeAudioEvent {
+  readonly kind: TorpedoTubeEventKind;
+  readonly tube: TorpedoTubeIndex;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly concurrentMoving: number;
 }
 
 /** Active camera eye and view direction (world space), refreshed every rendered frame. */
@@ -85,19 +102,22 @@ export class GameRenderer implements Disposable {
   readonly #naval: NavalEffects;
   readonly #fleet: NavalFleetRenderer;
   readonly #torpedoes: TorpedoRenderer;
+  readonly #tubes: TorpedoTubeController;
   readonly #cameraRig: CameraRig;
   readonly #pose = createPose();
   readonly #listener: ListenerPose = { x: 0, y: 0, z: 0, forwardX: 0, forwardY: 0, forwardZ: 1 };
   readonly #forward = new Vector3();
-  readonly #bowPos = new Vector3();
-  readonly #subSounds: Array<{
-    kind: NavalSoundKind;
+  readonly #muzzlePos = new Vector3();
+  readonly #tubeAudioEvents: Array<{
+    kind: TorpedoTubeEventKind;
+    tube: TorpedoTubeIndex;
     x: number;
     y: number;
     z: number;
-    intensity: number;
+    concurrentMoving: number;
   }> = [];
-  #subSoundCount = 0;
+  #tubeAudioEventCount = 0;
+  readonly #seenTorpedoIds = new Set<number>();
   #lastDoorState: TorpedoDoorState | null = null;
   #sandbox: NavalSandbox | null = null;
   #quality: GraphicsQuality;
@@ -125,8 +145,22 @@ export class GameRenderer implements Disposable {
     this.#wake = new SurfaceWake(scene, profile, lighting);
     this.#diveEffects = new DiveEffects(scene, this.#submarine.mesh, profile, lighting);
     this.#naval = new NavalEffects(scene, this.#ocean, profile, lighting);
-    this.#fleet = new NavalFleetRenderer(scene, profile, lighting, this.#isHeadless, this.#naval);
-    this.#torpedoes = new TorpedoRenderer(scene, profile, lighting);
+    this.#fleet = new NavalFleetRenderer(
+      scene,
+      profile,
+      lighting,
+      this.#isHeadless,
+      this.#naval,
+      this.#ocean,
+    );
+    this.#torpedoes = new TorpedoRenderer(
+      scene,
+      profile,
+      lighting,
+      DEFAULT_WAVE_COMPONENTS,
+      options.torpedoLaunchFxConfig,
+    );
+    this.#tubes = new TorpedoTubeController(options.torpedoTubeConfig);
     this.#cameraRig = new CameraRig(scene, this.#submarine.mesh, {
       attachControls: options.attachCameraControls,
     });
@@ -170,35 +204,56 @@ export class GameRenderer implements Disposable {
 
   /** Development-only naval VFX sandbox controls (cosmetic; never touches gameplay). */
   get navalSandbox(): NavalSandbox {
-    this.#sandbox ??= new NavalSandbox(this.#fleet, this.#cameraRig);
+    this.#sandbox ??= new NavalSandbox(this.#fleet, this.#cameraRig, this.#naval);
     return this.#sandbox;
   }
 
-  /** Hands this frame's naval and submarine sound cues (world positions) to `sink`. */
-  drainNavalSounds(sink: NavalSoundSink): void {
-    this.#naval.drainSounds(sink);
-    for (let i = 0; i < this.#subSoundCount; i++) {
-      const s = this.#subSounds[i];
-      if (s) sink(s.kind, s.x, s.y, s.z, s.intensity);
-    }
-    this.#subSoundCount = 0;
+  /** Per-tube deterministic visual/audio state machine controller (Tubes I–V). */
+  get torpedoTubes(): TorpedoTubeController {
+    return this.#tubes;
   }
 
-  readonly #queueSubSound: NavalSoundSink = (kind, x, y, z, intensity) => {
-    const idx = this.#subSoundCount;
-    if (idx >= 16) return;
-    let slot = this.#subSounds[idx];
-    if (!slot) {
-      slot = { kind, x, y, z, intensity };
-      this.#subSounds[idx] = slot;
-    } else {
-      slot.kind = kind;
-      slot.x = x;
-      slot.y = y;
-      slot.z = z;
-      slot.intensity = intensity;
+  /** Hands this frame's synchronized per-tube audio events (world muzzle positions) to `sink`. */
+  drainTorpedoAudioEvents(sink: (event: TorpedoTubeAudioEvent) => void): void {
+    for (let i = 0; i < this.#tubeAudioEventCount; i++) {
+      const ev = this.#tubeAudioEvents[i];
+      if (ev) sink(ev);
     }
-    this.#subSoundCount = idx + 1;
+    this.#tubeAudioEventCount = 0;
+  }
+
+  /** Reports world muzzle positions of all currently active (moving or firing) torpedo tubes (allocation-free). */
+  forEachMovingTorpedoTube(
+    sink: (tube: TorpedoTubeIndex, x: number, y: number, z: number) => void,
+  ): void {
+    const tubes = this.#tubes.tubes;
+    for (let i = 0; i < tubes.length; i++) {
+      const t = tubes[i];
+      if (!t || (!t.moving && t.state !== 'FIRING')) continue;
+      this.#submarine.getTorpedoMuzzleWorldPosition(t.tube, this.#muzzlePos);
+      sink(t.tube, this.#muzzlePos.x, this.#muzzlePos.y, this.#muzzlePos.z);
+    }
+  }
+
+  /** Reports world tail positions of all active running torpedoes for propulsion audio. */
+  forEachTorpedoPropulsion(sink: (emitter: ActiveTorpedoAudioEmitter) => void): void {
+    this.#torpedoes.forEachAudioEmitter(sink);
+  }
+
+  /** Hands this frame's naval sound cues (world positions) to `sink`. */
+  drainNavalSounds(sink: NavalSoundSink): void {
+    this.#naval.drainSounds(sink);
+  }
+
+  readonly #onTorpedoLaunched = (tube: TorpedoTubeIndex): void => {
+    const snap = this.#tubes.getTube(tube);
+    if (snap.state === 'EMPTY_OPEN') {
+      // Sandbox reserve cycle (e.g., 5th/6th bow shot reusing Tubes I-II).
+      this.#tubes.reloadTube(tube);
+    } else if (snap.state === 'CLOSED' || snap.state === 'OPENING') {
+      this.#tubes.snapToState(tube, true, true);
+    }
+    this.#tubes.fireTube(tube);
   };
 
   get cameraMode(): CameraMode {
@@ -315,9 +370,37 @@ export class GameRenderer implements Disposable {
     // Effects run on simulated time, so time compression speeds them up with the world.
     const simDt = current.paused ? 0 : frameDtS * timeScale;
 
-    // 1. Update submarine pose first so follow camera target stays locked without 1-frame lag.
-    this.#submarine.update(pose, timeS, simDt, this.#cameraRig.activePosition);
-    // 2. Update active camera (Free Roam or Orbit/Chase) before ocean/underwater checks.
+    // 1. Sync per-tube deterministic visual state machine with simulation door orders and
+    //    newly fired torpedoes BEFORE updating submarine meshes so the seated warhead hands
+    //    off seamlessly to the emerging torpedo on the exact same frame (zero double-mesh pop).
+    const doorState = current.submarine.torpedoDoorState;
+    if (this.#lastDoorState === null) {
+      if (doorState === 'OPEN') {
+        for (let t = 1; t <= 5; t++) {
+          this.#tubes.snapToState(t as TorpedoTubeIndex, true);
+        }
+      }
+    } else if (doorState !== this.#lastDoorState && !current.paused) {
+      if (doorState === 'OPENING') {
+        this.#tubes.openAll();
+      } else if (doorState === 'CLOSING') {
+        this.#tubes.closeAll();
+      }
+    }
+    this.#lastDoorState = doorState;
+    for (let i = 0; i < current.torpedoes.length; i++) {
+      const torp = current.torpedoes[i];
+      if (!torp || this.#seenTorpedoIds.has(torp.id)) continue;
+      this.#seenTorpedoIds.add(torp.id);
+      const tubeNum: TorpedoTubeIndex =
+        torp.tubeIndex ?? (torp.tubeSide === 'stern' ? 5 : torp.tubeSide === 'port' ? 2 : 1);
+      this.#onTorpedoLaunched(tubeNum);
+    }
+    if (simDt > 0) this.#tubes.step(simDt);
+
+    // 2. Update submarine pose & independent tube meshes first so follow camera stays locked.
+    this.#submarine.update(pose, timeS, simDt, this.#cameraRig.activePosition, this.#tubes.tubes);
+    // 3. Update active camera (Free Roam or Orbit/Chase) before ocean/underwater checks.
     this.#cameraRig.update(
       pose.headingRad,
       frameDtS,
@@ -327,30 +410,25 @@ export class GameRenderer implements Disposable {
     );
     const camPos = this.#cameraRig.activePosition;
 
-    // 3. Re-centre high-detail ocean mesh on the camera in Free Roam, or on the boat in follow mode.
+    // 4. Transition surface <-> underwater atmosphere first so underwater VFX share current lighting.
+    const surfaceAtCam = sampleWaveHeight(camPos.x, camPos.z, timeS, DEFAULT_WAVE_COMPONENTS);
+    const cameraDepthM = surfaceAtCam - camPos.y;
+    const blend = computeUnderwaterBlend(cameraDepthM, this.#waterBlend);
+    this.#environment.setAtmosphere(
+      blend.water,
+      blend.light,
+      Math.max(0, cameraDepthM) * DEFAULT_DIVE_VISUAL_CONFIG.underwaterFogPerM,
+    );
+    this.#ocean.setUnderwater(this.#cameraRig.isUnderwater(surfaceAtCam));
+
+    // 5. Re-centre high-detail ocean mesh on the camera in Free Roam, or on the boat in follow mode.
     const oceanFocusX = this.#cameraRig.isFreeRoam ? camPos.x : pose.x;
     const oceanFocusZ = this.#cameraRig.isFreeRoam ? camPos.z : pose.z;
-    this.#ocean.update(oceanFocusX, oceanFocusZ, timeS, camPos);
+    this.#ocean.update(oceanFocusX, oceanFocusZ, timeS, camPos, cameraDepthM);
     this.#wake.update(pose, this.#submarine.surfaceFactor, timeS, simDt);
     this.#diveEffects.update(pose, timeS, simDt);
 
-    // 4. Update naval surface entities, active torpedoes, bubble trails and impact VFX.
-    const doorState = current.submarine.torpedoDoorState;
-    if (this.#lastDoorState !== null && doorState !== this.#lastDoorState && !current.paused) {
-      if (doorState === 'OPENING' || doorState === 'CLOSING') {
-        this.#submarine.getBowWorldPosition(this.#bowPos);
-        this.#queueSubSound(
-          doorState === 'OPENING' ? 'torpedoDoorOpen' : 'torpedoDoorClose',
-          this.#bowPos.x,
-          this.#bowPos.y,
-          this.#bowPos.z,
-          1,
-        );
-      }
-    }
-    this.#lastDoorState = doorState;
-
-    const doorMoving = doorState === 'OPENING' || doorState === 'CLOSING';
+    // 6. Update naval surface entities, active torpedoes, underwater launch FX and impact VFX.
     this.#fleet.update(current.ships, timeS, simDt);
     this.#torpedoes.update(
       previous.torpedoes,
@@ -361,23 +439,50 @@ export class GameRenderer implements Disposable {
       simDt,
       this.#submarine,
       this.#fleet,
-      doorMoving,
-      this.#queueSubSound,
+      this.#tubes.tubes,
+      undefined,
+      undefined,
+      blend.light,
     );
+
+    // Collect synchronized per-tube audio events anchored to each tube's world muzzle.
+    let movingCount = 0;
+    const tubeStates = this.#tubes.tubes;
+    for (let i = 0; i < tubeStates.length; i++) {
+      const st = tubeStates[i]!.state;
+      if (st === 'OPENING' || st === 'CLOSING') movingCount++;
+    }
+    const concurrent = Math.max(1, movingCount);
+    this.#tubes.drainEvents((ev) => {
+      const idx = this.#tubeAudioEventCount;
+      if (idx >= 32) return;
+      this.#submarine.getTorpedoMuzzleWorldPosition(ev.tube, this.#muzzlePos);
+      let slot = this.#tubeAudioEvents[idx];
+      if (!slot) {
+        slot = {
+          kind: ev.kind,
+          tube: ev.tube,
+          x: this.#muzzlePos.x,
+          y: this.#muzzlePos.y,
+          z: this.#muzzlePos.z,
+          concurrentMoving: concurrent,
+        };
+        this.#tubeAudioEvents[idx] = slot;
+      } else {
+        slot.kind = ev.kind;
+        slot.tube = ev.tube;
+        slot.x = this.#muzzlePos.x;
+        slot.y = this.#muzzlePos.y;
+        slot.z = this.#muzzlePos.z;
+        slot.concurrentMoving = concurrent;
+      }
+      this.#tubeAudioEventCount = idx + 1;
+    });
+
     // Explosions, splashes, smoke, fire, bubbles and foam for everything updated above.
     this.#naval.update(timeS, simDt, camPos);
-
-    // 5. Transition surface <-> underwater atmosphere cleanly for whichever camera is active.
-    //    Depends only on the camera eye vs. the local wave height, never on the boat's depth.
-    const surfaceAtCam = sampleWaveHeight(camPos.x, camPos.z, timeS, DEFAULT_WAVE_COMPONENTS);
-    const cameraDepthM = surfaceAtCam - camPos.y;
-    const blend = computeUnderwaterBlend(cameraDepthM, this.#waterBlend);
-    this.#environment.setAtmosphere(
-      blend.water,
-      blend.light,
-      Math.max(0, cameraDepthM) * DEFAULT_DIVE_VISUAL_CONFIG.underwaterFogPerM,
-    );
-    this.#ocean.setUnderwater(this.#cameraRig.isUnderwater(surfaceAtCam));
+    const shock = this.#naval.consumeShockImpulse();
+    if (shock > 0.01 && !current.paused) this.#cameraRig.addBlastShake(shock);
 
     const listener = this.#listener;
     listener.x = camPos.x;

@@ -233,11 +233,17 @@ export function hullStations(side: Side, lod: HullLod): number[] {
 
 export interface BowTorpedoOpening {
   readonly name: string;
+  readonly innerName: string;
   readonly side: Side;
   readonly aftZ: number;
   readonly foreZ: number;
   readonly y: number;
   readonly heightM: number;
+  readonly tubeLateralM: number;
+  readonly tubeForwardM: number;
+  readonly innerRadiusM: number;
+  readonly rimRadiusM: number;
+  readonly retractDzM: number;
   readonly rings: readonly (readonly Vec3[])[];
   readonly uv: readonly (readonly [number, number][])[];
   readonly center: Vec3;
@@ -308,11 +314,17 @@ export function buildHull(lod: HullLod): {
         cutouts.push({ aft, fore, bottom, top });
         bowTorpedoOpenings.push({
           name: spec.names[side],
+          innerName: spec.innerNames[side],
           side,
           aftZ: spec.aftZ,
           foreZ: spec.foreZ,
           y: spec.y,
           heightM: spec.heightM,
+          tubeLateralM: spec.tubeLateralM,
+          tubeForwardM: spec.tubeForwardM,
+          innerRadiusM: spec.innerRadiusM,
+          rimRadiusM: spec.rimRadiusM,
+          retractDzM: spec.retractDzM,
           rings: rings.slice(aft, fore + 1).map((ring) => ring.slice(bottom, top + 1)),
           uv: ringUv.slice(aft, fore + 1).map((uv) => uv.slice(bottom, top + 1)),
           center: center.p,

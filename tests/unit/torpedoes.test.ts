@@ -237,4 +237,26 @@ describe('torpedo movement, collision, ship damage and expiration', () => {
     expect(tubes[2]!.depth).toBeGreaterThan(tubes[0]!.depth + 0.8);
     expect(tubes[3]!.depth).toBeGreaterThan(tubes[1]!.depth + 0.8);
   });
+
+  it('ramps torpedo propulsion and power progressively to 100% over torpedoPowerRampS', () => {
+    const sim = new Simulation(baseSub({ torpedoDoorState: 'OPEN', torpedoDoorProgress: 1 }), CFG);
+    const launched = sim.step(DT, [{ type: 'launchTorpedo' }]);
+    const t0 = launched.torpedoes[0]!;
+    expect(t0.speedMps).toBeLessThan(CFG.torpedoCruiseSpeedMps * 0.5);
+    expect(t0.powerFraction ?? 0).toBeLessThan(0.1);
+
+    // Mid-ramp (~2 s): still accelerating and below 100% power.
+    for (let i = 0; i < 60; i++) sim.step(DT);
+    const tMid = sim.snapshot.torpedoes[0]!;
+    expect(tMid.speedMps).toBeGreaterThan(t0.speedMps);
+    expect(tMid.speedMps).toBeLessThan(CFG.torpedoCruiseSpeedMps);
+    expect(tMid.powerFraction ?? 0).toBeGreaterThan(0.2);
+    expect(tMid.powerFraction ?? 0).toBeLessThan(0.8);
+
+    // Past torpedoPowerRampS (~8 s): reaches full 100% cruise speed & power.
+    for (let i = 0; i < 180; i++) sim.step(DT);
+    const tFull = sim.snapshot.torpedoes[0]!;
+    expect(tFull.powerFraction).toBe(1);
+    expect(tFull.speedMps).toBeCloseTo(CFG.torpedoCruiseSpeedMps, 2);
+  });
 });

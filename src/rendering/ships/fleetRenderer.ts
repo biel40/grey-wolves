@@ -9,6 +9,7 @@ import {
   type SinkingVariant,
 } from '../naval/shipProfiles.ts';
 import { hashSeed, type SinkingPhase } from '../naval/sinkingController.ts';
+import type { Ocean } from '../ocean.ts';
 import type { QualityProfile } from '../quality.ts';
 import { MerchantMaterialSet, MerchantShip, type PreviewDamage } from './merchantShip.ts';
 import { ShipDebrisPool } from './shipDebris.ts';
@@ -44,16 +45,22 @@ export class NavalFleetRenderer {
     lighting: LightingConfig,
     isHeadless: boolean,
     naval: NavalEffects,
+    ocean: Ocean,
   ) {
     this.#scene = scene;
     this.#naval = naval;
     this.#lighting = lighting;
-    this.#merchantMaterials = new MerchantMaterialSet(scene, profile, isHeadless);
+    this.#merchantMaterials = new MerchantMaterialSet(scene, profile, isHeadless, ocean);
     this.#debris = new ShipDebrisPool(scene, this.#merchantMaterials, naval);
+    this.#debris.setQuality(profile);
   }
 
   get count(): number {
     return this.#views.size;
+  }
+
+  get debrisCount(): number {
+    return this.#debris.activeCount;
   }
 
   /** Sinking presentation phase of a ship (null if unknown). */
@@ -64,6 +71,7 @@ export class NavalFleetRenderer {
   setQuality(profile: QualityProfile): void {
     if (this.#disposed) return;
     this.#merchantMaterials.setQuality(profile);
+    this.#debris.setQuality(profile);
     for (const view of this.#views.values()) view.setQuality(profile);
   }
 
@@ -78,7 +86,8 @@ export class NavalFleetRenderer {
     if (this.#disposed) return;
     const view = this.#views.get(impact.targetId);
     if (!view) return;
-    view.registerImpact(impact.localX, impact.localZ, impact.depthM);
+    const power = impact.powerFraction ?? 1;
+    view.registerImpact(impact.localX, impact.localZ, impact.depthM, power);
     this.#naval.spawnExplosion(
       this.#explosionAt(
         view,
@@ -87,6 +96,7 @@ export class NavalFleetRenderer {
         impact.localX,
         impact.depthM,
         hashSeed(impact.targetId, impact.id),
+        power,
       ),
     );
   }
@@ -196,6 +206,26 @@ export class NavalFleetRenderer {
     this.#naval.spawnExplosion(last);
   }
 
+  /** Fires a simultaneous 3-torpedo spread along the test vessel's starboard side (sandbox stress test). */
+  previewSalvo(): void {
+    const view = this.testVessel;
+    if (!view) return;
+    const hull = view.profile.hull;
+    const m = view.root.getWorldMatrix().m;
+    const offsets = [-0.28, 0.02, 0.28] as const;
+    for (let i = 0; i < offsets.length; i++) {
+      const seed = hashSeed(view.id, 4000 + ++this.#devSeed);
+      const localZ = hull.lengthM * (offsets[i] ?? 0);
+      const localX = hull.beamM * 0.5;
+      const x = localX * (m[0] ?? 0) + localZ * (m[8] ?? 0) + (m[12] ?? 0);
+      const z = localX * (m[2] ?? 0) + localZ * (m[10] ?? 0) + (m[14] ?? 0);
+      const options = this.#explosionAt(view, x, z, localX, 3.2, seed);
+      if (i === 1) this.#lastDevExplosion = { ...options, localX, localZ };
+      view.registerImpact(localX, localZ, 3.2);
+      this.#naval.spawnExplosion(options);
+    }
+  }
+
   get previewSettings(): NavalPreviewSettings | null {
     return this.#preview;
   }
@@ -216,6 +246,7 @@ export class NavalFleetRenderer {
     localX: number,
     depthM: number,
     seed: number,
+    power = 1,
   ): ExplosionOptions {
     const profile = view.profile;
     const m = view.root.getWorldMatrix().m;
@@ -228,9 +259,9 @@ export class NavalFleetRenderer {
       outX: (m[0] ?? 0) * side,
       outZ: (m[2] ?? 0) * side,
       hullY: (m[13] ?? 0) + profile.hull.deckM * 0.4,
-      scale: profile.explosion.scale,
+      scale: profile.explosion.scale * power,
       seed,
-      debris: profile.explosion.debris,
+      debris: Math.round(profile.explosion.debris * power),
       oily: profile.smoke.oily,
       deep: view.phase === 'SUBMERGED',
     };

@@ -1,3 +1,4 @@
+import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
@@ -17,9 +18,17 @@ import {
 } from '../diveVisuals.ts';
 import type { LightingConfig } from '../lighting.ts';
 import type { QualityProfile } from '../quality.ts';
+import { tubeBoreRadialScale } from '../torpedoKinematics.ts';
 import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight, type WaveComponent } from '../waves.ts';
+import { swatchUv } from './atlas.ts';
 import { PERISCOPE_TRAVEL_M } from './fittingsGeometry.ts';
-import type { MeshData } from './meshBuilder.ts';
+import { box, cylinder, lathe, MeshBuilder, type MeshData } from './meshBuilder.ts';
+import {
+  DEFAULT_TORPEDO_TUBE_ANIM_CONFIG,
+  bowShutterSlideProfile,
+  bowShutterUnseatProfile,
+  type TorpedoTubeSnapshot,
+} from './torpedoTubeStateMachine.ts';
 import { towerNavLightPositions } from './towerGeometry.ts';
 import {
   BOW_TORPEDO_DOORS,
@@ -27,6 +36,7 @@ import {
   KEEL_Y,
   smoothstep,
   STERN_TORPEDO_SHUTTER,
+  STERN_TORPEDO_SHUTTER_TRAVEL_RAD,
   torpedoShutterAngle,
 } from './typeVIIC.ts';
 import { UboatMaterials } from './uboatMaterials.ts';
@@ -52,6 +62,14 @@ export class Uboat {
   readonly #parts = new Map<string, TransformNode>();
   readonly #lod1Parts = new Map<string, TransformNode>();
   readonly #partRestY = new Map<string, number>();
+  readonly #partRestPos = new Map<
+    string,
+    { readonly x: number; readonly y: number; readonly z: number }
+  >();
+  readonly #lod1RestPos = new Map<
+    string,
+    { readonly x: number; readonly y: number; readonly z: number }
+  >();
   readonly #navLightMats: StandardMaterial[] = [];
   readonly #navLightMeshes: Mesh[] = [];
   readonly #muzzleStarboard: TransformNode;
@@ -59,6 +77,8 @@ export class Uboat {
   readonly #muzzleLowerStarboard: TransformNode;
   readonly #muzzleLowerPort: TransformNode;
   readonly #muzzleStern: TransformNode;
+  readonly #loadedNoseMeshes: Mesh[] = [];
+  readonly #warheadBrassMat: PBRMaterial;
   readonly #bowSoundAnchor: TransformNode;
   readonly #waves: readonly WaveComponent[];
   readonly #visual: DiveVisualConfig;
@@ -128,9 +148,17 @@ export class Uboat {
     this.#muzzleStern.parent = root;
     this.#muzzleStern.position.set(0, STERN_TORPEDO_SHUTTER.y, STERN_TORPEDO_SHUTTER.z);
 
+    this.#warheadBrassMat = new PBRMaterial('uboat_torpedoWarheadBrassMat', scene);
+    this.#warheadBrassMat.albedoColor = new Color3(0.72, 0.54, 0.28);
+    this.#warheadBrassMat.metallic = 0.92;
+    this.#warheadBrassMat.roughness = 0.28;
+    this.#warheadBrassMat.maxSimultaneousLights = 2;
+
+    this.#buildLoadedWarheadNoses();
+
     this.#bowSoundAnchor = new TransformNode('uboat_bowSoundAnchor', scene);
     this.#bowSoundAnchor.parent = root;
-    this.#bowSoundAnchor.position.set(0, -2.0, 30.2);
+    this.#bowSoundAnchor.position.set(0, -2.0, 29.3);
 
     const model = buildUboatModel();
     for (let i = 0; i < model.lods.length; i++) {
@@ -172,6 +200,8 @@ export class Uboat {
           this.#buildBabylonMesh(`${prefix}_${part.name}_${pm.material}`, pm, node);
         }
         parts.set(part.name, node);
+        const restMap = i === 0 ? this.#partRestPos : this.#lod1RestPos;
+        restMap.set(part.name, { x: node.position.x, y: node.position.y, z: node.position.z });
         if (i === 0) this.#partRestY.set(part.name, node.position.y);
       }
 
@@ -261,7 +291,13 @@ export class Uboat {
   }
 
   /** Places the boat, updates wave floating, LOD, animations and wetness. Allocation-free. */
-  update(pose: InterpolatedPose, timeS: number, frameDtS: number, cameraPos?: Vector3): void {
+  update(
+    pose: InterpolatedPose,
+    timeS: number,
+    frameDtS: number,
+    cameraPos?: Vector3,
+    tubes?: readonly TorpedoTubeSnapshot[],
+  ): void {
     const dt = Math.max(0, frameDtS);
     const sinH = Math.sin(pose.headingRad);
     const cosH = Math.cos(pose.headingRad);
@@ -342,8 +378,9 @@ export class Uboat {
       this.#animateFittings(pose, dt);
     }
     if (this.#activeLod <= 1) {
-      this.#animateTorpedoShutters(pose.torpedoDoorProgress);
+      this.#animateTorpedoShutters(pose.torpedoDoorProgress, tubes);
     }
+    this.#updateLoadedWarheads(tubes);
 
     // 4. Hull wetness (soaking when submerged, drying gradually after surfacing, spray at speed).
     const sprayWet = coupling * clamp(0.18 + Math.abs(pose.speedMps) * 0.045, 0.18, 0.55);
@@ -356,6 +393,7 @@ export class Uboat {
   }
 
   dispose(): void {
+    this.#warheadBrassMat.dispose();
     this.#materials.dispose();
   }
 
@@ -402,17 +440,170 @@ export class Uboat {
     }
   }
 
-  #animateTorpedoShutters(progress: number): void {
-    const parts = this.#activeLod === 0 ? this.#parts : this.#lod1Parts;
+  #animateTorpedoShutters(progress: number, tubes?: readonly TorpedoTubeSnapshot[]): void {
+    const isLod0 = this.#activeLod === 0;
+    const parts = isLod0 ? this.#parts : this.#lod1Parts;
+    const restPositions = isLod0 ? this.#partRestPos : this.#lod1RestPos;
+    const clearance = DEFAULT_TORPEDO_TUBE_ANIM_CONFIG.bowOutwardClearanceM;
+
+    const placeBowShutter = (
+      name: string,
+      sideSign: 1 | -1,
+      rowIdx: 0 | 1,
+      unseatFrac: number,
+      slideFrac: number,
+      cantRad: number,
+    ): void => {
+      const node = parts.get(name);
+      const rest = restPositions.get(name);
+      const row = BOW_TORPEDO_ROWS[rowIdx]!;
+      if (!node || !rest) return;
+      node.position.x = rest.x + sideSign * (unseatFrac * clearance + slideFrac * row.retractDxM);
+      node.position.y = rest.y;
+      node.position.z = rest.z + slideFrac * row.retractDzM;
+      node.rotation.y = sideSign * cantRad;
+    };
+
+    if (tubes && tubes.length >= 5) {
+      // Independent per-tube hull-hugging retraction (bow I-IV) + restrained circular swing (stern V).
+      const t1 = tubes[0]!;
+      const t2 = tubes[1]!;
+      const t3 = tubes[2]!;
+      const t4 = tubes[3]!;
+      const t5 = tubes[4]!;
+      const row0 = BOW_TORPEDO_ROWS[0]!;
+      const row1 = BOW_TORPEDO_ROWS[1]!;
+
+      placeBowShutter(
+        row0.names.starboard,
+        1,
+        0,
+        t1.outerUnseatFraction,
+        t1.outerSlideFraction,
+        t1.outerShutterAngleRad,
+      );
+      placeBowShutter(
+        row0.names.port,
+        -1,
+        0,
+        t2.outerUnseatFraction,
+        t2.outerSlideFraction,
+        t2.outerShutterAngleRad,
+      );
+      placeBowShutter(
+        row1.names.starboard,
+        1,
+        1,
+        t3.outerUnseatFraction,
+        t3.outerSlideFraction,
+        t3.outerShutterAngleRad,
+      );
+      placeBowShutter(
+        row1.names.port,
+        -1,
+        1,
+        t4.outerUnseatFraction,
+        t4.outerSlideFraction,
+        t4.outerShutterAngleRad,
+      );
+
+      const stern = parts.get(STERN_TORPEDO_SHUTTER.name);
+      if (stern) stern.rotation.y = t5.outerShutterAngleRad;
+
+      if (isLod0) {
+        // Recessed top-hinged circular inner muzzle doors pivot upward strictly inside the bay.
+        const setPitch = (name: string, pitchRad: number): void => {
+          const node = parts.get(name);
+          if (node) node.rotation.x = -pitchRad;
+        };
+        setPitch(row0.innerNames.starboard, t1.innerDoorAngleRad);
+        setPitch(row0.innerNames.port, t2.innerDoorAngleRad);
+        setPitch(row1.innerNames.starboard, t3.innerDoorAngleRad);
+        setPitch(row1.innerNames.port, t4.innerDoorAngleRad);
+      }
+      return;
+    }
+
+    const unseat = bowShutterUnseatProfile(progress);
+    const slide = bowShutterSlideProfile(progress, false);
     for (let row = 0; row < BOW_TORPEDO_ROWS.length; row++) {
       const { names } = BOW_TORPEDO_ROWS[row]!;
-      const starboard = parts.get(names.starboard);
-      const port = parts.get(names.port);
-      if (starboard) starboard.rotation.y = torpedoShutterAngle(progress, names.starboard);
-      if (port) port.rotation.y = -torpedoShutterAngle(progress, names.port);
+      const rIdx = row as 0 | 1;
+      placeBowShutter(
+        names.starboard,
+        1,
+        rIdx,
+        unseat,
+        slide,
+        torpedoShutterAngle(progress, names.starboard),
+      );
+      placeBowShutter(
+        names.port,
+        -1,
+        rIdx,
+        unseat,
+        slide,
+        torpedoShutterAngle(progress, names.port),
+      );
     }
     const stern = parts.get(STERN_TORPEDO_SHUTTER.name);
-    if (stern) stern.rotation.y = torpedoShutterAngle(progress, STERN_TORPEDO_SHUTTER.name);
+    if (stern) {
+      stern.rotation.y = torpedoShutterAngle(
+        progress,
+        STERN_TORPEDO_SHUTTER.name,
+        STERN_TORPEDO_SHUTTER_TRAVEL_RAD,
+      );
+    }
+  }
+
+  #updateLoadedWarheads(tubes?: readonly TorpedoTubeSnapshot[]): void {
+    const showLod = this.#activeLod === 0;
+    for (let i = 0; i < this.#loadedNoseMeshes.length; i++) {
+      const mesh = this.#loadedNoseMeshes[i];
+      if (!mesh) continue;
+      const t = tubes?.[i];
+      const revealed =
+        i === 4 ? (t?.outerShutterFraction ?? 0) > 0.12 : (t?.innerDoorFraction ?? 0) > 0.06;
+      const visible =
+        showLod &&
+        t !== undefined &&
+        t.loaded &&
+        t.state !== 'CLOSED' &&
+        t.state !== 'FIRING' &&
+        revealed;
+      mesh.setEnabled(visible);
+    }
+  }
+
+  #buildLoadedWarheadNoses(): void {
+    const noseData = getLoadedWarheadGeometry();
+    const specs: ReadonlyArray<{
+      readonly node: TransformNode;
+      readonly scale: number;
+      readonly dirZ: 1 | -1;
+    }> = [
+      { node: this.#muzzleStarboard, scale: tubeBoreRadialScale(1), dirZ: 1 },
+      { node: this.#muzzlePort, scale: tubeBoreRadialScale(2), dirZ: 1 },
+      { node: this.#muzzleLowerStarboard, scale: tubeBoreRadialScale(3), dirZ: 1 },
+      { node: this.#muzzleLowerPort, scale: tubeBoreRadialScale(4), dirZ: 1 },
+      { node: this.#muzzleStern, scale: tubeBoreRadialScale(5), dirZ: -1 },
+    ];
+    for (let i = 0; i < specs.length; i++) {
+      const spec = specs[i]!;
+      // Named without 'uboat' prefix so raycasts inspecting the bore liner hit uboatLod0_palette.
+      // Seated so the warhead pistol tip sits at -0.03 m inside the bore (exact handoff to
+      // TorpedoRenderer's recessOffsetM = 3.73 m, and cleanly behind the closed inner muzzle door).
+      const mesh = new Mesh(`torpedoTubeLoaded_${i + 1}`, this.#scene);
+      applyMeshData(mesh, noseData);
+      mesh.material = this.#warheadBrassMat;
+      mesh.parent = spec.node;
+      mesh.position.set(0, 0, -spec.dirZ * 3.73);
+      mesh.rotation.y = spec.dirZ === -1 ? Math.PI : 0;
+      mesh.scaling.set(spec.scale, spec.scale, 1);
+      mesh.isPickable = false;
+      mesh.setEnabled(false);
+      this.#loadedNoseMeshes.push(mesh);
+    }
   }
 
   #setActiveLod(index: number): void {
@@ -450,6 +641,40 @@ export class Uboat {
       this.#navLightMeshes.push(m);
     }
   }
+}
+
+let cachedLoadedWarhead: MeshData | null = null;
+
+function getLoadedWarheadGeometry(): MeshData {
+  if (cachedLoadedWarhead) return cachedLoadedWarhead;
+  // Exact same longitudinal ogive & contact pistol coordinates as TorpedoRenderer's moving
+  // warhead mesh (+2.24..+3.70 m) so the launch handoff is millimeter-seamless with zero pop.
+  const b = new MeshBuilder();
+  const noseFirst = lathe(
+    b,
+    [
+      [0.266, 2.24],
+      [0.261, 2.86],
+      [0.226, 3.24],
+      [0.145, 3.49],
+      [0.055, 3.59],
+      [0, 3.61],
+    ],
+    16,
+  );
+  b.place({ rx: Math.PI / 2 }, noseFirst);
+  const pistol = cylinder(b, 0.038, 3.54, 3.7, 10);
+  b.place({ rx: Math.PI / 2 }, pistol);
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    const whisker = box(b, 0.012, 0.095, 0.012);
+    b.place({ y: 0.04, rx: 0.45 }, whisker);
+    b.place({ rz: a, z: 3.64 }, whisker);
+  }
+  const bronzeUv = swatchUv('bronze');
+  b.mapUvs(() => bronzeUv, 0);
+  cachedLoadedWarhead = b.toMeshData();
+  return cachedLoadedWarhead;
 }
 
 function applyMeshData(mesh: Mesh, data: MeshData): void {

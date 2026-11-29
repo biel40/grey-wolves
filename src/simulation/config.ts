@@ -46,8 +46,12 @@ export interface SubmarineConfig {
   /** Rate at which the periscope mast raises or retracts (fraction of full travel per second). */
   readonly periscopeExtendRatePerS: number;
 
-  /** Shared open/close rate of the torpedo shutters (fraction of travel per second). */
+  /** Shared open/close rate of the torpedo shutters (fraction of travel per second, legacy fallback). */
   readonly torpedoDoorRatePerS: number;
+  /** Configurable outer torpedo door opening duration, seconds (~2–3 s gameplay tuning). */
+  readonly torpedoDoorOpenDurationS: number;
+  /** Configurable outer torpedo door closing duration, seconds. */
+  readonly torpedoDoorCloseDurationS: number;
   /** Initial number of bow test torpedoes loaded for the sandbox. */
   readonly initialTorpedoes: number;
   /** Initial number of stern (Tube V) test torpedoes loaded for the sandbox. */
@@ -60,6 +64,10 @@ export interface SubmarineConfig {
   readonly torpedoEjectSpeedMps: number;
   /** Torpedo longitudinal acceleration toward cruise speed, m/s^2. */
   readonly torpedoAccelerationMps2: number;
+  /** Seconds after launch for a torpedo motor & warhead arming to reach 100% power. */
+  readonly torpedoPowerRampS: number;
+  /** Minimum impact power fraction if a torpedo hits immediately before reaching 100% charge. */
+  readonly torpedoMinPowerFraction: number;
   /** Preset shallow running depth for test torpedoes, metres below waterline. */
   readonly torpedoRunDepthM: number;
   /** Maximum vertical depth-keeping climb/dive rate for a torpedo, m/s. */
@@ -241,24 +249,28 @@ export const DEFAULT_SUBMARINE_CONFIG: SubmarineConfig = Object.freeze({
   periscopeExtendRatePerS: 0.35,
 
   torpedoDoorRatePerS: 0.38,
+  torpedoDoorOpenDurationS: 2.6,
+  torpedoDoorCloseDurationS: 2.5,
   initialTorpedoes: 6,
   initialSternTorpedoes: 1,
   torpedoLaunchCooldownS: 1.4,
   torpedoCruiseSpeedMps: 18,
-  torpedoEjectSpeedMps: 6,
-  torpedoAccelerationMps2: 10,
+  torpedoEjectSpeedMps: 4.5,
+  torpedoAccelerationMps2: 2.4,
+  torpedoPowerRampS: 6.0,
+  torpedoMinPowerFraction: 0.35,
   torpedoRunDepthM: 3.2,
   torpedoDepthRateMps: 3.2,
   torpedoMaxRangeM: 1800,
   torpedoMaxLifetimeS: 95,
   torpedoRadiusM: 0.27,
-  torpedoTubeLateralM: 0.42,
-  torpedoTubeForwardM: 30.15,
+  torpedoTubeLateralM: 0.31,
+  torpedoTubeForwardM: 29.55,
   torpedoTubeDepthOffsetM: 1.35,
-  lowerTorpedoTubeLateralM: 0.3,
-  lowerTorpedoTubeForwardM: 29.35,
+  lowerTorpedoTubeLateralM: 0.23,
+  lowerTorpedoTubeForwardM: 28.92,
   lowerTorpedoTubeDepthOffsetM: 2.7,
-  sternTorpedoTubeForwardM: -32.96,
+  sternTorpedoTubeForwardM: -31.85,
   sternTorpedoTubeDepthOffsetM: 1.77,
   impactRetentionS: 10,
 });

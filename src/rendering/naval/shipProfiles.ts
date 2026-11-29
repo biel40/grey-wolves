@@ -64,6 +64,12 @@ export interface ShipClassProfile {
     readonly damping: number;
     /** Scales the shudder of an explosion against the hull. */
     readonly impulseScale: number;
+    /** Peak vertical structural whipping amplitude after a torpedo hit, metres. */
+    readonly shudderAmpM: number;
+    /** Structural hull vibration frequency, Hz (heavier vessels whip slower). */
+    readonly shudderFreqHz: number;
+    /** Exponential decay time constant of structural hull vibration, seconds. */
+    readonly shudderTauS: number;
     /** Seconds for a moving hull to lose way once mortally hit. */
     readonly coastS: number;
   };
@@ -72,6 +78,8 @@ export interface ShipClassProfile {
     readonly scale: number;
     /** Debris fragments per explosion at high quality. */
     readonly debris: number;
+    /** Share of 3D wreckage that is buoyant timber/cargo vs. heavy torn steel plating [0..1]. */
+    readonly woodRatio: number;
   };
   readonly smoke: {
     /** Smoke puffs per second per damage point at full intensity. */
@@ -115,10 +123,13 @@ export const SHIP_CLASS_PROFILES: Readonly<Record<ShipProfileId, ShipClassProfil
         heaveOmega: 0.7,
         damping: 0.62,
         impulseScale: 1,
+        shudderAmpM: 0.34,
+        shudderFreqHz: 5.2,
+        shudderTauS: 0.85,
         coastS: 70,
       },
-      explosion: { scale: 1, debris: 16 },
-      smoke: { rate: 3.2, oily: false, sizeM: 7, fireRate: 9, fireSizeM: 3.2 },
+      explosion: { scale: 1, debris: 38, woodRatio: 0.65 },
+      smoke: { rate: 4.5, oily: false, sizeM: 8.2, fireRate: 14, fireSizeM: 4.4 },
       foam: 0.85,
       bubbleRate: 70,
     }),
@@ -142,10 +153,13 @@ export const SHIP_CLASS_PROFILES: Readonly<Record<ShipProfileId, ShipClassProfil
         heaveOmega: 0.55,
         damping: 0.7,
         impulseScale: 0.8,
+        shudderAmpM: 0.26,
+        shudderFreqHz: 4.4,
+        shudderTauS: 0.88,
         coastS: 90,
       },
-      explosion: { scale: 1.3, debris: 20 },
-      smoke: { rate: 5.5, oily: true, sizeM: 9, fireRate: 18, fireSizeM: 4.6 },
+      explosion: { scale: 1.3, debris: 44, woodRatio: 0.2 },
+      smoke: { rate: 6.5, oily: true, sizeM: 10, fireRate: 24, fireSizeM: 5.6 },
       foam: 0.6,
       bubbleRate: 55,
     }),
@@ -169,9 +183,12 @@ export const SHIP_CLASS_PROFILES: Readonly<Record<ShipProfileId, ShipClassProfil
         heaveOmega: 1.8,
         damping: 0.45,
         impulseScale: 2.6,
+        shudderAmpM: 0.34,
+        shudderFreqHz: 9.5,
+        shudderTauS: 0.48,
         coastS: 18,
       },
-      explosion: { scale: 0.85, debris: 34 },
+      explosion: { scale: 0.85, debris: 34, woodRatio: 0.45 },
       smoke: { rate: 1.6, oily: false, sizeM: 3.5, fireRate: 5, fireSizeM: 1.8 },
       foam: 1,
       bubbleRate: 40,
@@ -196,9 +213,12 @@ export const SHIP_CLASS_PROFILES: Readonly<Record<ShipProfileId, ShipClassProfil
         heaveOmega: 1.25,
         damping: 0.5,
         impulseScale: 1.9,
+        shudderAmpM: 0.26,
+        shudderFreqHz: 7.4,
+        shudderTauS: 0.56,
         coastS: 30,
       },
-      explosion: { scale: 0.95, debris: 30 },
+      explosion: { scale: 0.95, debris: 30, woodRatio: 0.25 },
       smoke: { rate: 2.2, oily: true, sizeM: 4.5, fireRate: 7, fireSizeM: 2.4 },
       foam: 0.95,
       bubbleRate: 50,
@@ -223,9 +243,12 @@ export const SHIP_CLASS_PROFILES: Readonly<Record<ShipProfileId, ShipClassProfil
         heaveOmega: 1.05,
         damping: 0.55,
         impulseScale: 1.6,
+        shudderAmpM: 0.22,
+        shudderFreqHz: 6.4,
+        shudderTauS: 0.62,
         coastS: 40,
       },
-      explosion: { scale: 1.05, debris: 30 },
+      explosion: { scale: 1.05, debris: 30, woodRatio: 0.2 },
       smoke: { rate: 2.8, oily: true, sizeM: 5.5, fireRate: 9, fireSizeM: 2.8 },
       foam: 0.9,
       bubbleRate: 60,
@@ -250,9 +273,12 @@ export const SHIP_CLASS_PROFILES: Readonly<Record<ShipProfileId, ShipClassProfil
         heaveOmega: 0.5,
         damping: 0.68,
         impulseScale: 0.6,
+        shudderAmpM: 0.11,
+        shudderFreqHz: 3.8,
+        shudderTauS: 0.8,
         coastS: 100,
       },
-      explosion: { scale: 1.2, debris: 24 },
+      explosion: { scale: 1.2, debris: 24, woodRatio: 0.15 },
       smoke: { rate: 4.5, oily: true, sizeM: 8.5, fireRate: 12, fireSizeM: 3.8 },
       foam: 0.75,
       bubbleRate: 85,
@@ -277,9 +303,12 @@ export const SHIP_CLASS_PROFILES: Readonly<Record<ShipProfileId, ShipClassProfil
         heaveOmega: 0.35,
         damping: 0.75,
         impulseScale: 0.35,
+        shudderAmpM: 0.07,
+        shudderFreqHz: 2.9,
+        shudderTauS: 0.88,
         coastS: 140,
       },
-      explosion: { scale: 1.6, debris: 22 },
+      explosion: { scale: 1.6, debris: 22, woodRatio: 0.12 },
       smoke: { rate: 6, oily: true, sizeM: 11, fireRate: 16, fireSizeM: 4.8 },
       foam: 0.7,
       bubbleRate: 110,

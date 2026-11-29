@@ -13,9 +13,11 @@ import {
 } from '../../src/audio/navalSynth.ts';
 import {
   NAVAL_FX_CONFIG,
+  NAVAL_FX_LAYERS,
   ballisticLandingS,
   createFoamPatchShape,
   explosionFoamAt,
+  explosionPhaseWeights,
   flashEnvelope,
   navalLodScale,
   plumeFallS,
@@ -86,6 +88,33 @@ describe('naval VFX timeline', () => {
     expect(shape.intensity).toBe(0);
     expect(shockRingStrength(0)).toBe(1);
     expect(shockRingStrength(NAVAL_FX_CONFIG.shockRingLifeS)).toBe(0);
+    // Temporary ocean surface heave spikes early and settles smoothly back to 0.
+    explosionFoamAt(0.18, 1, shape);
+    const peakDisplace = shape.displaceM;
+    expect(peakDisplace).toBeGreaterThan(1);
+    explosionFoamAt(NAVAL_FX_CONFIG.rippleLifeS + 1, 1, shape);
+    expect(shape.displaceM).toBe(0);
+  });
+
+  it('sequences five overlapping impact phases with water plume dominating before residual smoke', () => {
+    expect(NAVAL_FX_LAYERS).toContain('plume');
+    expect(NAVAL_FX_LAYERS).toContain('ocean');
+    const p1 = explosionPhaseWeights(0.05, 1);
+    const p2 = explosionPhaseWeights(0.45, 1);
+    const p3 = explosionPhaseWeights(plumeFallS(1) * 0.72, 1);
+    const p5 = explosionPhaseWeights(5.5, 1);
+    // Phase 1: flash peaks immediately while residual smoke has not vented yet.
+    expect(p1.flash).toBeGreaterThan(0.5);
+    expect(p1.residualSmoke).toBe(0);
+    // Phase 2: plume expansion surges upward as the initial flash fades.
+    expect(p2.plumeRise).toBeGreaterThan(0.5);
+    expect(p2.flash).toBeLessThan(p1.flash);
+    // Phase 3: gravity collapse & falling curtains dominate once the column crests.
+    expect(p3.plumeCollapse).toBeGreaterThan(0.5);
+    expect(p3.surfaceTurbulence).toBeGreaterThan(0.3);
+    // Phase 5: residual smoke persists after flash and plume rise have finished.
+    expect(p5.residualSmoke).toBeGreaterThan(0.2);
+    expect(p5.flash).toBe(0);
   });
 });
 

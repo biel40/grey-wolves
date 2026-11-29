@@ -1,7 +1,13 @@
 // @vitest-environment happy-dom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { NAVAL_AUDIO } from '../../src/audio/audioConfig.ts';
+import {
+  NAVAL_AUDIO,
+  NAVAL_IMPACT_AUDIO_CUES,
+  NAVAL_IMPACT_PERSPECTIVE_MIX,
+  TORPEDO_AUDIO_CUES,
+  TORPEDO_PERSPECTIVE_MIX,
+} from '../../src/audio/audioConfig.ts';
 import { GameAudio } from '../../src/audio/gameAudio.ts';
 import {
   NAVAL_SYNTH_RATE,
@@ -240,5 +246,181 @@ describe('GameAudio naval cues', () => {
     const launchPanner = context.panners.at(-1)!;
     expect(launchPanner.refDistance).toBe(NAVAL_AUDIO.cues.torpedoLaunch.refDistanceM);
     expect(launchPanner.positionZ.value).toBeCloseTo(30.15, 4);
+  });
+
+  it('differentiates underwater, above-water and interior perspectives and manages per-tube & propulsion emitters', () => {
+    audio.setListenerPose(0, -1.5, 22, 0, 0, 1);
+
+    // Underwater perspective: crisp broad cutoff and full hydroacoustic gain.
+    audio.setListenerPerspective('underwater');
+    audio.playTorpedoTubeCue('torpedoUnlock', 1, 0.34, -1.35, 29.42, 1);
+    const uwFilter = context.filters.at(-1)!;
+    const uwGain = context.gains.at(-1)!;
+    expect(uwFilter.frequency.value).toBeLessThanOrEqual(
+      TORPEDO_PERSPECTIVE_MIX.underwater.mechanical.cutoffHz,
+    );
+
+    // Deduplication prevents duplicate trigger on the same tube within the dedupe window.
+    const countBeforeDupe = context.sources.length;
+    audio.playTorpedoTubeCue('torpedoUnlock', 1, 0.34, -1.35, 29.42, 1);
+    expect(context.sources.length).toBe(countBeforeDupe);
+
+    // Above-water perspective attenuates and muffles submerged tube mechanisms.
+    audio.setListenerPerspective('aboveWater');
+    audio.playTorpedoTubeCue('torpedoUnlock', 2, -0.34, -1.35, 29.42, 1);
+    const airFilter = context.filters.at(-1)!;
+    const airGain = context.gains.at(-1)!;
+    expect(airGain.gain.value).toBeLessThan(uwGain.gain.value);
+    expect(airFilter.frequency.value).toBeLessThan(uwFilter.frequency.value);
+
+    // Interior perspective gives immediate hull-conducted mechanical onset (zero delay) and damped water.
+    audio.setListenerPerspective('interior');
+    audio.playTorpedoTubeCue('torpedoOpenComplete', 3, 0.255, -2.7, 28.81, 1);
+    const interiorSource = context.sources.at(-1)!;
+    const interiorFilter = context.filters.at(-1)!;
+    expect(interiorSource.start).toHaveBeenCalledWith(context.currentTime);
+    expect(interiorFilter.frequency.value).toBeLessThanOrEqual(
+      TORPEDO_PERSPECTIVE_MIX.interior.mechanical.cutoffHz,
+    );
+
+    // Tube movement emitter tracks world position and stops cleanly without overlap.
+    audio.playTorpedoTubeCue('torpedoDoorOpening', 1, 0.34, -1.35, 29.42, 1);
+    const moveSource = context.sources.at(-1)!;
+    const movePanner = context.panners.at(-1)!;
+    audio.updateTorpedoTubePosition(1, 5.5, -1.35, 31.2);
+    expect(movePanner.positionX.value).toBeCloseTo(5.5, 4);
+    expect(movePanner.positionZ.value).toBeCloseTo(31.2, 4);
+    audio.stopTorpedoTubeMove(1);
+    expect(moveSource.stop).toHaveBeenCalledTimes(1);
+
+    // Continuous propulsion emitter attaches once per running torpedo, tracks motion, and disposes on removal.
+    audio.setListenerPerspective('underwater');
+    audio.syncTorpedoPropulsion([{ id: 42, x: 0.34, y: -2.0, z: 36, intensity: 0.8 }]);
+    const propSource = context.sources.at(-1)!;
+    const propPanner = context.panners.at(-1)!;
+    expect(propSource.loop).toBe(true);
+    const countWithProp = context.sources.length;
+    audio.syncTorpedoPropulsion([{ id: 42, x: 0.34, y: -2.0, z: 54, intensity: 1.0 }]);
+    expect(context.sources.length).toBe(countWithProp); // never duplicated
+    expect(propPanner.positionZ.value).toBeCloseTo(54, 4);
+
+    // Torpedo impacts / expires -> propulsion emitter stops promptly.
+    audio.syncTorpedoPropulsion([]);
+    expect(propSource.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('defines all ten separate recorded torpedo audio clips with explicit spatial bindings', () => {
+    const keys = Object.keys(TORPEDO_AUDIO_CUES);
+    expect(keys).toEqual([
+      'torpedoUnlock',
+      'torpedoDoorOpening',
+      'torpedoOpenComplete',
+      'torpedoLaunchImpact',
+      'torpedoLaunchTransient',
+      'torpedoTurbulence',
+      'torpedoInteriorResonance',
+      'torpedoPropulsion',
+      'torpedoDoorClosing',
+      'torpedoCloseComplete',
+    ]);
+    for (const cue of Object.values(TORPEDO_AUDIO_CUES)) {
+      expect(cue.file).toMatch(/^sfx\/torpedo\/[\w-]+\.mp3$/);
+      expect(['submarine', 'water', 'torpedo']).toContain(cue.binding);
+    }
+    expect(TORPEDO_AUDIO_CUES.torpedoLaunchImpact.binding).toBe('submarine');
+    expect(TORPEDO_AUDIO_CUES.torpedoInteriorResonance.binding).toBe('submarine');
+    expect(TORPEDO_AUDIO_CUES.torpedoLaunchTransient.binding).toBe('water');
+    expect(TORPEDO_AUDIO_CUES.torpedoTurbulence.binding).toBe('water');
+    expect(TORPEDO_AUDIO_CUES.torpedoPropulsion.binding).toBe('torpedo');
+  });
+
+  it('layers muffled underwater transient and interior-only metallic resonance and tracks submarine-bound launch cues', () => {
+    audio.setListenerPose(0, -1.5, 22, 0, 0, 1);
+
+    // Exterior underwater perspective plays muffled underwater transient, never interior metallic resonance.
+    audio.setListenerPerspective('underwater');
+    const beforeExteriorRes = context.sources.length;
+    audio.playTorpedoTubeCue('torpedoInteriorResonance', 1, 0.31, -1.35, 29.55, 1);
+    expect(context.sources.length).toBe(beforeExteriorRes);
+
+    audio.playTorpedoTubeCue('torpedoLaunchTransient', 1, 0.31, -1.35, 29.55, 1, 1, 0.02);
+    expect(context.sources.length).toBe(beforeExteriorRes + 1);
+    const transientPanner = context.panners.at(-1)!;
+    const transientFilter = context.filters.at(-1)!;
+    expect(transientFilter.frequency.value).toBeLessThanOrEqual(
+      TORPEDO_PERSPECTIVE_MIX.underwater.waterTransient.cutoffHz,
+    );
+
+    // Submarine-bound launch impact tracks the moving boat tube, while water-column transient stays put.
+    audio.playTorpedoTubeCue('torpedoLaunchImpact', 1, 0.31, -1.35, 29.55, 1);
+    const impactPanner = context.panners.at(-1)!;
+    audio.updateTorpedoTubePosition(1, 0.31, -1.35, 35.0);
+    expect(impactPanner.positionZ.value).toBeCloseTo(35.0, 4);
+    expect(transientPanner.positionZ.value).toBeCloseTo(29.55, 4);
+
+    // Interior perspective plays metallic hull resonance immediately (zero delay).
+    audio.setListenerPerspective('interior');
+    const beforeInteriorRes = context.sources.length;
+    audio.playTorpedoTubeCue('torpedoInteriorResonance', 2, -0.31, -1.35, 29.55, 1);
+    expect(context.sources.length).toBe(beforeInteriorRes + 1);
+    expect(context.sources.at(-1)!.start).toHaveBeenCalledWith(context.currentTime);
+
+    // Torpedo-bound propulsion differentiates G7a steam vs quieter/lower-pitched G7e electric.
+    audio.setListenerPerspective('underwater');
+    audio.syncTorpedoPropulsion([
+      { id: 101, x: 0.31, y: -2, z: 40, intensity: 1, speedMps: 18, torpedoType: 'G7a' },
+      { id: 102, x: 0, y: -2, z: -40, intensity: 1, speedMps: 18, torpedoType: 'G7e' },
+    ]);
+    const g7aGain = context.gains.at(-2)!.gain.value;
+    const g7eGain = context.gains.at(-1)!.gain.value;
+    expect(g7aGain).toBeGreaterThan(g7eGain);
+  });
+
+  it('defines six recorded impact clips, shapes underwater vs above-water perspectives, and prevents clipping/duplicate stacking', () => {
+    const keys = Object.keys(NAVAL_IMPACT_AUDIO_CUES);
+    expect(keys).toEqual([
+      'explosion',
+      'explosionRumble',
+      'explosionMetal',
+      'waterDisplacement',
+      'waterFall',
+      'splash',
+    ]);
+    for (const file of Object.values(NAVAL_IMPACT_AUDIO_CUES)) {
+      expect(file).toMatch(/^sfx\/impact\/[\w-]+\.mp3$/);
+    }
+
+    audio.setListenerPose(0, 2, 0, 1, 0, 0);
+    audio.setListenerPerspective('aboveWater');
+    audio.playNaval('explosionRumble', 120, 0, 0, 1);
+    const airRumbleGain = context.gains.at(-1)!.gain.value;
+    const airRumbleCut = context.filters.at(-1)!.frequency.value;
+
+    // Duplicate same-spot rumble within dedupeWindowS is suppressed.
+    const countBeforeDupe = context.sources.length;
+    audio.playNaval('explosionRumble', 121, 0, 0, 1);
+    expect(context.sources.length).toBe(countBeforeDupe);
+
+    // Distinct salvo hits (> 8 m away) play and taper gain once concurrent voices stack past 4.
+    audio.playNaval('explosionRumble', 155, 0, 0, 1);
+    expect(context.sources.length).toBe(countBeforeDupe + 1);
+    audio.playNaval('explosionMetal', 155, 2, 0, 1);
+    audio.playNaval('explosion', 180, 0, 0, 1);
+    audio.playNaval('explosionRumble', 180, 0, 0, 1);
+    audio.playNaval('waterDisplacement', 155, 0, 0, 1);
+    const firstDispGain = context.gains.at(-1)!.gain.value;
+    audio.playNaval('waterDisplacement', 210, 0, 0, 1);
+    const stackedDispGain = context.gains.at(-1)!.gain.value;
+    expect(stackedDispGain).toBeLessThan(firstDispGain);
+
+    // Underwater perspective deepens rumble cutoff and boosts hydroacoustic pressure.
+    audio.setListenerPerspective('underwater');
+    audio.playNaval('explosionRumble', 200, -2, 0, 1);
+    const uwRumbleCut = context.filters.at(-1)!.frequency.value;
+    expect(uwRumbleCut).toBeLessThanOrEqual(
+      NAVAL_IMPACT_PERSPECTIVE_MIX.underwater.explosionRumble.cutoffHz,
+    );
+    expect(uwRumbleCut).toBeLessThan(airRumbleCut);
+    expect(airRumbleGain).toBeGreaterThan(0);
   });
 });

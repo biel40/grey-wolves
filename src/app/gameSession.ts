@@ -1,5 +1,6 @@
 import type { AbstractEngine } from '@babylonjs/core/Engines/abstractEngine';
-import type { GameAudio } from '../audio/gameAudio.ts';
+import type { AudioPerspective } from '../audio/audioConfig.ts';
+import type { GameAudio, SpatialEmitterPose } from '../audio/gameAudio.ts';
 import type { UiSounds } from '../audio/uiSounds.ts';
 import { GameLoop, type FrameScheduler } from '../core/gameLoop.ts';
 import {
@@ -13,8 +14,9 @@ import { DEFAULT_KEY_BINDINGS, type KeyBindings } from '../core/input/keyBinding
 import { DisposableBag, type Disposable } from '../core/lifecycle.ts';
 import type { GraphicsQuality, LightingPreset } from '../core/visualSettings.ts';
 import type { Scenario } from '../gameplay/trainingScenario.ts';
-import { GameRenderer } from '../rendering/gameRenderer.ts';
+import { GameRenderer, type TorpedoTubeAudioEvent } from '../rendering/gameRenderer.ts';
 import type { NavalSoundSink } from '../rendering/naval/navalEffects.ts';
+import { NAVAL_FX_LAYERS, type NavalFxLayer } from '../rendering/naval/navalFxConfig.ts';
 import {
   SHIP_CLASS_PROFILES,
   SHIP_PROFILE_IDS,
@@ -95,6 +97,7 @@ export class GameSession implements Disposable {
   readonly #debug: DebugOverlay;
   readonly #pending: Command[] = [];
   readonly #commandBuffer: Command[] = [];
+  readonly #propulsionBuffer: SpatialEmitterPose[] = [];
   #previous: SimulationSnapshot;
   #current: SimulationSnapshot;
   #sandboxPanel: NavalSandboxPanel | null = null;
@@ -398,11 +401,22 @@ export class GameSession implements Disposable {
     const audio = this.#deps.audio;
     audio?.setListenerWater(this.#renderer.cameraWaterBlend);
     if (audio) {
+      audio.setListenerPerspective(this.#listeningPerspective());
       const pose = this.#renderer.listenerPose;
       audio.setListenerPose(pose.x, pose.y, pose.z, pose.forwardX, pose.forwardY, pose.forwardZ);
     }
     this.#renderer.drainNavalSounds(this.#onNavalSound);
+    this.#renderer.drainTorpedoAudioEvents(this.#onTorpedoAudioEvent);
     if (audio) {
+      this.#renderer.forEachMovingTorpedoTube((tube, x, y, z) => {
+        audio.updateTorpedoTubePosition(tube, x, y, z);
+      });
+      this.#propulsionBuffer.length = 0;
+      this.#renderer.forEachTorpedoPropulsion((em) => {
+        this.#propulsionBuffer.push(em);
+      });
+      audio.syncTorpedoPropulsion(this.#propulsionBuffer);
+
       const a = this.#renderer.navalAmbience;
       audio.setNavalAmbience(
         a.fire,
@@ -527,6 +541,98 @@ export class GameSession implements Disposable {
     this.#hud.update(this.#current, view, this.#hudMode, illumination);
   }
 
+  #listeningPerspective(): AudioPerspective {
+    // Interior submarine stations hear hull-conducted mechanisms and damped external water.
+    if (
+      this.#station === 'periscope' ||
+      this.#station === 'weapons' ||
+      this.#station === 'crew' ||
+      this.#station === 'damage' ||
+      this.#station === 'chart' ||
+      this.#station === 'hydrophone' ||
+      this.#station === 'log'
+    ) {
+      return 'interior';
+    }
+    return this.#renderer.cameraWaterBlend >= 0.5 ? 'underwater' : 'aboveWater';
+  }
+
+  readonly #onTorpedoAudioEvent = (ev: TorpedoTubeAudioEvent): void => {
+    const audio = this.#deps.audio;
+    if (!audio) return;
+    switch (ev.kind) {
+      case 'unlock':
+        audio.playTorpedoTubeCue('torpedoUnlock', ev.tube, ev.x, ev.y, ev.z, ev.concurrentMoving);
+        break;
+      case 'doorOpeningStart':
+        audio.playTorpedoTubeCue(
+          'torpedoDoorOpening',
+          ev.tube,
+          ev.x,
+          ev.y,
+          ev.z,
+          ev.concurrentMoving,
+        );
+        break;
+      case 'doorOpeningStop':
+      case 'doorClosingStop':
+        audio.stopTorpedoTubeMove(ev.tube);
+        break;
+      case 'openComplete':
+        audio.playTorpedoTubeCue(
+          'torpedoOpenComplete',
+          ev.tube,
+          ev.x,
+          ev.y,
+          ev.z,
+          ev.concurrentMoving,
+        );
+        break;
+      case 'launchImpact':
+        // Layered torpedo launch audio:
+        // 1. Submarine-bound heavy mechanical pneumatic impulse at t = 0.
+        audio.playTorpedoTubeCue('torpedoLaunchImpact', ev.tube, ev.x, ev.y, ev.z, 1);
+        // 2. Water-column muffled underwater launch transient at t = +20 ms as nose punches sea.
+        audio.playTorpedoTubeCue('torpedoLaunchTransient', ev.tube, ev.x, ev.y, ev.z, 1, 1, 0.02);
+        // 3. Submarine-bound metallic pressure-hull resonance (audible only in interior perspective).
+        audio.playTorpedoTubeCue('torpedoInteriorResonance', ev.tube, ev.x, ev.y, ev.z, 1);
+        break;
+      case 'underwaterTurbulence':
+        audio.playTorpedoTubeCue('torpedoTurbulence', ev.tube, ev.x, ev.y, ev.z, 1);
+        break;
+      case 'doorClosingStart':
+        audio.playTorpedoTubeCue(
+          'torpedoDoorClosing',
+          ev.tube,
+          ev.x,
+          ev.y,
+          ev.z,
+          ev.concurrentMoving,
+        );
+        break;
+      case 'closeComplete':
+        audio.playTorpedoTubeCue(
+          'torpedoCloseComplete',
+          ev.tube,
+          ev.x,
+          ev.y,
+          ev.z,
+          ev.concurrentMoving,
+        );
+        // Subtle hull-conducted steel resonance on watertight seat slam in interior perspective.
+        audio.playTorpedoTubeCue(
+          'torpedoInteriorResonance',
+          ev.tube,
+          ev.x,
+          ev.y,
+          ev.z,
+          ev.concurrentMoving,
+          0.42,
+        );
+        break;
+    }
+  };
+
   readonly #onNavalSound: NavalSoundSink = (kind, x, y, z, intensity) => {
     this.#deps.audio?.playNaval(kind, x, y, z, intensity);
   };
@@ -537,6 +643,7 @@ export class GameSession implements Disposable {
     const controls: NavalSandboxControls = {
       profiles: SHIP_PROFILE_IDS.map((id) => ({ id, label: SHIP_CLASS_PROFILES[id].label })),
       variants: SINKING_VARIANTS,
+      layers: NAVAL_FX_LAYERS,
       quality: () => this.quality,
       setQuality: (quality) => this.setQuality(quality),
       setProfile: (id, variant) => {
@@ -547,6 +654,16 @@ export class GameSession implements Disposable {
       setTimeScale: (scale) => sandbox.setTimeScale(scale),
       explode: () => sandbox.explode(),
       replay: () => sandbox.replay(),
+      salvo: () => sandbox.salvo(),
+      isLayerEnabled: (layer) =>
+        (NAVAL_FX_LAYERS as readonly string[]).includes(layer)
+          ? sandbox.isLayerEnabled(layer as NavalFxLayer)
+          : true,
+      setLayerEnabled: (layer, enabled) => {
+        if ((NAVAL_FX_LAYERS as readonly string[]).includes(layer)) {
+          sandbox.setLayerEnabled(layer as NavalFxLayer, enabled);
+        }
+      },
       reset: () => sandbox.reset(),
       inspect: (view) => {
         if (!sandbox.inspect(view)) return;

@@ -8,6 +8,7 @@ import type { Disposable } from '../../core/lifecycle.ts';
 import type { NavalEffects } from '../naval/navalEffects.ts';
 import { NAVAL_FX_CONFIG } from '../naval/navalFxConfig.ts';
 import { createRng } from '../proceduralTextures.ts';
+import type { QualityProfile } from '../quality.ts';
 import type { MeshData } from '../uboat/meshBuilder.ts';
 import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight, type WaveComponent } from '../waves.ts';
 import { buildMerchantModel } from './merchantGeometry.ts';
@@ -61,6 +62,7 @@ export class ShipDebrisPool implements Disposable {
   readonly #waves: readonly WaveComponent[];
   readonly #channels: Readonly<Record<DebrisKind, DebrisChannel>>;
   readonly #rng = createRng(1947);
+  #quality = 1;
   #disposed = false;
 
   constructor(
@@ -78,7 +80,7 @@ export class ShipDebrisPool implements Disposable {
         'merchantDebrisWood',
         model.woodDebrisMesh,
         materials.bySlot.palette,
-        32,
+        56,
         true,
       ),
       crate: this.#makeChannel(
@@ -86,7 +88,7 @@ export class ShipDebrisPool implements Disposable {
         'merchantDebrisCrate',
         model.crateDebrisMesh,
         materials.bySlot.palette,
-        16,
+        28,
         true,
       ),
       steel: this.#makeChannel(
@@ -94,10 +96,22 @@ export class ShipDebrisPool implements Disposable {
         'merchantDebrisSteel',
         model.steelDebrisMesh,
         materials.bySlot.damage,
-        24,
+        44,
         false,
       ),
     };
+  }
+
+  get activeCount(): number {
+    let n = 0;
+    for (const ch of Object.values(this.#channels)) {
+      for (const p of ch.pieces) if (p.active) n++;
+    }
+    return n;
+  }
+
+  setQuality(profile: QualityProfile): void {
+    this.#quality = profile.navalFxScale;
   }
 
   /** Launches a mix of splintered wood, crates and torn steel plates from a world impact/fracture point. */
@@ -112,18 +126,19 @@ export class ShipDebrisPool implements Disposable {
     steelCount: number,
     power = 1,
   ): void {
-    if (this.#disposed) return;
-    this.#spawnKind('wood', x, y, z, outX, outZ, woodCount, power);
-    this.#spawnKind('crate', x, y, z, outX, outZ, crateCount, power * 0.85);
-    this.#spawnKind('steel', x, y, z, outX, outZ, steelCount, power * 0.95);
+    if (this.#disposed || !this.#naval.isLayerEnabled('debris')) return;
+    const scaleCount = (n: number): number =>
+      n <= 0 ? 0 : Math.max(1, Math.round(n * this.#quality));
+    this.#spawnKind('wood', x, y, z, outX, outZ, scaleCount(woodCount), power);
+    this.#spawnKind('crate', x, y, z, outX, outZ, scaleCount(crateCount), power * 0.85);
+    this.#spawnKind('steel', x, y, z, outX, outZ, scaleCount(steelCount), power * 0.95);
   }
 
   /** Releases all active debris & flotsam (dev sandbox reset). */
   clear(): void {
     for (const ch of Object.values(this.#channels)) {
       for (const p of ch.pieces) p.active = false;
-      ch.mesh.isVisible = false;
-      ch.mesh.thinInstanceCount = 0;
+      this.#parkIdle(ch);
     }
   }
 
@@ -146,6 +161,10 @@ export class ShipDebrisPool implements Disposable {
           const waveY = sampleWaveHeight(p.x, p.z, timeS, this.#waves);
 
           if (!p.inWater) {
+            const drag = p.buoyant ? 0.34 : 0.14;
+            const damp = Math.exp(-drag * dt);
+            p.vx *= damp;
+            p.vz *= damp;
             p.vy -= GRAVITY * dt;
             p.x += p.vx * dt;
             p.y += p.vy * dt;
@@ -227,13 +246,12 @@ export class ShipDebrisPool implements Disposable {
         drawn++;
       }
 
-      if (drawn > 0) {
+      if (drawn > 0 && this.#naval.isLayerEnabled('debris')) {
         ch.mesh.isVisible = true;
         ch.mesh.thinInstanceCount = drawn;
         ch.mesh.thinInstanceBufferUpdated('matrix');
       } else {
-        ch.mesh.isVisible = false;
-        ch.mesh.thinInstanceCount = 0;
+        this.#parkIdle(ch);
       }
     }
   }
@@ -262,25 +280,25 @@ export class ShipDebrisPool implements Disposable {
       const p = ch.pieces[ch.cursor % len]!;
       ch.cursor++;
       const a = this.#rng() * Math.PI * 2;
-      const spread = (3 + this.#rng() * 11) * power;
-      const bias = (4 + this.#rng() * 7) * power;
+      const spread = (4.5 + this.#rng() * 15) * power;
+      const bias = (5.5 + this.#rng() * 9.5) * power;
       p.active = true;
       p.inWater = false;
       p.ageS = 0;
-      p.floatLifeS = 95 + this.#rng() * 55;
-      p.x = x + (this.#rng() - 0.5) * 3.5;
-      p.y = y + this.#rng() * 2.5;
-      p.z = z + (this.#rng() - 0.5) * 4.5;
+      p.floatLifeS = 105 + this.#rng() * 65;
+      p.x = x + (this.#rng() - 0.5) * 4.5;
+      p.y = y + this.#rng() * 3.5;
+      p.z = z + (this.#rng() - 0.5) * 5.5;
       p.vx = Math.cos(a) * spread + outX * bias;
-      p.vy = (7 + this.#rng() * 16) * power;
+      p.vy = (10 + this.#rng() * 22) * power;
       p.vz = Math.sin(a) * spread + outZ * bias;
       p.rx = this.#rng() * Math.PI * 2;
       p.ry = this.#rng() * Math.PI * 2;
       p.rz = this.#rng() * Math.PI * 2;
-      p.vrx = (this.#rng() - 0.5) * 8;
-      p.vry = (this.#rng() - 0.5) * 7;
-      p.vrz = (this.#rng() - 0.5) * 8;
-      p.scale = 0.72 + this.#rng() * 0.65;
+      p.vrx = (this.#rng() - 0.5) * 11;
+      p.vry = (this.#rng() - 0.5) * 9;
+      p.vrz = (this.#rng() - 0.5) * 11;
+      p.scale = 0.85 + this.#rng() * 0.95;
       p.phase = this.#rng() * Math.PI * 2;
     }
   }
@@ -305,11 +323,13 @@ export class ShipDebrisPool implements Disposable {
     mesh.isPickable = false;
     mesh.alwaysSelectAsActiveMesh = true;
     mesh.doNotSyncBoundingInfo = true;
-    mesh.isVisible = false;
+    // Keep 1 zero-scale degenerate instance visible so the thin-instance PBR shader prewarms on boot.
+    mesh.isVisible = true;
 
     const matrices = new Float32Array(capacity * 16);
+    writeMatrix(matrices, 0, 0, -1000, 0, 0, 0, 0, 0);
     mesh.thinInstanceSetBuffer('matrix', matrices, 16, false);
-    mesh.thinInstanceCount = 0;
+    mesh.thinInstanceCount = 1;
 
     const pieces: DebrisPiece[] = Array.from({ length: capacity }, () => ({
       active: false,
@@ -340,6 +360,13 @@ export class ShipDebrisPool implements Disposable {
       pieces,
       cursor: 0,
     };
+  }
+
+  #parkIdle(ch: DebrisChannel): void {
+    writeMatrix(ch.matrices, 0, 0, -1000, 0, 0, 0, 0, 0);
+    ch.mesh.isVisible = true;
+    ch.mesh.thinInstanceCount = 1;
+    ch.mesh.thinInstanceBufferUpdated('matrix');
   }
 }
 

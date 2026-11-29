@@ -327,6 +327,34 @@ describe('SinkingController', () => {
     expect(c.speedFactor).toBeGreaterThan(0.3);
     expect(c.speedFactor).toBeLessThan(0.4);
   });
+
+  it('excites a class-scaled damped structural hull vibration on impact that decays cleanly to zero', () => {
+    const patrol = new SinkingController(SHIP_CLASS_PROFILES.patrolBoat, 17);
+    const battleship = new SinkingController(SHIP_CLASS_PROFILES.battleship, 17);
+    patrol.applyImpact(2.8, 8, 1);
+    battleship.applyImpact(16, 40, 1);
+
+    let patrolPeakY = 0;
+    let battleshipPeakY = 0;
+    let patrolPeakRoll = 0;
+    for (let i = 0; i < 60 * 2; i++) {
+      patrol.update(DAMAGED, 1 / 60);
+      battleship.update(DAMAGED, 1 / 60);
+      patrolPeakY = Math.max(patrolPeakY, Math.abs(patrol.vibrationY));
+      battleshipPeakY = Math.max(battleshipPeakY, Math.abs(battleship.vibrationY));
+      patrolPeakRoll = Math.max(patrolPeakRoll, Math.abs(patrol.vibrationRollRad));
+    }
+    expect(patrolPeakY).toBeGreaterThan(battleshipPeakY * 2);
+    expect(patrolPeakRoll).toBeGreaterThan(0.01);
+
+    // After sufficient time the vibration settles completely to zero (no endless jitter).
+    run(patrol, DAMAGED, 8);
+    run(battleship, DAMAGED, 10);
+    expect(patrol.vibrationY).toBe(0);
+    expect(patrol.vibrationRollRad).toBe(0);
+    expect(patrol.vibrationPitchRad).toBe(0);
+    expect(battleship.vibrationY).toBe(0);
+  });
 });
 
 /**

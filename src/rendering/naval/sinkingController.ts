@@ -79,12 +79,12 @@ export const SINKING_TUNING = Object.freeze({
   paceTauS: 2,
   maxRateBoost: 1.6,
   /** Hit trim per impact at the hull end, degrees, and its bound. */
-  hitTrimDeg: 1.5,
-  maxHitTrimDeg: 4,
+  hitTrimDeg: 2.2,
+  maxHitTrimDeg: 6.5,
   /** Impulse of one explosion: roll (deg/s), heave (m/s upward) and pitch (deg/s). */
-  impactRollKickDegPerS: 2.4,
-  impactHeaveKickMps: 0.55,
-  impactPitchKickDegPerS: 0.8,
+  impactRollKickDegPerS: 4.2,
+  impactHeaveKickMps: 0.78,
+  impactPitchKickDegPerS: 1.5,
 });
 
 /** Mutable spring channel. */
@@ -224,6 +224,15 @@ export class SinkingController {
   #creaks = 0;
   #plunges = 0;
 
+  // Brief high-frequency structural whipping / shudder after a torpedo detonation.
+  #shudderTimeS = 0;
+  #shudderAmp = 0;
+  #shudderSide = 1;
+  #shudderEnd = 0;
+  #vibrationY = 0;
+  #vibrationRollRad = 0;
+  #vibrationPitchRad = 0;
+
   constructor(profile: ShipClassProfile, seed: number, forcedVariant?: SinkingVariant) {
     this.profile = profile;
     this.seed = seed >>> 0;
@@ -284,6 +293,18 @@ export class SinkingController {
   get pivotZ(): number {
     return this.#pivotZ;
   }
+  /** Brief damped structural vertical shudder after an impact, metres (+ up). */
+  get vibrationY(): number {
+    return this.#vibrationY;
+  }
+  /** Brief damped structural roll shudder after an impact, radians. */
+  get vibrationRollRad(): number {
+    return this.#vibrationRollRad;
+  }
+  /** Brief damped structural pitch shudder after an impact, radians. */
+  get vibrationPitchRad(): number {
+    return this.#vibrationPitchRad;
+  }
   /** How much of the hull is under water, [0, 1]. */
   get immersion(): number {
     return this.#immersion;
@@ -342,6 +363,11 @@ export class SinkingController {
       -t.maxHitTrimDeg * DEG_TO_RAD,
       t.maxHitTrimDeg * DEG_TO_RAD,
     );
+    // Excite damped structural hull whipping without resetting or jolting sinking progress.
+    this.#shudderTimeS = 0;
+    this.#shudderAmp = clamp(this.#shudderAmp * 0.45 + Math.max(0.2, strength), 0, 1.8);
+    this.#shudderSide = side;
+    this.#shudderEnd = endFactor;
     if (this.#phase === 'SINKING') {
       this.#rateBoost = Math.min(t.maxRateBoost, this.#rateBoost + t.hitRateBoost);
     }
@@ -380,6 +406,34 @@ export class SinkingController {
     stepSpring(this.#pitch, this.#targetPitch, inertia.attitudeOmega, inertia.damping, h);
     stepSpring(this.#roll, this.#targetRoll, inertia.attitudeOmega, inertia.damping, h);
     this.#pivotZ += (this.#targetPivot - this.#pivotZ) * (1 - Math.exp(-h / 3));
+
+    if (this.#shudderAmp > 0) {
+      this.#shudderTimeS += h;
+      const env = this.#shudderAmp * Math.exp(-this.#shudderTimeS / inertia.shudderTauS);
+      if (env < 1e-4) {
+        this.#shudderAmp = 0;
+        this.#vibrationY = 0;
+        this.#vibrationRollRad = 0;
+        this.#vibrationPitchRad = 0;
+      } else {
+        const w = inertia.shudderFreqHz * Math.PI * 2;
+        const ts = this.#shudderTimeS;
+        const hull = this.profile.hull;
+        // Brief initial shock lift transitions smoothly into a damped whipping oscillation.
+        const amp = env * inertia.shudderAmpM;
+        this.#vibrationY = amp * Math.sin(w * ts);
+        this.#vibrationRollRad =
+          (amp / Math.max(2, hull.beamM * 0.5)) *
+          this.#shudderSide *
+          0.45 *
+          Math.sin(w * 1.18 * ts + 0.4);
+        this.#vibrationPitchRad =
+          (amp / Math.max(8, hull.lengthM * 0.5)) *
+          this.#shudderEnd *
+          0.55 *
+          Math.sin(w * 0.86 * ts + 0.9);
+      }
+    }
 
     if (this.#fatalTimeS >= 0) {
       this.#speedFactor = Math.exp(-(this.#timeS - this.#fatalTimeS) / this.profile.inertia.coastS);
