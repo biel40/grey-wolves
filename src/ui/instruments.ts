@@ -1,12 +1,5 @@
 import type { SubmarineConfig } from '../simulation/config.ts';
-import {
-  arcPath,
-  pointerAngleDeg,
-  polar,
-  setTip,
-  svg,
-  unwrapDeg,
-} from './components.ts';
+import { arcPath, pointerAngleDeg, polar, setTip, svg, unwrapDeg } from './components.ts';
 import { setText } from './dom.ts';
 import { ENGINE_ORDERS, engineOrderPosition } from './helmController.ts';
 
@@ -63,7 +56,12 @@ function createShell(name: string, label: string): { root: HTMLElement; dial: SV
   const caption = document.createElement('span');
   caption.className = 'instrument-label';
   caption.textContent = label;
-  const dial = svg('svg', { viewBox: '-60 -60 120 120', class: 'dial', tabindex: 0, role: 'slider' });
+  const dial = svg('svg', {
+    viewBox: '-60 -60 120 120',
+    class: 'dial',
+    tabindex: 0,
+    role: 'slider',
+  });
   dial.dataset['uiControl'] = '';
   dial.dataset['interactive'] = '';
   svg('circle', { r: 59, class: 'bezel' }, dial);
@@ -163,19 +161,30 @@ export class CompassInstrument {
     dial.setAttribute('aria-label', 'Ordered heading (drag or use arrow keys)');
     dial.setAttribute('aria-valuemin', '0');
     dial.setAttribute('aria-valuemax', '359');
-    setTip(root, 'Compass: needle = actual heading, brass marker = ordered course. Drag to order a course.');
+    setTip(
+      root,
+      'Compass: needle = actual heading, brass marker = ordered course. Drag to order a course.',
+    );
 
     for (let deg = 0; deg < 360; deg += 5) {
       const major = deg % 30 === 0;
       const len = major ? 6 : deg % 10 === 0 ? 4 : 2.5;
       const a = polar(50, deg);
       const b = polar(50 - len, deg);
-      svg('line', { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: major ? 'tick tick-major' : 'tick' }, dial);
+      svg(
+        'line',
+        { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: major ? 'tick tick-major' : 'tick' },
+        dial,
+      );
       if (major) {
         const p = polar(37, deg);
         const text = svg(
           'text',
-          { x: p.x, y: p.y, class: COMPASS_LABELS[deg] ? 'dial-text' : 'dial-text dial-text-small' },
+          {
+            x: p.x,
+            y: p.y,
+            class: COMPASS_LABELS[deg] ? 'dial-text' : 'dial-text dial-text-small',
+          },
           dial,
         );
         text.textContent = COMPASS_LABELS[deg] ?? String(deg / 10).padStart(2, '0');
@@ -281,7 +290,10 @@ export class TelegraphInstrument {
     dial.setAttribute('aria-label', 'Engine order (click a sector or use arrow keys)');
     dial.setAttribute('aria-valuemin', '0');
     dial.setAttribute('aria-valuemax', String(ENGINE_ORDERS.length - 1));
-    setTip(root, 'Engine telegraph: brass lever = ordered, red pointer = actual speed. Keys 0-5 ahead, 6-9 astern.');
+    setTip(
+      root,
+      'Engine telegraph: brass lever = ordered, red pointer = actual speed. Keys 0-5 ahead, 6-9 astern.',
+    );
 
     const step = (2 * TELEGRAPH_SWEEP_DEG) / (ENGINE_ORDERS.length - 1);
     ENGINE_ORDERS.forEach((order, index) => {
@@ -307,24 +319,40 @@ export class TelegraphInstrument {
       const t = polar(50, angle);
       const u = polar(46, angle);
       svg('line', { x1: t.x, y1: t.y, x2: u.x, y2: u.y, class: 'tick tick-major' }, dial);
-      const p = polar(38.5, angle);
+      const p = polar(40, angle);
       const text = svg(
         'text',
         {
           x: p.x,
           y: p.y,
-          class: `dial-text dial-text-small ${order.fraction < 0 ? 'sector-astern-text' : 'sector-ahead-text'}`,
+          class: `dial-text dial-text-tiny ${order.fraction < 0 ? 'sector-astern-text' : 'sector-ahead-text'}`,
         },
         dial,
       );
       text.textContent = order.mark;
     });
-    const astern = svg('text', { x: -17, y: 20, class: 'dial-text dial-text-small sector-astern-text' }, dial);
+    const astern = svg(
+      'text',
+      { x: -15, y: 30, class: 'dial-text dial-text-tiny sector-astern-text' },
+      dial,
+    );
     astern.textContent = 'ASTERN';
-    const ahead = svg('text', { x: 17, y: 20, class: 'dial-text dial-text-small sector-ahead-text' }, dial);
+    const ahead = svg(
+      'text',
+      { x: 15, y: 30, class: 'dial-text dial-text-tiny sector-ahead-text' },
+      dial,
+    );
     ahead.textContent = 'AHEAD';
-    svg('path', { d: arcPath(52.5, -TELEGRAPH_SWEEP_DEG, 0), class: 'zone zone-alert', 'stroke-width': 1.5 }, dial);
-    svg('path', { d: arcPath(52.5, 0, TELEGRAPH_SWEEP_DEG), class: 'zone zone-ok', 'stroke-width': 1.5 }, dial);
+    svg(
+      'path',
+      { d: arcPath(52.5, -TELEGRAPH_SWEEP_DEG, 0), class: 'zone zone-alert', 'stroke-width': 1.5 },
+      dial,
+    );
+    svg(
+      'path',
+      { d: arcPath(52.5, 0, TELEGRAPH_SWEEP_DEG), class: 'zone zone-ok', 'stroke-width': 1.5 },
+      dial,
+    );
 
     this.#reply = svg('g', { class: 'reply-needle' }, dial);
     svg('path', { d: 'M0 -33L1.4 -4L-1.4 -4Z' }, this.#reply);
@@ -412,7 +440,11 @@ export function depthAngleDeg(depthM: number, scaleMaxM: number): number {
 }
 
 /** Depth for a dial angle, snapped like a dive officer would accept the order. */
-export function depthFromAngle(angleDeg: number, scaleMaxM: number, config: SubmarineConfig): number {
+export function depthFromAngle(
+  angleDeg: number,
+  scaleMaxM: number,
+  config: SubmarineConfig,
+): number {
   const a = angleDeg > 180 ? angleDeg - 360 : angleDeg;
   const clamped = Math.min(DEPTH_SWEEP_DEG, Math.max(-DEPTH_SWEEP_DEG, a));
   const raw = ((clamped + DEPTH_SWEEP_DEG) / (2 * DEPTH_SWEEP_DEG)) * scaleMaxM;
@@ -448,10 +480,20 @@ export class DepthGaugeInstrument {
     dial.setAttribute('aria-label', 'Ordered depth (drag, or arrow keys to step)');
     dial.setAttribute('aria-valuemin', '0');
     dial.setAttribute('aria-valuemax', String(config.maxDepthM));
-    setTip(root, 'Depth gauge (keel depth): needle = actual, brass marker = ordered. Green = periscope depth, amber/red = approaching test depth.');
+    setTip(
+      root,
+      'Depth gauge (keel depth): needle = actual, brass marker = ordered. Green = periscope depth, amber/red = approaching test depth.',
+    );
 
     const zone = (from: number, to: number, cls: string): void => {
-      svg('path', { d: arcPath(47, depthAngleDeg(from, scaleMax), depthAngleDeg(to, scaleMax)), class: `zone ${cls}` }, dial);
+      svg(
+        'path',
+        {
+          d: arcPath(47, depthAngleDeg(from, scaleMax), depthAngleDeg(to, scaleMax)),
+          class: `zone ${cls}`,
+        },
+        dial,
+      );
     };
     zone(config.periscopeDepthMinM, config.periscopeDepthMaxM, 'zone-ok');
     zone(config.maxDepthM * zones.warnFrom, config.maxDepthM * zones.alertFrom, 'zone-warn');
@@ -463,7 +505,11 @@ export class DepthGaugeInstrument {
       const len = major ? 6 : d % 10 === 0 ? 4 : 2.5;
       const a = polar(50, angle);
       const b = polar(50 - len, angle);
-      svg('line', { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: major ? 'tick tick-major' : 'tick' }, dial);
+      svg(
+        'line',
+        { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: major ? 'tick tick-major' : 'tick' },
+        dial,
+      );
       if (major) {
         const p = polar(37.5, angle);
         const text = svg('text', { x: p.x, y: p.y, class: 'dial-text dial-text-small' }, dial);

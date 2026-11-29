@@ -34,7 +34,12 @@ export const ENGINE_ORDER_ACTIONS = [
 ] as const;
 
 /** One-shot depth orders (surface, dive, periscope depth, hold the current depth). */
-export const DEPTH_ORDER_ACTIONS = ['orderSurface', 'orderDive', 'orderPeriscopeDepth', 'orderHoldDepth'] as const;
+export const DEPTH_ORDER_ACTIONS = [
+  'orderSurface',
+  'orderDive',
+  'orderPeriscopeDepth',
+  'orderHoldDepth',
+] as const;
 
 /** Station selection (F-keys and letter alternatives). */
 export const STATION_ACTIONS = [

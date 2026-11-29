@@ -10,6 +10,7 @@ import {
   type LightingPreset,
 } from '../core/visualSettings.ts';
 import { fromTemplate, requireElement, setText } from './dom.ts';
+import type { PanelIllumination } from './uiPreferences.ts';
 
 export type PauseMenuChoice = 'resume' | 'restart';
 
@@ -18,6 +19,13 @@ interface PauseMenuAudioSettings {
   readonly muted: boolean;
   readonly onVolumeChange: (volume: number) => void;
   readonly onMutedChange: (muted: boolean) => void;
+}
+
+interface PauseMenuInterfaceSettings {
+  readonly illumination: PanelIllumination;
+  readonly uiVolume: number;
+  readonly onIlluminationChange: (illumination: PanelIllumination) => void;
+  readonly onUiVolumeChange: (volume: number) => void;
 }
 
 export interface PauseMenuOptions {
@@ -30,6 +38,7 @@ export interface PauseMenuOptions {
   readonly onQualityChange?: (quality: GraphicsQuality) => void;
   readonly onLightingChange?: (lighting: LightingPreset) => void;
   readonly audioSettings?: PauseMenuAudioSettings;
+  readonly interfaceSettings?: PauseMenuInterfaceSettings;
   readonly onClose: (choice: PauseMenuChoice) => void;
 }
 
@@ -37,7 +46,7 @@ const TEMPLATE = /* html */ `
 <dialog class="pause-menu" aria-labelledby="pause-title">
   <form method="dialog" class="pause-form">
     <h2 id="pause-title">Paused</h2>
-    <p class="pause-scenario"><strong data-menu="title"></strong> <span data-menu="summary"></span></p>
+    <p class="pause-scenario paper"><strong data-menu="title"></strong> <span data-menu="summary"></span></p>
     <div class="pause-actions">
       <button type="submit" value="resume" class="button button-primary">Resume</button>
       <button type="submit" value="restart" class="button">Restart scenario</button>
@@ -66,7 +75,21 @@ const TEMPLATE = /* html */ `
         </div>
       </div>
     </section>
-    <section aria-labelledby="controls-title">
+    <section class="pause-settings" aria-labelledby="interface-title" data-menu="interface">
+      <h3 id="interface-title">Interface</h3>
+      <div class="setting-row">
+        <span class="setting-label" id="illumination-label">Panel lights</span>
+        <div class="segmented" role="group" aria-labelledby="illumination-label" data-menu="illumination"></div>
+      </div>
+      <div class="setting-row">
+        <label class="setting-label" for="ui-volume">UI sounds</label>
+        <div class="audio-volume">
+          <input id="ui-volume" type="range" min="0" max="100" step="1">
+          <span data-menu="ui-volume-value" aria-hidden="true"></span>
+        </div>
+      </div>
+    </section>
+    <section class="pause-settings" aria-labelledby="controls-title">
       <h3 id="controls-title">Controls</h3>
       <dl class="controls" data-menu="controls"></dl>
       <p class="pause-note">
@@ -105,6 +128,7 @@ export class PauseMenu implements Disposable {
       (value) => options.onLightingChange?.(value),
     );
     this.#buildAudio(dialog, options.audioSettings);
+    this.#buildInterface(dialog, options.interfaceSettings);
 
     const list = requireElement(dialog, '[data-menu="controls"]', HTMLElement);
     for (const [keys, description] of options.controls) {
@@ -175,6 +199,33 @@ export class PauseMenu implements Disposable {
       mute.setAttribute('aria-pressed', String(muted));
       settings.onMutedChange(muted);
     });
+  }
+
+  #buildInterface(
+    dialog: HTMLDialogElement,
+    settings: PauseMenuInterfaceSettings | undefined,
+  ): void {
+    const section = requireElement(dialog, '[data-menu="interface"]', HTMLElement);
+    if (!settings) {
+      section.remove();
+      return;
+    }
+    this.#buildSegmented(
+      requireElement(section, '[data-menu="illumination"]', HTMLElement),
+      ['standard', 'night'] as const,
+      { standard: 'Standard', night: 'Night red' },
+      settings.illumination,
+      (value) => settings.onIlluminationChange(value),
+    );
+    const volume = requireElement(section, '#ui-volume', HTMLInputElement);
+    const readout = requireElement(section, '[data-menu="ui-volume-value"]', HTMLElement);
+    volume.value = String(Math.round(settings.uiVolume * 100));
+    setText(readout, `${volume.value}%`);
+    this.#bag.listen(volume, 'change', () => {
+      setText(readout, `${volume.value}%`);
+      settings.onUiVolumeChange(volume.valueAsNumber / 100);
+    });
+    this.#bag.listen(volume, 'input', () => setText(readout, `${volume.value}%`));
   }
 
   #buildSegmented<T extends string>(

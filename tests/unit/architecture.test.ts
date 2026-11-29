@@ -49,7 +49,11 @@ describe('architecture boundaries', () => {
 describe('AC-06: no mandatory network or remote assets', () => {
   it('source, styles and HTML reference no remote URLs and make no fetches', () => {
     const files: Array<[string, string]> = [...entries(), ['index.html', indexHtml]];
+    // The SVG XML namespace is an identifier required by createElementNS, never fetched.
+    const withoutXmlNamespaces = (source: string): string =>
+      source.replaceAll('http://www.w3.org/2000/svg', '');
     const offenders = files
+      .map(([path, source]): [string, string] => [path, withoutXmlNamespaces(source)])
       .filter(([, source]) => /https?:\/\//.test(source) || /\bfetch\s*\(/.test(source))
       .map(([path]) => path);
     expect(offenders).toEqual([]);

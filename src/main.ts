@@ -3,6 +3,7 @@
  * (HMR, fatal errors, PWA updates). Game logic lives in the layers under src/.
  */
 import './style.css';
+import './ui/naval.css';
 import { GameApp } from './app/gameApp.ts';
 import {
   DEFAULT_GRAPHICS_QUALITY,

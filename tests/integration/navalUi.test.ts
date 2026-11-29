@@ -1,0 +1,154 @@
+// @vitest-environment happy-dom
+import { NullEngine } from '@babylonjs/core/Engines/nullEngine';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GameApp } from '../../src/app/gameApp.ts';
+import { FakeScheduler } from '../helpers/fakeScheduler.ts';
+
+const FRAME_MS = 1000 / 60;
+
+function key(type: 'keydown' | 'keyup', code: string, init: KeyboardEventInit = {}): KeyboardEvent {
+  const event = new KeyboardEvent(type, { code, bubbles: true, cancelable: true, ...init });
+  document.body.dispatchEvent(event);
+  return event;
+}
+
+describe('naval command interface (NullEngine)', () => {
+  let engine: NullEngine;
+  let scheduler: FakeScheduler;
+  let app: GameApp;
+
+  const tap = (code: string, init: KeyboardEventInit = {}): void => {
+    key('keydown', code, init);
+    scheduler.frames(3, FRAME_MS);
+    key('keyup', code, init);
+    scheduler.frames(1, FRAME_MS);
+  };
+  const session = () => app.session!;
+
+  beforeEach(() => {
+    localStorage.clear();
+    engine = new NullEngine();
+    scheduler = new FakeScheduler();
+    document.body.innerHTML = '<canvas id="scene" tabindex="0"></canvas><div id="ui"></div>';
+    app = new GameApp({
+      engine,
+      uiRoot: document.getElementById('ui')!,
+      focusTarget: document.querySelector('canvas')!,
+      scheduler,
+      attachCameraControls: false,
+      onFatalError: vi.fn<(error: unknown) => void>(),
+    });
+    scheduler.frame(0);
+  });
+
+  afterEach(() => {
+    app.dispose();
+    engine.dispose();
+    document.body.innerHTML = '';
+  });
+
+  it('renders the command strip with ten stations, three instruments and live readouts', () => {
+    expect(document.querySelectorAll('.station-selector button')).toHaveLength(10);
+    for (const gauge of ['speed', 'heading', 'depth']) {
+      expect(document.querySelector(`[data-gauge="${gauge}"] .dial`)).not.toBeNull();
+    }
+    expect(document.querySelector('[data-hud="dive-state"]')!.textContent).toBe('Surfaced');
+  });
+
+  it('switches stations with F-keys; Esc closes the station before opening the menu', () => {
+    tap('F5');
+    expect(session().station).toBe('chart');
+    expect(document.querySelector('.chart-panel')).not.toBeNull();
+    tap('Escape');
+    expect(session().station).toBe('command');
+    expect(session().snapshot.paused).toBe(false);
+    expect(document.querySelector('dialog')!.open).toBe(false);
+    tap('F3');
+    expect(session().station).toBe('periscope');
+    expect(session().cameraMode).toBe('periscope');
+    expect(session().scene.activeCamera?.name).toBe('stationCamera');
+    tap('F2');
+    expect(session().cameraMode).toBe('orbit');
+    tap('Escape');
+    expect(session().snapshot.paused).toBe(true);
+    expect(document.querySelector('dialog')!.open).toBe(true);
+  });
+
+  it('C keeps toggling the free camera; WASD then moves the camera, not the boat', () => {
+    tap('KeyC');
+    expect(session().station).toBe('external');
+    expect(session().cameraMode).toBe('freeRoam');
+    tap('KeyS', { shiftKey: true }); // would be "surface" in the command room
+    tap('KeyW');
+    expect(session().snapshot.submarine.targetSpeedMps).toBe(0);
+    tap('KeyC');
+    expect(session().station).toBe('command');
+  });
+
+  it('telegraph keys and depth chords issue orders through the simulation', () => {
+    tap('Digit3');
+    expect(session().snapshot.submarine.targetSpeedMps).toBeGreaterThan(0);
+    tap('KeyD', { shiftKey: true });
+    expect(session().snapshot.submarine.targetDepthM).toBe(30);
+    expect(session().snapshot.submarine.targetHeadingDeg).toBe(90); // not a starboard step
+    tap('KeyS', { shiftKey: true });
+    expect(session().snapshot.submarine.targetDepthM).toBe(0);
+  });
+
+  it('Backspace pauses without the menu; time compression runs more simulated time', () => {
+    tap('Backspace');
+    expect(session().snapshot.paused).toBe(true);
+    expect(document.querySelector('dialog')!.open).toBe(false);
+    tap('Backspace');
+    expect(session().snapshot.paused).toBe(false);
+
+    const t0 = session().snapshot.timeS;
+    scheduler.frames(60, FRAME_MS);
+    const realRate = session().snapshot.timeS - t0;
+    tap('Equal');
+    tap('Equal');
+    expect(session().timeScale).toBe(4);
+    const t1 = session().snapshot.timeS;
+    scheduler.frames(60, FRAME_MS);
+    // One real second at x4 is four simulated seconds (within one fixed tick).
+    expect(Math.abs(session().snapshot.timeS - t1 - 4)).toBeLessThanOrEqual(1 / 30 + 1e-9);
+    expect(realRate).toBeLessThanOrEqual(1 + 1e-9);
+    tap('Minus');
+    expect(session().timeScale).toBe(2);
+  });
+
+  it('clears the bridge when the boat dives and refuses it while submerged', () => {
+    tap('F4');
+    expect(session().station).toBe('bridge');
+    tap('KeyX'); // alarm dive
+    scheduler.frames(30, FRAME_MS);
+    expect(session().station).toBe('command');
+    expect(document.querySelector('[data-station="bridge"]')!.hasAttribute('disabled')).toBe(true);
+    tap('F4');
+    expect(session().station).toBe('command');
+    expect(document.querySelector('.ui-layer, #ui')!.getAttribute('data-illumination')).toBe(
+      'emergency',
+    );
+  });
+
+  it('logs crew reports with timestamps and folds nothing that did not happen', () => {
+    tap('KeyG');
+    scheduler.frames(60 * 4, FRAME_MS);
+    const entries = [...document.querySelectorAll('.comms-entry')].map((e) => e.textContent ?? '');
+    expect(entries.some((text) => text.includes('Opening outer doors'))).toBe(true);
+    expect(entries.some((text) => text.includes('Outer doors open'))).toBe(true);
+    expect(entries.every((text) => /^\d\d:\d\d:\d\d/.test(text))).toBe(true);
+  });
+
+  it('on-screen controls dispatch the same actions as the keyboard', () => {
+    document.querySelector<HTMLButtonElement>('[data-hud="periscope"]')!.click();
+    scheduler.frames(2, FRAME_MS);
+    expect(session().snapshot.submarine.periscopeRaised).toBe(true);
+    const sector = document.querySelector<SVGPathElement>(
+      '[data-gauge="speed"] .sector[data-index="9"]',
+    )!;
+    sector.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    scheduler.frames(2, FRAME_MS);
+    expect(session().snapshot.submarine.targetSpeedMps).toBeCloseTo(9.1, 6);
+  });
+});

@@ -1,7 +1,14 @@
 import type { AbstractEngine } from '@babylonjs/core/Engines/abstractEngine';
 import type { GameAudio } from '../audio/gameAudio.ts';
+import type { UiSounds } from '../audio/uiSounds.ts';
 import { GameLoop, type FrameScheduler } from '../core/gameLoop.ts';
-import { HELM_ACTIONS, type ActionSource } from '../core/input/actions.ts';
+import {
+  HELM_ACTIONS,
+  STATION_ACTIONS,
+  type ActionSource,
+  type InputAction,
+} from '../core/input/actions.ts';
+import type { InputContext } from '../core/input/inputContext.ts';
 import { DEFAULT_KEY_BINDINGS, type KeyBindings } from '../core/input/keyBindings.ts';
 import { DisposableBag, type Disposable } from '../core/lifecycle.ts';
 import type { GraphicsQuality, LightingPreset } from '../core/visualSettings.ts';
@@ -19,16 +26,25 @@ import type { SinkingPhase } from '../rendering/naval/sinkingController.ts';
 import {
   DEFAULT_FIXED_DT_S,
   DEFAULT_SUBMARINE_CONFIG,
+  TIME_COMPRESSION_RATES,
   type SubmarineConfig,
 } from '../simulation/config.ts';
 import { Simulation } from '../simulation/simulation.ts';
 import type { Command, SimulationSnapshot } from '../simulation/types.ts';
 import { DebugOverlay } from '../ui/debugOverlay.ts';
 import { HelmController } from '../ui/helmController.ts';
-import { Hud } from '../ui/hud.ts';
+import { Hud, type HudHost, type HudMode, type HudView } from '../ui/hud.ts';
 import type { NavalSandboxControls, NavalSandboxPanel } from '../ui/navalSandboxPanel.ts';
 import { PauseMenu, type PauseMenuChoice } from '../ui/pauseMenu.ts';
-import { controlsReference, freeRoamKeyHints, keyHints } from './controls.ts';
+import {
+  inputContextFor,
+  STATION_FOR_ACTION,
+  STATIONS,
+  stationAvailability,
+  type StationId,
+} from '../ui/stations.ts';
+import { safeLocalStorage, UiPreferenceStore } from '../ui/uiPreferences.ts';
+import { controlsReference, freeRoamKeyHints, helpReference, keyHints } from './controls.ts';
 
 export interface GameSessionDeps {
   readonly engine: AbstractEngine;
@@ -45,7 +61,12 @@ export interface GameSessionDeps {
   readonly lighting?: LightingPreset;
   readonly onQualityChange?: (quality: GraphicsQuality) => void;
   readonly onLightingChange?: (lighting: LightingPreset) => void;
-  readonly onFreeRoamChange?: (active: boolean) => void;
+  /** Keyboard layer for the active station (Free Roam, optics or command). */
+  readonly onInputContextChange?: (context: InputContext) => void;
+  /** Fires a semantic action as if its key was pressed (on-screen controls). */
+  readonly trigger?: (action: InputAction) => void;
+  readonly uiSounds?: UiSounds;
+  readonly uiPreferences?: UiPreferenceStore;
   readonly debugVisible?: boolean;
   /** Development builds only: show the naval VFX sandbox panel (`?navalfx`). */
   readonly navalSandbox?: boolean;
@@ -76,10 +97,23 @@ export class GameSession implements Disposable {
   readonly #commandBuffer: Command[] = [];
   #previous: SimulationSnapshot;
   #current: SimulationSnapshot;
-  /** Menu was dismissed; ignore `paused` snapshots until the resume order lands. */
-  #awaitingResume = false;
   #sandboxPanel: NavalSandboxPanel | null = null;
   #disposed = false;
+  readonly #prefs: UiPreferenceStore;
+  readonly #view: HudView = {
+    cameraMode: 'orbit',
+    freeRoamSpeedMps: 0,
+    station: 'command',
+    opticBearingDeg: 0,
+    magnification: 1,
+    binoculars: false,
+    timeScale: 1,
+  };
+  #station: StationId = 'command';
+  #hudMode: HudMode = 'full';
+  #timeIndex = 0;
+  /** The next pause should open the menu (Esc, tab hidden) rather than a tactical pause. */
+  #openMenuOnPause = false;
 
   constructor(deps: GameSessionDeps) {
     this.#deps = deps;
@@ -96,6 +130,7 @@ export class GameSession implements Disposable {
     this.#previous = this.simulation.snapshot;
     this.#current = this.simulation.snapshot;
     this.#helm = new HelmController(config);
+    this.#prefs = deps.uiPreferences ?? new UiPreferenceStore(safeLocalStorage());
 
     try {
       this.#renderer = this.#bag.use(
@@ -109,14 +144,16 @@ export class GameSession implements Disposable {
       this.#hud = this.#bag.use(
         new Hud(deps.uiRoot, {
           scenarioTitle: deps.scenario.title,
-          maxDepthM: config.maxDepthM,
+          scenarioSummary: deps.scenario.summary,
+          config,
           totalTorpedoes: deps.scenario.initialSubmarine.torpedoesRemaining,
           totalSternTorpedoes: deps.scenario.initialSubmarine.sternTorpedoesRemaining,
-          keyHints: keyHints(bindings),
+          bindings,
+          controls: helpReference(bindings),
+          helmHints: keyHints(bindings),
           freeRoamHints: freeRoamKeyHints(bindings),
-          onPauseRequested: () => this.setPaused(true),
-          onPeriscopeToggle: () => this.togglePeriscope(),
-          onTorpedoDoorToggle: () => this.toggleTorpedoDoor(),
+          prefs: this.#prefs,
+          host: this.#hudHost,
         }),
       );
       this.#pauseMenu = this.#bag.use(
@@ -137,6 +174,15 @@ export class GameSession implements Disposable {
             : {}),
           onQualityChange: (quality) => this.setQuality(quality),
           onLightingChange: (lighting) => this.setLighting(lighting),
+          interfaceSettings: {
+            illumination: this.#prefs.value.illumination,
+            uiVolume: this.#prefs.value.uiVolume,
+            onIlluminationChange: (illumination) => this.#prefs.update({ illumination }),
+            onUiVolumeChange: (uiVolume) => {
+              this.#prefs.update({ uiVolume });
+              deps.uiSounds?.play('click');
+            },
+          },
           onClose: this.#onMenuClosed,
         }),
       );
@@ -170,7 +216,8 @@ export class GameSession implements Disposable {
       );
     }
 
-    this.#hud.update(this.#current, this.#renderer.cameraMode, this.#renderer.freeRoamSpeedMps);
+    this.#hud.setTimeScaleLimits(false, TIME_COMPRESSION_RATES.length > 1);
+    this.#updateHud();
     this.loop.start();
   }
 
@@ -216,11 +263,61 @@ export class GameSession implements Disposable {
     this.#deps.onLightingChange?.(lighting);
   }
 
-  /** Queues a pause/resume order for the next simulation tick. */
-  setPaused(paused: boolean): void {
+  /**
+   * Queues a pause/resume order for the next simulation tick. `withMenu` opens the pause menu
+   * once the pause lands (Esc, hidden tab); a tactical pause (Backspace) keeps the HUD live.
+   */
+  setPaused(paused: boolean, withMenu = paused): void {
     if (this.#disposed) return;
     if (paused) this.#deps.audio?.pause();
+    this.#openMenuOnPause = paused && withMenu;
     this.#pending.push({ type: 'pause', paused });
+  }
+
+  /** Active station (command room, bridge, periscope, chart...). */
+  get station(): StationId {
+    return this.#station;
+  }
+
+  get timeScale(): number {
+    return this.loop.timeScale;
+  }
+
+  /** Queues a simulation command from an on-screen control (ignored while paused). */
+  issue(command: Command): void {
+    if (this.#disposed || this.#current.paused) return;
+    this.#pending.push(command);
+  }
+
+  /**
+   * Switches station: camera, keyboard context and HUD panel follow. Unavailable stations
+   * (bridge while submerged) are refused with a crew report.
+   */
+  selectStation(id: StationId): void {
+    if (this.#disposed) return;
+    const availability = stationAvailability(id, this.#current);
+    if (!availability.available) {
+      this.#hud.report('Control room', `${availability.reason}.`, this.#current.timeS);
+      return;
+    }
+    const camera = STATIONS[id].camera;
+    const wasFreeRoam = this.#renderer.isFreeRoam;
+    if (camera === 'freeRoam' || camera === 'bridge' || camera === 'periscope') {
+      this.#renderer.setCameraMode(camera);
+    } else if (this.#renderer.cameraMode !== 'orbit' && this.#renderer.cameraMode !== 'chase') {
+      this.#renderer.returnToFollowCamera();
+    }
+    if (wasFreeRoam !== this.#renderer.isFreeRoam) {
+      this.#helm.reset();
+      for (const action of HELM_ACTIONS) this.#deps.input.consumePresses(action);
+    }
+    this.#station = id;
+    this.#deps.onInputContextChange?.(inputContextFor(id));
+  }
+
+  /** Steps time compression through `TIME_COMPRESSION_RATES`. */
+  stepTimeScale(direction: 1 | -1): void {
+    this.#setTimeIndex(this.#timeIndex + direction);
   }
 
   /** Queues a manual periscope raise/lower toggle for the next simulation tick. */
@@ -258,7 +355,7 @@ export class GameSession implements Disposable {
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
-    this.#deps.onFreeRoamChange?.(false);
+    this.#deps.onInputContextChange?.('command');
     this.#bag.dispose();
   }
 
@@ -277,30 +374,27 @@ export class GameSession implements Disposable {
     this.#previous = this.#current;
     this.#current = this.simulation.step(dtS, commands);
     this.#deps.audio?.update(this.#current);
-    if (!this.#current.paused) this.#awaitingResume = false;
   };
 
   readonly #frame = (alpha: number, frameDtS: number): void => {
     if (this.#disposed) return;
     const input = this.#deps.input;
-    if (!this.#current.paused && input.consumePresses('toggleFreeRoam') > 0) {
-      this.#renderer.toggleFreeRoam();
-      this.#helm.reset();
-      for (const action of HELM_ACTIONS) input.consumePresses(action);
-      this.#deps.onFreeRoamChange?.(this.#renderer.isFreeRoam);
-    } else if (this.#current.paused) {
-      input.consumePresses('toggleFreeRoam');
-    }
+    this.#handleInput(input);
+    this.#syncStation();
 
-    if (input.consumePresses('cycleCamera') > 0) this.#renderer.cycleCamera();
-    if (input.consumePresses('toggleDebug') > 0) this.#debug.toggle();
-    if (input.consumePresses('togglePause') > 0) this.setPaused(!this.#current.paused);
-
-    if (this.#current.paused && !this.#awaitingResume && !this.#pauseMenu.isOpen) {
+    if (this.#current.paused && this.#openMenuOnPause && !this.#pauseMenu.isOpen) {
+      this.#openMenuOnPause = false;
       this.#pauseMenu.open();
     }
 
-    this.#renderer.render(this.#previous, this.#current, alpha, frameDtS, input);
+    this.#renderer.render(
+      this.#previous,
+      this.#current,
+      alpha,
+      frameDtS,
+      input,
+      this.loop.timeScale,
+    );
     const audio = this.#deps.audio;
     audio?.setListenerWater(this.#renderer.cameraWaterBlend);
     if (audio) {
@@ -322,9 +416,116 @@ export class GameSession implements Disposable {
       );
     }
     this.#sandboxPanel?.update(frameDtS);
-    this.#hud.update(this.#current, this.#renderer.cameraMode, this.#renderer.freeRoamSpeedMps);
+    this.#updateHud();
     this.#debug.update(frameDtS, () => this.#renderer.getStats(), this.loop.droppedSteps);
   };
+
+  readonly #hudHost: HudHost = {
+    trigger: (action) => this.#deps.trigger?.(action),
+    issue: (command) => this.issue(command),
+    selectStation: (id) => this.selectStation(id),
+    closeStation: () => this.selectStation('command'),
+    requestMenu: () => {
+      if (this.#current.paused) this.#pauseMenu.open();
+      else this.setPaused(true, true);
+    },
+    toggleTacticalPause: () => this.setPaused(!this.#current.paused, false),
+    stepTimeScale: (direction) => this.stepTimeScale(direction),
+    setOpticBearing: (deg) => this.#renderer.setOpticBearing(deg),
+    focusGame: () => this.#deps.focusTarget?.focus({ preventScroll: true }),
+    playUi: (kind) => this.#deps.uiSounds?.play(kind),
+  };
+
+  #handleInput(input: ActionSource): void {
+    const paused = this.#current.paused;
+    if (input.consumePresses('toggleFreeRoam') > 0 && !paused) {
+      this.selectStation(this.#station === 'external' ? 'command' : 'external');
+    }
+    for (const action of STATION_ACTIONS) {
+      if (input.consumePresses(action) === 0) continue;
+      if (action === 'stationComms') {
+        this.#hud.toggleCommsHistory();
+        continue;
+      }
+      const target = STATION_FOR_ACTION[action];
+      if (!target) continue;
+      if (action === 'stationOrders') this.#hud.openLogTab('orders');
+      if (action === 'stationLog') this.#hud.openLogTab('journal');
+      this.selectStation(target);
+    }
+    if (input.consumePresses('binoculars') > 0) {
+      if (this.#station !== 'bridge') {
+        this.selectStation('bridge');
+        if ((this.#station as StationId) === 'bridge') this.#renderer.setBinoculars(true);
+      } else {
+        this.#renderer.setBinoculars(!this.#renderer.binoculars);
+      }
+    }
+    if (
+      input.consumePresses('opticZoom') > 0 &&
+      (this.#station === 'bridge' || this.#station === 'periscope')
+    ) {
+      this.#renderer.cycleOpticZoom();
+    }
+    if (input.consumePresses('help') > 0) this.#hud.toggleHelp();
+    if (input.consumePresses('toggleHud') > 0) {
+      this.#hudMode = this.#hudMode === 'hidden' ? 'full' : 'hidden';
+    }
+    if (input.consumePresses('toggleIllumination') > 0) {
+      const night = this.#prefs.value.illumination === 'night';
+      this.#prefs.update({ illumination: night ? 'standard' : 'night' });
+    }
+    if (input.consumePresses('cycleCamera') > 0) this.#renderer.cycleCamera();
+    if (input.consumePresses('toggleDebug') > 0) this.#debug.toggle();
+    if (input.consumePresses('tacticalPause') > 0) this.setPaused(!paused, false);
+    if (input.consumePresses('timeFaster') > 0) this.stepTimeScale(1);
+    if (input.consumePresses('timeSlower') > 0) this.stepTimeScale(-1);
+    if (input.consumePresses('togglePause') > 0) {
+      // Esc: close what is open first (help, panel, optic, free camera), then the menu.
+      if (this.#hud.helpOpen) this.#hud.toggleHelp();
+      else if (this.#station !== 'command') this.selectStation('command');
+      else if (paused) this.#pauseMenu.open();
+      else this.setPaused(true, true);
+    }
+  }
+
+  /** Follows the simulation: leaves the bridge when diving, cancels compression on alarms. */
+  #syncStation(): void {
+    const current = this.#current;
+    if (this.#station === 'bridge' && !stationAvailability('bridge', current).available) {
+      this.selectStation('command');
+      this.#hud.report('Bridge', 'Bridge cleared — watch below.', current.timeS);
+    }
+    const hit = current.impacts.some((impact) => impact.timeS === current.timeS);
+    if (this.#timeIndex > 0 && (current.submarine.dive.emergency || hit)) {
+      this.#setTimeIndex(0);
+      this.#hud.report('Control room', 'Time compression cancelled.', current.timeS, 'alert');
+    }
+  }
+
+  #setTimeIndex(index: number): void {
+    const next = Math.min(TIME_COMPRESSION_RATES.length - 1, Math.max(0, index));
+    if (next === this.#timeIndex) return;
+    this.#timeIndex = next;
+    this.loop.setTimeScale(TIME_COMPRESSION_RATES[next] ?? 1);
+    this.#hud.setTimeScaleLimits(next > 0, next < TIME_COMPRESSION_RATES.length - 1);
+  }
+
+  #updateHud(): void {
+    const view = this.#view;
+    const renderer = this.#renderer;
+    view.cameraMode = renderer.cameraMode;
+    view.freeRoamSpeedMps = renderer.freeRoamSpeedMps;
+    view.station = this.#station;
+    view.opticBearingDeg = renderer.opticBearingDeg;
+    view.magnification = renderer.opticMagnification;
+    view.binoculars = renderer.binoculars;
+    view.timeScale = this.loop.timeScale;
+    const illumination = this.#current.submarine.dive.emergency
+      ? 'emergency'
+      : this.#prefs.value.illumination;
+    this.#hud.update(this.#current, view, this.#hudMode, illumination);
+  }
 
   readonly #onNavalSound: NavalSoundSink = (kind, x, y, z, intensity) => {
     this.#deps.audio?.playNaval(kind, x, y, z, intensity);
@@ -350,7 +551,8 @@ export class GameSession implements Disposable {
       inspect: (view) => {
         if (!sandbox.inspect(view)) return;
         this.#helm.reset();
-        this.#deps.onFreeRoamChange?.(true);
+        this.#station = 'external';
+        this.#deps.onInputContextChange?.('freeRoam');
       },
       status: () =>
         `${sandbox.phase ?? '—'} · ${sandbox.variant ?? ''} · ${Math.round(sandbox.progress * 100)}%`,
@@ -369,14 +571,13 @@ export class GameSession implements Disposable {
       this.#deps.onRestartRequested();
       return;
     }
-    this.#awaitingResume = true;
     this.setPaused(false);
   };
 
   readonly #onVisibilityChange = (): void => {
     if (document.hidden) {
       // Brief: pause when the tab is hidden and avoid time jumps on return.
-      this.setPaused(true);
+      this.setPaused(true, true);
     }
     this.loop.resetClock();
   };

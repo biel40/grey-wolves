@@ -3,6 +3,11 @@
 Each entry: the decision, then why. Change an entry when the decision or its reason changes; keep
 superseded context in [changes](changes/), not here.
 
+- **Naval command interface over WASD helm (owner, 2026-11-29).** Silent Hunter III look, SH IV
+  ergonomics, original artwork in SVG/CSS (no third-party UI assets, no new dependencies). WASD/QE
+  stay the helm and free-camera keys, so the suggested single-letter depth orders became Shift
+  chords; browser-reserved F12 is not intercepted. Unsimulated systems are labelled "not
+  simulated" instead of being faked. UI sounds are synthesized at runtime in `src/audio/uiSounds.ts`.
 - **Accessible simulation (owner, brief).** Tactical depth without naval procedures; aids on by
   default. Every mechanic must be learnable from the HUD and feedback alone.
 - **Pure, deterministic simulation.** `Simulation.step` is framework-free with a fixed 1/30 s tick

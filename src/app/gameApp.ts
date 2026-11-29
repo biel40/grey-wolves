@@ -1,5 +1,6 @@
 import type { AbstractEngine } from '@babylonjs/core/Engines/abstractEngine';
 import { GameAudio } from '../audio/gameAudio.ts';
+import { UiSounds } from '../audio/uiSounds.ts';
 import type { FrameScheduler } from '../core/gameLoop.ts';
 import { ActionState } from '../core/input/actions.ts';
 import { DEFAULT_KEY_BINDINGS, type KeyBindings } from '../core/input/keyBindings.ts';
@@ -13,6 +14,7 @@ import {
 } from '../core/visualSettings.ts';
 import { TRAINING_SCENARIO, type Scenario } from '../gameplay/trainingScenario.ts';
 import { TouchHelm } from '../ui/touchHelm.ts';
+import { safeLocalStorage, UiPreferenceStore } from '../ui/uiPreferences.ts';
 import { GameSession } from './gameSession.ts';
 
 export interface GameAppOptions {
@@ -45,6 +47,8 @@ export class GameApp implements Disposable {
   readonly #audio: GameAudio;
   readonly #keyboard: KeyboardInput;
   readonly #touchHelm: TouchHelm;
+  readonly #uiPrefs = new UiPreferenceStore(safeLocalStorage());
+  readonly #uiSounds: UiSounds;
   #session: GameSession | null = null;
   #quality: GraphicsQuality;
   #lighting: LightingPreset;
@@ -57,6 +61,10 @@ export class GameApp implements Disposable {
     this.#lighting = options.lighting ?? DEFAULT_LIGHTING_PRESET;
     const host = options.window ?? window;
     this.#audio = new GameAudio(host);
+    this.#uiSounds = new UiSounds({
+      master: () => this.#audio.settings,
+      ui: () => this.#uiPrefs.value.uiVolume,
+    });
     this.#keyboard = new KeyboardInput(
       this.actions,
       host,
@@ -68,6 +76,7 @@ export class GameApp implements Disposable {
     } catch (error) {
       this.#touchHelm.dispose();
       this.#keyboard.dispose();
+      this.#uiSounds.dispose();
       this.#audio.dispose();
       throw error;
     }
@@ -107,6 +116,7 @@ export class GameApp implements Disposable {
     this.#keyboard.setFreeCameraCapture(false);
     this.#touchHelm.dispose();
     this.#keyboard.dispose();
+    this.#uiSounds.dispose();
     this.#audio.dispose();
     this.actions.reset();
   }
@@ -133,9 +143,10 @@ export class GameApp implements Disposable {
       onLightingChange: (lighting) => {
         this.#lighting = lighting;
       },
-      onFreeRoamChange: (active) => {
-        this.#keyboard.setFreeCameraCapture(active);
-      },
+      onInputContextChange: (context) => this.#keyboard.setContext(context),
+      trigger: (action) => this.actions.trigger(action),
+      uiSounds: this.#uiSounds,
+      uiPreferences: this.#uiPrefs,
       debugVisible: this.#session === null ? (o.debugVisible ?? false) : false,
       navalSandbox: o.navalSandbox ?? false,
       webGLVersion: o.webGLVersion ?? 0,

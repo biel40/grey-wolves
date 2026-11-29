@@ -15,11 +15,18 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
 
 ## Working
 
+- Naval command interface (SH III/IV inspired, original art): command strip, ten stations, functional
+  telegraph/compass/depth gauge, bridge and periscope optics, chart, weapons, crew & damage, log,
+  comms log, time compression, night/emergency lighting. See [HUD](GAME_SYSTEMS.md#hud).
+
 - Naval testing sandbox (North Atlantic): procedural Type VIIC submarine (U 96, 4th patrol) with 4
   LODs, animated fittings (propellers, rudders, hydroplanes, periscopes, five outer torpedo shutters),
   PBR materials and off-main-thread Web Worker texture generation ([TYPE_VIIC_REFERENCE](TYPE_VIIC_REFERENCE.md)).
-- Static procedural WWII merchant cargo ship (`SS Northwood`) with wave buoyancy, simplified
-  oriented-box collision hull, impact scars and a procedural sinking presentation.
+- Procedural WWII merchant cargo ship (`SS Northwood`) with modular hull sections, weathered PBR
+  hull/superstructure/deck/damage textures with micro-detail maps, wave buoyancy, simplified
+  oriented-box collision hull, jagged 3D torpedo breaches, progressive structural breakup
+  (hull fracture in two, collapsing funnel/masts, blown hatches, floating lifeboats and 3D flotsam)
+  and procedural sinking presentation.
 - Gameplay foundering: mortally damaged ships sink after a configurable time and stop taking
   hits; further hits hurry them. See [naval effects](GAME_SYSTEMS.md#naval-effects).
 - Naval explosions and sinking: layered explosion VFX, seeded sinking variants, persistent smoke,
@@ -47,8 +54,10 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
 
 - Type VIIC hull lines and fitting coordinates are proportioned from photos rather than a lines
   plan; visual inspection and screenshot comparison still need the owner's browser review.
-- No periscope station, contacts, detection or combat (later milestones).
-- No time compression yet; the dive model stays stable at coarse steps (tested at 0.25 s).
+- Periscope and bridge are optical views only: no contacts, detection, fire-control solution or
+  hydrophone data; hull, battery, fuel, air, crew and damage are not simulated (UI says so).
+- No main/title menu, mission results or save/load exist; the boot screen is the loading screen.
+- Time compression ×1–×8 runs more fixed ticks per frame; it drops to ×1 on alarm dives and hits.
 - No licensed recorded valve, compressed-air or electric-motor sounds yet; dive audio uses the
   project's synthesized library (owner to source recordings; register via add-asset).
 - Waves move the boat only in rendering (heave/pitch/roll layer that fades with depth); the

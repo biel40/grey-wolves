@@ -39,10 +39,12 @@
   --focus: #e6cf8f;
   --panel-shadow: 0 2px 0 rgb(0 0 0 / 0.45), 0 6px 18px rgb(0 0 0 / 0.35);
 
-  --font-ui: 'Bahnschrift SemiCondensed', 'Bahnschrift', 'DIN Condensed', 'Roboto Condensed',
-    'Arial Narrow', system-ui, sans-serif;
-  --font-instrument: 'Bahnschrift Condensed', 'DIN Condensed', 'Roboto Condensed', 'Arial Narrow',
-    ui-monospace, monospace;
+  --font-ui:
+    'Bahnschrift SemiCondensed', 'Bahnschrift', 'DIN Condensed', 'Roboto Condensed', 'Arial Narrow',
+    system-ui, sans-serif;
+  --font-instrument:
+    'Bahnschrift Condensed', 'DIN Condensed', 'Roboto Condensed', 'Arial Narrow', ui-monospace,
+    monospace;
   --font-type: 'Courier Prime', 'American Typewriter', 'Courier New', ui-monospace, monospace;
 
   --gap: clamp(0.4rem, 1.2vmin, 0.85rem);
@@ -242,7 +244,9 @@ kbd {
   border: 1px solid #0b0d0c;
   background: rgb(10 12 11 / 0.82);
   color: #b9d7a4;
-  font: 0.75rem/1.45 ui-monospace, monospace;
+  font:
+    0.75rem/1.45 ui-monospace,
+    monospace;
   white-space: pre;
 }
 

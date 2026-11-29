@@ -1,8 +1,4 @@
-import {
-  DEPTH_ORDER_ACTIONS,
-  VIEW_ACTIONS,
-  type InputAction,
-} from './actions.ts';
+import { DEPTH_ORDER_ACTIONS, VIEW_ACTIONS, type InputAction } from './actions.ts';
 
 /**
  * Contextual input layers. The active station decides which actions a key may trigger, so
@@ -14,7 +10,11 @@ import {
  */
 export type InputContext = 'command' | 'optics' | 'freeRoam';
 
-const OPTICS_ONLY: ReadonlySet<InputAction> = new Set<InputAction>(['trainLeft', 'trainRight', 'opticZoom']);
+const OPTICS_ONLY: ReadonlySet<InputAction> = new Set<InputAction>([
+  'trainLeft',
+  'trainRight',
+  'opticZoom',
+]);
 const FREE_ROAM_BLOCKED: ReadonlySet<InputAction> = new Set<InputAction>([
   ...DEPTH_ORDER_ACTIONS,
   ...VIEW_ACTIONS,

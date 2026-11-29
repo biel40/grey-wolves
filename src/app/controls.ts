@@ -9,35 +9,75 @@ function key(bindings: KeyBindings, action: InputAction): string {
   return describeKeyCode(keyForAction(bindings, action) ?? '?');
 }
 
+/** Help rows [group, keys, description], derived from the active bindings. */
+export function helpReference(
+  bindings: KeyBindings,
+): ReadonlyArray<readonly [string, string, string]> {
+  const k = (...actions: InputAction[]): string => keys(bindings, ...actions);
+  return [
+    ['Helm', k('speedUp', 'speedDown'), 'Ordered speed up / down (1 kn steps)'],
+    ['Helm', k('turnPort', 'turnStarboard'), 'Ordered course port / starboard (5° steps)'],
+    ['Helm', k('depthUp', 'depthDown'), 'Ordered depth shallower / deeper'],
+    [
+      'Helm',
+      k(
+        'engineStop',
+        'engineAheadSlow',
+        'engineAheadHalf',
+        'engineAheadStandard',
+        'engineAheadFull',
+        'engineAheadFlank',
+      ),
+      'Telegraph: stop, ahead slow … flank',
+    ],
+    [
+      'Helm',
+      k('engineAsternSlow', 'engineAsternHalf', 'engineAsternStandard', 'engineAsternFull'),
+      'Telegraph: astern slow … full',
+    ],
+    ['Diving', k('orderSurface'), 'Surface'],
+    ['Diving', k('orderDive'), 'Dive (ordinary)'],
+    ['Diving', k('orderPeriscopeDepth'), 'Periscope depth'],
+    ['Diving', k('orderHoldDepth'), 'Hold the current depth'],
+    ['Diving', k('crashDive'), 'Alarm (crash) dive'],
+    ['Weapons', k('togglePeriscope'), 'Raise / lower the attack periscope'],
+    ['Weapons', k('toggleTorpedoDoor'), 'Open / close the outer torpedo doors'],
+    ['Weapons', k('launchTorpedo'), 'Fire the next bow tube (doors open)'],
+    ['Weapons', k('launchSternTorpedo'), 'Fire stern tube V (doors open)'],
+    ['Stations', k('help'), 'Controls reference'],
+    ['Stations', k('stationCommand'), 'Command room'],
+    ['Stations', k('stationPeriscope'), 'Attack periscope'],
+    ['Stations', k('stationBridge'), 'Bridge (surfaced only)'],
+    ['Stations', `${key(bindings, 'stationChart')} M`, 'Navigation chart'],
+    ['Stations', k('stationWeapons'), 'Torpedo management'],
+    ['Stations', k('stationCrew'), 'Crew & damage control'],
+    ['Stations', k('stationOrders'), 'Mission orders'],
+    ['Stations', k('stationLog'), "Captain's log"],
+    ['Stations', k('stationHydrophone'), 'Hydrophone'],
+    ['Stations', k('stationComms'), 'Communications history'],
+    ['Stations', k('toggleFreeRoam'), 'Free camera (press again to exit)'],
+    ['Optics', k('binoculars'), 'Binoculars (bridge)'],
+    ['Optics', k('opticZoom'), 'Magnification (bridge / periscope)'],
+    ['Optics', k('trainLeft', 'trainRight'), 'Train the optic (or drag; wheel zooms)'],
+    ['Camera', k('cycleCamera'), 'External follow camera: orbit / chase'],
+    [
+      'Camera',
+      `${k('speedUp', 'turnPort', 'speedDown', 'turnStarboard')} ${k('depthUp', 'depthDown')}`,
+      'Free camera: move / down / up',
+    ],
+    ['Camera', k('cameraBoost', 'cameraPrecision'), 'Free camera: fast / precise (wheel = speed)'],
+    ['Time & interface', k('tacticalPause'), 'Pause / resume (no menu)'],
+    ['Time & interface', k('timeSlower', 'timeFaster'), 'Time compression down / up'],
+    ['Time & interface', k('togglePause'), 'Close station, or pause menu'],
+    ['Time & interface', k('toggleHud'), 'Hide / show interface (F12 stays with the browser)'],
+    ['Time & interface', k('toggleIllumination'), 'Red night illumination'],
+    ['Time & interface', k('toggleDebug'), 'Performance overlay'],
+  ];
+}
+
 /** Rows for the pause-menu controls reference, derived from the active bindings. */
 export function controlsReference(bindings: KeyBindings): ReadonlyArray<readonly [string, string]> {
-  return [
-    [
-      keys(bindings, 'speedUp', 'speedDown'),
-      'Ordered speed up / down (or Free Roam forward / back)',
-    ],
-    [
-      keys(bindings, 'turnPort', 'turnStarboard'),
-      'Ordered heading port / starboard (or Free Roam strafe)',
-    ],
-    [
-      keys(bindings, 'depthUp', 'depthDown'),
-      'Ordered depth shallower / deeper (or Free Roam descend / ascend)',
-    ],
-    [keys(bindings, 'crashDive'), 'Alarm (crash) dive'],
-    [keys(bindings, 'togglePeriscope'), 'Raise / lower periscope'],
-    [keys(bindings, 'toggleTorpedoDoor'), 'Open / close outer bow and stern torpedo doors'],
-    [keys(bindings, 'launchTorpedo'), 'Launch bow test torpedo (requires open doors)'],
-    [keys(bindings, 'launchSternTorpedo'), 'Launch stern Tube V torpedo (requires open doors)'],
-    [keys(bindings, 'toggleFreeRoam'), 'Toggle Free Roam observation camera'],
-    [keys(bindings, 'cycleCamera'), 'Switch external follow camera (orbit / chase)'],
-    [
-      keys(bindings, 'cameraBoost', 'cameraPrecision'),
-      'Free Roam accelerated / precision movement (wheel adjusts base speed)',
-    ],
-    [keys(bindings, 'togglePause'), 'Pause / resume'],
-    [keys(bindings, 'toggleDebug'), 'Performance overlay'],
-  ];
+  return helpReference(bindings).map(([, keyText, text]) => [keyText, text] as const);
 }
 
 /** Compact hints for the HUD footer while controlling the submarine. */
@@ -46,15 +86,10 @@ export function keyHints(bindings: KeyBindings): ReadonlyArray<readonly [string,
     `${key(bindings, a)}/${key(bindings, b)}`;
   return [
     [pair('speedUp', 'speedDown'), 'Speed'],
-    [pair('turnPort', 'turnStarboard'), 'Heading'],
+    [pair('turnPort', 'turnStarboard'), 'Course'],
     [pair('depthUp', 'depthDown'), 'Depth'],
-    [key(bindings, 'crashDive'), 'Alarm dive'],
-    [key(bindings, 'togglePeriscope'), 'Periscope'],
-    [key(bindings, 'toggleTorpedoDoor'), 'Tube Doors'],
-    [key(bindings, 'launchTorpedo'), 'Bow Torp'],
-    [key(bindings, 'launchSternTorpedo'), 'Stern Torp'],
-    [key(bindings, 'toggleFreeRoam'), 'Free Roam'],
-    [key(bindings, 'cycleCamera'), 'Orbit/Chase'],
+    ['0–9', 'Telegraph'],
+    [key(bindings, 'help'), 'Help'],
   ];
 }
 
@@ -68,10 +103,7 @@ export function freeRoamKeyHints(bindings: KeyBindings): ReadonlyArray<readonly 
     [qe, 'Down/Up'],
     ['Mouse', 'Look'],
     [speedMod, 'Fast/Slow'],
-    ['Wheel', 'Speed'],
-    [key(bindings, 'toggleTorpedoDoor'), 'Tube Doors'],
-    [key(bindings, 'launchTorpedo'), 'Bow Torp'],
-    [key(bindings, 'launchSternTorpedo'), 'Stern Torp'],
+    [key(bindings, 'toggleHud'), 'Cinematic'],
     [key(bindings, 'toggleFreeRoam'), 'Exit Free Roam'],
   ];
 }

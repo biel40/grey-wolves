@@ -179,7 +179,11 @@ export class StationCamera {
     const eyeZ = view === 'bridge' ? c.bridgeEyeZ : c.periscopeEyeZ;
     this.#local.set(0, eyeY, eyeZ);
     this.#boat.computeWorldMatrix(true);
-    Vector3.TransformCoordinatesToRef(this.#local, this.#boat.getWorldMatrix(), this.camera.position);
+    Vector3.TransformCoordinatesToRef(
+      this.#local,
+      this.#boat.getWorldMatrix(),
+      this.camera.position,
+    );
     this.camera.rotation.set(-this.#pitchRad, headingRad + this.#bearingRad, 0);
   }
 
@@ -209,7 +213,10 @@ export class StationCamera {
       const scale = this.#config.dragRadPerPx / this.magnification;
       this.#bearingRad = wrapAngle(this.#bearingRad + (event.clientX - this.#dragX) * scale);
       const max = this.#config.maxPitchRad;
-      this.#pitchRad = Math.min(max, Math.max(-max, this.#pitchRad + (event.clientY - this.#dragY) * scale));
+      this.#pitchRad = Math.min(
+        max,
+        Math.max(-max, this.#pitchRad + (event.clientY - this.#dragY) * scale),
+      );
       this.#dragX = event.clientX;
       this.#dragY = event.clientY;
     });

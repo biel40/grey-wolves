@@ -11,6 +11,7 @@ import {
 import { hashSeed, type SinkingPhase } from '../naval/sinkingController.ts';
 import type { QualityProfile } from '../quality.ts';
 import { MerchantMaterialSet, MerchantShip, type PreviewDamage } from './merchantShip.ts';
+import { ShipDebrisPool } from './shipDebris.ts';
 
 /** Dev sandbox overrides applied to the test vessel (the first ship). */
 export interface NavalPreviewSettings {
@@ -28,6 +29,7 @@ export class NavalFleetRenderer {
   readonly #scene: Scene;
   readonly #naval: NavalEffects;
   readonly #merchantMaterials: MerchantMaterialSet;
+  readonly #debris: ShipDebrisPool;
   readonly #views = new Map<string, MerchantShip>();
   readonly #seenIds = new Set<string>();
   #lighting: LightingConfig;
@@ -47,6 +49,7 @@ export class NavalFleetRenderer {
     this.#naval = naval;
     this.#lighting = lighting;
     this.#merchantMaterials = new MerchantMaterialSet(scene, profile, isHeadless);
+    this.#debris = new ShipDebrisPool(scene, this.#merchantMaterials, naval);
   }
 
   get count(): number {
@@ -108,11 +111,14 @@ export class NavalFleetRenderer {
           this.#naval,
           profileForShipClass(ship.shipClass),
           meshName,
+          undefined,
+          this.#debris,
         );
         this.#views.set(ship.id, view);
       }
       view.update(ship, timeS, dtS);
     }
+    this.#debris.update(timeS, dtS);
 
     // Dispose views for any ships removed from the simulation.
     for (const [id, view] of this.#views) {
@@ -147,11 +153,12 @@ export class NavalFleetRenderer {
     this.testVessel?.setTimeScale(scale);
   }
 
-  /** Fresh test vessel: presentation, scars, smoke sources and all live effects released. */
+  /** Fresh test vessel: presentation, scars, smoke sources, 3D debris and all live effects released. */
   resetPreview(): void {
     const view = this.testVessel;
     if (!view) return;
     this.#naval.clear();
+    this.#debris.clear();
     view.setPreviewDamage('intact');
     view.resetPresentation();
   }
@@ -198,6 +205,7 @@ export class NavalFleetRenderer {
     this.#disposed = true;
     for (const view of this.#views.values()) view.dispose();
     this.#views.clear();
+    this.#debris.dispose();
     this.#merchantMaterials.dispose();
   }
 

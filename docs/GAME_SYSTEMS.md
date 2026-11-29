@@ -43,8 +43,18 @@ Observable behaviour per system. Numbers live in code: simulation limits and rat
 Keyboard bindings are reconfigurable (`KeyBindings`, keyed by `KeyboardEvent.code` with a `key`
 fallback; defaults in `src/core/input/keyBindings.ts`). Player-facing table: [README](../README.md#controls).
 
+- Contextual layers (`src/core/input/inputContext.ts`): `command`, `optics` (bridge/periscope:
+  arrows train, `Tab` zooms) and `freeRoam` (WASD/QE/Shift/Ctrl move the camera; Shift chords off).
+  A disabled action leaves the key to the browser. Full list: `helpReference` (`src/app/controls.ts`), shown with `F1`.
+- Conflict resolution: WASD/QE stay the helm; the suggested S/D/A/P depth orders are Shift chords
+  (`⇧S` surface, `⇧D` dive, `⇧A` hold, `⇧P` periscope depth); `P` keeps raising the periscope;
+  `C` stays the free camera; `F12` is left to the browser (HUD toggle is `I`); `M` mirrors `F5`
+  (reload). Telegraph: `0`–`5` stop…flank, `6`–`9` astern slow…full. `Backspace` pauses
+  without the menu; `+`/`−` time compression; `Esc` closes the open station first, then the menu.
+- Every key has an on-screen equivalent (stations, instruments, presets, context row).
 - Held helm keys repeat after a delay, deterministically per tick.
-- Input is ignored while a UI control has focus; held keys are released on blur and visibility change.
+- Input is ignored while a UI control has focus; held keys are released on blur, visibility change
+  and context switches. After a pointer interaction with the HUD focus returns to the canvas.
 - Touch devices (`pointer: coarse`) get an on-screen helm that emits the same semantic actions.
 - Gamepad: not implemented (later).
 
@@ -57,17 +67,40 @@ fallback; defaults in `src/core/input/keyBindings.ts`). Player-facing table: [RE
   with drag fallback), `Shift`/`Ctrl` fast/precision pace, wheel adjusts base speed, unrestricted
   above and below water with surface/underwater atmosphere switching; submarine helm inputs are
   isolated while the submarine keeps running.
-- Periscope (M2) and tactical chart / hydrophone (later) are future stations.
+- Station views (`src/rendering/stationCamera.ts`): bridge watch (eye above the bulwark, binoculars
+  7×, surfaced only) and attack periscope (eye rides the mast extension, 1.5× / 6×). Both are trained
+  with arrows or drag, zoom with `Tab`/wheel, and keep a level line of sight while the eye rides the
+  boat's heave, pitch and roll.
 
 ## HUD
 
-- Shows heading, speed (knots), depth, dive state, periscope toggle, torpedo shutter state/toggle,
-  remaining test torpedoes, camera mode (plus Free Roam pace), pause, and contextual key hints.
-- Shows the ordered value with an `ORD` label while it differs from the actual value.
-- Never relies on colour alone; scales with `clamp()` and respects safe areas.
-- Writes to the DOM only when a displayed value changes.
-- Pause menu: resume, restart scenario, display settings (graphics quality `low`/`medium`/`high`
-  and lighting `day`/`overcast`/`sunset`/`night`), controls. Debug overlay with `` ` `` or `?debug`.
+Naval command interface (Silent Hunter III art direction, SH IV ergonomics; original artwork):
+
+- Bottom command strip: ten station buttons (command room, bridge, periscope, chart, hydrophone,
+  weapons, crew, damage, log, free camera) with tooltips, key caps and disabled state; a
+  contextual row per station; three functional SVG instruments — engine telegraph (lever = order,
+  red pointer = actual speed), compass (needle = heading, brass marker = ordered course, drag to
+  order) and depth gauge (periscope band, amber/red bands from `maxDepthM`, drag to order, presets
+  Surf/Peri/Hold/Dive/Alarm); status lamps (drive, ballast, trim, alarm, depth limit); periscope and
+  tube-door toggles with torpedo counts; time controls (pause, ×1/×2/×4/×8, elapsed time).
+- Ordered and actual values are always separate (`ORD` readout, marker vs needle).
+- Not simulated, and shown as such rather than faked: hull, battery, fuel, compressed air, air
+  quality, silent running, contacts/detection, hydrophone data, crew, damage, radio, date.
+- Communications log (top left): timestamped crew reports derived from simulation transitions
+  (`src/ui/reports.ts`); order confirmations wait until the order settles; repeats fold to ×n;
+  collapsible, opacity slider, history (`F9`). The captain's log keeps the full journal.
+- Stations: periscope/bridge optics (mask, reticle, bearing ring, notepad, firing panel), chart
+  (own track, waypoints, ruler, notes, steer-to-waypoint, no contacts), weapons (tube schematic,
+  doors, firing interval), crew & damage (compartment schematic), hydrophone (shell), log (orders,
+  journal, patrol summary, radio), help (`F1`).
+- Illumination: standard, red night (`L` or pause menu, persisted) and emergency (automatic while
+  the simulation reports an alarm dive; steady, no flashing).
+- Modes: full, minimal (free camera), hidden (`I`). Responsive: desktop and landscape tablet
+  first; compact instruments and collapsible station row on short/narrow screens; portrait shows
+  an orientation hint. `prefers-reduced-motion` removes needle and panel transitions.
+- Writes to the DOM only when a displayed value changes; needles move by CSS transform.
+- Pause menu: resume, restart, display (quality, lighting), audio, interface (panel lights, UI sound
+  volume), controls. Debug overlay with `` ` `` or `?debug`.
 
 ## Art direction
 
@@ -98,13 +131,19 @@ never written back. Tuning: `src/rendering/naval/navalFxConfig.ts`; per-class lo
 - A torpedo impact raises a layered explosion at the struck side: a brief flash (point light on
   the hulls, warm glow on the sea), a shader water column (ballistic rise, ragged crown, curtain
   collapse, noise erosion), a thrown-water fringe whose landings raise secondary splashes, hanging
-  mist, a short fireball and smoke from the breach, a few debris fragments, an underwater bubble
-  cloud, and foam with a shock ring and ripples drawn by the ocean shader on the displaced surface.
-- Sinking (`SinkingController`): AFLOAT → DAMAGED (gameplay `damaged`: lists, stays afloat) →
-  UNSTABLE (`heavilyDamaged`: list grows, the hull rolls, lights flicker out) → SINKING (bow first,
-  stern first, even keel or capsize, seeded per ship; flooding accelerates into a final plunge,
-  the hull pivots) → SUBMERGED (the wreck settles to its rest depth, visible underwater). Phases
-  only move forward; further hits shudder the hull and hurry flooding but never reset it.
+  mist, a short fireball and smoke from the breach, 3D tumbling timber/crate/steel wreckage whose
+  buoyant pieces bob on the waves as flotsam, a jagged petaled 3D hull breach with an upward-fanning
+  scorch halo and smoldering inner glow, an underwater bubble cloud, and foam with a shock ring and
+  ripples drawn by the ocean shader on the displaced surface.
+- Sinking (`SinkingController`) and progressive structural breakup (`BreakupController`, tuning in
+  `BREAKUP_CONFIG`): AFLOAT → DAMAGED (gameplay `damaged`: lists, stays afloat) → UNSTABLE
+  (`heavilyDamaged`: list grows, the hull rolls, lights flicker out) → SINKING (bow first, stern
+  first, even keel or capsize, seeded per ship; flooding accelerates into a final plunge, cargo
+  hatches blow open or wash off, rigging snaps, funnel and masts collapse, lifeboats drop and float
+  free, engine boilers erupt with steam on flooding, and the hull girder cracks open exposing jagged
+  interior bulkheads before snapping cleanly in two) → SUBMERGED (the broken wreck settles to its
+  rest depth, visible underwater). Phases only move forward; further hits shudder the hull and hurry
+  flooding but never reset it.
 - Gameplay foundering (`src/simulation/ships.ts`, `DEFAULT_SHIP_DAMAGE_CONFIG`): a mortally
   damaged (`heavilyDamaged`) ship stays afloat for `founderS`, then becomes `sunk`: stopped and no
   longer a target, so torpedoes run over the wreck. Each further hit cuts the remaining time. The

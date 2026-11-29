@@ -108,23 +108,29 @@ describe('naval explosions and sinking (NullEngine, dev sandbox)', () => {
     expect(ship.isEnabled()).toBe(true);
     expect(ship.position.y).toBeLessThan(-20);
     expect(session.snapshot.ships[0]!.damageState).toBe('intact');
+    // Structural breakup occurred: rigging snapped during sinking.
+    const rigging = session.scene.getTransformNodeByName('merchantShip_rigging');
+    expect(rigging?.isEnabled()).toBe(false);
 
-    // Reset brings back a fresh vessel at the surface.
+    // Reset brings back a fresh vessel at the surface with intact rigging & reattached parts.
     button('reset').click();
     scheduler.frames(60 * 20, FRAME_MS);
     expect(session.shipPhase('merchant-1')).toBe('AFLOAT');
     expect(ship.position.y).toBeGreaterThan(-3);
+    expect(rigging?.isEnabled()).toBe(true);
   });
 
   it('AC-05: restarting releases every naval particle system, texture, mesh and light', () => {
     button('explode').click();
-    scheduler.frames(20, FRAME_MS);
+    button('sink').click();
+    scheduler.frames(60 * 6, FRAME_MS);
     const oldScene = app!.session!.scene;
     app!.restart();
     scheduler.frame(FRAME_MS);
     expect(oldScene.particleSystems).toHaveLength(0);
     expect(oldScene.textures.some((t) => t.name.startsWith('naval'))).toBe(false);
     expect(oldScene.getMeshByName('navalWaterPlumes')).toBeNull();
+    expect(oldScene.getMeshByName('merchantDebrisWood')).toBeNull();
     expect(oldScene.getLightByName('navalFlash')).toBeNull();
     expect(engine.scenes).toHaveLength(1);
     expect(navalSystems()).toBe(NAVAL_SYSTEMS);

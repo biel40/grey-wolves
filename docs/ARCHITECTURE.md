@@ -24,7 +24,7 @@ main.ts -> RenderEngine (one WebGL context) + GameApp (input devices, restarts) 
 | `src/simulation/` | Pure state, navigation, commands and config. No Babylon, DOM or audio.                                      |
 | `src/rendering/`  | Everything Babylon: engine, scene, displaced ocean, wake, lighting/IBL, Type VIIC (`uboat/`), camera rig.   |
 | `src/gameplay/`   | Scenarios (M1: training). Missions and AI arrive later.                                                     |
-| `src/ui/`         | DOM HUD, pause menu, helm controller, touch helm, debug overlay, PWA toast, units and formatting.           |
+| `src/ui/`         | Naval HUD (`hud.ts`), instruments, stations, crew reports, comms log, menus, helm, touch, formatting.       |
 | `tests/`          | `unit/`, `integration/` (real Babylon on `NullEngine` + happy-dom), `helpers/` (fake rAF, leaks).           |
 | `src/audio/`      | Gesture-unlocked Web Audio mixer, bundled MP3s and local audio preferences.                                 |
 
@@ -112,5 +112,9 @@ Simulation.step(dtSeconds, commands) -> SimulationSnapshot  // { tick, timeS, pa
   (`src/rendering/ships/merchantShip.ts`) and reuses `SinkingController` and `NavalEffects`.
 - **Dev-only UI:** import it dynamically inside an `import.meta.env.DEV` branch (as the naval
   sandbox in `GameSession` does) so production builds drop the code, CSS and precache entry.
-- **New station (periscope, chart):** a camera/view in `src/rendering/` plus its HUD in `src/ui/`;
-  station availability rules (e.g. periscope depth band) come from simulation config.
+- **New station:** add it to `STATIONS` (`src/ui/stations.ts`: camera, kind, key), a panel
+  implementing `StationPanel` in `src/ui/stationPanels.ts` (created lazily by `Hud`), and any
+  camera in `src/rendering/`. Availability comes only from the snapshot (`stationAvailability`).
+- **HUD contract:** `Hud` reads snapshots plus a reused `HudView` and acts only through `HudHost`
+  (actions via `ActionState.trigger`, or `Command`s via `GameSession.issue`); it never stores
+  simulation truth. Crew reports come from `ReportGenerator` (pure snapshot diffing).

@@ -31,3 +31,5 @@ Template:
 - [2026-11-28 Naval explosions and sinking](2026-11-28-naval-explosions-sinking.md)
 - [2026-11-28 Gameplay ship foundering](2026-11-28-ship-foundering.md)
 - [2026-11-28 Type VIIC authentic stern and PBR realism](2026-11-28-type-viic-stern-realism.md)
+- [2026-11-29 Naval UI/UX overhaul](2026-11-29-naval-ui-overhaul.md)
+- [2026-11-29 Merchant freighter visual overhaul and realistic structural breakup](2026-11-29-merchant-overhaul-and-breakup.md)

@@ -99,6 +99,19 @@ const K_SPLASH = 1;
 const K_SHIP = 2;
 const K_STEAM = 3;
 const K_PLUNGE = 4;
+const K_BURST = 5;
+const MAX_BURSTS = 12;
+
+export type StructuralBurstKind = 'crack' | 'snap' | 'boilerSteam';
+
+interface StructuralBurst {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  kind: StructuralBurstKind;
+  intensity: number;
+}
 
 /** Per-system spawn queue: which source the next emitted particle belongs to. */
 class SpawnQueue {
@@ -293,6 +306,7 @@ export class NavalEffects implements Disposable {
   readonly #flash: PointLight;
   readonly #explosions: Explosion[] = [];
   readonly #splashes: Splash[] = [];
+  readonly #bursts: StructuralBurst[] = [];
   readonly #ships: ShipEffectsEmitter[] = [];
   readonly #foam: FoamSlot[] = [];
   readonly #foamA: number[];
@@ -419,6 +433,9 @@ export class NavalEffects implements Disposable {
 
     for (let i = 0; i < cfg.maxExplosions; i++) this.#explosions.push(createExplosion());
     for (let i = 0; i < cfg.maxSplashes; i++) this.#splashes.push({ atS: -1, x: 0, z: 0, size: 0 });
+    for (let i = 0; i < MAX_BURSTS; i++) {
+      this.#bursts.push({ active: false, x: 0, y: 0, z: 0, kind: 'crack', intensity: 1 });
+    }
     for (let i = 0; i < cfg.maxFoamPatches; i++) {
       this.#foam.push({
         owner: 'free',
@@ -558,10 +575,36 @@ export class NavalEffects implements Disposable {
     this.#cue('explosion', ex.x, ex.hullY, ex.z, ex.deep ? 0.6 * ex.scale : ex.scale);
   }
 
+  /** Immediately schedules an ocean splash (falling funnel, hatch, lifeboat or 3D debris). */
+  spawnSplash(x: number, z: number, size: number): void {
+    if (this.#disposed) return;
+    this.#scheduleSplash(x, z, 0, clamp(size, 0.3, 2.6));
+  }
+
+  /** Queues a pooled structural breakup burst (hull crack/snap or flooding boiler steam). */
+  spawnStructuralBurst(
+    x: number,
+    y: number,
+    z: number,
+    kind: StructuralBurstKind,
+    intensity = 1,
+  ): void {
+    if (this.#disposed) return;
+    const slot = this.#bursts.find((b) => !b.active);
+    if (!slot) return;
+    slot.active = true;
+    slot.x = x;
+    slot.y = y;
+    slot.z = z;
+    slot.kind = kind;
+    slot.intensity = clamp(intensity, 0.3, 2);
+  }
+
   /** Releases every explosion, splash and particle (dev reset; ship emitters stay). */
   clear(): void {
     for (const ex of this.#explosions) if (ex.active) this.#endExplosion(ex);
     for (const s of this.#splashes) s.atS = -1;
+    for (const b of this.#bursts) b.active = false;
     for (const system of this.#systems) system.reset();
     this.#flash.intensity = 0;
     this.#flashExplosion = -1;
@@ -595,6 +638,9 @@ export class NavalEffects implements Disposable {
     for (const system of this.#systems) system.updateSpeed = step;
     for (const queue of this.#queues.values()) queue.clear();
     for (const sp of this.#splashes) if (sp.atS === -2) sp.atS = -1;
+    for (const b of this.#bursts)
+      if (!b.active) continue;
+      else if (b.intensity < 0) b.active = false;
     if (running) this.#clockS += simDtS;
 
     this.#plumes.begin();
@@ -616,6 +662,7 @@ export class NavalEffects implements Disposable {
     }
     if (running) {
       this.#emitSplashes();
+      this.#emitBursts();
       this.#emitShips(simDtS);
     }
     this.#updateFlash(flash);
@@ -748,6 +795,35 @@ export class NavalEffects implements Disposable {
       if (now - this.#lastSplashCueS > 0.12) {
         this.#lastSplashCueS = now;
         this.#cue('splash', sp.x, 0, sp.z, sp.size);
+      }
+    }
+  }
+
+  #emitBursts(): void {
+    for (let i = 0; i < this.#bursts.length; i++) {
+      const b = this.#bursts[i];
+      if (!b?.active || b.intensity <= 0) continue;
+      const intensity = b.intensity;
+      // Mark fired-this-frame (keeps coordinates intact until scene.render drains queues).
+      b.intensity = -intensity;
+      const lod = navalLodScale(this.#distanceTo(b.x, b.y, b.z), this.#lodDistanceScale);
+      const q = this.#quality * lod * intensity;
+      if (b.kind === 'boilerSteam') {
+        this.#queue(this.#mist).push(K_BURST, i, Math.max(4, 34 * q));
+        this.#queue(this.#bubbles).push(K_BURST, i, Math.max(6, 55 * q));
+        this.#cue('steam', b.x, b.y, b.z, Math.min(1.4, intensity));
+      } else if (b.kind === 'snap') {
+        this.#queue(this.#smoke).push(K_BURST, i, Math.max(3, 20 * q));
+        this.#queue(this.#mist).push(K_BURST, i, Math.max(3, 18 * q));
+        this.#queue(this.#bubbles).push(K_BURST, i, Math.max(8, 90 * q));
+        this.#queue(this.#debris).push(K_BURST, i, Math.max(2, 18 * q));
+        this.#cue('creak', b.x, b.y, b.z, Math.min(1.3, intensity));
+        this.#cue('plunge', b.x, 0, b.z, Math.min(1.1, intensity * 0.85));
+      } else {
+        this.#queue(this.#smoke).push(K_BURST, i, Math.max(2, 10 * q));
+        this.#queue(this.#debris).push(K_BURST, i, Math.max(1, 10 * q));
+        this.#queue(this.#bubbles).push(K_BURST, i, Math.max(4, 30 * q));
+        this.#cue('creak', b.x, b.y, b.z, Math.min(1.2, intensity));
       }
     }
   }
@@ -1108,6 +1184,34 @@ export class NavalEffects implements Disposable {
       this.#scaleParticle(this.#mist, 0.3 * sp.size);
       return;
     }
+    if (kind === K_BURST) {
+      const b = this.#bursts[queue.index];
+      if (!b) {
+        kill(p, out);
+        return;
+      }
+      const isSteam = b.kind === 'boilerSteam';
+      const spread = isSteam ? 4.5 : 6.0;
+      out.set(
+        b.x + (Math.random() - 0.5) * spread,
+        Math.max(
+          sampleWaveHeight(b.x, b.z, this.#timeS, this.#waves) + 0.6,
+          b.y + Math.random() * 2,
+        ),
+        b.z + (Math.random() - 0.5) * spread,
+      );
+      p.direction.set(
+        cfg.windXMps * 0.5 + (Math.random() - 0.5) * 3.5,
+        isSteam ? 5.5 + Math.random() * 6.5 : 2.2 + Math.random() * 4.0,
+        cfg.windZMps * 0.5 + (Math.random() - 0.5) * 3.5,
+      );
+      p.lifeTime = isSteam ? 4.5 + Math.random() * 4.5 : 3 + Math.random() * 3;
+      this.#scaleParticle(
+        this.#mist,
+        isSteam ? 0.9 + Math.random() * 0.7 : 0.65 + Math.random() * 0.45,
+      );
+      return;
+    }
     const e = this.#ships[queue.index];
     if (!e || (kind !== K_STEAM && kind !== K_PLUNGE)) {
       kill(p, out);
@@ -1164,6 +1268,26 @@ export class NavalEffects implements Disposable {
       );
       p.lifeTime = 7 + Math.random() * 7;
       this.#scaleParticle(system, 6 * Math.sqrt(s) * (0.7 + Math.random() * 0.6));
+      return;
+    }
+    if (kind === K_BURST) {
+      const b = this.#bursts[queue.index];
+      if (!b) {
+        kill(p, out);
+        return;
+      }
+      out.set(
+        b.x + (Math.random() - 0.5) * 7,
+        b.y + Math.random() * 2.5,
+        b.z + (Math.random() - 0.5) * 7,
+      );
+      p.direction.set(
+        cfg.windXMps * wind + (Math.random() - 0.5) * 2.5,
+        2.8 + Math.random() * 4.5,
+        cfg.windZMps * wind + (Math.random() - 0.5) * 2.5,
+      );
+      p.lifeTime = 7 + Math.random() * 7;
+      this.#scaleParticle(system, 5.2 + Math.random() * 3.5);
       return;
     }
     const e = kind === K_SHIP ? this.#ships[queue.index] : undefined;
@@ -1243,6 +1367,18 @@ export class NavalEffects implements Disposable {
         ex.z + Math.sin(a) * r,
       );
       size *= 1 + Math.random() * 1.8 * s;
+    } else if (kind === K_BURST) {
+      const b = this.#bursts[queue.index];
+      if (!b) {
+        kill(p, out);
+        return;
+      }
+      out.set(
+        b.x + (Math.random() - 0.5) * 10,
+        Math.min(-1.2, b.y - 2 - Math.random() * 6),
+        b.z + (Math.random() - 0.5) * 10,
+      );
+      size *= 1.3 + Math.random() * 1.6;
     } else {
       const e = this.#ships[queue.index];
       if (!e) {
@@ -1279,6 +1415,26 @@ export class NavalEffects implements Disposable {
   readonly #spawnDebris = (_world: Matrix, out: Vector3, p: Particle): void => {
     const queue = this.#queue(this.#debris);
     const kind = queue.next();
+    if (kind === K_BURST) {
+      const b = this.#bursts[queue.index];
+      if (!b) {
+        kill(p, out);
+        return;
+      }
+      const a = Math.random() * Math.PI * 2;
+      out.set(
+        b.x + (Math.random() - 0.5) * 5,
+        b.y + Math.random() * 2,
+        b.z + (Math.random() - 0.5) * 5,
+      );
+      const up = 3 + Math.random() * 9;
+      const side = 2 + Math.random() * 6;
+      p.direction.set(Math.cos(a) * side, up, Math.sin(a) * side);
+      const seaY = sampleWaveHeight(out.x, out.z, this.#timeS, this.#waves);
+      p.lifeTime = ballisticLandingS(up, Math.max(0.2, out.y - seaY), GRAVITY);
+      this.#scaleParticle(this.#debris, 0.55 + Math.random() * 0.65);
+      return;
+    }
     const ex = kind === K_EXPLOSION ? this.#explosions[queue.index] : undefined;
     if (!ex) {
       kill(p, out);

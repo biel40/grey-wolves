@@ -30,6 +30,8 @@ dropped ticks, GPU string.
 
 ## Measurements
 
-| Date | Hardware / browser | Resolution × DPR | FPS | Frame avg / max | Notes                                                                                    |
-| ---- | ------------------ | ---------------- | --- | --------------- | ---------------------------------------------------------------------------------------- |
-| —    | Not measured yet   |                  |     |                 | Needs visible browser check (Chrome remote debugging was unavailable during integration) |
+| Date       | Hardware / browser                            | Resolution × DPR | FPS | Frame avg / max                             | Notes                                                                                                                                 |
+| ---------- | --------------------------------------------- | ---------------- | --- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| —          | Not measured yet                              |                  |     |                                             | Needs visible browser check (Chrome remote debugging was unavailable during integration)                                              |
+| 2026-11-29 | Old HUD, hidden in-app pane (~1 FPS)          | 800×450          | —   | —                                           | 155 UI nodes; 3.1 DOM mutations per (throttled) frame while turning, accelerating and diving                                          |
+| 2026-11-29 | Naval HUD, NullEngine + happy-dom, 600 frames | —                | —   | 0.34 ms per full frame (sim + render + HUD) | 611 UI nodes (lazy station panels excluded); 1.0 DOM mutation per frame in the same manoeuvre. Real FPS still needs a visible browser |
