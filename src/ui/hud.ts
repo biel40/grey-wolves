@@ -3,6 +3,7 @@ import { keyLabel, type KeyBindings } from '../core/input/keyBindings.ts';
 import { DisposableBag, type Disposable } from '../core/lifecycle.ts';
 import type { SubmarineConfig } from '../simulation/config.ts';
 import { isSubmergedPhase } from '../simulation/diving.ts';
+import { isTorpedoDepthExceeded } from '../simulation/torpedoes.ts';
 import type {
   Command,
   DiveState,
@@ -33,6 +34,7 @@ import {
   formatSpeed,
   formatSternTorpedoCount,
   formatTorpedoCount,
+  formatTorpedoDepthLimitMessage,
   formatTorpedoDoorState,
   getPeriscopeStatus,
   headingDisplayUnits,
@@ -143,7 +145,7 @@ export class Hud implements Disposable {
   readonly #torpedoes: HTMLElement;
   readonly #sternTorpedo: HTMLElement;
   readonly #status: Record<
-    'propulsion' | 'ballast' | 'trim' | 'alarm' | 'depth',
+    'propulsion' | 'ballast' | 'trim' | 'sounding' | 'hull' | 'depth',
     { output: HTMLOutputElement; lamp: HTMLSpanElement }
   >;
   readonly #pauseButton: HTMLButtonElement;
@@ -166,6 +168,7 @@ export class Hud implements Disposable {
   #lastAtPeriscopeDepth = false;
   #lastPeriscopeStatus: PeriscopeStatus | null = null;
   #lastTorpedoDoor: TorpedoDoorState | null = null;
+  #lastTorpedoDepthLocked: boolean | null = null;
   #lastTorpedoes = -1;
   #lastSternTorpedoes = -1;
   #lastCameraLabel = '';
@@ -384,20 +387,13 @@ export class Hud implements Disposable {
       ),
       ballast: statusRow('Ballast', 'Main ballast flooded'),
       trim: statusRow('Trim', 'Hull trim angle (+ bow down)'),
-      alarm: statusRow('Alarm', 'Alarm (crash) dive in progress'),
-      depth: statusRow('Depth lim.', 'Depth relative to the configured test depth'),
+      sounding: statusRow('Seabed / UKC', 'Water depth beneath boat and under-keel clearance'),
+      hull: statusRow('Hull', 'Pressure hull structural integrity'),
+      depth: statusRow('Hull stress', 'Hydrostatic pressure load and structural stress warning'),
     };
-    const ns = document.createElement('div');
-    ns.className = 'status-row';
-    ns.append(lamp('off'), 'Hull·Batt·Fuel·Air');
-    const nsOut = document.createElement('output');
-    nsOut.textContent = 'n/s';
-    ns.append(nsOut);
-    setTip(
-      ns,
-      'Hull integrity, battery, fuel, compressed air and air quality are not simulated yet',
-    );
-    status.append(ns);
+    this.#status.sounding.output.dataset['hud'] = 'seabed-sounding';
+    this.#status.hull.output.dataset['hud'] = 'hull-integrity';
+    this.#status.depth.output.dataset['hud'] = 'hull-stress';
 
     const boat = document.createElement('div');
     boat.className = 'boat-block';
@@ -636,13 +632,33 @@ export class Hud implements Disposable {
       this.#periscope.dataset['state'] = scopeStatus;
       setPressed(this.#periscope, sub.periscopeRaised);
     }
-    if (sub.torpedoDoorState !== this.#lastTorpedoDoor) {
+    const torpedoDepthLocked = isTorpedoDepthExceeded(sub.depthM, this.#config);
+    if (
+      sub.torpedoDoorState !== this.#lastTorpedoDoor ||
+      torpedoDepthLocked !== this.#lastTorpedoDepthLocked
+    ) {
       this.#lastTorpedoDoor = sub.torpedoDoorState;
-      setText(this.#torpedoDoor, formatTorpedoDoorState(sub.torpedoDoorState));
-      this.#torpedoDoor.dataset['state'] = sub.torpedoDoorState.toLowerCase();
+      this.#lastTorpedoDepthLocked = torpedoDepthLocked;
+      const lockedClosed = torpedoDepthLocked && sub.torpedoDoorState === 'CLOSED';
+      setText(
+        this.#torpedoDoor,
+        lockedClosed ? 'Tube doors · locked' : formatTorpedoDoorState(sub.torpedoDoorState),
+      );
+      this.#torpedoDoor.dataset['state'] = lockedClosed
+        ? 'locked'
+        : sub.torpedoDoorState.toLowerCase();
+      this.#torpedoDoor.dataset['locked'] = String(torpedoDepthLocked);
+      setDisabled(this.#torpedoDoor, torpedoDepthLocked);
       setPressed(
         this.#torpedoDoor,
         sub.torpedoDoorState === 'OPEN' || sub.torpedoDoorState === 'OPENING',
+      );
+      setTip(
+        this.#torpedoDoor,
+        torpedoDepthLocked
+          ? formatTorpedoDepthLimitMessage(this.#config.maxTorpedoOperationalDepth)
+          : 'Open or close the outer torpedo doors',
+        torpedoDepthLocked ? undefined : keyLabel(this.#options.bindings, 'toggleTorpedoDoor'),
       );
     }
     if (sub.torpedoesRemaining !== this.#lastTorpedoes) {
@@ -911,31 +927,80 @@ export class Hud implements Disposable {
 
   #updateStatus(snapshot: SimulationSnapshot): void {
     const sub = snapshot.submarine;
+    const pressure = sub.pressure;
+    const seabed = sub.seabedContact;
     const submerged = isSubmergedPhase(snapshot.diveState);
     const moving = Math.abs(sub.speedMps) > 0.05;
-    const propulsion = moving ? (submerged ? 'E-motors' : 'Diesels') : 'Stopped';
+    const propulsion = pressure?.imploded
+      ? 'Offline'
+      : moving
+        ? submerged
+          ? 'E-motors'
+          : 'Diesels'
+        : 'Stopped';
     const ballast = Math.round(sub.dive.ballast * 100);
     const trim = Math.round(sub.dive.pitchDeg * 10) / 10;
+
+    const waterDepth = seabed ? Math.round(seabed.waterDepthM) : 0;
+    const ukc = seabed ? Math.round(seabed.underKeelClearanceM) : 0;
+    const grounded = Boolean(seabed?.grounded);
+    const soundingText = seabed
+      ? grounded
+        ? `${waterDepth}m · GND`
+        : `${waterDepth}m · ${ukc}m`
+      : '—';
+    const soundingLamp: LampState = grounded ? 'alert' : seabed && ukc <= 12 ? 'warn' : 'off';
+
+    const hullPct = pressure ? Math.round(pressure.hullIntegrity * 100) : 100;
+    const hullLamp: LampState = hullPct <= 45 ? 'alert' : hullPct < 80 ? 'warn' : 'ok';
+
+    const stressLevel = pressure?.stressLevel ?? 'none';
     const ratio = sub.depthM / this.#config.maxDepthM;
-    const depthState: LampState =
-      ratio >= this.#zones.alertFrom ? 'alert' : ratio >= this.#zones.warnFrom ? 'warn' : 'off';
-    const key = `${propulsion}|${ballast}|${trim}|${sub.dive.emergency}|${depthState}`;
+    const depthState: LampState = pressure
+      ? stressLevel === 'critical' || stressLevel === 'imploded' || stressLevel === 'dangerous'
+        ? 'alert'
+        : stressLevel === 'warning'
+          ? 'warn'
+          : 'off'
+      : ratio >= this.#zones.alertFrom
+        ? 'alert'
+        : ratio >= this.#zones.warnFrom
+          ? 'warn'
+          : 'off';
+    const stressText = pressure
+      ? stressLevel === 'none'
+        ? sub.dive.emergency
+          ? 'ALARM'
+          : 'normal'
+        : stressLevel === 'warning'
+          ? 'strain'
+          : stressLevel === 'dangerous'
+            ? 'danger'
+            : stressLevel === 'critical'
+              ? 'CRITICAL'
+              : 'LOST'
+      : depthState === 'off'
+        ? 'normal'
+        : depthState === 'warn'
+          ? 'deep'
+          : 'critical';
+
+    const key = `${propulsion}|${ballast}|${trim}|${soundingText}|${soundingLamp}|${hullPct}|${stressText}|${depthState}`;
     if (key === this.#lastStatusKey) return;
     this.#lastStatusKey = key;
     const s = this.#status;
     setText(s.propulsion.output, propulsion);
-    setLamp(s.propulsion.lamp, moving ? 'ok' : 'off');
+    setLamp(s.propulsion.lamp, pressure?.imploded ? 'alert' : moving ? 'ok' : 'off');
     setText(s.ballast.output, `${ballast}%`);
     setLamp(s.ballast.lamp, ballast > 2 ? 'on' : 'off');
     setText(s.trim.output, `${trim > 0 ? '+' : ''}${trim.toFixed(1)}°`);
     setLamp(s.trim.lamp, Math.abs(trim) >= 5 ? 'warn' : 'off');
-    setText(s.alarm.output, sub.dive.emergency ? 'ALARM' : '—');
-    setLamp(s.alarm.lamp, sub.dive.emergency ? 'alert' : 'off');
-    setText(
-      s.depth.output,
-      depthState === 'off' ? 'normal' : depthState === 'warn' ? 'deep' : 'critical',
-    );
-    setLamp(s.depth.lamp, depthState);
+    setText(s.sounding.output, soundingText);
+    setLamp(s.sounding.lamp, soundingLamp);
+    setText(s.hull.output, `${hullPct}%`);
+    setLamp(s.hull.lamp, hullLamp);
+    setText(s.depth.output, stressText);
+    setLamp(s.depth.lamp, sub.dive.emergency && depthState === 'off' ? 'alert' : depthState);
   }
 
   #renderHints(items: ReadonlyArray<readonly [string, string]>): void {

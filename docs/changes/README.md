@@ -37,3 +37,5 @@ Template:
 - [2026-11-29 Torpedo launch audiovisual polish & shutter dimension correction](2026-11-29-torpedo-launch-polish.md)
 - [2026-11-29 Torpedo impact marks at the waterline](2026-11-29-torpedo-scorch-waterline.md)
 - [2026-11-29 Torpedo impact, water explosion & ship physics overhaul](2026-11-29-torpedo-impact-overhaul.md)
+- [2026-11-30 Seabed, hydrostatic pressure & submarine implosion](2026-11-30-seabed-pressure-implosion.md)
+- [2026-11-30 Cinematic title screen and main theme](2026-11-30-title-screen.md)

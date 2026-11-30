@@ -345,10 +345,10 @@ export class MerchantShip implements NavalEntityView {
   readonly root: Mesh;
   readonly #scene: Scene;
   readonly #materials: MerchantMaterialSet;
-  readonly #naval: NavalEffects;
+  readonly #naval: NavalEffects | null;
   readonly #debris: ShipDebrisPool | null;
   readonly #waves: readonly WaveComponent[];
-  readonly #emitter: ShipEffectsEmitter;
+  readonly #emitter: ShipEffectsEmitter | null;
   readonly #partNodes = new Map<MerchantPartId, TransformNode>();
   readonly #basePivots = new Map<MerchantPartId, readonly [number, number, number]>();
   readonly #baseParents = new Map<MerchantPartId, TransformNode>();
@@ -408,7 +408,7 @@ export class MerchantShip implements NavalEntityView {
     state: NavalShipState,
     materials: MerchantMaterialSet,
     lighting: LightingConfig,
-    naval: NavalEffects,
+    naval: NavalEffects | null,
     profile: ShipClassProfile,
     meshName = 'merchantShip',
     waves: readonly WaveComponent[] = DEFAULT_WAVE_COMPONENTS,
@@ -424,7 +424,7 @@ export class MerchantShip implements NavalEntityView {
     const seed = hashSeed(state.id);
     this.#controller = new SinkingController(profile, seed);
     this.#breakup = new BreakupController(seed, this.#controller.variant);
-    this.#emitter = naval.createShipEmitter(profile);
+    this.#emitter = naval ? naval.createShipEmitter(profile) : null;
 
     const root = new Mesh(meshName, scene);
     root.isPickable = false;
@@ -510,8 +510,8 @@ export class MerchantShip implements NavalEntityView {
     }
 
     // Fire and smoke break out across the struck hold and deckhouse above the breach.
-    this.#emitter.addDamagePoint(side * 3.4, this.#profile.hull.deckM + 0.5, clampedZ);
-    this.#emitter.addDamagePoint(
+    this.#emitter?.addDamagePoint(side * 3.4, this.#profile.hull.deckM + 0.5, clampedZ);
+    this.#emitter?.addDamagePoint(
       side * 1.1,
       this.#profile.hull.deckM + 1.1,
       clamp(clampedZ + side * 4.5, -48, 48),
@@ -559,7 +559,7 @@ export class MerchantShip implements NavalEntityView {
   setPresentation(profile: ShipClassProfile, variant: SinkingVariant | undefined): void {
     this.#profile = profile;
     this.#forcedVariant = variant;
-    this.#emitter.profile = profile;
+    if (this.#emitter) this.#emitter.profile = profile;
     this.resetPresentation();
   }
 
@@ -579,7 +579,7 @@ export class MerchantShip implements NavalEntityView {
     const seed = hashSeed(this.id, this.#seedSalt);
     this.#controller = new SinkingController(this.#profile, seed, this.#forcedVariant);
     this.#breakup.reset(seed, this.#controller.variant);
-    this.#emitter.resetDamage();
+    this.#emitter?.resetDamage();
 
     // Restore every modular part back to its intact parent & pivot.
     for (const [id, node] of this.#partNodes) {
@@ -714,23 +714,25 @@ export class MerchantShip implements NavalEntityView {
     this.#updateBreachEmbers(timeS, scaledDt);
 
     const e = this.#emitter;
-    e.world.copyFrom(this.root.getWorldMatrix());
-    e.smoke = c.smoke;
-    e.fire = c.fire;
-    e.bubbles = c.bubbles;
-    e.foam = c.foam;
-    e.foamX = x + sinH * c.pivotZ;
-    e.foamZ = z + cosH * c.pivotZ;
-    e.headingRad = headingRad;
-    e.creaks = c.creakCount;
-    e.plunges = c.plungeCount;
+    if (e) {
+      e.world.copyFrom(this.root.getWorldMatrix());
+      e.smoke = c.smoke;
+      e.fire = c.fire;
+      e.bubbles = c.bubbles;
+      e.foam = c.foam;
+      e.foamX = x + sinH * c.pivotZ;
+      e.foamZ = z + cosH * c.pivotZ;
+      e.headingRad = headingRad;
+      e.creaks = c.creakCount;
+      e.plunges = c.plungeCount;
+    }
     this.#syncNavLights();
   }
 
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
-    this.#naval.releaseShipEmitter(this.#emitter);
+    if (this.#naval && this.#emitter) this.#naval.releaseShipEmitter(this.#emitter);
     // Explicitly dispose detached world-space nodes so unparented hatches/lifeboats never leak.
     for (const dp of this.#detachedParts) {
       if (dp.active) {
@@ -893,10 +895,10 @@ export class MerchantShip implements NavalEntityView {
     switch (ev.kind) {
       case 'crack':
       case 'snap':
-        this.#naval.spawnStructuralBurst(wx, wy, wz, ev.kind, ev.intensity);
+        this.#naval?.spawnStructuralBurst(wx, wy, wz, ev.kind, ev.intensity);
         if (ev.kind === 'snap') {
           // Expose burning/smoking interior cargo & machinery right at the torn fracture bulkhead.
-          this.#emitter.addDamagePoint(0, 3.6, ev.localZ);
+          this.#emitter?.addDamagePoint(0, 3.6, ev.localZ);
         }
         this.#debris?.spawnBurst(
           wx,
@@ -911,7 +913,7 @@ export class MerchantShip implements NavalEntityView {
         );
         break;
       case 'boilerSteam':
-        this.#naval.spawnStructuralBurst(wx, wy, wz, 'boilerSteam', ev.intensity);
+        this.#naval?.spawnStructuralBurst(wx, wy, wz, 'boilerSteam', ev.intensity);
         break;
       case 'funnelFall':
         this.#debris?.spawnBurst(wx, Math.max(2, wy), wz, 0, 0, 1, 0, 4, 0.55);
@@ -997,8 +999,8 @@ export class MerchantShip implements NavalEntityView {
     const p = funnelNode.getAbsolutePosition();
     if (p.y < 1.2) {
       this.#funnelSplashed = true;
-      this.#naval.spawnSplash(p.x, p.z, 2.3);
-      this.#naval.spawnStructuralBurst(p.x, 1.5, p.z, 'boilerSteam', 0.7);
+      this.#naval?.spawnSplash(p.x, p.z, 2.3);
+      this.#naval?.spawnStructuralBurst(p.x, 1.5, p.z, 'boilerSteam', 0.7);
     }
   }
 
@@ -1027,7 +1029,7 @@ export class MerchantShip implements NavalEntityView {
         if (dp.y <= waveY + (dp.isLifeboat ? 0.35 : 0.1)) {
           dp.inWater = true;
           const impactSpeed = Math.abs(dp.vy);
-          this.#naval.spawnSplash(
+          this.#naval?.spawnSplash(
             dp.x,
             dp.z,
             clamp(0.65 + impactSpeed * 0.08 + (dp.isLifeboat ? 0.45 : 0.25), 0.5, 2.0),

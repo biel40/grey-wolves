@@ -9,16 +9,19 @@ import {
   type GraphicsQuality,
   type LightingPreset,
 } from '../core/visualSettings.ts';
+import { DEFAULT_BATHYMETRY_CONFIG, type BathymetryConfig } from '../simulation/bathymetry.ts';
 import type { SimulationSnapshot, TorpedoDoorState } from '../simulation/types.ts';
 import { CameraRig, type CameraMode } from './cameraRig.ts';
 import { createPose, interpolatePose } from './coordinates.ts';
 import { Environment } from './environment.ts';
+import { ImplosionEffects } from './implosionFx.ts';
 import { getLightingConfig } from './lighting.ts';
 import { NavalEffects, type NavalAmbience, type NavalSoundSink } from './naval/navalEffects.ts';
 import { NavalSandbox } from './naval/navalSandbox.ts';
 import type { SinkingPhase } from './naval/sinkingController.ts';
 import { Ocean } from './ocean.ts';
 import { getQualityProfile } from './quality.ts';
+import { SeabedRenderer } from './seabed.ts';
 import { NavalFleetRenderer } from './ships/fleetRenderer.ts';
 import {
   TorpedoRenderer,
@@ -38,6 +41,7 @@ import {
   DEFAULT_DIVE_VISUAL_CONFIG,
   type UnderwaterBlend,
 } from './diveVisuals.ts';
+import { UnderwaterParticles } from './underwaterParticles.ts';
 import { SurfaceWake } from './wake.ts';
 import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight } from './waves.ts';
 
@@ -48,6 +52,7 @@ export interface GameRendererOptions {
   readonly attachCameraControls: boolean;
   readonly quality?: GraphicsQuality;
   readonly lighting?: LightingPreset;
+  readonly bathymetry?: BathymetryConfig;
   readonly torpedoTubeConfig?: Partial<TorpedoTubeAnimConfig>;
   readonly torpedoLaunchFxConfig?: TorpedoLaunchFxConfig;
 }
@@ -95,10 +100,13 @@ export class GameRenderer implements Disposable {
   readonly #isHeadless: boolean;
   readonly #environment: Environment;
   readonly #ocean: Ocean;
+  readonly #seabed: SeabedRenderer;
   readonly #submarine: Uboat;
   readonly #wake: SurfaceWake;
   readonly #diveEffects: DiveEffects;
-  readonly #waterBlend: UnderwaterBlend = { water: 0, light: 1 };
+  readonly #underwaterParticles: UnderwaterParticles;
+  readonly #implosionFx: ImplosionEffects;
+  readonly #waterBlend: UnderwaterBlend = { water: 0, light: 1, deep: 0 };
   readonly #naval: NavalEffects;
   readonly #fleet: NavalFleetRenderer;
   readonly #torpedoes: TorpedoRenderer;
@@ -141,9 +149,17 @@ export class GameRenderer implements Disposable {
     this.scene = scene;
 
     this.#ocean = new Ocean(scene, profile, lighting);
+    this.#seabed = new SeabedRenderer(
+      scene,
+      profile,
+      lighting,
+      options.bathymetry ?? DEFAULT_BATHYMETRY_CONFIG,
+    );
     this.#submarine = new Uboat(scene, profile, lighting, this.#isHeadless);
     this.#wake = new SurfaceWake(scene, profile, lighting);
     this.#diveEffects = new DiveEffects(scene, this.#submarine.mesh, profile, lighting);
+    this.#underwaterParticles = new UnderwaterParticles(scene, profile, lighting);
+    this.#implosionFx = new ImplosionEffects(scene, profile, lighting);
     this.#naval = new NavalEffects(scene, this.#ocean, profile, lighting);
     this.#fleet = new NavalFleetRenderer(
       scene,
@@ -165,6 +181,16 @@ export class GameRenderer implements Disposable {
       attachControls: options.attachCameraControls,
     });
     this.#environment = new Environment(scene, this.#cameraRig.camera.maxZ * 0.8, lighting);
+  }
+
+  /** Switches to an external cinematic orbit framing around the submarine (e.g. implosion). */
+  frameImplosionCinematic(): void {
+    this.#cameraRig.frameExternalCinematic();
+  }
+
+  /** Active procedural seabed chunks (diagnostics and tests). */
+  get seabedChunkCount(): number {
+    return this.#seabed.activeChunkCount;
   }
 
   /** Pooled dive effects (diagnostics and tests). */
@@ -328,8 +354,11 @@ export class GameRenderer implements Disposable {
     const profile = getQualityProfile(quality);
     this.#submarine.setQuality(profile, this.#isHeadless);
     this.#ocean.setQuality(profile);
+    this.#seabed.setQuality(profile);
     this.#wake.setQuality(profile);
     this.#diveEffects.setQuality(profile);
+    this.#underwaterParticles.setQuality(profile);
+    this.#implosionFx.setQuality(profile);
     this.#naval.setQuality(profile);
     this.#fleet.setQuality(profile);
     this.#torpedoes.setQuality(profile);
@@ -341,9 +370,12 @@ export class GameRenderer implements Disposable {
     const lighting = getLightingConfig(preset);
     this.#environment.applyLighting(lighting);
     this.#ocean.applyLighting(lighting);
+    this.#seabed.applyLighting(lighting);
     this.#submarine.applyLighting(lighting);
     this.#wake.applyLighting(lighting);
     this.#diveEffects.applyLighting(lighting);
+    this.#underwaterParticles.applyLighting(lighting);
+    this.#implosionFx.applyLighting(lighting);
     this.#naval.applyLighting(lighting);
     this.#fleet.applyLighting(lighting);
     this.#torpedoes.applyLighting(lighting);
@@ -384,7 +416,7 @@ export class GameRenderer implements Disposable {
       if (doorState === 'OPENING') {
         this.#tubes.openAll();
       } else if (doorState === 'CLOSING') {
-        this.#tubes.closeAll();
+        this.#tubes.forceCloseAll();
       }
     }
     this.#lastDoorState = doorState;
@@ -398,8 +430,28 @@ export class GameRenderer implements Disposable {
     }
     if (simDt > 0) this.#tubes.step(simDt);
 
-    // 2. Update submarine pose & independent tube meshes first so follow camera stays locked.
+    // 2. Update submarine pose, implosion deformation & independent tube meshes first so follow camera stays locked.
+    const pressure = current.submarine.pressure;
+    if (pressure?.imploded && !this.#implosionFx.triggered) {
+      this.#implosionFx.trigger(pose.x, -pose.depthM + 2.4, pose.z, pose.headingRad);
+    }
+    this.#implosionFx.update(pose.x, -pose.depthM + 2.4, pose.z, simDt);
+    this.#submarine.setImplosionDeformation(this.#implosionFx.collapseDeformation);
     this.#submarine.update(pose, timeS, simDt, this.#cameraRig.activePosition, this.#tubes.tubes);
+
+    // Subtle structural stress camera vibration (warning -> critical); stops after implosion.
+    const stressVib =
+      !current.paused && pressure && !pressure.imploded
+        ? pressure.stressLevel === 'critical'
+          ? 1.0
+          : pressure.stressLevel === 'dangerous'
+            ? 0.65
+            : pressure.stressLevel === 'warning'
+              ? 0.34
+              : 0
+        : 0;
+    this.#cameraRig.setStressVibration(stressVib);
+
     // 3. Update active camera (Free Roam or Orbit/Chase) before ocean/underwater checks.
     this.#cameraRig.update(
       pose.headingRad,
@@ -410,23 +462,32 @@ export class GameRenderer implements Disposable {
     );
     const camPos = this.#cameraRig.activePosition;
 
-    // 4. Transition surface <-> underwater atmosphere first so underwater VFX share current lighting.
+    // 4. Transition surface <-> underwater atmosphere first so underwater VFX & seabed share current lighting.
     const surfaceAtCam = sampleWaveHeight(camPos.x, camPos.z, timeS, DEFAULT_WAVE_COMPONENTS);
     const cameraDepthM = surfaceAtCam - camPos.y;
     const blend = computeUnderwaterBlend(cameraDepthM, this.#waterBlend);
-    this.#environment.setAtmosphere(
-      blend.water,
-      blend.light,
+    const extraFog = Math.min(
+      DEFAULT_DIVE_VISUAL_CONFIG.maxExtraUnderwaterFog,
       Math.max(0, cameraDepthM) * DEFAULT_DIVE_VISUAL_CONFIG.underwaterFogPerM,
     );
+    this.#environment.setAtmosphere(blend.water, blend.light, extraFog, blend.deep ?? 0);
     this.#ocean.setUnderwater(this.#cameraRig.isUnderwater(surfaceAtCam));
 
-    // 5. Re-centre high-detail ocean mesh on the camera in Free Roam, or on the boat in follow mode.
-    const oceanFocusX = this.#cameraRig.isFreeRoam ? camPos.x : pose.x;
-    const oceanFocusZ = this.#cameraRig.isFreeRoam ? camPos.z : pose.z;
-    this.#ocean.update(oceanFocusX, oceanFocusZ, timeS, camPos, cameraDepthM);
+    // 5. Re-centre ocean & procedural seabed chunks on the camera in Free Roam, or on the boat in follow mode.
+    const focusX = this.#cameraRig.isFreeRoam ? camPos.x : pose.x;
+    const focusZ = this.#cameraRig.isFreeRoam ? camPos.z : pose.z;
+    this.#ocean.update(focusX, focusZ, timeS, camPos, cameraDepthM);
+    this.#seabed.update(focusX, focusZ, timeS, camPos, blend.light);
     this.#wake.update(pose, this.#submarine.surfaceFactor, timeS, simDt);
     this.#diveEffects.update(pose, timeS, simDt);
+    this.#underwaterParticles.update(
+      camPos,
+      blend.water,
+      cameraDepthM,
+      blend.light,
+      current.submarine.seabedContact,
+      simDt,
+    );
 
     // 6. Update naval surface entities, active torpedoes, underwater launch FX and impact VFX.
     this.#fleet.update(current.ships, timeS, simDt);
@@ -481,7 +542,7 @@ export class GameRenderer implements Disposable {
 
     // Explosions, splashes, smoke, fire, bubbles and foam for everything updated above.
     this.#naval.update(timeS, simDt, camPos);
-    const shock = this.#naval.consumeShockImpulse();
+    const shock = this.#naval.consumeShockImpulse() + this.#implosionFx.consumeShockImpulse();
     if (shock > 0.01 && !current.paused) this.#cameraRig.addBlastShake(shock);
 
     const listener = this.#listener;
@@ -515,10 +576,13 @@ export class GameRenderer implements Disposable {
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
+    this.#implosionFx.dispose();
+    this.#underwaterParticles.dispose();
     this.#diveEffects.dispose();
     this.#torpedoes.dispose();
     this.#fleet.dispose();
     this.#naval.dispose();
+    this.#seabed.dispose();
     this.#submarine.dispose();
     this.#environment.dispose();
     this.#cameraRig.dispose();

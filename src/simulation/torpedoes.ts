@@ -1,4 +1,4 @@
-import type { SubmarineConfig } from './config.ts';
+import { DEFAULT_SUBMARINE_CONFIG, type SubmarineConfig } from './config.ts';
 import { DEG_TO_RAD, clamp, moveToward, normalizeHeadingDeg } from './math.ts';
 import { applyShipHit, testSegmentShipCollision } from './ships.ts';
 import type {
@@ -10,12 +10,28 @@ import type {
 } from './types.ts';
 
 /**
+ * Single authoritative check for the submarine's torpedo operational depth restriction.
+ * Uses actual simulated keel depth (never ordered/target depth).
+ */
+export function isTorpedoDepthExceeded(
+  depthM: number,
+  config: Pick<SubmarineConfig, 'maxTorpedoOperationalDepth'> = DEFAULT_SUBMARINE_CONFIG,
+): boolean {
+  return depthM >= config.maxTorpedoOperationalDepth;
+}
+
+/**
  * Initiates opening or closing the outer torpedo shutters.
+ * Opening is rejected at or below `maxTorpedoOperationalDepth`.
  * Requests during OPENING or CLOSING are ignored to prevent overlapping or
  * contradictory animations.
  */
-export function toggleTorpedoDoorState(state: SubmarineState): SubmarineState {
+export function toggleTorpedoDoorState(
+  state: SubmarineState,
+  config: Pick<SubmarineConfig, 'maxTorpedoOperationalDepth'> = DEFAULT_SUBMARINE_CONFIG,
+): SubmarineState {
   if (state.torpedoDoorState === 'CLOSED') {
+    if (isTorpedoDepthExceeded(state.depthM, config)) return state;
     return { ...state, torpedoDoorState: 'OPENING' };
   }
   if (state.torpedoDoorState === 'OPEN') {
@@ -24,11 +40,17 @@ export function toggleTorpedoDoorState(state: SubmarineState): SubmarineState {
   return state;
 }
 
-/** Advances the torpedo shutter animation and launch cooldown by one step. */
+/**
+ * Advances the torpedo shutter animation and launch cooldown by one step.
+ * If the actual simulated depth reaches or exceeds `maxTorpedoOperationalDepth` while doors
+ * are OPEN or OPENING, automatically initiates CLOSING from the current progress.
+ * Doors are never automatically reopened when ascending back above the threshold.
+ */
 export function stepTorpedoSystems(
   state: SubmarineState,
   config: SubmarineConfig,
   dtS: number,
+  currentDepthM = state.depthM,
 ): {
   readonly torpedoDoorState: TorpedoDoorState;
   readonly torpedoDoorProgress: number;
@@ -44,6 +66,13 @@ export function stepTorpedoSystems(
     config.torpedoDoorCloseDurationS > 0
       ? 1 / config.torpedoDoorCloseDurationS
       : config.torpedoDoorRatePerS;
+
+  if (
+    isTorpedoDepthExceeded(currentDepthM, config) &&
+    (doorState === 'OPEN' || doorState === 'OPENING')
+  ) {
+    doorState = 'CLOSING';
+  }
 
   if (doorState === 'OPENING') {
     progress = clamp(moveToward(progress, 1, openRate * dtS), 0, 1);
@@ -67,16 +96,32 @@ export function stepTorpedoSystems(
   return { torpedoDoorState: doorState, torpedoDoorProgress: progress, torpedoCooldownS };
 }
 
-/** True only when the exterior torpedo doors are fully OPEN, bow ammo remains, and cooldown elapsed. */
-export function canLaunchTorpedo(state: SubmarineState): boolean {
+/**
+ * True only when the submarine is above `maxTorpedoOperationalDepth`, exterior torpedo doors
+ * are fully OPEN, bow ammo remains, and launch cooldown has elapsed.
+ */
+export function canLaunchTorpedo(
+  state: SubmarineState,
+  config: Pick<SubmarineConfig, 'maxTorpedoOperationalDepth'> = DEFAULT_SUBMARINE_CONFIG,
+): boolean {
   return (
-    state.torpedoDoorState === 'OPEN' && state.torpedoesRemaining > 0 && state.torpedoCooldownS <= 0
+    !isTorpedoDepthExceeded(state.depthM, config) &&
+    state.torpedoDoorState === 'OPEN' &&
+    state.torpedoesRemaining > 0 &&
+    state.torpedoCooldownS <= 0
   );
 }
 
-/** True only when the exterior torpedo doors are fully OPEN, stern Tube V ammo remains, and cooldown elapsed. */
-export function canLaunchSternTorpedo(state: SubmarineState): boolean {
+/**
+ * True only when the submarine is above `maxTorpedoOperationalDepth`, exterior torpedo doors
+ * are fully OPEN, stern Tube V ammo remains, and launch cooldown has elapsed.
+ */
+export function canLaunchSternTorpedo(
+  state: SubmarineState,
+  config: Pick<SubmarineConfig, 'maxTorpedoOperationalDepth'> = DEFAULT_SUBMARINE_CONFIG,
+): boolean {
   return (
+    !isTorpedoDepthExceeded(state.depthM, config) &&
     state.torpedoDoorState === 'OPEN' &&
     state.sternTorpedoesRemaining > 0 &&
     state.torpedoCooldownS <= 0

@@ -29,6 +29,12 @@ export interface QualityProfile {
   readonly diveEffectsScale: number;
   /** Particle emission scale for naval explosions, smoke, fire and bubbles (budgets stay fixed). */
   readonly navalFxScale: number;
+  /** Seabed chunk grid radius (chunks from center along each axis). */
+  readonly seabedChunkRadius: number;
+  /** Near-LOD seabed mesh subdivisions per chunk side (must be divisible by 4 for 2:1 LOD stitching). */
+  readonly seabedNearSubdivisions: number;
+  /** Emission scale for suspended underwater particles and seabed sediment clouds. */
+  readonly underwaterParticlesScale: number;
 }
 
 export const QUALITY_PROFILES: Readonly<Record<GraphicsQuality, QualityProfile>> = Object.freeze({
@@ -45,6 +51,9 @@ export const QUALITY_PROFILES: Readonly<Record<GraphicsQuality, QualityProfile>>
     wetnessClearCoat: false,
     diveEffectsScale: 0.35,
     navalFxScale: 0.4,
+    seabedChunkRadius: 2,
+    seabedNearSubdivisions: 16,
+    underwaterParticlesScale: 0.35,
   }),
   medium: Object.freeze({
     id: 'medium',
@@ -59,6 +68,9 @@ export const QUALITY_PROFILES: Readonly<Record<GraphicsQuality, QualityProfile>>
     wetnessClearCoat: true,
     diveEffectsScale: 0.65,
     navalFxScale: 0.7,
+    seabedChunkRadius: 3,
+    seabedNearSubdivisions: 24,
+    underwaterParticlesScale: 0.65,
   }),
   high: Object.freeze({
     id: 'high',
@@ -73,6 +85,9 @@ export const QUALITY_PROFILES: Readonly<Record<GraphicsQuality, QualityProfile>>
     wetnessClearCoat: true,
     diveEffectsScale: 1,
     navalFxScale: 1,
+    seabedChunkRadius: 3,
+    seabedNearSubdivisions: 32,
+    underwaterParticlesScale: 1,
   }),
 });
 

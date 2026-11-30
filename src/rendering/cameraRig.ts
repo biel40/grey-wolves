@@ -44,6 +44,8 @@ export class CameraRig {
   #previousFollowMode: FollowCameraMode = 'orbit';
   #shakeAmp = 0;
   #shakeTimeS = 0;
+  #stressVib = 0;
+  #stressTimeS = 0;
   #shakeMode: CameraMode | null = null;
   #shakeX = 0;
   #shakeY = 0;
@@ -173,11 +175,30 @@ export class CameraRig {
     this.freeRoam.setPaused(paused);
   }
 
-  /** Adds a damped cinematic shockwave camera shake from a nearby torpedo detonation. */
+  /** Adds a damped cinematic shockwave camera shake from a nearby torpedo detonation or implosion. */
   addBlastShake(intensity: number): void {
     if (!(intensity > 0)) return;
     this.#shakeAmp = Math.min(1.5, this.#shakeAmp * 0.45 + intensity);
     this.#shakeTimeS = 0;
+  }
+
+  /** Sets subtle continuous structural stress vibration in [0, 1] (warning / dangerous / critical depth). */
+  setStressVibration(intensity: number): void {
+    this.#stressVib = Math.min(1, Math.max(0, intensity));
+  }
+
+  /** Switches cleanly to an external cinematic framing around the submarine (e.g. implosion). */
+  frameExternalCinematic(): void {
+    this.#clearShakeOffset();
+    if (this.#mode === 'freeRoam') {
+      this.#exitFreeRoam();
+    } else if (this.isStationView) {
+      this.#exitStation();
+    }
+    this.#mode = 'orbit';
+    this.#previousFollowMode = 'orbit';
+    this.camera.radius = Math.min(72, Math.max(42, this.camera.radius));
+    this.camera.beta = 1.48;
   }
 
   /** Per-frame update. Allocation-free. */
@@ -272,17 +293,35 @@ export class CameraRig {
   }
 
   #applyShakeOffset(dtS: number): void {
-    if (this.#shakeAmp <= 0) return;
-    this.#shakeTimeS += Math.max(0, dtS);
-    const env = this.#shakeAmp * Math.exp(-this.#shakeTimeS / 0.48);
-    if (env < 0.002) {
-      this.#shakeAmp = 0;
-      return;
+    let dx = 0;
+    let dy = 0;
+    const stepDt = Math.max(0, dtS);
+
+    if (this.#shakeAmp > 0) {
+      this.#shakeTimeS += stepDt;
+      const env = this.#shakeAmp * Math.exp(-this.#shakeTimeS / 0.48);
+      if (env < 0.002) {
+        this.#shakeAmp = 0;
+      } else {
+        const t = this.#shakeTimeS;
+        const scale = this.isStationView ? 0.008 : 0.015;
+        dx += env * scale * (Math.sin(t * 31) + 0.55 * Math.sin(t * 53 + 1.2));
+        dy += env * scale * 0.85 * (Math.sin(t * 24 + 0.7) + 0.5 * Math.sin(t * 47 + 2.1));
+      }
     }
-    const t = this.#shakeTimeS;
-    const scale = this.isStationView ? 0.008 : 0.015;
-    const dx = env * scale * (Math.sin(t * 31) + 0.55 * Math.sin(t * 53 + 1.2));
-    const dy = env * scale * 0.85 * (Math.sin(t * 24 + 0.7) + 0.5 * Math.sin(t * 47 + 2.1));
+
+    if (this.#stressVib > 0.01) {
+      this.#stressTimeS += stepDt;
+      const st = this.#stressTimeS;
+      // Restrained metallic hull shudder (subtle in warning, firm in critical, never arcade).
+      const amp = this.#stressVib * this.#stressVib * (this.isStationView ? 0.0022 : 0.0036);
+      const pulse = 0.65 + 0.35 * Math.sin(st * 4.3);
+      dx += amp * pulse * (Math.sin(st * 37) + 0.45 * Math.sin(st * 61 + 0.9));
+      dy += amp * pulse * 0.8 * (Math.sin(st * 29 + 1.4) + 0.4 * Math.sin(st * 53 + 2.3));
+    }
+
+    if (dx === 0 && dy === 0) return;
+
     if (this.#mode === 'freeRoam') {
       this.freeRoam.camera.rotation.x += dx;
       this.freeRoam.camera.rotation.y += dy;

@@ -33,6 +33,35 @@ export const AUDIO_CUES = {
 
 export type AudioCue = keyof typeof AUDIO_CUES;
 
+/** Title-screen theme, streamed (not decoded) because it is long. Credit in docs/ASSETS.md. */
+export const MENU_THEME = {
+  file: 'music/legionnaire-main-theme.mp3',
+  level: 0.8,
+  fadeInS: 4.4,
+  /** Fade when the player leaves the menu for a patrol. */
+  fadeOutS: 2.6,
+} as const;
+
+/** Title-screen atmospheric ambience & mechanical transition cues (existing local assets). */
+export const MENU_AUDIO = {
+  periscopeAmbience: {
+    file: 'sfx/submerged-hull.mp3',
+    level: 0.24,
+    fadeInS: 1.8,
+    fadeOutS: 0.9,
+  },
+  surfaceAmbience: {
+    file: 'sfx/atlantic-surface.mp3',
+    level: 0.24,
+    fadeInS: 1.6,
+    fadeOutS: 2.2,
+  },
+  periscopeTransition: {
+    file: 'sfx/torpedo/unlock.mp3',
+    level: 0.26,
+  },
+} as const;
+
 /** Listening perspective for torpedo & hull-conducted spatial audio shaping. */
 export type AudioPerspective = 'aboveWater' | 'underwater' | 'interior';
 
@@ -194,6 +223,9 @@ export const NAVAL_SOUNDS = [
   'torpedoDoorOpen',
   'torpedoDoorClose',
   'torpedoLaunch',
+  'hullStressDeform',
+  'seabedImpact',
+  'hullImplosion',
 ] as const;
 export type NavalSound = (typeof NAVAL_SOUNDS)[number];
 
@@ -257,6 +289,9 @@ export const NAVAL_AUDIO = {
     torpedoDoorOpen: { level: 0.82, refDistanceM: 34 },
     torpedoDoorClose: { level: 0.86, refDistanceM: 34 },
     torpedoLaunch: { level: 1.0, refDistanceM: 45 },
+    hullStressDeform: { level: 0.92, refDistanceM: 55 },
+    seabedImpact: { level: 1.15, refDistanceM: 60 },
+    hullImplosion: { level: 2.35, refDistanceM: 120 },
   },
   rolloff: 1,
   maxDistanceM: 8000,
@@ -285,6 +320,14 @@ export const NAVAL_AUDIO = {
   bubbleInAirShare: 0.25,
   ambienceTimeS: 0.4,
 } as const;
+
+/** Non-looping randomized cadence (seconds) for escalating pressure-hull structural stress sounds. */
+export const PRESSURE_AUDIO_CONFIG = Object.freeze({
+  warningIntervalS: [3.0, 5.8] as readonly [number, number],
+  dangerousIntervalS: [1.6, 3.4] as readonly [number, number],
+  criticalIntervalS: [0.65, 1.45] as readonly [number, number],
+  seabedImpactCooldownS: 0.85,
+});
 
 /** Inverse-distance gain (Web Audio `inverse` model) for a cue at `distanceM`. */
 export function navalDistanceGain(distanceM: number, refDistanceM: number): number {

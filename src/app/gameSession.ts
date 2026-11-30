@@ -32,8 +32,11 @@ import {
   type SubmarineConfig,
 } from '../simulation/config.ts';
 import { Simulation } from '../simulation/simulation.ts';
+import { isTorpedoDepthExceeded } from '../simulation/torpedoes.ts';
 import type { Command, SimulationSnapshot } from '../simulation/types.ts';
 import { DebugOverlay } from '../ui/debugOverlay.ts';
+import { formatTorpedoDepthLimitMessage } from '../ui/format.ts';
+import { GameOverOverlay, type GameOverChoice, type GameOverStats } from '../ui/gameOverOverlay.ts';
 import { HelmController } from '../ui/helmController.ts';
 import { Hud, type HudHost, type HudMode, type HudView } from '../ui/hud.ts';
 import type { NavalSandboxControls, NavalSandboxPanel } from '../ui/navalSandboxPanel.ts';
@@ -76,9 +79,27 @@ export interface GameSessionDeps {
   readonly gpuDescription?: string;
   /** Element to focus after menus close so the keyboard reaches the game again. */
   readonly focusTarget?: HTMLElement;
+  /** Optional vessel hull-resistance seed override (defaults to scenario seed or deterministic default). */
+  readonly vesselSeed?: number;
+  /** Start paused with the scenario menu open (used when returning to menu from Game Over). */
+  readonly startInMenu?: boolean;
+  /** Development builds only: show the depth/pressure testing scenario panel (`?depthtest`). */
+  readonly depthTestPanel?: boolean;
+  /** Callback invoked when the dev depth-test panel applies a fresh scenario configuration. */
+  readonly onScenarioOverride?: (scenario: Scenario) => void;
+  /** Called only when torpedo controls cross the operational depth lock threshold (for TouchHelm). */
+  readonly onTorpedoDepthLockChange?: (locked: boolean, reason: string) => void;
   readonly onRestartRequested: () => void;
+  /** A title screen exists: the pause menu offers to return to it. */
+  readonly mainMenu?: boolean;
+  readonly onReturnToMenuRequested?: () => void;
   readonly onFatalError: (error: unknown) => void;
 }
+
+/** Seconds of external cinematic view after implosion before the fade to black starts. */
+export const GAME_OVER_CINEMATIC_S = 2.6;
+/** Duration of the fade to black before presenting the SUBMARINE LOST modal. */
+export const GAME_OVER_FADE_S = 1.4;
 
 /**
  * One playthrough of a scenario: simulation + renderer + HUD + menus + loop.
@@ -94,6 +115,7 @@ export class GameSession implements Disposable {
   readonly #helm: HelmController;
   readonly #hud: Hud;
   readonly #pauseMenu: PauseMenu;
+  readonly #gameOver: GameOverOverlay;
   readonly #debug: DebugOverlay;
   readonly #pending: Command[] = [];
   readonly #commandBuffer: Command[] = [];
@@ -102,6 +124,11 @@ export class GameSession implements Disposable {
   #current: SimulationSnapshot;
   #sandboxPanel: NavalSandboxPanel | null = null;
   #disposed = false;
+  #implosionActive = false;
+  #implosionElapsedS = 0;
+  #gameOverShown = false;
+  #lastTorpedoDepthLocked: boolean | null = null;
+  #lastTorpedoDepthWarnS = Number.NEGATIVE_INFINITY;
   readonly #prefs: UiPreferenceStore;
   readonly #view: HudView = {
     cameraMode: 'orbit',
@@ -125,10 +152,13 @@ export class GameSession implements Disposable {
     const bindings = deps.bindings ?? DEFAULT_KEY_BINDINGS;
     const audio = deps.audio;
 
+    const bathymetry = deps.scenario.bathymetry ?? config.bathymetry;
+    const vesselSeed = deps.scenario.vesselSeed ?? deps.vesselSeed ?? 96;
     this.simulation = new Simulation(
       deps.scenario.initialSubmarine,
       config,
       deps.scenario.initialShips,
+      { bathymetry, vesselSeed },
     );
     this.#previous = this.simulation.snapshot;
     this.#current = this.simulation.snapshot;
@@ -140,6 +170,7 @@ export class GameSession implements Disposable {
         new GameRenderer(deps.engine, {
           fixedDtS,
           attachCameraControls: deps.attachCameraControls ?? true,
+          bathymetry,
           ...(deps.quality ? { quality: deps.quality } : {}),
           ...(deps.lighting ? { lighting: deps.lighting } : {}),
         }),
@@ -186,7 +217,14 @@ export class GameSession implements Disposable {
               deps.uiSounds?.play('click');
             },
           },
+          allowMainMenu: Boolean(deps.mainMenu && deps.onReturnToMenuRequested),
           onClose: this.#onMenuClosed,
+        }),
+      );
+      this.#gameOver = this.#bag.use(
+        new GameOverOverlay(deps.uiRoot, {
+          scenarioTitle: deps.scenario.title,
+          onChoice: this.#onGameOverChoice,
         }),
       );
       this.#debug = this.#bag.use(
@@ -218,10 +256,37 @@ export class GameSession implements Disposable {
         this.#mountNavalSandbox(NavalSandboxPanel),
       );
     }
+    if (import.meta.env.DEV && deps.depthTestPanel && deps.onScenarioOverride) {
+      const onApply = deps.onScenarioOverride;
+      void import('../ui/depthTestPanel.ts').then(({ DepthTestPanel }) => {
+        if (this.#disposed) return;
+        this.#bag.use(
+          new DepthTestPanel(
+            this.#deps.uiRoot,
+            {
+              initialBathymetry: bathymetry,
+              initialDepthM: this.#current.submarine.depthM,
+              initialHullIntegrity: this.#current.submarine.pressure?.hullIntegrity ?? 1,
+              onApply,
+            },
+            () => this.#deps.focusTarget?.focus({ preventScroll: true }),
+          ),
+        );
+      });
+    }
 
     this.#hud.setTimeScaleLimits(false, TIME_COMPRESSION_RATES.length > 1);
+    this.#syncTorpedoDepthLock();
     this.#updateHud();
+    if (deps.startInMenu) {
+      this.setPaused(true, true);
+    }
     this.loop.start();
+  }
+
+  /** True once the Game Over modal screen has been displayed. */
+  get isGameOver(): boolean {
+    return this.#gameOverShown;
   }
 
   /** Live naval explosions (diagnostics and tests). */
@@ -289,6 +354,10 @@ export class GameSession implements Disposable {
   /** Queues a simulation command from an on-screen control (ignored while paused). */
   issue(command: Command): void {
     if (this.#disposed || this.#current.paused) return;
+    if (this.#isRejectedTorpedoCommand(command)) {
+      this.#notifyTorpedoDepthExceeded();
+      return;
+    }
     this.#pending.push(command);
   }
 
@@ -340,18 +409,30 @@ export class GameSession implements Disposable {
   /** Queues a torpedo shutter open/close toggle for the next simulation tick. */
   toggleTorpedoDoor(): void {
     if (this.#disposed || this.#current.paused) return;
+    if (this.#isRejectedTorpedoCommand({ type: 'toggleTorpedoDoor' })) {
+      this.#notifyTorpedoDepthExceeded();
+      return;
+    }
     this.#pending.push({ type: 'toggleTorpedoDoor' });
   }
 
   /** Queues a bow test torpedo launch order for the next simulation tick. */
   launchTorpedo(): void {
     if (this.#disposed || this.#current.paused) return;
+    if (this.#isRejectedTorpedoCommand({ type: 'launchTorpedo' })) {
+      this.#notifyTorpedoDepthExceeded();
+      return;
+    }
     this.#pending.push({ type: 'launchTorpedo' });
   }
 
   /** Queues a stern (Tube V) test torpedo launch order for the next simulation tick. */
   launchSternTorpedo(): void {
     if (this.#disposed || this.#current.paused) return;
+    if (this.#isRejectedTorpedoCommand({ type: 'launchSternTorpedo' })) {
+      this.#notifyTorpedoDepthExceeded();
+      return;
+    }
     this.#pending.push({ type: 'launchSternTorpedo' });
   }
 
@@ -363,29 +444,58 @@ export class GameSession implements Disposable {
   }
 
   readonly #tick = (dtS: number): void => {
+    const imploded = Boolean(this.#current.submarine.pressure?.imploded);
     const helmCommands = this.#helm.update(this.#deps.input, this.#current, dtS, {
-      suppressHelm: this.#renderer.isFreeRoam,
+      suppressHelm: this.#renderer.isFreeRoam || imploded,
     });
-    let commands: readonly Command[] = helmCommands;
+    let commands: readonly Command[] = imploded ? [] : helmCommands;
     if (this.#pending.length > 0) {
       const buffer = this.#commandBuffer;
       buffer.length = 0;
-      buffer.push(...this.#pending, ...helmCommands);
+      buffer.push(...this.#pending, ...(imploded ? [] : helmCommands));
       this.#pending.length = 0;
       commands = buffer;
     }
+    if (!this.#current.paused && !imploded && commands.length > 0) {
+      for (let i = 0; i < commands.length; i++) {
+        const cmd = commands[i];
+        if (cmd && this.#isRejectedTorpedoCommand(cmd)) {
+          this.#notifyTorpedoDepthExceeded();
+          break;
+        }
+      }
+    }
     this.#previous = this.#current;
     this.#current = this.simulation.step(dtS, commands);
+    if (
+      !this.#current.paused &&
+      (this.#previous.submarine.torpedoDoorState === 'OPEN' ||
+        this.#previous.submarine.torpedoDoorState === 'OPENING') &&
+      this.#current.submarine.torpedoDoorState === 'CLOSING' &&
+      isTorpedoDepthExceeded(this.#current.submarine.depthM, this.simulation.config)
+    ) {
+      this.#lastTorpedoDepthWarnS = this.#current.timeS;
+      this.#deps.uiSounds?.play('relay');
+    }
+    this.#syncTorpedoDepthLock();
     this.#deps.audio?.update(this.#current);
   };
 
   readonly #frame = (alpha: number, frameDtS: number): void => {
     if (this.#disposed) return;
     const input = this.#deps.input;
-    this.#handleInput(input);
-    this.#syncStation();
+    this.#updateImplosionSequence(frameDtS);
+    if (!this.#implosionActive) {
+      this.#handleInput(input);
+      this.#syncStation();
+    }
 
-    if (this.#current.paused && this.#openMenuOnPause && !this.#pauseMenu.isOpen) {
+    if (
+      !this.#implosionActive &&
+      this.#current.paused &&
+      this.#openMenuOnPause &&
+      !this.#pauseMenu.isOpen
+    ) {
       this.#openMenuOnPause = false;
       this.#pauseMenu.open();
     }
@@ -535,11 +645,104 @@ export class GameSession implements Disposable {
     view.magnification = renderer.opticMagnification;
     view.binoculars = renderer.binoculars;
     view.timeScale = this.loop.timeScale;
-    const illumination = this.#current.submarine.dive.emergency
-      ? 'emergency'
-      : this.#prefs.value.illumination;
+    const stressLevel = this.#current.submarine.pressure?.stressLevel;
+    const emergencyLight =
+      this.#current.submarine.dive.emergency ||
+      stressLevel === 'dangerous' ||
+      stressLevel === 'critical';
+    const illumination = emergencyLight ? 'emergency' : this.#prefs.value.illumination;
     this.#hud.update(this.#current, view, this.#hudMode, illumination);
   }
+
+  /** True when `command` is a torpedo open/launch attempt blocked by actual depth >= operational limit. */
+  #isRejectedTorpedoCommand(command: Command): boolean {
+    const sub = this.#current.submarine;
+    if (sub.pressure?.imploded) return false;
+    if (!isTorpedoDepthExceeded(sub.depthM, this.simulation.config)) return false;
+    if (command.type === 'launchTorpedo' || command.type === 'launchSternTorpedo') return true;
+    return command.type === 'toggleTorpedoDoor' && sub.torpedoDoorState === 'CLOSED';
+  }
+
+  /** Emits the contextual depth-limit alert and mechanical lock-out sound with anti-spam cooldown. */
+  #notifyTorpedoDepthExceeded(): void {
+    const t = this.#current.timeS;
+    if (t - this.#lastTorpedoDepthWarnS < 2.5) return;
+    this.#lastTorpedoDepthWarnS = t;
+    this.#deps.uiSounds?.play('relay');
+    this.#hud.report(
+      'Torpedo room',
+      formatTorpedoDepthLimitMessage(this.simulation.config.maxTorpedoOperationalDepth),
+      t,
+      'alert',
+    );
+  }
+
+  /** Synchronizes touch torpedo control locks strictly on state transitions (zero per-frame calls). */
+  #syncTorpedoDepthLock(): void {
+    const locked = isTorpedoDepthExceeded(this.#current.submarine.depthM, this.simulation.config);
+    if (locked === this.#lastTorpedoDepthLocked) return;
+    this.#lastTorpedoDepthLocked = locked;
+    this.#deps.onTorpedoDepthLockChange?.(
+      locked,
+      formatTorpedoDepthLimitMessage(this.simulation.config.maxTorpedoOperationalDepth),
+    );
+  }
+
+  /** Drives the 5-step catastrophic submarine loss -> cinematic -> fade -> Game Over sequence. */
+  #updateImplosionSequence(frameDtS: number): void {
+    const pressure = this.#current.submarine.pressure;
+    if (!pressure?.imploded) return;
+
+    if (!this.#implosionActive) {
+      this.#implosionActive = true;
+      this.#implosionElapsedS = 0;
+      this.#setTimeIndex(0);
+      this.#helm.reset();
+      if (this.#pauseMenu.isOpen) this.#pauseMenu.element.close();
+      this.#station = 'command';
+      this.#hudMode = 'hidden';
+      this.#deps.onInputContextChange?.('command');
+      this.#renderer.frameImplosionCinematic();
+    }
+
+    if (this.#gameOverShown) return;
+    this.#implosionElapsedS += Math.max(0, frameDtS);
+
+    if (this.#implosionElapsedS > GAME_OVER_CINEMATIC_S) {
+      const fadeProgress = (this.#implosionElapsedS - GAME_OVER_CINEMATIC_S) / GAME_OVER_FADE_S;
+      this.#gameOver.setFade(fadeProgress);
+      if (fadeProgress >= 1) {
+        this.#gameOverShown = true;
+        this.#pending.push({ type: 'pause', paused: true });
+        this.#gameOver.show(this.#collectGameOverStats());
+      }
+    }
+  }
+
+  #collectGameOverStats(): GameOverStats {
+    const snap = this.#current;
+    const implosion = snap.submarine.pressure?.implosion;
+    const sunkShips = snap.ships.filter((s) => s.damageState === 'sunk');
+    const tonnageSunkGrt = sunkShips.reduce((acc, s) => acc + (s.tonnageGrt ?? 0), 0);
+    return {
+      cause: implosion?.cause ?? 'pressureHullFailure',
+      maxDepthReachedM: snap.patrol?.maxDepthReachedM ?? snap.submarine.depthM,
+      collapseDepthM: implosion?.depthM ?? snap.submarine.depthM,
+      patrolDurationS: implosion?.timeS ?? snap.timeS,
+      distanceTravelledM: snap.patrol?.distanceTravelledM ?? 0,
+      shipsSunk: sunkShips.length,
+      tonnageSunkGrt,
+    };
+  }
+
+  readonly #onGameOverChoice = (choice: GameOverChoice): void => {
+    if (this.#disposed) return;
+    if (choice === 'menu' && this.#deps.onReturnToMenuRequested) {
+      this.#deps.onReturnToMenuRequested();
+      return;
+    }
+    this.#deps.onRestartRequested();
+  };
 
   #listeningPerspective(): AudioPerspective {
     // Interior submarine stations hear hull-conducted mechanisms and damped external water.
@@ -688,11 +891,15 @@ export class GameSession implements Disposable {
       this.#deps.onRestartRequested();
       return;
     }
+    if (choice === 'menu' && this.#deps.onReturnToMenuRequested) {
+      this.#deps.onReturnToMenuRequested();
+      return;
+    }
     this.setPaused(false);
   };
 
   readonly #onVisibilityChange = (): void => {
-    if (document.hidden) {
+    if (document.hidden && !this.#implosionActive) {
       // Brief: pause when the tab is hidden and avoid time jumps on return.
       this.setPaused(true, true);
     }

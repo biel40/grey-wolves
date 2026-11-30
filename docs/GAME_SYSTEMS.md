@@ -77,6 +77,24 @@ fallback; defaults in `src/core/input/keyBindings.ts`). Player-facing table: [RE
   with arrows or drag, zoom with `Tab`/wheel, and keep a level line of sight while the eye rides the
   boat's heave, pitch and roll.
 
+## Title screen
+
+- `src/ui/mainMenu.ts` + `src/rendering/menuScene.ts` (off with `?skipmenu`, `?navalfx`,
+  `?depthtest`). Two-shot overcast early-morning North Atlantic 3D sequence inside one preloaded
+  scene (`PERISCOPE_IDLE` → `CINEMATIC_TRANSITION` → `SUBMARINE_REVEAL` → `MAIN_MENU_IDLE`),
+  reusing the canonical in-game WWII merchant cargo ship (`MerchantShip` with funnel smoke),
+  Type VIIC (`Uboat`), displaced `Ocean`, `Environment`, `SurfaceWake` and subtle rain, with a
+  matching 2D Canvas fallback (`src/ui/titleBackdrop.ts`) on `low` quality or when 3D
+  initialization fails; respects `prefers-reduced-motion`.
+- Gate & transition: opens with a black fade-in (`TITLE_TIMING.introFadeInS`) onto the circular
+  periscope mask and etched reticle tracking the merchant ship while `"Legionnaire"` (`MENU_THEME`)
+  and ocean ambience start on load (retrying on first gesture if autoplay is blocked). Any input
+  contracts the iris shut to hide the camera switch, plays the mechanical cue, keeps the theme
+  uninterrupted and crossfades to surface ambience as the iris opens onto the Type VIIC and
+  left-aligned navigation (Begin patrol, Options, Credits); pause and Game Over skip the gate.
+- Begin patrol: theme and ambience fade, dive klaxon plays, menu 3D scene disposes cleanly before
+  the patrol scene is created under the blackout, then the blackout lifts (`TITLE_TIMING`).
+
 ## HUD
 
 Naval command interface (Silent Hunter III art direction, SH IV ergonomics; original artwork):

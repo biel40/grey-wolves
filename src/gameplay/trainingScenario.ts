@@ -1,3 +1,4 @@
+import { DEFAULT_BATHYMETRY_CONFIG, type BathymetryConfig } from '../simulation/bathymetry.ts';
 import { DEFAULT_SUBMARINE_CONFIG } from '../simulation/config.ts';
 import { createDiveDynamics } from '../simulation/diving.ts';
 import { createMerchantShip } from '../simulation/ships.ts';
@@ -10,6 +11,10 @@ export interface Scenario {
   readonly summary: string;
   readonly initialSubmarine: SubmarineState;
   readonly initialShips: readonly NavalShipState[];
+  /** Bathymetry preset & seed for this patrol area (default: deep North Atlantic). */
+  readonly bathymetry?: BathymetryConfig;
+  /** Optional vessel hull-resistance seed (default: deterministic per-session seed). */
+  readonly vesselSeed?: number;
 }
 
 /**
@@ -52,4 +57,5 @@ export const TRAINING_SCENARIO: Scenario = Object.freeze({
       maxHits: 2,
     }),
   ]),
+  bathymetry: DEFAULT_BATHYMETRY_CONFIG,
 });

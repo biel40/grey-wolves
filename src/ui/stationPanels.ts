@@ -1,7 +1,11 @@
 import type { InputAction } from '../core/input/actions.ts';
-import type { SubmarineConfig } from '../simulation/config.ts';
+import { DEFAULT_SUBMARINE_CONFIG, type SubmarineConfig } from '../simulation/config.ts';
 import { isSubmergedPhase } from '../simulation/diving.ts';
-import { canLaunchSternTorpedo, canLaunchTorpedo } from '../simulation/torpedoes.ts';
+import {
+  canLaunchSternTorpedo,
+  canLaunchTorpedo,
+  isTorpedoDepthExceeded,
+} from '../simulation/torpedoes.ts';
 import type { SimulationSnapshot, SubmarineState } from '../simulation/types.ts';
 import type { CommsLog } from './commsLog.ts';
 import {
@@ -12,6 +16,7 @@ import {
   setDisabled,
   setLamp,
   setPressed,
+  setTip,
   svg,
   type LampState,
 } from './components.ts';
@@ -20,6 +25,7 @@ import {
   formatDepth,
   formatHeading,
   formatSpeed,
+  formatTorpedoDepthLimitMessage,
   headingDisplayUnits,
   speedDisplayUnits,
 } from './format.ts';
@@ -136,17 +142,25 @@ export function nextBowTube(sub: SubmarineState, initialBow: number): number {
 
 const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V'];
 
-export type TubeGroupState = 'ready' | 'doorsShut' | 'doorsMoving' | 'interval' | 'empty';
+export type TubeGroupState =
+  'ready' | 'doorsShut' | 'doorsMoving' | 'interval' | 'depthLocked' | 'empty';
 
 /** Firing readiness of a tube group, derived from the same rules the simulation checks. */
-export function tubeGroupState(sub: SubmarineState, stern: boolean): TubeGroupState {
+export function tubeGroupState(
+  sub: SubmarineState,
+  stern: boolean,
+  config: Pick<SubmarineConfig, 'maxTorpedoOperationalDepth'> = DEFAULT_SUBMARINE_CONFIG,
+): TubeGroupState {
   const remaining = stern ? sub.sternTorpedoesRemaining : sub.torpedoesRemaining;
   if (remaining <= 0) return 'empty';
+  if (isTorpedoDepthExceeded(sub.depthM, config)) return 'depthLocked';
   if (sub.torpedoDoorState === 'OPENING' || sub.torpedoDoorState === 'CLOSING')
     return 'doorsMoving';
   if (sub.torpedoDoorState !== 'OPEN') return 'doorsShut';
   if (sub.torpedoCooldownS > 0) return 'interval';
-  return (stern ? canLaunchSternTorpedo(sub) : canLaunchTorpedo(sub)) ? 'ready' : 'doorsShut';
+  return (stern ? canLaunchSternTorpedo(sub, config) : canLaunchTorpedo(sub, config))
+    ? 'ready'
+    : 'doorsShut';
 }
 
 const TUBE_STATE_TEXT: Readonly<Record<TubeGroupState, string>> = {
@@ -154,6 +168,7 @@ const TUBE_STATE_TEXT: Readonly<Record<TubeGroupState, string>> = {
   doorsShut: 'Doors shut',
   doorsMoving: 'Doors moving',
   interval: 'Firing interval',
+  depthLocked: 'Depth limit',
   empty: 'Empty',
 };
 
@@ -162,22 +177,26 @@ const TUBE_STATE_LAMP: Readonly<Record<TubeGroupState, LampState>> = {
   doorsShut: 'off',
   doorsMoving: 'warn',
   interval: 'warn',
+  depthLocked: 'alert',
   empty: 'alert',
 };
 
 /** Compact tube rows reused by the periscope fire panel and the weapons station. */
 class TubeRows {
   readonly element: HTMLElement;
+  readonly #config: SubmarineConfig;
   readonly #rows: Array<{
     stern: boolean;
     lamp: HTMLSpanElement;
     state: HTMLOutputElement;
     fire: HTMLButtonElement;
     name: HTMLElement;
+    lastKey: string;
   }> = [];
   readonly #initialBow: number;
 
   constructor(ctx: PanelContext) {
+    this.#config = ctx.config;
     this.#initialBow = ctx.initialBow;
     const root = document.createElement('div');
     root.className = 'tube-rows';
@@ -203,24 +222,29 @@ class TubeRows {
       label.append(name, document.createElement('br'), state);
       r.append(l, label, fire);
       root.append(r);
-      this.#rows.push({ stern, lamp: l, state, fire, name });
+      this.#rows.push({ stern, lamp: l, state, fire, name, lastKey: '' });
     }
     this.element = root;
   }
 
   update(sub: SubmarineState): void {
+    const lockedMsg = formatTorpedoDepthLimitMessage(this.#config.maxTorpedoOperationalDepth);
     for (const r of this.#rows) {
-      const st = tubeGroupState(sub, r.stern);
-      setLamp(r.lamp, TUBE_STATE_LAMP[st]);
+      const st = tubeGroupState(sub, r.stern, this.#config);
       const count = r.stern ? sub.sternTorpedoesRemaining : sub.torpedoesRemaining;
-      setText(
-        r.name,
-        r.stern
-          ? `Stern V · ${count}`
-          : `Bow ${ROMAN[nextBowTube(sub, this.#initialBow)]} · ${count}`,
-      );
+      const nextBow = r.stern ? 5 : nextBowTube(sub, this.#initialBow);
+      const key = `${st}|${count}|${nextBow}`;
+      if (key === r.lastKey) continue;
+      r.lastKey = key;
+      setLamp(r.lamp, TUBE_STATE_LAMP[st]);
+      setText(r.name, r.stern ? `Stern V · ${count}` : `Bow ${ROMAN[nextBow]} · ${count}`);
       setText(r.state, TUBE_STATE_TEXT[st]);
       setDisabled(r.fire, st !== 'ready');
+      setTip(
+        r.fire,
+        st === 'depthLocked' ? lockedMsg : r.stern ? 'Fire stern tube V' : 'Fire the next bow tube',
+        st === 'depthLocked' ? undefined : r.stern ? 'R' : 'T',
+      );
     }
   }
 }
@@ -246,10 +270,13 @@ export class OpticsOverlay implements StationPanel {
     'rel' | 'true' | 'zoom' | 'course' | 'speed' | 'depth' | 'scope',
     HTMLElement
   >;
+  readonly #config: SubmarineConfig;
   readonly #fire: HTMLElement;
   readonly #tubes: TubeRows;
   readonly #raise: HTMLButtonElement;
   readonly #zoom: HTMLButtonElement;
+  readonly #doors: HTMLButtonElement;
+  readonly #depthNotice: HTMLElement;
   #width = 0;
   #height = 0;
   #mode: 'periscope' | 'bridge' | null = null;
@@ -257,8 +284,10 @@ export class OpticsOverlay implements StationPanel {
   #lastBearing = Number.NaN;
   #lastOptics = '';
   #lastKey = '';
+  #lastDepthLocked: boolean | null = null;
 
   constructor(ctx: PanelContext) {
+    this.#config = ctx.config;
     const root = document.createElement('div');
     root.className = 'optics';
     const s = svg('svg', { class: 'optics-mask', 'aria-hidden': 'true' });
@@ -323,7 +352,7 @@ export class OpticsOverlay implements StationPanel {
       },
       ctx.signal,
     );
-    const doors = mechButton(
+    this.#doors = mechButton(
       {
         label: 'Tube doors',
         keyHint: 'G',
@@ -334,9 +363,16 @@ export class OpticsOverlay implements StationPanel {
     );
     const controls = document.createElement('div');
     controls.className = 'card-actions';
-    controls.append(this.#raise, this.#zoom, doors);
+    controls.append(this.#raise, this.#zoom, this.#doors);
+    this.#depthNotice = document.createElement('p');
+    this.#depthNotice.className = 'depth-lock-notice';
+    this.#depthNotice.setAttribute('role', 'status');
+    this.#depthNotice.textContent = formatTorpedoDepthLimitMessage(
+      ctx.config.maxTorpedoOperationalDepth,
+    );
+    this.#depthNotice.hidden = true;
     this.#tubes = new TubeRows(ctx);
-    fire.append(fireTitle, controls, this.#tubes.element);
+    fire.append(fireTitle, controls, this.#depthNotice, this.#tubes.element);
     this.#fire = fire;
 
     root.append(s, this.#status, notepad, fire);
@@ -397,6 +433,19 @@ export class OpticsOverlay implements StationPanel {
       setText(
         this.#fields.scope,
         mode === 'bridge' ? (view.binoculars ? 'Binoculars' : 'Naked eye') : optics,
+      );
+    }
+    const depthLocked = isTorpedoDepthExceeded(sub.depthM, this.#config);
+    if (depthLocked !== this.#lastDepthLocked) {
+      this.#lastDepthLocked = depthLocked;
+      setDisabled(this.#doors, depthLocked);
+      this.#depthNotice.hidden = !depthLocked;
+      setTip(
+        this.#doors,
+        depthLocked
+          ? formatTorpedoDepthLimitMessage(this.#config.maxTorpedoOperationalDepth)
+          : 'Open or close the outer torpedo doors',
+        depthLocked ? undefined : 'G',
       );
     }
     this.#tubes.update(sub);
@@ -491,6 +540,8 @@ export class WeaponsPanel implements StationPanel {
   readonly #rows: TubeRows;
   readonly #doorState: { output: HTMLOutputElement; lamp: HTMLSpanElement | null };
   readonly #doorMeter: HTMLSpanElement;
+  readonly #doorButton: HTMLButtonElement;
+  readonly #depthNotice: HTMLElement;
   readonly #interval: { output: HTMLOutputElement; lamp: HTMLSpanElement | null };
   readonly #intervalMeter: HTMLSpanElement;
   readonly #bow: HTMLOutputElement;
@@ -552,18 +603,24 @@ export class WeaponsPanel implements StationPanel {
     doors.append(meter);
     const doorActions = document.createElement('div');
     doorActions.className = 'card-actions';
-    doorActions.append(
-      mechButton(
-        {
-          label: 'Open / close',
-          keyHint: 'G',
-          tip: 'Operate all outer torpedo doors together',
-          onPress: () => ctx.trigger('toggleTorpedoDoor'),
-        },
-        ctx.signal,
-      ),
+    this.#doorButton = mechButton(
+      {
+        label: 'Open / close',
+        keyHint: 'G',
+        tip: 'Operate all outer torpedo doors together',
+        onPress: () => ctx.trigger('toggleTorpedoDoor'),
+      },
+      ctx.signal,
     );
-    doors.append(doorActions);
+    doorActions.append(this.#doorButton);
+    this.#depthNotice = document.createElement('p');
+    this.#depthNotice.className = 'depth-lock-notice';
+    this.#depthNotice.setAttribute('role', 'status');
+    this.#depthNotice.textContent = formatTorpedoDepthLimitMessage(
+      ctx.config.maxTorpedoOperationalDepth,
+    );
+    this.#depthNotice.hidden = true;
+    doors.append(doorActions, this.#depthNotice);
     const firing = card('Firing', grid);
     this.#interval = row('Interval', firing, true);
     const im = document.createElement('div');
@@ -584,7 +641,8 @@ export class WeaponsPanel implements StationPanel {
   update(snapshot: SimulationSnapshot): void {
     const sub = snapshot.submarine;
     this.#rows.update(sub);
-    const key = `${sub.torpedoesRemaining}|${sub.sternTorpedoesRemaining}|${sub.torpedoDoorState}|${sub.torpedoDoorProgress.toFixed(2)}|${sub.torpedoCooldownS.toFixed(1)}`;
+    const depthLocked = isTorpedoDepthExceeded(sub.depthM, this.#config);
+    const key = `${sub.torpedoesRemaining}|${sub.sternTorpedoesRemaining}|${sub.torpedoDoorState}|${sub.torpedoDoorProgress.toFixed(2)}|${sub.torpedoCooldownS.toFixed(1)}|${depthLocked}`;
     if (key === this.#lastKey) return;
     this.#lastKey = key;
     setText(this.#bow, String(sub.torpedoesRemaining));
@@ -593,12 +651,31 @@ export class WeaponsPanel implements StationPanel {
       this.#next,
       sub.torpedoesRemaining > 0 ? `Tube ${ROMAN[nextBowTube(sub, this.#initialBow)]}` : '—',
     );
-    setText(this.#doorState.output, sub.torpedoDoorState.toLowerCase());
+    const lockedClosed = depthLocked && sub.torpedoDoorState === 'CLOSED';
+    setText(
+      this.#doorState.output,
+      lockedClosed ? 'locked (depth)' : sub.torpedoDoorState.toLowerCase(),
+    );
     if (this.#doorState.lamp)
       setLamp(
         this.#doorState.lamp,
-        sub.torpedoDoorState === 'OPEN' ? 'ok' : sub.torpedoDoorState === 'CLOSED' ? 'off' : 'warn',
+        depthLocked
+          ? 'alert'
+          : sub.torpedoDoorState === 'OPEN'
+            ? 'ok'
+            : sub.torpedoDoorState === 'CLOSED'
+              ? 'off'
+              : 'warn',
       );
+    setDisabled(this.#doorButton, depthLocked);
+    setTip(
+      this.#doorButton,
+      depthLocked
+        ? formatTorpedoDepthLimitMessage(this.#config.maxTorpedoOperationalDepth)
+        : 'Operate all outer torpedo doors together',
+      depthLocked ? undefined : 'G',
+    );
+    this.#depthNotice.hidden = !depthLocked;
     this.#doorMeter.style.setProperty('--v', sub.torpedoDoorProgress.toFixed(3));
     const interval = this.#config.torpedoLaunchCooldownS;
     setText(
@@ -611,10 +688,10 @@ export class WeaponsPanel implements StationPanel {
       String(interval > 0 ? 1 - sub.torpedoCooldownS / interval : 1),
     );
     const next = nextBowTube(sub, this.#initialBow) - 1;
-    const bowState = tubeGroupState(sub, false);
+    const bowState = tubeGroupState(sub, false, this.#config);
     this.#tubes.forEach((tube, i) => {
       const stern = i === 4;
-      const st = stern ? tubeGroupState(sub, true) : bowState;
+      const st = stern ? tubeGroupState(sub, true, this.#config) : bowState;
       const state =
         st === 'empty'
           ? 'empty'
@@ -658,7 +735,7 @@ interface SystemLine {
   read(snapshot: SimulationSnapshot): readonly [SystemStatus, string];
 }
 
-function systemsFor(id: string): readonly SystemLine[] {
+function systemsFor(id: string, config: SubmarineConfig): readonly SystemLine[] {
   const notSim = (name: string): SystemLine => ({
     name,
     read: () => ['unavailable', 'not simulated'],
@@ -677,10 +754,17 @@ function systemsFor(id: string): readonly SystemLine[] {
         },
         {
           name: 'Tube V',
-          read: (s) => [
-            s.submarine.sternTorpedoesRemaining > 0 ? 'operational' : 'degraded',
-            TUBE_STATE_TEXT[tubeGroupState(s.submarine, true)].toLowerCase(),
-          ],
+          read: (s) => {
+            const st = tubeGroupState(s.submarine, true, config);
+            return [
+              st === 'depthLocked'
+                ? 'degraded'
+                : s.submarine.sternTorpedoesRemaining > 0
+                  ? 'operational'
+                  : 'degraded',
+              TUBE_STATE_TEXT[st].toLowerCase(),
+            ];
+          },
         },
         {
           name: 'Rudders & stern planes',
@@ -727,14 +811,25 @@ function systemsFor(id: string): readonly SystemLine[] {
       return [
         {
           name: 'Tubes I–IV',
-          read: (s) => [
-            s.submarine.torpedoesRemaining > 0 ? 'operational' : 'degraded',
-            `${s.submarine.torpedoesRemaining} left · ${TUBE_STATE_TEXT[tubeGroupState(s.submarine, false)].toLowerCase()}`,
-          ],
+          read: (s) => {
+            const st = tubeGroupState(s.submarine, false, config);
+            return [
+              st === 'depthLocked'
+                ? 'degraded'
+                : s.submarine.torpedoesRemaining > 0
+                  ? 'operational'
+                  : 'degraded',
+              `${s.submarine.torpedoesRemaining} left · ${TUBE_STATE_TEXT[st].toLowerCase()}`,
+            ];
+          },
         },
         {
           name: 'Outer doors',
-          read: (s) => ['operational', s.submarine.torpedoDoorState.toLowerCase()],
+          read: (s) =>
+            isTorpedoDepthExceeded(s.submarine.depthM, config) &&
+            s.submarine.torpedoDoorState === 'CLOSED'
+              ? ['degraded', 'locked (depth limit)']
+              : ['operational', s.submarine.torpedoDoorState.toLowerCase()],
         },
         {
           name: 'Bow planes',
@@ -748,6 +843,7 @@ function systemsFor(id: string): readonly SystemLine[] {
 
 export class CompartmentPanel implements StationPanel {
   readonly element: HTMLElement;
+  readonly #config: SubmarineConfig;
   readonly #segments = new Map<string, SVGRectElement>();
   readonly #detail: HTMLElement;
   readonly #title: HTMLElement;
@@ -757,6 +853,7 @@ export class CompartmentPanel implements StationPanel {
   #lines: Array<{ line: SystemLine; chip: HTMLSpanElement }> = [];
 
   constructor(ctx: PanelContext) {
+    this.#config = ctx.config;
     const { root, body, head } = panelShell(
       ctx,
       'crew',
@@ -864,7 +961,7 @@ export class CompartmentPanel implements StationPanel {
         statusChip('unavailable', 'Crew assignments, fatigue and qualifications are not simulated'),
       );
     } else {
-      for (const line of systemsFor(id)) {
+      for (const line of systemsFor(id, this.#config)) {
         const r = document.createElement('div');
         r.className = 'status-row';
         r.append(line.name);
@@ -874,10 +971,82 @@ export class CompartmentPanel implements StationPanel {
         c.append(r);
         this.#lines.push({ line, chip });
       }
-      const hull = card('Hull & repairs', this.#detail);
-      hull.append(
-        statusChip('unavailable', 'Hull integrity, flooding and repair parties are not simulated'),
-      );
+      const hull = card('Pressure hull & sounding', this.#detail);
+      const hullLines: readonly SystemLine[] = [
+        {
+          name: 'Hull integrity',
+          read: (s) => {
+            const p = s.submarine.pressure;
+            if (!p) return ['unavailable', 'not simulated'];
+            const pct = Math.round(p.hullIntegrity * 100);
+            const st: SystemStatus = pct <= 45 ? 'critical' : pct < 80 ? 'degraded' : 'operational';
+            return [st, `${pct}%`];
+          },
+        },
+        {
+          name: 'Structural stress',
+          read: (s) => {
+            const p = s.submarine.pressure;
+            if (!p) return ['unavailable', 'not simulated'];
+            const st: SystemStatus =
+              p.stressLevel === 'critical' || p.stressLevel === 'imploded'
+                ? 'critical'
+                : p.stressLevel === 'dangerous' || p.stressLevel === 'warning'
+                  ? 'degraded'
+                  : 'operational';
+            return [st, p.stressLevel === 'none' ? 'normal' : p.stressLevel];
+          },
+        },
+        {
+          name: 'Water ingress',
+          read: (s) => {
+            const p = s.submarine.pressure;
+            if (!p) return ['unavailable', 'not simulated'];
+            const pct = Math.round(p.flooding * 100);
+            const st: SystemStatus = pct >= 35 ? 'critical' : pct > 0 ? 'degraded' : 'operational';
+            return [st, pct > 0 ? `${pct}% flooding` : 'dry'];
+          },
+        },
+        {
+          name: 'Diving control',
+          read: (s) => {
+            const p = s.submarine.pressure;
+            if (!p) return ['operational', '100%'];
+            const pct = Math.round(p.controlAuthority * 100);
+            const st: SystemStatus = pct <= 50 ? 'critical' : pct < 90 ? 'degraded' : 'operational';
+            return [st, `${pct}%`];
+          },
+        },
+        {
+          name: 'Sounding / UKC',
+          read: (s) => {
+            const c = s.submarine.seabedContact;
+            if (!c) return ['unavailable', 'no sounding'];
+            const st: SystemStatus = c.grounded
+              ? 'critical'
+              : c.underKeelClearanceM <= 12
+                ? 'degraded'
+                : 'operational';
+            return [
+              st,
+              c.grounded
+                ? `${Math.round(c.waterDepthM)} m · GROUNDED`
+                : `${Math.round(c.waterDepthM)} m (UKC ${Math.round(c.underKeelClearanceM)} m)`,
+            ];
+          },
+        },
+      ];
+      for (const line of hullLines) {
+        const r = document.createElement('div');
+        r.className = 'status-row';
+        r.append(line.name);
+        const chip = statusChip('unavailable', '');
+        chip.style.marginLeft = 'auto';
+        r.append(chip);
+        hull.append(r);
+        this.#lines.push({ line, chip });
+      }
+      hull.append(statusChip('unavailable', 'Repair parties are not simulated'));
     }
   }
 
@@ -1032,10 +1201,12 @@ export class LogPanel implements StationPanel {
       for (const [key, label] of [
         ['time', 'Time on patrol'],
         ['distance', 'Distance run'],
+        ['maxDepth', 'Maximum depth'],
         ['bow', 'Bow torpedoes expended'],
         ['stern', 'Stern torpedoes expended'],
         ['hits', 'Hits'],
         ['sunk', 'Ships sunk'],
+        ['tonnage', 'Tonnage sunk'],
       ] as const) {
         const dt = document.createElement('dt');
         dt.textContent = label;
@@ -1084,15 +1255,18 @@ export class LogPanel implements StationPanel {
     } else if (this.#tab === 'summary') {
       const sub = snapshot.submarine;
       const s = this.#summary;
+      const distM = snapshot.patrol?.distanceTravelledM ?? this.#distanceM;
+      const maxDepthM = snapshot.patrol?.maxDepthReachedM ?? sub.depthM;
+      const sunkShips = snapshot.ships.filter((ship) => ship.damageState === 'sunk');
+      const sunkTonnage = sunkShips.reduce((acc, ship) => acc + (ship.tonnageGrt ?? 0), 0);
       setText(s['time']!, formatClock(snapshot.timeS));
-      setText(s['distance']!, `${(this.#distanceM / 1852).toFixed(2)} nm`);
+      setText(s['distance']!, `${(distM / 1852).toFixed(2)} nm`);
+      setText(s['maxDepth']!, `${Math.round(maxDepthM)} m`);
       setText(s['bow']!, String(this.#ctx.initialBow - sub.torpedoesRemaining));
       setText(s['stern']!, String(this.#ctx.initialStern - sub.sternTorpedoesRemaining));
       setText(s['hits']!, String(snapshot.ships.reduce((n, ship) => n + ship.hitCount, 0)));
-      setText(
-        s['sunk']!,
-        String(snapshot.ships.filter((ship) => ship.damageState === 'sunk').length),
-      );
+      setText(s['sunk']!, String(sunkShips.length));
+      setText(s['tonnage']!, `${sunkTonnage.toLocaleString('en-US')} GRT`);
     }
   }
 }

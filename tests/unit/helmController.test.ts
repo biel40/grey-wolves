@@ -47,7 +47,7 @@ describe('HelmController', () => {
       1 +
       Math.floor(
         (seconds - DEFAULT_HELM_SETTINGS.repeatDelayS) / DEFAULT_HELM_SETTINGS.repeatIntervalS +
-        1e-9,
+          1e-9,
       );
     expect(sim.snapshot.submarine.targetHeadingDeg).toBe(
       (startHeading + steps * DEFAULT_HELM_SETTINGS.headingStepDeg) % 360,
@@ -65,7 +65,8 @@ describe('HelmController', () => {
 
   it('respects the configured limits for speed and depth', () => {
     const { actions, sim, tick } = setup();
-    for (let i = 0; i < 40; i++) {
+    const pressesToMax = Math.ceil(CFG.maxDepthM / 5) + 8;
+    for (let i = 0; i < pressesToMax; i++) {
       actions.press('speedUp', 'k');
       actions.release('speedUp', 'k');
       actions.press('depthDown', 'k');
@@ -74,7 +75,7 @@ describe('HelmController', () => {
     }
     expect(sim.snapshot.submarine.targetSpeedMps).toBe(CFG.maxSpeedSurfacedMps);
     expect(sim.snapshot.submarine.targetDepthM).toBe(CFG.maxDepthM);
-    for (let i = 0; i < 80; i++) {
+    for (let i = 0; i < pressesToMax + 20; i++) {
       actions.press('speedDown', 'k');
       actions.release('speedDown', 'k');
       actions.press('depthUp', 'k');
@@ -182,7 +183,7 @@ describe('steppedDepthOrder', () => {
     expect(step(15, -1)).toBe(13);
     expect(step(13, -1)).toBe(0);
     expect(step(0, 3)).toBe(20);
-    expect(step(148, 2)).toBe(CFG.maxDepthM);
+    expect(step(CFG.maxDepthM - 2, 2)).toBe(CFG.maxDepthM);
   });
 });
 

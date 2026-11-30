@@ -1,3 +1,11 @@
+import { DEFAULT_BATHYMETRY_CONFIG, type BathymetryConfig } from './bathymetry.ts';
+import {
+  DEFAULT_PRESSURE_HULL_CONFIG,
+  DEFAULT_PRESSURE_PHYSICS,
+  type PressureHullConfig,
+  type PressurePhysicsConfig,
+} from './pressure.ts';
+import { DEFAULT_SEABED_COLLISION_CONFIG, type SeabedCollisionConfig } from './seabedCollision.ts';
 import type { ShipClass } from './types.ts';
 
 /**
@@ -31,10 +39,18 @@ export interface SubmarineConfig {
   /** Minimum turn rate while a heading error remains (guarantees convergence). */
   readonly minTurnRateDegPerS: number;
 
-  /** Hard keel-depth limit for this prototype. */
+  /** Hard orderable keel-depth ceiling on the depth gauge (covers overdepth / collapse testing). */
   readonly maxDepthM: number;
   /** The dive model's own parameters (see `DiveConfig`). */
   readonly dive: DiveConfig;
+  /** Physical hydrostatic pressure constants (separate from gameplay damage balancing). */
+  readonly pressurePhysics: PressurePhysicsConfig;
+  /** Type VIIC structural pressure thresholds, variable resistance and damage balance. */
+  readonly pressureHull: PressureHullConfig;
+  /** Seabed contact, impact damage and bottom friction parameters. */
+  readonly seabedCollision: SeabedCollisionConfig;
+  /** Default procedural ocean-floor bathymetry configuration. */
+  readonly bathymetry: BathymetryConfig;
 
   /**
    * Keel-depth band in which a future periscope station is usable. Checked against the
@@ -52,6 +68,11 @@ export interface SubmarineConfig {
   readonly torpedoDoorOpenDurationS: number;
   /** Configurable outer torpedo door closing duration, seconds. */
   readonly torpedoDoorCloseDurationS: number;
+  /**
+   * Maximum keel depth (metres) at which external torpedo tube doors may be opened and
+   * torpedoes launched. At depths >= this threshold, doors auto-close and launches are blocked.
+   */
+  readonly maxTorpedoOperationalDepth: number;
   /** Initial number of bow test torpedoes loaded for the sandbox. */
   readonly initialTorpedoes: number;
   /** Initial number of stern (Tube V) test torpedoes loaded for the sandbox. */
@@ -241,8 +262,12 @@ export const DEFAULT_SUBMARINE_CONFIG: SubmarineConfig = Object.freeze({
   headingGainPerS: 0.6,
   minTurnRateDegPerS: 0.2,
 
-  maxDepthM: 150,
+  maxDepthM: 220,
   dive: DEFAULT_DIVE_CONFIG,
+  pressurePhysics: DEFAULT_PRESSURE_PHYSICS,
+  pressureHull: DEFAULT_PRESSURE_HULL_CONFIG,
+  seabedCollision: DEFAULT_SEABED_COLLISION_CONFIG,
+  bathymetry: DEFAULT_BATHYMETRY_CONFIG,
 
   periscopeDepthMinM: 11,
   periscopeDepthMaxM: 14,
@@ -251,6 +276,7 @@ export const DEFAULT_SUBMARINE_CONFIG: SubmarineConfig = Object.freeze({
   torpedoDoorRatePerS: 0.38,
   torpedoDoorOpenDurationS: 2.6,
   torpedoDoorCloseDurationS: 2.5,
+  maxTorpedoOperationalDepth: 20,
   initialTorpedoes: 6,
   initialSternTorpedoes: 1,
   torpedoLaunchCooldownS: 1.4,

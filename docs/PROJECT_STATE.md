@@ -1,6 +1,6 @@
 # Project state
 
-**Cut:** 2026-11-29. The code is the source of truth. Behaviour: [GAME_SYSTEMS](GAME_SYSTEMS.md);
+**Cut:** 2026-11-30. The code is the source of truth. Behaviour: [GAME_SYSTEMS](GAME_SYSTEMS.md);
 contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
 
 ## Milestones
@@ -54,10 +54,28 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
 - Gradual helm: ordered/actual heading, speed and depth. Physical diving and surfacing (ballast,
   buoyancy, hydroplanes, braking, trim/heel, alarm dive `X`) with dive-state HUD and
   simulation-driven foam, bubbles, vent spray and runoff. See [navigation](GAME_SYSTEMS.md#navigation).
+- Procedural seabed, hydrostatic pressure & submarine implosion: deterministic shared bathymetry
+  (`getSeabedDepthAt`, presets for shallow / continental shelf / deep Atlantic) driving seamless
+  2:1 LOD-stitched chunked terrain with natural sand/mud/rock shading, multi-point hull seabed
+  collision (bow/stern/keel/bilge, gentle resting, impact damage, localized sediment clouds),
+  physical hydrostatic pressure differential (`P_atm + rho * g * depth`), seeded variable vessel
+  hull resistance, nonlinear progressive overdepth damage & flooding, escalating creak/deformation
+  audio and camera vibration, deep-water light/fog attenuation & suspended particles, fast
+  non-pyrotechnic hull implosion VFX/SFX, Silent Hunter-inspired **SUBMARINE LOST** Game Over
+  dossier with restart/menu lifecycle, extended depth/UKC/hull HUD and dev test range (`?depthtest`).
 - External camera (`V` orbit / chase) plus independent 3D Free Roam observation camera (`C`,
   `WASD`, `Q/E`, `Shift`/`Ctrl`, pointer-lock mouse look, wheel speed, above/below water),
   keyboard and touch helm, contextual HUD, pause menu, restart.
 - Dev perf overlay (`?debug`), production PWA build with offline precache and prompt-to-update.
+- Main menu: two-shot Silent Hunter–inspired intro (`PERISCOPE_IDLE` → `CINEMATIC_TRANSITION` →
+  `SUBMARINE_REVEAL` → `MAIN_MENU_IDLE`) in one preloaded overcast North Atlantic 3D scene reusing
+  the canonical WWII merchant cargo ship (with funnel smoke and minimal etched periscope reticle),
+  optical iris transition concealing the camera cut, canonical Type VIIC U-boat surface reveal with
+  bow foam and wake (plus matching 2D fallback on `low` quality), restrained left-aligned
+  navigation (Begin patrol, Options, Credits), clean blackout hand-off into the patrol with full
+  menu-scene disposal, return from pause menu or Game Over; main theme "Legionnaire" (Scott
+  Buckley, CC BY 4.0) with periscope/surface ocean ambience crossfade. See
+  [title screen](GAME_SYSTEMS.md#title-screen).
 - Music and submarine effects with persistent master volume and mute in the pause menu.
   See [audio](GAME_SYSTEMS.md#audio).
 
@@ -66,8 +84,11 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
 - Type VIIC hull lines and fitting coordinates are proportioned from photos rather than a lines
   plan; visual inspection and screenshot comparison still need the owner's browser review.
 - Periscope and bridge are optical views only: no contacts, detection, fire-control solution or
-  hydrophone data; hull, battery, fuel, air, crew and damage are not simulated (UI says so).
-- No main/title menu, mission results or save/load exist; the boot screen is the loading screen.
+  hydrophone data; battery, fuel, air, crew and repair parties are not simulated (hull integrity,
+  pressure stress and flooding are simulated).
+- No mission results or save/load exist; the title screen has a single training patrol.
+- Browsers refuse audio before the first gesture on a fresh visit, so the theme may only start
+  with the gate's key press; where autoplay is allowed it plays from the first frame.
 - Time compression ×1–×8 runs more fixed ticks per frame; it drops to ×1 on alarm dives and hits.
 - No licensed recorded valve, compressed-air or electric-motor sounds yet; dive audio uses the
   project's synthesized library (owner to source recordings; register via add-asset).

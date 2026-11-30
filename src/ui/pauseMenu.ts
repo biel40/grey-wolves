@@ -12,7 +12,7 @@ import {
 import { fromTemplate, requireElement, setText } from './dom.ts';
 import type { PanelIllumination } from './uiPreferences.ts';
 
-export type PauseMenuChoice = 'resume' | 'restart';
+export type PauseMenuChoice = 'resume' | 'restart' | 'menu';
 
 interface PauseMenuAudioSettings {
   readonly volume: number;
@@ -39,6 +39,8 @@ export interface PauseMenuOptions {
   readonly onLightingChange?: (lighting: LightingPreset) => void;
   readonly audioSettings?: PauseMenuAudioSettings;
   readonly interfaceSettings?: PauseMenuInterfaceSettings;
+  /** Offer "Return to main menu" (only when a title screen exists). */
+  readonly allowMainMenu?: boolean;
   readonly onClose: (choice: PauseMenuChoice) => void;
 }
 
@@ -50,6 +52,7 @@ const TEMPLATE = /* html */ `
     <div class="pause-actions">
       <button type="submit" value="resume" class="button button-primary">Resume</button>
       <button type="submit" value="restart" class="button">Restart scenario</button>
+      <button type="submit" value="menu" class="button" data-menu="main-menu">Return to main menu</button>
     </div>
     <section class="pause-settings" aria-labelledby="display-title">
       <h3 id="display-title">Display</h3>
@@ -127,6 +130,8 @@ export class PauseMenu implements Disposable {
       options.lighting ?? DEFAULT_LIGHTING_PRESET,
       (value) => options.onLightingChange?.(value),
     );
+    if (!options.allowMainMenu)
+      requireElement(dialog, '[data-menu="main-menu"]', HTMLElement).remove();
     this.#buildAudio(dialog, options.audioSettings);
     this.#buildInterface(dialog, options.interfaceSettings);
 
@@ -144,7 +149,9 @@ export class PauseMenu implements Disposable {
     }
 
     this.#bag.listen(dialog, 'close', () => {
-      const choice: PauseMenuChoice = dialog.returnValue === 'restart' ? 'restart' : 'resume';
+      const value = dialog.returnValue;
+      const choice: PauseMenuChoice =
+        value === 'restart' || (value === 'menu' && options.allowMainMenu) ? value : 'resume';
       dialog.returnValue = '';
       options.onClose(choice);
     });

@@ -1,3 +1,4 @@
+import type { BathymetryConfig } from './bathymetry.ts';
 import type { SubmarineConfig } from './config.ts';
 import { createDiveDynamics, isSubmergedPhase, normalizeDepthOrder, stepDive } from './diving.ts';
 import {
@@ -8,6 +9,8 @@ import {
   normalizeHeadingDeg,
   shortestHeadingDeltaDeg,
 } from './math.ts';
+import { sanitizePressureState, stepPressure } from './pressure.ts';
+import { createSeabedContactState, resolveSeabedInteraction } from './seabedCollision.ts';
 import { stepTorpedoSystems, toggleTorpedoDoorState } from './torpedoes.ts';
 import type {
   Command,
@@ -28,7 +31,12 @@ function sanitizeDoorState(
 }
 
 /** Clamps the hard limits of a state (used for initial states and after commands). */
-export function sanitizeState(state: SubmarineState, config: SubmarineConfig): SubmarineState {
+export function sanitizeState(
+  state: SubmarineState,
+  config: SubmarineConfig,
+  bathymetry: BathymetryConfig = config.bathymetry,
+  vesselSeed = 96,
+): SubmarineState {
   const { doorState, doorProgress } = sanitizeDoorState(
     state.torpedoDoorState,
     Number.isFinite(state.torpedoDoorProgress) ? state.torpedoDoorProgress : 0,
@@ -40,10 +48,24 @@ export function sanitizeState(state: SubmarineState, config: SubmarineConfig): S
     ? state.sternTorpedoesRemaining
     : config.initialSternTorpedoes;
   const rawCooldown = Number.isFinite(state.torpedoCooldownS) ? state.torpedoCooldownS : 0;
-  const depthM = clamp(Number.isFinite(state.depthM) ? state.depthM : 0, 0, config.maxDepthM);
+  const positionM = { x: state.positionM.x, z: state.positionM.z };
+  const pressure = sanitizePressureState(
+    state.pressure,
+    Math.max(0, Number.isFinite(state.depthM) ? state.depthM : 0),
+    vesselSeed,
+    config.pressurePhysics,
+    config.pressureHull,
+  );
+  const maxAllowedDepth = pressure.imploded ? Number.POSITIVE_INFINITY : config.maxDepthM;
+  let depthM = clamp(Number.isFinite(state.depthM) ? state.depthM : 0, 0, maxAllowedDepth);
+  const initialContact = createSeabedContactState(positionM, depthM, bathymetry);
+  // Ensure initial state never starts clipped below the ocean floor.
+  if (depthM > initialContact.waterDepthM) {
+    depthM = initialContact.waterDepthM;
+  }
 
   return {
-    positionM: { x: state.positionM.x, z: state.positionM.z },
+    positionM,
     headingDeg: normalizeHeadingDeg(state.headingDeg),
     speedMps: clamp(state.speedMps, -config.maxReverseSpeedMps, config.maxSpeedSurfacedMps),
     depthM,
@@ -62,6 +84,14 @@ export function sanitizeState(state: SubmarineState, config: SubmarineConfig): S
     sternTorpedoesRemaining: Math.max(0, Math.round(rawSternAmmo)),
     torpedoCooldownS: Math.max(0, rawCooldown),
     dive: sanitizeDive(state.dive, depthM, config),
+    pressure: sanitizePressureState(
+      pressure,
+      depthM,
+      vesselSeed,
+      config.pressurePhysics,
+      config.pressureHull,
+    ),
+    seabedContact: state.seabedContact ?? createSeabedContactState(positionM, depthM, bathymetry),
   };
 }
 
@@ -99,6 +129,8 @@ export function applyHelmCommand(
   command: Command,
   config: SubmarineConfig,
 ): SubmarineState {
+  // Catastrophic hull failure disables all boat controls permanently for this run.
+  if (state.pressure?.imploded) return state;
   switch (command.type) {
     case 'setHeading':
       if (!Number.isFinite(command.headingDeg)) return state;
@@ -124,7 +156,7 @@ export function applyHelmCommand(
     case 'setPeriscope':
       return { ...state, periscopeRaised: Boolean(command.raised) };
     case 'toggleTorpedoDoor':
-      return toggleTorpedoDoorState(state);
+      return toggleTorpedoDoorState(state, config);
     case 'launchTorpedo':
     case 'launchSternTorpedo':
     case 'pause':
@@ -198,40 +230,107 @@ function stepPeriscope(state: SubmarineState, config: SubmarineConfig, dtS: numb
 
 /**
  * Advances the boat by one fixed step. Pure: same input -> same output.
- * Integration is semi-implicit Euler: new speed/heading are used to move the boat.
+ * Integration is semi-implicit Euler: new speed/heading are used to move the boat,
+ * followed by physical seabed contact resolution and hydrostatic pressure evaluation.
  */
 export function stepSubmarine(
   state: SubmarineState,
   config: SubmarineConfig,
   dtS: number,
+  timeS = 0,
+  bathymetry: BathymetryConfig = config.bathymetry,
 ): SubmarineState {
-  const speedMps = stepSpeed(state, config, dtS);
-  const headingDeg = stepHeading(state, config, speedMps, dtS);
+  const prevPressure = sanitizePressureState(
+    state.pressure,
+    state.depthM,
+    96,
+    config.pressurePhysics,
+    config.pressureHull,
+  );
+  const imploded = prevPressure.imploded;
+
+  // On implosion, propulsion is lost rapidly and rudder steering stops.
+  const rawSpeedMps = imploded
+    ? moveToward(state.speedMps, 0, Math.max(config.decelerationMps2 * 3.5, 0.9) * dtS)
+    : stepSpeed(state, config, dtS);
+  const headingDeg = imploded ? state.headingDeg : stepHeading(state, config, rawSpeedMps, dtS);
   const turnRateDegPerS = shortestHeadingDeltaDeg(state.headingDeg, headingDeg) / dtS;
+
+  const extraSinkAccelMps2 = imploded
+    ? config.pressureHull.implodedSinkAccelMps2
+    : prevPressure.flooding * config.pressureHull.floodingSinkAccelMps2;
+
   const vertical = stepDive(
     state.dive,
     state.depthM,
     state.targetDepthM,
-    speedMps,
+    rawSpeedMps,
     turnRateDegPerS,
     config.dive,
     config.maxDepthM,
     dtS,
-  );
-  const periscopeExtension = stepPeriscope(state, config, dtS);
-  const torpedo = stepTorpedoSystems(state, config, dtS);
-  const headingRad = headingDeg * DEG_TO_RAD;
-  const distanceM = speedMps * dtS;
-  return {
-    positionM: {
-      x: state.positionM.x + Math.sin(headingRad) * distanceM,
-      z: state.positionM.z + Math.cos(headingRad) * distanceM,
+    {
+      controlAuthority: prevPressure.controlAuthority,
+      extraSinkAccelMps2,
+      imploded,
     },
+  );
+  const periscopeExtension = imploded
+    ? state.periscopeExtension
+    : stepPeriscope(state, config, dtS);
+
+  const headingRad = headingDeg * DEG_TO_RAD;
+  const distanceM = rawSpeedMps * dtS;
+  const positionM = {
+    x: state.positionM.x + Math.sin(headingRad) * distanceM,
+    z: state.positionM.z + Math.cos(headingRad) * distanceM,
+  };
+
+  // Resolve physical submarine-seabed contact (bow, stern, keel, bilge, impact damage, drag).
+  const seabed = resolveSeabedInteraction(
+    {
+      positionM,
+      headingDeg,
+      speedMps: rawSpeedMps,
+      depthM: vertical.depthM,
+      dive: vertical.dive,
+      wasGrounded: Boolean(state.seabedContact?.grounded),
+      dtS,
+    },
+    bathymetry,
+    config.seabedCollision,
+  );
+
+  // Step torpedo shutter kinematics & operational depth auto-close using the boat's actual depth.
+  const torpedo = imploded
+    ? {
+        torpedoDoorState: state.torpedoDoorState,
+        torpedoDoorProgress: state.torpedoDoorProgress,
+        torpedoCooldownS: state.torpedoCooldownS,
+      }
+    : stepTorpedoSystems(state, config, dtS, seabed.depthM);
+
+  // Advance hydrostatic pressure, nonlinear damage, temporary stress and single-trigger implosion.
+  const pressure = stepPressure(
+    {
+      pressure: prevPressure,
+      depthM: seabed.depthM,
+      positionM,
+      timeS,
+      externalHullDamage: seabed.hullDamage,
+      dtS,
+    },
+    config.pressurePhysics,
+    config.pressureHull,
+  );
+
+  return {
+    positionM,
     headingDeg,
-    speedMps,
-    depthM: vertical.depthM,
+    speedMps: seabed.speedMps,
+    depthM: seabed.depthM,
     targetHeadingDeg: state.targetHeadingDeg,
-    targetSpeedMps: state.targetSpeedMps,
+    targetSpeedMps: pressure.imploded ? 0 : state.targetSpeedMps,
     targetDepthM: state.targetDepthM,
     periscopeRaised: state.periscopeRaised,
     periscopeExtension,
@@ -240,7 +339,9 @@ export function stepSubmarine(
     torpedoesRemaining: state.torpedoesRemaining,
     sternTorpedoesRemaining: state.sternTorpedoesRemaining,
     torpedoCooldownS: torpedo.torpedoCooldownS,
-    dive: vertical.dive,
+    dive: seabed.dive,
+    pressure,
+    seabedContact: seabed.contact,
   };
 }
 

@@ -1783,4 +1783,131 @@
   .station-panel {
     animation: none;
   }
+
+  .gameover-fade {
+    transition: none;
+  }
+}
+
+/* ---------- Game Over (Submarine Lost) ---------- */
+
+.gameover-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: auto;
+}
+
+.gameover-fade {
+  position: fixed;
+  inset: 0;
+  background: #050708;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.gameover-dialog {
+  width: min(32rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  padding: 1.4rem 1.5rem 1.35rem;
+  color: var(--text);
+  border-radius: 3px;
+  overflow: auto;
+}
+
+.gameover-dialog::backdrop {
+  background: rgb(4 6 8 / 0.86);
+}
+
+.gameover-form {
+  display: grid;
+  gap: 1rem;
+}
+
+.gameover-header {
+  display: grid;
+  gap: 0.35rem;
+  text-align: center;
+  border-bottom: 1px solid rgb(161 138 87 / 0.35);
+  padding-bottom: 0.85rem;
+}
+
+.gameover-kicker {
+  color: var(--brass-hi);
+}
+
+.gameover-title {
+  margin: 0;
+  font: 700 1.65rem/1.15 var(--font-instrument);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #e4cfc0;
+  text-shadow: 0 2px 6px rgb(0 0 0 / 0.7);
+}
+
+.gameover-cause {
+  margin: 0;
+  font: italic 500 0.96rem/1.35 var(--font-type);
+  color: #d69d8e;
+}
+
+.gameover-dossier {
+  padding: 0.95rem 1.1rem;
+  border: 1px solid var(--paper-edge);
+  color: var(--ink);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3);
+}
+
+.gameover-section-title {
+  margin: 0 0 0.6rem;
+  font: 700 0.78rem/1.2 var(--font-instrument);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  border-bottom: 1px solid rgb(40 35 28 / 0.25);
+  padding-bottom: 0.35rem;
+}
+
+.gameover-stats {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.35rem 1rem;
+  margin: 0;
+  font: 500 0.86rem/1.35 var(--font-type);
+}
+
+.gameover-stats dt {
+  color: rgb(35 32 26 / 0.78);
+}
+
+.gameover-stats dd {
+  margin: 0;
+  font-weight: 700;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.gameover-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.75rem;
+  padding-top: 0.2rem;
+}
+
+/* ---------- Torpedo operational depth lock ---------- */
+
+.depth-lock-notice {
+  margin: 0.35rem 0 0;
+  padding: 0.38rem 0.55rem;
+  border: 1px solid rgb(166 70 55 / 0.75);
+  border-radius: var(--radius);
+  background: rgb(92 32 24 / 0.45);
+  color: #f0d0c2;
+  font: 600 0.72rem/1.3 var(--font-instrument);
+  letter-spacing: 0.03em;
+}
+
+.touch-button:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
 }

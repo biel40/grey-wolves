@@ -46,8 +46,12 @@ export interface DiveVisualConfig {
   /** e-folding camera depth for underwater light, m, and the darkest light factor. */
   readonly underwaterLightDepthM: number;
   readonly minUnderwaterLight: number;
-  /** Extra underwater fog density per metre of camera depth. */
+  /** Extra underwater fog density per metre of camera depth (capped to keep boat readable). */
   readonly underwaterFogPerM: number;
+  /** Maximum extra underwater fog density added at abyssal depths. */
+  readonly maxExtraUnderwaterFog: number;
+  /** Depth (m) at which colour saturation and sunlight reach deep-abyss minimum. */
+  readonly abyssalDepthM: number;
 }
 
 export const DEFAULT_DIVE_VISUAL_CONFIG: DiveVisualConfig = Object.freeze({
@@ -73,9 +77,11 @@ export const DEFAULT_DIVE_VISUAL_CONFIG: DiveVisualConfig = Object.freeze({
   casingDrainPerS: 0.09,
 
   waterlineBlendM: 0.35,
-  underwaterLightDepthM: 70,
-  minUnderwaterLight: 0.3,
-  underwaterFogPerM: 0.00004,
+  underwaterLightDepthM: 75,
+  minUnderwaterLight: 0.14,
+  underwaterFogPerM: 0.000045,
+  maxExtraUnderwaterFog: 0.011,
+  abyssalDepthM: 220,
 });
 
 /** Model heights above the design waterline (m) used to describe what crosses the surface. */
@@ -185,6 +191,8 @@ export interface UnderwaterBlend {
   water: number;
   /** Light factor in [minUnderwaterLight, 1] applied underwater. */
   light: number;
+  /** Normalized deep-water oppression/desaturation factor in [0, 1] (0 = shallow, 1 = abyss). */
+  deep?: number;
 }
 
 export function computeUnderwaterBlend(
@@ -197,5 +205,6 @@ export function computeUnderwaterBlend(
   out.light =
     cfg.minUnderwaterLight +
     (1 - cfg.minUnderwaterLight) * Math.exp(-depth / cfg.underwaterLightDepthM);
+  out.deep = clamp(depth / cfg.abyssalDepthM, 0, 1);
   return out;
 }

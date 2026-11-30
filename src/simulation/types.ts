@@ -1,3 +1,7 @@
+import type { BathymetryConfig } from './bathymetry.ts';
+import type { SubmarinePressureState } from './pressure.ts';
+import type { SeabedContactState } from './seabedCollision.ts';
+
 /**
  * Simulation contracts (brief section 04).
  *
@@ -41,6 +45,10 @@ export interface SubmarineState {
   readonly torpedoCooldownS: number;
   /** Vertical dynamics: ballast, inertia, attitude and the dive state machine. */
   readonly dive: DiveDynamics;
+  /** Hydrostatic pressure load, hull integrity, structural stress and implosion state. */
+  readonly pressure?: SubmarinePressureState;
+  /** Physical seabed contact, water depth beneath boat and under-keel clearance. */
+  readonly seabedContact?: SeabedContactState;
 }
 
 /**
@@ -119,6 +127,8 @@ export interface NavalShipState {
   readonly founderS: number;
   /** Seconds since mortal damage (0 before; reaches `founderS` when sunk). */
   readonly founderingS: number;
+  /** Gross register tonnage (GRT) used for patrol summary and Game Over reporting. */
+  readonly tonnageGrt?: number;
 }
 
 /** Historical WWII German 533 mm torpedo propulsion variants (visual wake differentiation). */
@@ -174,6 +184,14 @@ export type Command =
 
 export type CommandType = Command['type'];
 
+/** Cumulative patrol telemetry tracked deterministically inside the simulation. */
+export interface PatrolStats {
+  /** Deepest keel depth reached during the patrol, metres. */
+  readonly maxDepthReachedM: number;
+  /** Total horizontal distance travelled, metres. */
+  readonly distanceTravelledM: number;
+}
+
 /** Immutable result of a simulation step. A new object is produced on every step. */
 export interface SimulationSnapshot {
   /** Number of `step()` calls processed (including paused steps). */
@@ -187,4 +205,8 @@ export interface SimulationSnapshot {
   readonly ships: readonly NavalShipState[];
   readonly torpedoes: readonly TorpedoState[];
   readonly impacts: readonly ImpactEvent[];
+  /** Shared bathymetry configuration for this session (terrain, collision and gauges). */
+  readonly bathymetry?: BathymetryConfig;
+  /** Cumulative patrol statistics (max depth, distance travelled). */
+  readonly patrol?: PatrolStats;
 }

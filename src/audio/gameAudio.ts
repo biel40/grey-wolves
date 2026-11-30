@@ -9,6 +9,7 @@ import {
   NAVAL_AUDIO,
   NAVAL_IMPACT_AUDIO_CUES,
   NAVAL_IMPACT_PERSPECTIVE_MIX,
+  PRESSURE_AUDIO_CONFIG,
   TORPEDO_AUDIO_CONFIG,
   TORPEDO_AUDIO_CUES,
   TORPEDO_PERSPECTIVE_MIX,
@@ -21,6 +22,7 @@ import {
   type NavalSound,
   type TorpedoAudioCue,
 } from './audioConfig.ts';
+import type { StructuralStressLevel } from '../simulation/pressure.ts';
 import { NAVAL_SYNTH_RATE, synthesizeNaval, type NavalSynthSound } from './navalSynth.ts';
 
 export interface SpatialEmitterPose {
@@ -147,6 +149,10 @@ export class GameAudio implements Disposable {
   #listenerUnderwater = false;
   #perspective: AudioPerspective = 'aboveWater';
   #appliedBlend = -1;
+  #lastStressLevel: StructuralStressLevel = 'none';
+  #stressNextCueTimeS = 0;
+  #implosionPlayed = false;
+  #lastSeabedImpactTimeS = -10;
 
   constructor(host: Window) {
     this.#host = host;
@@ -180,6 +186,10 @@ export class GameAudio implements Disposable {
     this.#listenerUnderwater = this.#submerged;
     this.#listenerBlend = this.#submerged ? 1 : 0;
     this.#perspective = this.#submerged ? 'underwater' : 'aboveWater';
+    this.#lastStressLevel = snapshot.submarine.pressure?.stressLevel ?? 'none';
+    this.#stressNextCueTimeS = snapshot.timeS + 1.2;
+    this.#implosionPlayed = Boolean(snapshot.submarine.pressure?.imploded);
+    this.#lastSeabedImpactTimeS = -10;
     this.update(snapshot);
     this.#applyListenerFilter();
     this.#syncTransport();
@@ -194,21 +204,103 @@ export class GameAudio implements Disposable {
       const diving = phase === 'preparingDive' || phase === 'diving' || phase === 'crashDiving';
       const submerged = snapshot.submarine.depthM >= this.#submergedAtKeelDepthM;
 
-      if (diving && !this.#diving) this.#playEffect('alarm');
-      if (!diving && this.#diving) this.#pendingEffects.delete('alarm');
-      if (submerged && !this.#submerged) this.#playEffect('creak');
-      if (!submerged && this.#submerged) this.#pendingEffects.delete('creak');
-      this.#diving = diving;
-      this.#submerged = submerged;
-      if (diving) this.#patrolling = true;
+      const pressure = snapshot.submarine.pressure;
+      const imploded = Boolean(pressure?.imploded);
 
-      this.#select('music', diving ? 'descent' : this.#patrolling ? 'patrol' : 'opening');
-      this.#select('water', this.#listenerUnderwater ? 'submerged' : 'surface');
-      const dieselRunning =
-        !isSubmergedPhase(phase) && snapshot.submarine.speedMps > AUDIO_MIX.dieselMinSpeedMps;
-      this.#select('engine', dieselRunning ? 'diesel' : null);
+      if (imploded) {
+        if (!this.#implosionPlayed) {
+          this.#implosionPlayed = true;
+          this.#pendingEffects.delete('alarm');
+          const sub = snapshot.submarine;
+          this.playNaval('hullImplosion', sub.positionM.x, -sub.depthM + 2.4, sub.positionM.z, 1.4);
+        }
+        this.#select('music', null);
+        this.#select('water', 'submerged');
+        this.#select('engine', null);
+      } else {
+        if (diving && !this.#diving) this.#playEffect('alarm');
+        if (!diving && this.#diving) this.#pendingEffects.delete('alarm');
+        if (submerged && !this.#submerged) this.#playEffect('creak');
+        if (!submerged && this.#submerged) this.#pendingEffects.delete('creak');
+        this.#diving = diving;
+        this.#submerged = submerged;
+        if (diving) this.#patrolling = true;
+
+        this.#select('music', diving ? 'descent' : this.#patrolling ? 'patrol' : 'opening');
+        this.#select('water', this.#listenerUnderwater ? 'submerged' : 'surface');
+        const dieselRunning =
+          !isSubmergedPhase(phase) && snapshot.submarine.speedMps > AUDIO_MIX.dieselMinSpeedMps;
+        this.#select('engine', dieselRunning ? 'diesel' : null);
+
+        if (pressure) {
+          this.#updatePressureStressAudio(
+            snapshot,
+            pressure.stressLevel,
+            pressure.structuralStress,
+          );
+        }
+      }
+
+      const seabed = snapshot.submarine.seabedContact;
+      if (
+        seabed &&
+        seabed.impactIntensity > 0.12 &&
+        snapshot.timeS - this.#lastSeabedImpactTimeS >= PRESSURE_AUDIO_CONFIG.seabedImpactCooldownS
+      ) {
+        this.#lastSeabedImpactTimeS = snapshot.timeS;
+        this.playNaval(
+          'seabedImpact',
+          seabed.contactPointM.x,
+          -seabed.contactDepthM,
+          seabed.contactPointM.z,
+          0.45 + seabed.impactIntensity * 0.95,
+        );
+      }
     }
     if (wasPaused !== this.#paused) this.#syncTransport();
+  }
+
+  #updatePressureStressAudio(
+    snapshot: SimulationSnapshot,
+    level: StructuralStressLevel,
+    stress: number,
+  ): void {
+    const t = snapshot.timeS;
+    const escalated =
+      (level === 'warning' && this.#lastStressLevel === 'none') ||
+      (level === 'dangerous' &&
+        (this.#lastStressLevel === 'none' || this.#lastStressLevel === 'warning')) ||
+      (level === 'critical' && this.#lastStressLevel !== 'critical');
+    this.#lastStressLevel = level;
+    if (level === 'none' || level === 'imploded') return;
+
+    if (escalated) {
+      // Cue quickly on entering a higher stress band without overlapping existing voices.
+      this.#stressNextCueTimeS = Math.min(this.#stressNextCueTimeS, t + 0.35);
+    }
+    if (t < this.#stressNextCueTimeS) return;
+
+    const sub = snapshot.submarine;
+    const x = sub.positionM.x;
+    const y = -sub.depthM + 2.4;
+    const z = sub.positionM.z;
+    const v = this.#nextVariation();
+
+    if (level === 'warning') {
+      const [lo, hi] = PRESSURE_AUDIO_CONFIG.warningIntervalS;
+      this.#stressNextCueTimeS = t + lo + (hi - lo) * v;
+      this.playNaval('creak', x, y, z, 0.55 + stress * 0.4);
+    } else if (level === 'dangerous') {
+      const [lo, hi] = PRESSURE_AUDIO_CONFIG.dangerousIntervalS;
+      this.#stressNextCueTimeS = t + lo + (hi - lo) * v;
+      const cue: NavalSound = v > 0.45 ? 'hullStressDeform' : 'creak';
+      this.playNaval(cue, x, y, z, 0.8 + stress * 0.45);
+    } else {
+      const [lo, hi] = PRESSURE_AUDIO_CONFIG.criticalIntervalS;
+      this.#stressNextCueTimeS = t + lo + (hi - lo) * v;
+      const cue: NavalSound = v > 0.25 ? 'hullStressDeform' : 'creak';
+      this.playNaval(cue, x, y, z, 1.15 + stress * 0.5);
+    }
   }
 
   /**
@@ -605,6 +697,14 @@ export class GameAudio implements Disposable {
     );
   }
 
+  /**
+   * Unlocks output without a fresh gesture, for when the page already had one (sticky
+   * activation), e.g. a patrol started from the title screen. Browsers may still refuse.
+   */
+  unlock(): void {
+    this.#onGesture();
+  }
+
   pause(): void {
     if (this.#paused) return;
     this.#paused = true;
@@ -615,6 +715,10 @@ export class GameAudio implements Disposable {
     if (!this.#active) return;
     this.#active = false;
     this.#session++;
+    this.#lastStressLevel = 'none';
+    this.#stressNextCueTimeS = 0;
+    this.#implosionPlayed = false;
+    this.#lastSeabedImpactTimeS = -10;
     this.#tracks.music = null;
     this.#tracks.water = null;
     this.#tracks.engine = null;

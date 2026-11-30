@@ -89,3 +89,9 @@ export function formatTorpedoCount(remaining: number, total: number): string {
 export function formatSternTorpedoCount(remaining: number, total: number): string {
   return `Stern V · ${remaining}/${total}`;
 }
+
+/** Contextual warning displayed when actual submarine depth meets or exceeds torpedo depth limit. */
+export function formatTorpedoDepthLimitMessage(maxDepthM: number): string {
+  const depthText = Number.isInteger(maxDepthM) ? String(maxDepthM) : maxDepthM.toFixed(1);
+  return `Maximum torpedo operational depth exceeded. Ascend above ${depthText} meters.`;
+}

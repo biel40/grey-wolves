@@ -15,7 +15,12 @@ import {
   engineOrderSpeedMps,
   holdDepthOrder,
 } from '../../src/ui/helmController.ts';
-import { depthAngleDeg, depthFromAngle, telegraphAngleDeg } from '../../src/ui/instruments.ts';
+import {
+  depthAngleDeg,
+  depthFromAngle,
+  depthScaleMaxM,
+  telegraphAngleDeg,
+} from '../../src/ui/instruments.ts';
 import { ReportGenerator, type Report } from '../../src/ui/reports.ts';
 import { nextBowTube, tubeGroupState } from '../../src/ui/stationPanels.ts';
 import { inputContextFor, stationAvailability } from '../../src/ui/stations.ts';
@@ -54,13 +59,13 @@ describe('needle maths', () => {
   });
 
   it('converts depth-gauge angles to orders the dive officer accepts', () => {
-    const scale = 160;
+    const scale = depthScaleMaxM(CONFIG.maxDepthM);
     expect(depthFromAngle(depthAngleDeg(2, scale), scale, CONFIG)).toBe(0);
     expect(depthFromAngle(depthAngleDeg(9, scale), scale, CONFIG)).toBe(
       CONFIG.dive.minSubmergedDepthM,
     );
     expect(depthFromAngle(depthAngleDeg(47, scale), scale, CONFIG)).toBe(45);
-    expect(depthFromAngle(depthAngleDeg(160, scale), scale, CONFIG)).toBe(CONFIG.maxDepthM);
+    expect(depthFromAngle(depthAngleDeg(scale, scale), scale, CONFIG)).toBe(CONFIG.maxDepthM);
     // The dead zone at the bottom of the dial snaps to the nearest end stop.
     expect(depthFromAngle(170, scale, CONFIG)).toBe(CONFIG.maxDepthM);
     expect(depthFromAngle(200, scale, CONFIG)).toBe(0);

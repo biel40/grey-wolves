@@ -1,3 +1,4 @@
+import type { BathymetryConfig } from './bathymetry.ts';
 import { DEFAULT_SUBMARINE_CONFIG, type SubmarineConfig } from './config.ts';
 import { applyHelmCommand, getDiveState, sanitizeState, stepSubmarine } from './navigation.ts';
 import { sanitizeShip, stepShips } from './ships.ts';
@@ -17,6 +18,13 @@ import type {
 
 const MAX_DT_S = 1;
 
+export interface SimulationOptions {
+  /** Overrides the bathymetry preset/seed for this run. */
+  readonly bathymetry?: BathymetryConfig;
+  /** Deterministic seed for the per-vessel manufacturing hull-resistance modifier. */
+  readonly vesselSeed?: number;
+}
+
 /**
  * Deterministic, framework-free simulation (brief section 04):
  * `Simulation.step(dtSeconds, commands) -> snapshot`.
@@ -27,6 +35,8 @@ const MAX_DT_S = 1;
  */
 export class Simulation {
   readonly config: SubmarineConfig;
+  readonly bathymetry: BathymetryConfig;
+  readonly vesselSeed: number;
   #snapshot: SimulationSnapshot;
   #nextTorpedoId = 1;
   #nextImpactId = 1;
@@ -35,9 +45,12 @@ export class Simulation {
     initialState: SubmarineState,
     config: SubmarineConfig = DEFAULT_SUBMARINE_CONFIG,
     initialShips: readonly NavalShipState[] = [],
+    options?: SimulationOptions,
   ) {
     this.config = config;
-    const submarine = sanitizeState(initialState, config);
+    this.bathymetry = options?.bathymetry ?? config.bathymetry;
+    this.vesselSeed = options?.vesselSeed ?? 96;
+    const submarine = sanitizeState(initialState, config, this.bathymetry, this.vesselSeed);
     const ships = initialShips.map(sanitizeShip);
     this.#snapshot = {
       tick: 0,
@@ -48,6 +61,11 @@ export class Simulation {
       ships,
       torpedoes: [],
       impacts: [],
+      bathymetry: this.bathymetry,
+      patrol: {
+        maxDepthReachedM: submarine.depthM,
+        distanceTravelledM: 0,
+      },
     };
   }
 
@@ -70,9 +88,14 @@ export class Simulation {
     for (const command of commands) {
       if (command.type === 'pause') {
         paused = command.paused;
+      } else if (submarine.pressure?.imploded) {
+        // Controls are permanently disabled once the pressure hull collapses.
+        continue;
       } else if (command.type === 'launchTorpedo' || command.type === 'launchSternTorpedo') {
         const isStern = command.type === 'launchSternTorpedo';
-        const allowed = isStern ? canLaunchSternTorpedo(submarine) : canLaunchTorpedo(submarine);
+        const allowed = isStern
+          ? canLaunchSternTorpedo(submarine, this.config)
+          : canLaunchTorpedo(submarine, this.config);
         if (!paused && allowed) {
           const launched = createLaunchedTorpedo(
             this.#nextTorpedoId++,
@@ -93,8 +116,21 @@ export class Simulation {
     }
 
     const nextTimeS = paused ? previous.timeS : previous.timeS + dtS;
+    const prevPatrol = previous.patrol ?? {
+      maxDepthReachedM: previous.submarine.depthM,
+      distanceTravelledM: 0,
+    };
+    let patrol = prevPatrol;
+
     if (!paused) {
-      submarine = stepSubmarine(submarine, this.config, dtS);
+      const prevX = submarine.positionM.x;
+      const prevZ = submarine.positionM.z;
+      submarine = stepSubmarine(submarine, this.config, dtS, nextTimeS, this.bathymetry);
+      const stepDistM = Math.hypot(submarine.positionM.x - prevX, submarine.positionM.z - prevZ);
+      patrol = {
+        maxDepthReachedM: Math.max(prevPatrol.maxDepthReachedM, submarine.depthM),
+        distanceTravelledM: prevPatrol.distanceTravelledM + stepDistM,
+      };
       ships = stepShips(ships, dtS);
       const torpedoResult = stepTorpedoes(
         torpedoes,
@@ -120,6 +156,8 @@ export class Simulation {
       ships,
       torpedoes,
       impacts,
+      bathymetry: this.bathymetry,
+      patrol,
     };
     return this.#snapshot;
   }

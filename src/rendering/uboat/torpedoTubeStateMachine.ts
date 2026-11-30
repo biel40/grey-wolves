@@ -137,6 +137,7 @@ interface MutableTubeState {
   unlockEmitted: boolean;
   moveSoundActive: boolean;
   turbulenceEmitted: boolean;
+  closeAfterFiring: boolean;
 }
 
 function clamp01(v: number): number {
@@ -271,6 +272,7 @@ export class TorpedoTubeController {
       unlockEmitted: false,
       moveSoundActive: false,
       turbulenceEmitted: false,
+      closeAfterFiring: false,
     }));
   }
 
@@ -314,6 +316,7 @@ export class TorpedoTubeController {
       t.unlockEmitted = false;
       t.moveSoundActive = false;
       t.turbulenceEmitted = false;
+      t.closeAfterFiring = false;
     }
   }
 
@@ -363,6 +366,52 @@ export class TorpedoTubeController {
   closeAll(): void {
     for (let i = 0; i < this.#tubes.length; i++) {
       this.closeTube((i + 1) as TorpedoTubeIndex, this.config.groupCloseStaggerS[i] ?? 0);
+    }
+  }
+
+  /**
+   * Forces a tube closed when an operational safety constraint triggers (e.g. diving past
+   * `maxTorpedoOperationalDepth`). Handles OPEN, EMPTY_OPEN, mid-travel OPENING (reversing
+   * cleanly from current progress without snapping or overlapping audio) and FIRING (queues
+   * closing immediately upon firing completion). Never affects already-closed or closing tubes.
+   */
+  forceCloseTube(tube: TorpedoTubeIndex, startDelayS = 0): boolean {
+    const t = this.#tubes[tube - 1];
+    if (!t || t.state === 'CLOSED' || t.state === 'CLOSING') return false;
+    if (t.state === 'OPEN' || t.state === 'EMPTY_OPEN') {
+      return this.closeTube(tube, startDelayS);
+    }
+    if (t.state === 'FIRING') {
+      t.closeAfterFiring = true;
+      return true;
+    }
+    // Interrupting OPENING mid-travel: stop opening motion audio cleanly and close from exact progress.
+    if (t.moveSoundActive) {
+      t.moveSoundActive = false;
+      this.#pushEvent('doorOpeningStop', t.tube);
+    }
+    t.pendingDelayS = 0;
+    if (t.progress <= 0.005) {
+      t.state = 'CLOSED';
+      t.progress = 0;
+      t.phaseTimeS = 0;
+      t.moving = false;
+      t.unlockEmitted = false;
+      this.#updateKinematics(t, true);
+      return true;
+    }
+    const closeDur = Math.max(0.05, this.config.closeDurationS);
+    t.state = 'CLOSING';
+    t.phaseTimeS = (1 - t.progress) * closeDur;
+    t.moving = true;
+    this.#updateKinematics(t, true);
+    return true;
+  }
+
+  /** Forces all open, opening, or firing tubes closed cleanly (operational depth auto-close). */
+  forceCloseAll(): void {
+    for (let i = 0; i < this.#tubes.length; i++) {
+      this.forceCloseTube((i + 1) as TorpedoTubeIndex, this.config.groupCloseStaggerS[i] ?? 0);
     }
   }
 
@@ -510,6 +559,10 @@ export class TorpedoTubeController {
         if (t.phaseTimeS >= cfg.firingDurationS) {
           t.state = 'EMPTY_OPEN';
           t.phaseTimeS = 0;
+          if (t.closeAfterFiring) {
+            t.closeAfterFiring = false;
+            this.closeTube(t.tube, 0);
+          }
         }
       }
     }

@@ -1,0 +1,177 @@
+// @vitest-environment happy-dom
+import { NullEngine } from '@babylonjs/core/Engines/nullEngine';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GameApp } from '../../src/app/gameApp.ts';
+import { MENU_THEME } from '../../src/audio/audioConfig.ts';
+import { TITLE_TIMING } from '../../src/ui/mainMenu.ts';
+import { FakeScheduler } from '../helpers/fakeScheduler.ts';
+import { ListenerTracker } from '../helpers/listenerTracker.ts';
+
+const FRAME_MS = 1000 / 60;
+
+describe('GameApp title screen (NullEngine)', () => {
+  let tracker: ListenerTracker;
+  let engine: NullEngine;
+  let scheduler: FakeScheduler;
+  let uiRoot: HTMLElement;
+  let app: GameApp | null;
+  const onFatalError = vi.fn<(error: unknown) => void>();
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    tracker = new ListenerTracker();
+    tracker.install();
+    engine = new NullEngine();
+    scheduler = new FakeScheduler();
+    document.body.innerHTML = '<canvas id="scene" tabindex="0"></canvas><div id="ui"></div>';
+    uiRoot = document.getElementById('ui')!;
+    app = new GameApp({
+      engine,
+      uiRoot,
+      focusTarget: document.querySelector('canvas')!,
+      scheduler,
+      attachCameraControls: false,
+      mainMenu: true,
+      onFatalError,
+    });
+  });
+
+  afterEach(() => {
+    app?.dispose();
+    engine.dispose();
+    tracker.uninstall();
+    document.body.innerHTML = '';
+    onFatalError.mockReset();
+    vi.useRealTimers();
+  });
+
+  function beginPatrol(): void {
+    vi.advanceTimersByTime(TITLE_TIMING.revealS * 1000);
+    document.querySelector<HTMLButtonElement>('.title-item[data-action="start"]')!.click();
+    vi.advanceTimersByTime(TITLE_TIMING.departS * 1000);
+    scheduler.frames(2, FRAME_MS);
+  }
+
+  it('opens on the periscope merchant hunt with the 3D menu scene and no patrol or HUD yet', () => {
+    expect(app!.session).toBeNull();
+    expect(app!.mainMenu?.phase).toBe('gate');
+    expect(app!.mainMenu?.cinematicState).toBe('PERISCOPE_IDLE');
+    expect(app!.menuScene).not.toBeNull();
+    expect(app!.menuScene?.activeSubject).toBe('merchant');
+    expect(app!.mainMenu?.element.dataset['backdrop']).toBe('3d');
+    expect(engine.scenes.length).toBe(1);
+    expect(scheduler.pendingCount).toBe(1);
+    expect(document.querySelector('.hud')).toBeNull();
+  });
+
+  it('starts the main theme on load without restarting it when engaging the gate', () => {
+    const playedSrcs: string[] = [];
+    const playSpy = vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function (
+      this: HTMLMediaElement,
+    ) {
+      playedSrcs.push(this.src);
+      Object.defineProperty(this, 'paused', { value: false, configurable: true });
+      return Promise.resolve();
+    });
+
+    app!.dispose();
+    app = new GameApp({
+      engine,
+      uiRoot,
+      focusTarget: document.querySelector('canvas')!,
+      scheduler,
+      attachCameraControls: false,
+      mainMenu: true,
+      onFatalError,
+    });
+
+    const themePlaysOnLoad = playedSrcs.filter((src) => src.includes(MENU_THEME.file));
+    expect(themePlaysOnLoad).toHaveLength(1);
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    const themePlaysAfterEngage = playedSrcs.filter((src) => src.includes(MENU_THEME.file));
+    expect(themePlaysAfterEngage).toHaveLength(1);
+
+    playSpy.mockRestore();
+  });
+
+  it('hides the merchant-to-submarine switch in the transition, disposes the menu scene on patrol start and lifts cleanly', () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    expect(app!.mainMenu?.phase).toBe('menu');
+    expect(app!.mainMenu?.cinematicState).toBe('CINEMATIC_TRANSITION');
+    expect(app!.menuScene?.activeSubject).toBe('merchant');
+
+    vi.advanceTimersByTime(TITLE_TIMING.cameraSwitchS * 1000);
+    expect(app!.menuScene?.activeSubject).toBe('submarine');
+    expect(app!.menuScene?.cinematicState).toBe('SUBMARINE_REVEAL');
+
+    vi.advanceTimersByTime((TITLE_TIMING.revealS - TITLE_TIMING.cameraSwitchS) * 1000);
+    expect(app!.mainMenu?.cinematicState).toBe('MAIN_MENU_IDLE');
+    expect(app!.menuScene?.cinematicState).toBe('MAIN_MENU_IDLE');
+
+    document.querySelector<HTMLButtonElement>('.title-item[data-action="start"]')!.click();
+    vi.advanceTimersByTime(TITLE_TIMING.departS * 1000);
+    scheduler.frames(2, FRAME_MS);
+    expect(app!.menuScene).toBeNull();
+    expect(app!.session).not.toBeNull();
+    // Only the patrol scene exists; the menu scene was disposed before patrol creation.
+    expect(engine.scenes.length).toBe(1);
+    expect(app!.mainMenu?.phase).toBe('lifting');
+    vi.advanceTimersByTime(TITLE_TIMING.liftS * 1000);
+    expect(document.querySelector('.title-screen')).toBeNull();
+    expect(onFatalError).not.toHaveBeenCalled();
+  });
+
+  it('switches to the lightweight 2D fallback on low quality and restores 3D on high', () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    vi.advanceTimersByTime(TITLE_TIMING.revealS * 1000);
+    document.querySelector<HTMLButtonElement>('.title-item[data-action="options"]')!.click();
+
+    document.querySelector<HTMLButtonElement>('[data-title="quality"] [data-value="low"]')!.click();
+    expect(app!.menuScene).toBeNull();
+    expect(engine.scenes.length).toBe(0);
+    expect(app!.mainMenu?.element.dataset['backdrop']).toBe('fallback');
+
+    document
+      .querySelector<HTMLButtonElement>('[data-title="quality"] [data-value="high"]')!
+      .click();
+    expect(app!.menuScene).not.toBeNull();
+    expect(engine.scenes.length).toBe(1);
+    expect(app!.mainMenu?.element.dataset['backdrop']).toBe('3d');
+  });
+
+  it('returns from the pause menu to the title screen without leaks', () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    const baseline = tracker.active().length;
+    for (let i = 0; i < 3; i++) {
+      beginPatrol();
+      vi.advanceTimersByTime(TITLE_TIMING.liftS * 1000);
+      for (const type of ['keydown', 'keyup'] as const) {
+        document.body.dispatchEvent(new KeyboardEvent(type, { code: 'Escape', bubbles: true }));
+        scheduler.frames(2, FRAME_MS);
+      }
+      const pause = document.querySelector<HTMLDialogElement>('.pause-menu')!;
+      expect(pause.open).toBe(true);
+      expect(pause.querySelector('[data-menu="main-menu"]')).not.toBeNull();
+      pause.close('menu');
+      expect(app!.session).toBeNull();
+      expect(app!.menuScene).not.toBeNull();
+      // Returning carries a gesture: no gate, straight to the menu.
+      expect(app!.mainMenu?.phase).toBe('menu');
+    }
+    expect(engine.scenes.length).toBe(1);
+    expect(document.querySelectorAll('.title-screen').length).toBe(1);
+    expect(document.querySelector('.hud')).toBeNull();
+    expect(tracker.active().length).toBe(baseline);
+  });
+
+  it('disposing on the title screen removes every scene, frame, element and listener', () => {
+    app!.dispose();
+    app = null;
+    expect(engine.scenes.length).toBe(0);
+    expect(scheduler.pendingCount).toBe(0);
+    expect(uiRoot.children.length).toBe(0);
+    engine.dispose();
+    expect(tracker.active()).toEqual([]);
+  });
+});

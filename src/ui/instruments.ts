@@ -495,10 +495,18 @@ export class DepthGaugeInstrument {
         dial,
       );
     };
+    const warnStartM = Math.min(config.maxDepthM, config.pressureHull.warningDepthM);
+    const alertStartM = Math.min(config.maxDepthM, config.pressureHull.dangerDepthM);
     zone(config.periscopeDepthMinM, config.periscopeDepthMaxM, 'zone-ok');
-    zone(config.maxDepthM * zones.warnFrom, config.maxDepthM * zones.alertFrom, 'zone-warn');
-    zone(config.maxDepthM * zones.alertFrom, config.maxDepthM, 'zone-alert');
+    if (warnStartM < alertStartM) {
+      zone(warnStartM, alertStartM, 'zone-warn');
+      zone(alertStartM, config.maxDepthM, 'zone-alert');
+    } else {
+      zone(config.maxDepthM * zones.warnFrom, config.maxDepthM * zones.alertFrom, 'zone-warn');
+      zone(config.maxDepthM * zones.alertFrom, config.maxDepthM, 'zone-alert');
+    }
 
+    const labelStep = scaleMax > 200 ? 40 : 20;
     for (let d = 0; d <= scaleMax; d += 5) {
       const angle = depthAngleDeg(d, scaleMax);
       const major = d % 20 === 0;
@@ -510,7 +518,7 @@ export class DepthGaugeInstrument {
         { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: major ? 'tick tick-major' : 'tick' },
         dial,
       );
-      if (major) {
+      if (d % labelStep === 0) {
         const p = polar(37.5, angle);
         const text = svg('text', { x: p.x, y: p.y, class: 'dial-text dial-text-small' }, dial);
         text.textContent = String(d);

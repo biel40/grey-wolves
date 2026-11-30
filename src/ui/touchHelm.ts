@@ -16,6 +16,12 @@ const BUTTONS: ReadonlyArray<readonly [InputAction, string, string]> = [
   ['toggleFreeRoam', 'CAM', 'Toggle Free Roam camera'],
 ];
 
+const TORPEDO_TOUCH_ACTIONS: ReadonlySet<InputAction> = new Set([
+  'toggleTorpedoDoor',
+  'launchTorpedo',
+  'launchSternTorpedo',
+]);
+
 /**
  * On-screen helm for touch devices (shown via CSS only for coarse pointers). Emits
  * the same semantic actions as the keyboard, so press-and-hold repeats the order.
@@ -23,8 +29,16 @@ const BUTTONS: ReadonlyArray<readonly [InputAction, string, string]> = [
 export class TouchHelm implements Disposable {
   readonly element: HTMLElement;
   readonly #bag = new DisposableBag();
+  readonly #actions: ActionState;
+  readonly #torpedoButtons: Array<{
+    readonly action: InputAction;
+    readonly defaultLabel: string;
+    readonly button: HTMLButtonElement;
+  }> = [];
+  #torpedoLocked = false;
 
   constructor(container: HTMLElement, actions: ActionState) {
+    this.#actions = actions;
     const root = document.createElement('nav');
     root.className = 'touch-helm';
     root.setAttribute('aria-label', 'Helm controls');
@@ -38,6 +52,7 @@ export class TouchHelm implements Disposable {
       const source = `touch:${action}`;
       const release = (): void => actions.release(action, source);
       this.#bag.listen(button, 'pointerdown', (event) => {
+        if (button.disabled) return;
         event.preventDefault();
         button.setPointerCapture?.(event.pointerId);
         actions.press(action, source);
@@ -48,11 +63,15 @@ export class TouchHelm implements Disposable {
       this.#bag.listen(button, 'contextmenu', (event) => event.preventDefault());
       // Keyboard/switch access: a click without pointer events still issues one step.
       this.#bag.listen(button, 'click', (event) => {
+        if (button.disabled) return;
         if (event.detail === 0) {
           actions.press(action, source);
           release();
         }
       });
+      if (TORPEDO_TOUCH_ACTIONS.has(action)) {
+        this.#torpedoButtons.push({ action, defaultLabel: label, button });
+      }
       root.append(button);
     }
     container.append(root);
@@ -61,6 +80,23 @@ export class TouchHelm implements Disposable {
       for (const [action] of BUTTONS) actions.release(action, `touch:${action}`);
       root.remove();
     });
+  }
+
+  /** Locks or restores mobile touch torpedo buttons on depth-threshold transitions. */
+  setTorpedoLocked(locked: boolean, reason?: string): void {
+    if (this.#torpedoLocked === locked) return;
+    this.#torpedoLocked = locked;
+    for (const entry of this.#torpedoButtons) {
+      entry.button.disabled = locked;
+      entry.button.setAttribute('aria-disabled', String(locked));
+      entry.button.setAttribute(
+        'aria-label',
+        locked && reason ? `${entry.defaultLabel} — ${reason}` : entry.defaultLabel,
+      );
+      if (locked) {
+        this.#actions.release(entry.action, `touch:${entry.action}`);
+      }
+    }
   }
 
   dispose(): void {

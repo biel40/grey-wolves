@@ -19,6 +19,8 @@ export interface MerchantShipInit {
   readonly maxHits?: number;
   /** Seconds the ship stays afloat once mortally damaged (default: ship damage config). */
   readonly founderS?: number;
+  /** Gross register tonnage (GRT), default 5,500 GRT for a WWII Atlantic freighter. */
+  readonly tonnageGrt?: number;
 }
 
 /** Creates a reusable static (or moving) WWII merchant cargo ship entity. */
@@ -39,6 +41,7 @@ export function createMerchantShip(init: MerchantShipInit): NavalShipState {
     damageSinkM: 0,
     founderS: validFounderS(init.founderS, DEFAULT_SHIP_DAMAGE_CONFIG.founderS.merchantCargo),
     founderingS: 0,
+    tonnageGrt: Math.max(0, Math.round(init.tonnageGrt ?? 5500)),
   });
 }
 
@@ -79,6 +82,10 @@ export function sanitizeShip(ship: NavalShipState): NavalShipState {
     damageSinkM: Number.isFinite(ship.damageSinkM) ? Math.max(0, ship.damageSinkM) : 0,
     founderS,
     founderingS,
+    tonnageGrt:
+      ship.tonnageGrt !== undefined && Number.isFinite(ship.tonnageGrt)
+        ? Math.max(0, Math.round(ship.tonnageGrt))
+        : 5500,
   };
 }
 

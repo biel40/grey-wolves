@@ -1,5 +1,6 @@
 import type { AbstractEngine } from '@babylonjs/core/Engines/abstractEngine';
 import { GameAudio } from '../audio/gameAudio.ts';
+import { MenuMusic } from '../audio/menuMusic.ts';
 import { UiSounds } from '../audio/uiSounds.ts';
 import type { FrameScheduler } from '../core/gameLoop.ts';
 import { ActionState } from '../core/input/actions.ts';
@@ -13,6 +14,8 @@ import {
   type LightingPreset,
 } from '../core/visualSettings.ts';
 import { TRAINING_SCENARIO, type Scenario } from '../gameplay/trainingScenario.ts';
+import { MenuScene } from '../rendering/menuScene.ts';
+import { MainMenu } from '../ui/mainMenu.ts';
 import { TouchHelm } from '../ui/touchHelm.ts';
 import { safeLocalStorage, UiPreferenceStore } from '../ui/uiPreferences.ts';
 import { GameSession } from './gameSession.ts';
@@ -31,8 +34,16 @@ export interface GameAppOptions {
   readonly onQualityChange?: (quality: GraphicsQuality) => void;
   readonly debugVisible?: boolean;
   readonly navalSandbox?: boolean;
+  /** Dev-only: show the depth/seabed/pressure test panel (`?depthtest`). */
+  readonly depthTestPanel?: boolean;
+  /** Optional deterministic vessel hull-resistance seed override. */
+  readonly vesselSeed?: number;
   readonly webGLVersion?: number;
   readonly gpuDescription?: string;
+  /** Open on the cinematic title screen; patrols start from it and return to it. */
+  readonly mainMenu?: boolean;
+  /** Title screen without animation (prefers-reduced-motion). */
+  readonly reducedMotion?: boolean;
   readonly onFatalError: (error: unknown) => void;
 }
 
@@ -49,7 +60,11 @@ export class GameApp implements Disposable {
   readonly #touchHelm: TouchHelm;
   readonly #uiPrefs = new UiPreferenceStore(safeLocalStorage());
   readonly #uiSounds: UiSounds;
+  readonly #menuMusic: MenuMusic;
   #session: GameSession | null = null;
+  #menu: MainMenu | null = null;
+  #menuScene: MenuScene | null = null;
+  #scenario: Scenario;
   #quality: GraphicsQuality;
   #lighting: LightingPreset;
   #disposed = false;
@@ -57,6 +72,7 @@ export class GameApp implements Disposable {
 
   constructor(options: GameAppOptions) {
     this.#options = options;
+    this.#scenario = options.scenario ?? TRAINING_SCENARIO;
     this.#quality = options.quality ?? DEFAULT_GRAPHICS_QUALITY;
     this.#lighting = options.lighting ?? DEFAULT_LIGHTING_PRESET;
     const host = options.window ?? window;
@@ -71,9 +87,14 @@ export class GameApp implements Disposable {
       options.bindings ?? DEFAULT_KEY_BINDINGS,
     );
     this.#touchHelm = new TouchHelm(options.uiRoot, this.actions);
+    this.#menuMusic = new MenuMusic({ settings: () => this.#audio.settings });
     try {
-      this.#session = this.#createSession();
+      if (options.mainMenu) this.#showMainMenu(false);
+      else this.#session = this.#createSession();
     } catch (error) {
+      this.#menuScene?.dispose();
+      this.#menuScene = null;
+      this.#menuMusic.dispose();
       this.#touchHelm.dispose();
       this.#keyboard.dispose();
       this.#uiSounds.dispose();
@@ -84,6 +105,16 @@ export class GameApp implements Disposable {
 
   get session(): GameSession | null {
     return this.#session;
+  }
+
+  /** The title screen while it is shown (diagnostics/tests). */
+  get mainMenu(): MainMenu | null {
+    return this.#menu;
+  }
+
+  /** Dedicated 3D main-menu scene while active (null on low-end fallback or in gameplay). */
+  get menuScene(): MenuScene | null {
+    return this.#menuScene;
   }
 
   /** Number of sessions created so far (diagnostics/tests). */
@@ -99,18 +130,29 @@ export class GameApp implements Disposable {
     return this.#lighting;
   }
 
-  restart(): void {
+  restart(openMenu = false): void {
     if (this.#disposed) return;
     this.#session?.dispose();
     this.#session = null;
     this.#keyboard.setFreeCameraCapture(false);
     this.actions.reset();
-    this.#session = this.#createSession();
+    this.#session = this.#createSession(openMenu);
+  }
+
+  /** Replaces the active scenario (used by the dev depth-testing panel) and restarts cleanly. */
+  loadScenario(scenario: Scenario): void {
+    if (this.#disposed) return;
+    this.#scenario = scenario;
+    this.restart(false);
   }
 
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
+    this.#menu?.dispose();
+    this.#menu = null;
+    this.#disposeMenuScene();
+    this.#menuMusic.dispose();
     this.#session?.dispose();
     this.#session = null;
     this.#keyboard.setFreeCameraCapture(false);
@@ -121,15 +163,146 @@ export class GameApp implements Disposable {
     this.actions.reset();
   }
 
-  #createSession(): GameSession {
+  #shouldUse3DMenuScene(): boolean {
+    return this.#quality !== 'low';
+  }
+
+  #createMenuScene(
+    initialPhase: 'gate' | 'menu' = 'gate',
+    initialCinematicState?:
+      'PERISCOPE_IDLE' | 'CINEMATIC_TRANSITION' | 'SUBMARINE_REVEAL' | 'MAIN_MENU_IDLE',
+  ): MenuScene | null {
+    if (!this.#shouldUse3DMenuScene()) return null;
+    const o = this.#options;
+    try {
+      return new MenuScene(o.engine, {
+        quality: this.#quality,
+        reducedMotion: o.reducedMotion ?? false,
+        initialPhase,
+        ...(initialCinematicState ? { initialCinematicState } : {}),
+        ...(o.scheduler ? { scheduler: o.scheduler } : {}),
+        ...(o.window ? { host: o.window } : {}),
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  #disposeMenuScene(): void {
+    this.#menuScene?.dispose();
+    this.#menuScene = null;
+  }
+
+  #showMainMenu(skipGate: boolean): void {
+    this.#session?.dispose();
+    this.#session = null;
+    this.#menu?.dispose();
+    this.#disposeMenuScene();
+    this.#keyboard.setFreeCameraCapture(false);
+    this.actions.reset();
+    const o = this.#options;
+    const audio = this.#audio;
+    this.#menuScene = this.#createMenuScene(skipGate ? 'menu' : 'gate');
+    const menu = new MainMenu(o.uiRoot, {
+      ...(o.window ? { host: o.window } : {}),
+      skipGate,
+      reducedMotion: o.reducedMotion ?? false,
+      use3DBackdrop: this.#menuScene !== null,
+      audio: {
+        ...audio.settings,
+        onVolumeChange: (volume) => {
+          audio.setVolume(volume);
+          this.#menuMusic.refresh();
+        },
+        onMutedChange: (muted) => {
+          audio.setMuted(muted);
+          this.#menuMusic.refresh();
+        },
+      },
+      quality: this.#quality,
+      lighting: this.#lighting,
+      onQualityChange: (quality) => {
+        this.#quality = quality;
+        o.onQualityChange?.(quality);
+        if (this.#menu === menu) {
+          if (quality === 'low') {
+            this.#disposeMenuScene();
+            menu.setBackdropMode(false);
+          } else if (this.#menuScene) {
+            this.#menuScene.setQuality(quality);
+          } else {
+            this.#menuScene = this.#createMenuScene(
+              menu.phase === 'gate' ? 'gate' : 'menu',
+              menu.cinematicState,
+            );
+            menu.setBackdropMode(this.#menuScene !== null);
+          }
+        }
+      },
+      onLightingChange: (lighting) => {
+        this.#lighting = lighting;
+      },
+      onEngage: () => {
+        if (!skipGate) {
+          this.#menuScene?.setCinematicState('CINEMATIC_TRANSITION');
+          this.#menuMusic.playPeriscopeTransition();
+        }
+        this.#menuMusic.start();
+      },
+      onCameraSwitch: () => {
+        this.#menuScene?.setCinematicState('SUBMARINE_REVEAL');
+        this.#menuMusic.enterSurfaceReveal();
+      },
+      onRevealComplete: () => {
+        this.#menuScene?.setCinematicState('MAIN_MENU_IDLE');
+      },
+      onDepart: () => {
+        this.#menuScene?.setPhase('departing');
+        this.#menuMusic.stop();
+        this.#menuMusic.playAlarm();
+      },
+      onStart: () => {
+        if (this.#disposed || this.#menu !== menu) return;
+        // Release all menu-specific 3D rendering resources before constructing the patrol scene.
+        this.#disposeMenuScene();
+        // Keys pressed on the title screen must not reach the patrol.
+        this.actions.reset();
+        try {
+          this.#session = this.#createSession();
+        } catch (error) {
+          o.onFatalError(error);
+          return;
+        }
+        // The title screen gesture already unlocked playback (sticky activation).
+        audio.unlock();
+        menu.lift();
+        o.focusTarget?.focus({ preventScroll: true });
+      },
+      playSound: (sound) => this.#uiSounds.play(sound),
+    });
+    this.#menu = menu;
+    // Start the main theme and restrained ocean ambience as soon as the title screen loads
+    // (if browser autoplay blocks playback without a gesture, onEngage retries cleanly).
+    if (!skipGate) {
+      this.#menuMusic.start();
+      this.#menuMusic.startPeriscopeAmbience();
+    }
+  }
+
+  #createSession(startInMenu = false): GameSession {
     const o = this.#options;
     this.#sessionCount++;
+    // Vary hull resistance across sessions unless a fixed seed was supplied.
+    const sessionVesselSeed =
+      this.#scenario.vesselSeed ?? o.vesselSeed ?? 194100 + this.#sessionCount * 7919;
     return new GameSession({
       engine: o.engine,
       uiRoot: o.uiRoot,
       input: this.actions,
-      scenario: o.scenario ?? TRAINING_SCENARIO,
+      scenario: this.#scenario,
       audio: this.#audio,
+      vesselSeed: sessionVesselSeed,
+      startInMenu,
       ...(o.scheduler ? { scheduler: o.scheduler } : {}),
       ...(o.bindings ? { bindings: o.bindings } : {}),
       ...(o.focusTarget ? { focusTarget: o.focusTarget } : {}),
@@ -149,9 +322,15 @@ export class GameApp implements Disposable {
       uiPreferences: this.#uiPrefs,
       debugVisible: this.#session === null ? (o.debugVisible ?? false) : false,
       navalSandbox: o.navalSandbox ?? false,
+      depthTestPanel: o.depthTestPanel ?? false,
+      onScenarioOverride: (scenario) => this.loadScenario(scenario),
+      onTorpedoDepthLockChange: (locked, reason) =>
+        this.#touchHelm.setTorpedoLocked(locked, reason),
       webGLVersion: o.webGLVersion ?? 0,
       gpuDescription: o.gpuDescription ?? 'unknown',
-      onRestartRequested: () => this.restart(),
+      onRestartRequested: () => this.restart(false),
+      mainMenu: o.mainMenu ?? false,
+      onReturnToMenuRequested: () => (o.mainMenu ? this.#showMainMenu(true) : this.restart(true)),
       onFatalError: (error) => o.onFatalError(error),
     });
   }

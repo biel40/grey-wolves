@@ -1,7 +1,9 @@
 import type { SubmarineConfig } from '../simulation/config.ts';
 import { isSubmergedPhase } from '../simulation/diving.ts';
+import type { StructuralStressLevel } from '../simulation/pressure.ts';
+import { isTorpedoDepthExceeded } from '../simulation/torpedoes.ts';
 import type { DiveState, SimulationSnapshot } from '../simulation/types.ts';
-import { formatHeading } from './format.ts';
+import { formatHeading, formatTorpedoDepthLimitMessage } from './format.ts';
 import { ENGINE_ORDERS, engineOrderSpeedMps } from './helmController.ts';
 import { mpsToKnots } from './units.ts';
 
@@ -56,6 +58,8 @@ export class ReportGenerator {
   readonly #depth: Pending = { value: Number.NaN, sinceS: 0, reported: Number.NaN };
   #headingSteady = true;
   #depthWarned = false;
+  #lastStressLevel: StructuralStressLevel = 'none';
+  #wasGrounded = false;
   readonly #seenImpacts = new Set<number>();
 
   constructor(config: SubmarineConfig, settings: ReportSettings = DEFAULT_REPORT_SETTINGS) {
@@ -73,6 +77,8 @@ export class ReportGenerator {
       this.#speed.value = this.#speed.reported = sub.targetSpeedMps;
       this.#heading.value = this.#heading.reported = sub.targetHeadingDeg;
       this.#depth.value = this.#depth.reported = sub.targetDepthM;
+      this.#lastStressLevel = sub.pressure?.stressLevel ?? 'none';
+      this.#wasGrounded = Boolean(sub.seabedContact?.grounded);
       for (const impact of snapshot.impacts) this.#seenImpacts.add(impact.id);
       return;
     }
@@ -162,6 +168,17 @@ export class ReportGenerator {
           message: 'Opening outer doors.',
           category: 'order',
         });
+      else if (
+        sub.torpedoDoorState === 'CLOSING' &&
+        (p.torpedoDoorState === 'OPEN' || p.torpedoDoorState === 'OPENING') &&
+        isTorpedoDepthExceeded(sub.depthM, this.#config)
+      )
+        sink({
+          timeS: t,
+          source: 'Torpedo room',
+          message: formatTorpedoDepthLimitMessage(this.#config.maxTorpedoOperationalDepth),
+          category: 'alert',
+        });
       else
         sink({
           timeS: t,
@@ -216,17 +233,85 @@ export class ReportGenerator {
       }
     }
 
-    const warnAt = this.#config.maxDepthM * this.#settings.depthWarnFraction;
-    if (!this.#depthWarned && sub.depthM >= warnAt) {
-      this.#depthWarned = true;
-      sink({
-        timeS: t,
-        source: 'Chief',
-        message: 'Approaching test depth! Hull under strain.',
-        category: 'alert',
-      });
-    } else if (this.#depthWarned && sub.depthM < warnAt - 5) {
-      this.#depthWarned = false;
+    const pressure = sub.pressure;
+    if (pressure) {
+      const level = pressure.stressLevel;
+      if (level !== this.#lastStressLevel) {
+        const prevLevel = this.#lastStressLevel;
+        this.#lastStressLevel = level;
+        if (level === 'warning' && prevLevel === 'none') {
+          sink({
+            timeS: t,
+            source: 'Chief',
+            message: 'Exceeding normal operating depth — pressure hull creaking.',
+            category: 'alert',
+          });
+        } else if (level === 'dangerous' && (prevLevel === 'none' || prevLevel === 'warning')) {
+          sink({
+            timeS: t,
+            source: 'Chief',
+            message: 'Dangerous depth! Hull straining — water ingress reported!',
+            category: 'alert',
+          });
+        } else if (level === 'critical' && prevLevel !== 'imploded') {
+          sink({
+            timeS: t,
+            source: 'Chief',
+            message: 'CRITICAL PRESSURE! Hull buckling — surface immediately!',
+            category: 'alert',
+          });
+        } else if (level === 'imploded') {
+          sink({
+            timeS: t,
+            source: 'Control room',
+            message: 'Pressure hull failure!',
+            category: 'alert',
+          });
+        } else if (level === 'none' && prevLevel !== 'imploded') {
+          sink({
+            timeS: t,
+            source: 'Chief',
+            message: 'Back within safe operating depth. Hull strain easing.',
+            category: 'report',
+          });
+        }
+      }
+    } else {
+      const warnAt = this.#config.maxDepthM * this.#settings.depthWarnFraction;
+      if (!this.#depthWarned && sub.depthM >= warnAt) {
+        this.#depthWarned = true;
+        sink({
+          timeS: t,
+          source: 'Chief',
+          message: 'Approaching test depth! Hull under strain.',
+          category: 'alert',
+        });
+      } else if (this.#depthWarned && sub.depthM < warnAt - 5) {
+        this.#depthWarned = false;
+      }
+    }
+
+    const seabed = sub.seabedContact;
+    if (seabed) {
+      if (seabed.grounded && !this.#wasGrounded) {
+        sink({
+          timeS: t,
+          source: 'Chief',
+          message:
+            seabed.impactIntensity > 0.12
+              ? 'Bottom impact! Keel struck the seabed — check hull integrity!'
+              : 'Keel resting gently on the seabed.',
+          category: seabed.impactIntensity > 0.12 ? 'alert' : 'report',
+        });
+      } else if (!seabed.grounded && this.#wasGrounded) {
+        sink({
+          timeS: t,
+          source: 'Chief',
+          message: 'Clear of the seabed.',
+          category: 'report',
+        });
+      }
+      this.#wasGrounded = seabed.grounded;
     }
   }
 

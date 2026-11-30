@@ -120,6 +120,50 @@ describe('TorpedoTubeController deterministic visual state machine', () => {
     expect(ctrl.getTube(2).state).toBe('OPEN');
   });
 
+  it('forceCloseTube reverses mid-OPENING smoothly without snapping and queues closing after FIRING', () => {
+    const ctrl = new TorpedoTubeController();
+    const events: TorpedoTubeEvent[] = [];
+
+    // Open tube 1 halfway (~1.2 s into opening).
+    expect(ctrl.openTube(1)).toBe(true);
+    stepFor(ctrl, 1.2, 60, events);
+    expect(ctrl.getTube(1).state).toBe('OPENING');
+    const progressBefore = ctrl.getTube(1).progress;
+    expect(progressBefore).toBeGreaterThan(0.2);
+    expect(progressBefore).toBeLessThan(0.9);
+    events.length = 0;
+
+    // Force-close (e.g. diving past maxTorpedoOperationalDepth): reverses smoothly from progressBefore.
+    expect(ctrl.forceCloseTube(1)).toBe(true);
+    expect(ctrl.getTube(1).state).toBe('CLOSING');
+    expect(ctrl.getTube(1).progress).toBeCloseTo(progressBefore, 6);
+
+    stepFor(ctrl, DEFAULT_TORPEDO_TUBE_ANIM_CONFIG.closeDurationS + 0.1, 60, events);
+    expect(ctrl.getTube(1).state).toBe('CLOSED');
+    expect(ctrl.getTube(1).progress).toBe(0);
+    expect(events.map((e) => e.kind)).toEqual([
+      'doorOpeningStop',
+      'doorClosingStart',
+      'doorClosingStop',
+      'closeComplete',
+    ]);
+
+    // Tube 3 mid-FIRING: forceCloseTube queues closing so it closes cleanly once firing ends.
+    ctrl.snapToState(3, true, true);
+    expect(ctrl.fireTube(3)).toBe(true);
+    expect(ctrl.forceCloseTube(3)).toBe(true);
+    expect(ctrl.getTube(3).state).toBe('FIRING');
+    stepFor(
+      ctrl,
+      DEFAULT_TORPEDO_TUBE_ANIM_CONFIG.firingDurationS +
+        DEFAULT_TORPEDO_TUBE_ANIM_CONFIG.closeDurationS +
+        0.2,
+      60,
+      events,
+    );
+    expect(ctrl.getTube(3).state).toBe('CLOSED');
+  });
+
   it('animates all five bow and stern tubes independently without cross-talk', () => {
     const ctrl = new TorpedoTubeController();
     const events: TorpedoTubeEvent[] = [];

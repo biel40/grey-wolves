@@ -83,5 +83,7 @@ runs only the tests related to files changed since the last green run.
 
 ## Assets & licences
 
-See [`docs/ASSETS.md`](docs/ASSETS.md). Milestone 1 ships no third-party assets: icons are
-generated in the repo, and textures are generated at runtime.
+See [`docs/ASSETS.md`](docs/ASSETS.md). Icons are generated in the repo and textures at runtime.
+
+Music: "Legionnaire" by [Scott Buckley](https://www.scottbuckley.com.au) – released under
+CC-BY 4.0. www.scottbuckley.com.au

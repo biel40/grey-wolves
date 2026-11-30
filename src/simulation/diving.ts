@@ -13,6 +13,16 @@ export interface DiveStepResult {
   readonly dive: DiveDynamics;
 }
 
+/** Optional pressure-damage and implosion modifiers applied to vertical dynamics. */
+export interface DiveModifiers {
+  /** Remaining hydroplane / trim authority in [0, 1] (default 1). */
+  readonly controlAuthority?: number;
+  /** Extra downward acceleration from water ingress or implosion negative buoyancy, m/s^2. */
+  readonly extraSinkAccelMps2?: number;
+  /** True after catastrophic hull implosion: disables planesman and sinks wreck to the seabed. */
+  readonly imploded?: boolean;
+}
+
 /** Phases in which the boat is (or is becoming) submerged and the diesels are stopped. */
 export function isSubmergedPhase(phase: DiveState): boolean {
   return phase !== 'surfaced';
@@ -137,7 +147,34 @@ export function stepDive(
   cfg: DiveConfig,
   maxDepthM: number,
   dtS: number,
+  modifiers?: DiveModifiers,
 ): DiveStepResult {
+  // Imploded wreck: propulsion & diving controls lost, negative buoyancy pulls hull to the seabed.
+  if (modifiers?.imploded) {
+    const w = dive.verticalSpeedMps;
+    const sinkAccel = Math.max(0.15, modifiers.extraSinkAccelMps2 ?? 0.42);
+    const drag = dragAccel(w, 1, cfg);
+    const verticalSpeedMps = w + (sinkAccel - drag) * dtS;
+    const nextDepthM = Math.max(0, depthM + verticalSpeedMps * dtS);
+    const pitch = secondOrder(dive.pitchDeg, dive.pitchRateDegPerS, 14, 0.35, dtS);
+    const roll = secondOrder(dive.rollDeg, dive.rollRateDegPerS, 18, 0.3, dtS);
+    return {
+      depthM: nextDepthM,
+      dive: {
+        phase: 'diving',
+        phaseTimeS: dive.phaseTimeS + dtS,
+        emergency: false,
+        verticalSpeedMps,
+        ballast: 1,
+        pitchDeg: pitch.value,
+        pitchRateDegPerS: pitch.rate,
+        rollDeg: roll.value,
+        rollRateDegPerS: roll.rate,
+        planeAngle: 0,
+      },
+    };
+  }
+
   // 1. State machine.
   const phase = nextPhase(dive, depthM, targetDepthM, cfg);
   const phaseTimeS = phase === dive.phase ? dive.phaseTimeS + dtS : 0;
@@ -158,7 +195,8 @@ export function stepDive(
   const w = dive.verticalSpeedMps;
   const reserve = reserveImmersion(depthM, cfg);
   const immersion = clamp(reserve, 0, 1);
-  const buoyancy = cfg.buoyancyAccelMps2 * (ballast - reserve);
+  const extraSink = Math.max(0, modifiers?.extraSinkAccelMps2 ?? 0);
+  const buoyancy = cfg.buoyancyAccelMps2 * (ballast - reserve) + extraSink;
   const drag = dragAccel(w, immersion, cfg);
 
   // 4. Planesman: braking-curve speed order tracked within the planes' authority.
@@ -167,9 +205,11 @@ export function stepDive(
   const error = holdDepthM - depthM;
   const speedFactor = clamp(Math.abs(speedMps) / cfg.fullPlaneSpeedMps, 0, 1);
   const planes = (emergency ? cfg.crashPlaneAccelMps2 : cfg.planeAccelMps2) * speedFactor;
+  const controlAuth = clamp(modifiers?.controlAuthority ?? 1, 0.2, 1);
   const authority =
     (planes + cfg.trimAccelMps2) *
-    (cfg.surfacePlaneFactor + (1 - cfg.surfacePlaneFactor) * immersion);
+    (cfg.surfacePlaneFactor + (1 - cfg.surfacePlaneFactor) * immersion) *
+    controlAuth;
   const rateLimit =
     (error > 0 ? (emergency ? cfg.maxCrashDiveRateMps : cfg.maxDiveRateMps) : cfg.maxRiseRateMps) *
     (cfg.restRateFactor + (1 - cfg.restRateFactor) * speedFactor);
@@ -191,7 +231,7 @@ export function stepDive(
   // 5. Integrate (semi-implicit Euler).
   let verticalSpeedMps = w + (buoyancy + control - drag) * dtS;
   let nextDepthM = depthM + verticalSpeedMps * dtS;
-  if (nextDepthM > maxDepthM) {
+  if (extraSink <= 0 && nextDepthM > maxDepthM) {
     nextDepthM = maxDepthM;
     verticalSpeedMps = Math.min(verticalSpeedMps, 0);
   } else if (nextDepthM < 0) {

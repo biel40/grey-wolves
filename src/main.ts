@@ -4,6 +4,7 @@
  */
 import './style.css';
 import './ui/naval.css';
+import './ui/titleScreen.css';
 import { GameApp } from './app/gameApp.ts';
 import {
   DEFAULT_GRAPHICS_QUALITY,
@@ -45,8 +46,11 @@ function start(): () => void {
   const uiRoot = byId('ui', HTMLElement);
   const params = new URLSearchParams(location.search);
   const debugVisible = params.has('debug');
-  // Dev builds: `?navalfx` shows the naval VFX sandbox panel (compiled out of production).
+  // Dev builds: `?navalfx` and `?depthtest` show dev testing panels (compiled out of production).
   const navalSandbox = import.meta.env.DEV && params.has('navalfx');
+  const depthTestPanel = import.meta.env.DEV && params.has('depthtest');
+  // The title screen opens the game; dev panels and `?skipmenu` go straight to the patrol.
+  const mainMenu = !navalSandbox && !depthTestPanel && !params.has('skipmenu');
   const qualityParam = params.get('quality') ?? '';
   const lightingParam = params.get('lighting') ?? '';
   const quality = isGraphicsQuality(qualityParam) ? qualityParam : DEFAULT_GRAPHICS_QUALITY;
@@ -69,6 +73,9 @@ function start(): () => void {
       },
       debugVisible,
       navalSandbox,
+      depthTestPanel,
+      mainMenu,
+      reducedMotion: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false,
       webGLVersion: renderEngine.webGLVersion,
       gpuDescription: renderEngine.gpuDescription,
       onFatalError: (error) => {

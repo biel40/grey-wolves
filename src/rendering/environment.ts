@@ -113,7 +113,7 @@ export class Environment {
    * @param light underwater light factor (darker with camera depth).
    * @param extraFog additional underwater fog density (thicker with camera depth).
    */
-  setAtmosphere(water: number, light: number, extraFog = 0): void {
+  setAtmosphere(water: number, light: number, extraFog = 0, deepFactor = 0): void {
     if (
       Math.abs(water - this.#water) < 1e-3 &&
       Math.abs(light - this.#light) < 1e-3 &&
@@ -127,22 +127,37 @@ export class Environment {
     const scene = this.#scene;
     const l = this.#lighting;
     const air = 1 - water;
+    // Desaturate and darken underwater fog smoothly toward cold abyssal tones at great depth.
+    const abyssMix = Math.min(1, Math.max(0, deepFactor));
+    const uwR = l.underwaterFog.r * (1 - abyssMix * 0.72) + l.abyss.r * (abyssMix * 0.35);
+    const uwG = l.underwaterFog.g * (1 - abyssMix * 0.76) + l.abyss.g * (abyssMix * 0.35);
+    const uwB = l.underwaterFog.b * (1 - abyssMix * 0.65) + l.abyss.b * (abyssMix * 0.45);
     const deep = water * light;
     scene.fogColor.set(
-      l.horizonHaze.r * air + l.underwaterFog.r * deep,
-      l.horizonHaze.g * air + l.underwaterFog.g * deep,
-      l.horizonHaze.b * air + l.underwaterFog.b * deep,
+      l.horizonHaze.r * air + uwR * deep,
+      l.horizonHaze.g * air + uwG * deep,
+      l.horizonHaze.b * air + uwB * deep,
     );
     scene.fogDensity = l.fogDensityAir * air + (l.fogDensityUnderwater + extraFog) * water;
     this.#clearColor.set(
-      this.#clearAir.r * air + this.#clearWater.r * deep,
-      this.#clearAir.g * air + this.#clearWater.g * deep,
-      this.#clearAir.b * air + this.#clearWater.b * deep,
+      this.#clearAir.r * air + uwR * deep,
+      this.#clearAir.g * air + uwG * deep,
+      this.#clearAir.b * air + uwB * deep,
       1,
     );
     scene.clearColor = this.#clearColor;
-    this.#sun.intensity = l.sunIntensity * (air + water * 0.52 * light);
-    this.#skylight.intensity = l.skyLightIntensity * (air + water * 0.72 * light);
+    // Progressive sunlight attenuation: direct sunlight fades faster than ambient fill in deep water.
+    const sunDepthFactor = light * (1 - abyssMix * 0.78);
+    const ambientDepthFactor = light * (1 - abyssMix * 0.42);
+    this.#sun.intensity = l.sunIntensity * (air + water * 0.52 * sunDepthFactor);
+    this.#skylight.intensity = l.skyLightIntensity * (air + water * 0.72 * ambientDepthFactor);
+    scene.environmentIntensity =
+      l.environmentIntensity * (air + water * (0.28 + 0.55 * ambientDepthFactor));
+    scene.ambientColor.set(
+      l.ambientColor.r * (air + water * ambientDepthFactor * 0.75),
+      l.ambientColor.g * (air + water * ambientDepthFactor * 0.85),
+      l.ambientColor.b * (air + water * ambientDepthFactor * 0.95),
+    );
     this.#sky.setEnabled(water < 0.5);
   }
 

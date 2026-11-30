@@ -7,6 +7,11 @@ import {
 } from '../../src/simulation/ships.ts';
 import { Simulation } from '../../src/simulation/simulation.ts';
 import { createDiveDynamics } from '../../src/simulation/diving.ts';
+import {
+  canLaunchSternTorpedo,
+  canLaunchTorpedo,
+  isTorpedoDepthExceeded,
+} from '../../src/simulation/torpedoes.ts';
 import type { SubmarineState } from '../../src/simulation/types.ts';
 
 const DT = 1 / 30;
@@ -258,5 +263,149 @@ describe('torpedo movement, collision, ship damage and expiration', () => {
     const tFull = sim.snapshot.torpedoes[0]!;
     expect(tFull.powerFraction).toBe(1);
     expect(tFull.speedMps).toBeCloseTo(CFG.torpedoCruiseSpeedMps, 2);
+  });
+});
+
+describe('torpedo operational depth restriction', () => {
+  it('allows normal torpedo operations at 19.9 m and blocks opening/launching at >= 20 m', () => {
+    expect(CFG.maxTorpedoOperationalDepth).toBe(20);
+    expect(isTorpedoDepthExceeded(19.9, CFG)).toBe(false);
+    expect(isTorpedoDepthExceeded(20, CFG)).toBe(true);
+    expect(isTorpedoDepthExceeded(25, CFG)).toBe(true);
+
+    // At 19.9 m (even if ordered/target depth is deeper), operations remain available.
+    const shallowSub = baseSub({
+      depthM: 19.9,
+      targetDepthM: 19.9,
+      dive: createDiveDynamics(19.9, CFG.dive),
+    });
+    const shallowSim = new Simulation(shallowSub, CFG);
+    const opened = shallowSim.step(DT, [{ type: 'toggleTorpedoDoor' }]);
+    expect(opened.submarine.torpedoDoorState).toBe('OPENING');
+    for (let i = 0; i < 100; i++) shallowSim.step(DT);
+    expect(shallowSim.snapshot.submarine.torpedoDoorState).toBe('OPEN');
+    shallowSim.step(DT, [{ type: 'launchTorpedo' }]);
+    expect(shallowSim.snapshot.torpedoes.length).toBe(1);
+
+    // At exactly 20.0 m (even if target depth is shallower), opening and launching are blocked.
+    const atLimitOpen = baseSub({
+      depthM: 20,
+      targetDepthM: 13,
+      torpedoDoorState: 'OPEN',
+      torpedoDoorProgress: 1,
+      dive: createDiveDynamics(20, CFG.dive),
+    });
+    expect(canLaunchTorpedo(atLimitOpen, CFG)).toBe(false);
+    expect(canLaunchSternTorpedo(atLimitOpen, CFG)).toBe(false);
+
+    const atLimitClosed = baseSub({
+      depthM: 20,
+      targetDepthM: 20,
+      dive: createDiveDynamics(20, CFG.dive),
+    });
+    const limitSim = new Simulation(atLimitClosed, CFG);
+    const afterToggle = limitSim.step(DT, [
+      { type: 'toggleTorpedoDoor' },
+      { type: 'launchTorpedo' },
+      { type: 'launchSternTorpedo' },
+    ]);
+    expect(afterToggle.submarine.torpedoDoorState).toBe('CLOSED');
+    expect(afterToggle.torpedoes.length).toBe(0);
+    expect(afterToggle.submarine.torpedoesRemaining).toBe(CFG.initialTorpedoes);
+    expect(afterToggle.submarine.sternTorpedoesRemaining).toBe(CFG.initialSternTorpedoes);
+  });
+
+  it('auto-closes OPEN and OPENING doors when diving past 20 m and never auto-reopens on ascent', () => {
+    // 1. Start at 18 m with doors OPENING while diving to 30 m.
+    const subOpening = baseSub({
+      depthM: 18,
+      targetDepthM: 30,
+      speedMps: 3,
+      targetSpeedMps: 3,
+      torpedoDoorState: 'OPENING',
+      torpedoDoorProgress: 0.45,
+      dive: createDiveDynamics(18, CFG.dive),
+    });
+    const sim = new Simulation(subOpening, CFG);
+    let sawClosingAfter20 = false;
+    let illegalOpenAtDepth = 0;
+    for (let i = 0; i < 30 * 25; i++) {
+      const snap = sim.step(DT);
+      if (snap.submarine.depthM >= 20 && snap.submarine.torpedoDoorState === 'CLOSING') {
+        sawClosingAfter20 = true;
+      }
+      if (
+        snap.submarine.depthM >= 20 &&
+        (snap.submarine.torpedoDoorState === 'OPEN' ||
+          snap.submarine.torpedoDoorState === 'OPENING')
+      ) {
+        illegalOpenAtDepth++;
+      }
+    }
+    expect(illegalOpenAtDepth).toBe(0);
+    expect(sawClosingAfter20).toBe(true);
+    expect(sim.snapshot.submarine.depthM).toBeGreaterThan(22);
+    expect(sim.snapshot.submarine.torpedoDoorState).toBe('CLOSED');
+    expect(sim.snapshot.submarine.torpedoDoorProgress).toBe(0);
+
+    // 2. Ascend back above 20 m (to 13 m): doors must remain CLOSED automatically.
+    sim.step(DT, [{ type: 'setDepth', depthM: 13 }]);
+    for (let i = 0; i < 30 * 45; i++) {
+      const snap = sim.step(DT);
+      expect(snap.submarine.torpedoDoorState).toBe('CLOSED');
+    }
+    expect(sim.snapshot.submarine.depthM).toBeLessThan(15);
+
+    // 3. Normal controls are restored once back above 20 m.
+    const manualOpen = sim.step(DT, [{ type: 'toggleTorpedoDoor' }]);
+    expect(manualOpen.submarine.torpedoDoorState).toBe('OPENING');
+  });
+
+  it('leaves previously launched torpedoes unaffected when the submarine dives below 20 m', () => {
+    const merchant = createMerchantShip({
+      id: 'merchant-deep-test',
+      positionM: { x: 240, z: 0 },
+      headingDeg: 10,
+      maxHits: 2,
+    });
+    const sim = new Simulation(
+      baseSub({
+        depthM: 14,
+        targetDepthM: 14,
+        speedMps: 3,
+        targetSpeedMps: 3,
+        torpedoDoorState: 'OPEN',
+        torpedoDoorProgress: 1,
+        dive: createDiveDynamics(14, CFG.dive),
+      }),
+      CFG,
+      [merchant],
+    );
+
+    // Fire at 14 m, then crash-dive below 20 m.
+    sim.step(DT, [{ type: 'launchTorpedo' }, { type: 'setDepth', depthM: 35, emergency: true }]);
+    expect(sim.snapshot.torpedoes.length).toBe(1);
+
+    let hitSnap = sim.snapshot;
+    for (let i = 0; i < 600 && hitSnap.impacts.length === 0; i++) {
+      hitSnap = sim.step(DT);
+    }
+    expect(hitSnap.submarine.depthM).toBeGreaterThanOrEqual(20);
+    expect(hitSnap.impacts.length).toBe(1);
+    expect(hitSnap.ships[0]!.hitCount).toBe(1);
+  });
+
+  it('respects a custom per-class maxTorpedoOperationalDepth configuration', () => {
+    const customCfg = { ...CFG, maxTorpedoOperationalDepth: 35 };
+    const subAt28 = baseSub({
+      depthM: 28,
+      targetDepthM: 28,
+      torpedoDoorState: 'OPEN',
+      torpedoDoorProgress: 1,
+      dive: createDiveDynamics(28, customCfg.dive),
+    });
+    expect(isTorpedoDepthExceeded(28, customCfg)).toBe(false);
+    expect(canLaunchTorpedo(subAt28, customCfg)).toBe(true);
+    expect(isTorpedoDepthExceeded(35, customCfg)).toBe(true);
   });
 });

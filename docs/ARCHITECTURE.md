@@ -84,6 +84,8 @@ Simulation.step(dtSeconds, commands) -> SimulationSnapshot  // { tick, timeS, pa
 - Every listener goes through `DisposableBag.listen()` (AbortSignal) or is removed explicitly.
 - Restart = `GameSession.dispose()` + new `GameSession`. The integration test proves no loops,
   scenes, DOM nodes or listeners accumulate (AC-05).
+- With `mainMenu`, `GameApp` starts on the title screen (`MainMenu` + `MenuMusic`) and has
+  no session until a patrol begins; returning to the menu disposes the session the same way.
 - `GameApp` keeps one audio context and the volume preferences. `GameSession` selects sounds from
   simulation snapshots and releases its sources and asset loads on restart.
 - In dev, `import.meta.hot.dispose` tears the whole app down before a hot update.

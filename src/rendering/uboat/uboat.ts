@@ -93,6 +93,7 @@ export class Uboat {
   #planeRad = 0;
   #wetness = 0.25;
   #surfaceFactor = 1;
+  #implosionDeform = 0;
   #deepColor = new Color3(0.05, 0.13, 0.15);
 
   constructor(
@@ -225,6 +226,30 @@ export class Uboat {
   /** Current surface wetness factor in [0, 1]. */
   get wetness(): number {
     return this.#wetness;
+  }
+
+  /** Applies fast catastrophic pressure-hull collapse deformation in [0, 1] (0 = intact). */
+  setImplosionDeformation(progress: number): void {
+    const p = clamp(progress, 0, 1);
+    if (Math.abs(p - this.#implosionDeform) < 1e-4) return;
+    this.#implosionDeform = p;
+    // Rapid inward crush of pressure hull beam & height with slight longitudinal buckling.
+    const crush = p * p * (3 - 2 * p);
+    const sx = 1 - crush * 0.34;
+    const sy = 1 - crush * 0.28;
+    const sz = 1 - crush * 0.08;
+    for (let i = 0; i < this.#lodRoots.length; i++) {
+      const root = this.#lodRoots[i];
+      if (!root) continue;
+      root.scaling.set(sx, sy, sz);
+      root.rotation.z = crush * 0.16;
+      root.rotation.x = crush * 0.09;
+    }
+    if (p > 0.01) {
+      for (let i = 0; i < this.#navLightMeshes.length; i++) {
+        this.#navLightMeshes[i]?.setEnabled(false);
+      }
+    }
   }
 
   /** Copies the model-aligned bow or stern torpedo tube world position into `out` (allocation-free). */
