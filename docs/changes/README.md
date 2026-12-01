@@ -51,4 +51,4 @@ Template:
 - [2026-12-01 Modular convoy and escort system (Phase 4)](2026-12-01-convoy-escort-system.md)
 - [2026-12-01 Sandbox enemy encounter foundation](2026-12-01-sandbox-enemy-encounter.md)
 - [2026-12-01 Ocean and underwater rendering overhaul](2026-12-01-ocean-underwater-overhaul.md)
-- [2026-12-01 Deep seabed black patch fix](2026-12-01-deep-seabed-refraction-patch.md)
+- [2026-12-01 Deep seabed black patch fix (above and below water)](2026-12-01-deep-seabed-refraction-patch.md)

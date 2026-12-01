@@ -142,7 +142,10 @@ shared across `ocean.ts`, `seabed.ts`, `underwaterAtmospherePass.ts` and all ves
 materials via `UnderwaterOpticsPlugin` (per-fragment Beer-Lambert spectral transmittance, directional
 North Atlantic in-scattering, depth-dependent illumination, shallow caustics, Fresnel surface with
 quality-tiered refraction RTT, underside Snell's window + TIR, and wave-coupled waterline split /
-analytical sun rays; dev validation scene: `?oceantest`).
+analytical sun rays; dev validation scene: `?oceantest`). Geometry too far or too deep to see fades
+into the far-field water colour (`OceanOpticsUniforms.setFarField`: the refraction clear colour above
+the surface, the scene clear colour underwater), so it never draws a silhouette darker than empty
+water.
 
 Dive visuals (`src/rendering/diveVisuals.ts` tuning, `diveEffects.ts` pools) react only to the
 simulated depth, vertical speed and ballast rate plus the local wave height:
