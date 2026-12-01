@@ -173,7 +173,7 @@ export const es = {
   // --- Scenarios ---
   'scenario.training.title': 'Entorno naval de pruebas — Atlántico Norte',
   'scenario.training.summary':
-    'Navegación libre y entorno de pruebas navales. Inspecciona el Tipo VIIC y el carguero mercante con la cámara libre (C), abre las compuertas exteriores (G) y dispara torpedos de prueba de proa (T) o el tubo de popa V (R).',
+    'Navegación libre y entorno de pruebas navales. Inspecciona el Tipo VIIC, el carguero mercante y el destructor que patrulla en el horizonte con la cámara libre (C), abre las compuertas exteriores (G) y dispara torpedos de prueba de proa (T) o el tubo de popa V (R).',
 
   // --- Stations ---
   'station.command.label': 'Sala de mando',

@@ -19,6 +19,7 @@ import {
 import type { LightingConfig } from '../lighting.ts';
 import type { QualityProfile } from '../quality.ts';
 import { tubeBoreRadialScale } from '../torpedoKinematics.ts';
+import { attachUnderwaterOptics, type OceanOpticsUniforms } from '../underwaterOpticsPlugin.ts';
 import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight, type WaveComponent } from '../waves.ts';
 import { swatchUv } from './atlas.ts';
 import { PERISCOPE_TRAVEL_M } from './fittingsGeometry.ts';
@@ -103,13 +104,14 @@ export class Uboat {
     isHeadless: boolean,
     waves: readonly WaveComponent[] = DEFAULT_WAVE_COMPONENTS,
     visual: DiveVisualConfig = DEFAULT_DIVE_VISUAL_CONFIG,
+    optics?: OceanOpticsUniforms,
   ) {
     this.#scene = scene;
     this.#profile = profile;
     this.#waves = waves;
     this.#visual = visual;
     this.#deepColor.copyFrom(lighting.underwaterFog);
-    this.#materials = new UboatMaterials(scene, profile, isHeadless);
+    this.#materials = new UboatMaterials(scene, profile, isHeadless, optics);
 
     const root = new Mesh('submarine', scene);
     root.isPickable = false;
@@ -154,6 +156,7 @@ export class Uboat {
     this.#warheadBrassMat.metallic = 0.92;
     this.#warheadBrassMat.roughness = 0.28;
     this.#warheadBrassMat.maxSimultaneousLights = 2;
+    attachUnderwaterOptics(this.#warheadBrassMat, optics);
 
     this.#buildLoadedWarheadNoses();
 

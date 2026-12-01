@@ -23,6 +23,7 @@ import {
 } from '../naval/sinkingController.ts';
 import type { Ocean } from '../ocean.ts';
 import type { QualityProfile } from '../quality.ts';
+import { attachUnderwaterOptics } from '../underwaterOpticsPlugin.ts';
 import type { MeshData } from '../uboat/meshBuilder.ts';
 import { SurfaceWake, type SurfaceWakeConfig, type WakePose } from '../wake.ts';
 import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight, type WaveComponent } from '../waves.ts';
@@ -142,6 +143,9 @@ export class DestroyerMaterialSet {
     }
 
     this.bySlot = { hull, superstructure, deck, palette, damage };
+    for (const mat of Object.values(this.bySlot)) {
+      attachUnderwaterOptics(mat, ocean.optics);
+    }
 
     const scorchTex = this.#makeTex(
       'destroyerScorchTex',
@@ -164,6 +168,7 @@ export class DestroyerMaterialSet {
     scorch.zOffset = -2;
     const waterline = new ScorchWaterline(scorch, ocean);
     waterline.enable();
+    attachUnderwaterOptics(scorch, ocean.optics);
     this.scorchMaterial = scorch;
 
     const ember = new StandardMaterial('destroyerEmberMat', scene);
@@ -171,6 +176,7 @@ export class DestroyerMaterialSet {
     ember.diffuseColor = Color3.Black();
     ember.specularColor = Color3.Black();
     ember.emissiveColor = new Color3(0.95, 0.34, 0.06);
+    attachUnderwaterOptics(ember, ocean.optics);
     this.emberMaterial = ember;
 
     this.setQuality(profile);
@@ -746,6 +752,7 @@ export class DestroyerShip implements NavalEntityView {
       scorch.parent = slotRoot;
       scorch.isPickable = false;
       scorch.renderingGroupId = 0;
+      scorch.alphaIndex = 0;
 
       const ember = CreateBox(
         `${this.id}_breachEmber_${i}`,

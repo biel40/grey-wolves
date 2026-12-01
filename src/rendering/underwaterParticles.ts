@@ -120,6 +120,7 @@ export class UnderwaterParticles implements Disposable {
     underwaterLight: number,
     contact: SeabedContactState | undefined,
     simDtS: number,
+    particleDensity = 1,
   ): void {
     if (this.#disposed) return;
     const step = simDtS > 0 ? PARTICLE_STEP_S : 0;
@@ -134,14 +135,14 @@ export class UnderwaterParticles implements Disposable {
     this.#cameraDepthM = Math.max(0, cameraDepthM);
     this.#moteEmitter.copyFrom(cameraPos);
 
-    // Emit suspended particles only when camera is underwater; slightly denser at depth.
-    if (cameraWaterBlend >= 0.55) {
-      const depthPresence = 0.75 + 0.5 * Math.min(1, this.#cameraDepthM / 150);
-      this.#motes.emitRate = 36 * this.#scale * depthPresence;
-      // Modulate alpha softly with light so motes stay eerie and subtle in deep water.
-      const l = 0.32 + 0.68 * underwaterLight;
-      this.#motes.color1.a = 0.26 * l;
-      this.#motes.color2.a = 0.18 * l;
+    // Emit suspended particles only when camera is underwater; density respects ocean optics config.
+    if (cameraWaterBlend >= 0.55 && particleDensity > 0.01) {
+      const depthPresence = 0.75 + 0.45 * Math.min(1, this.#cameraDepthM / 150);
+      this.#motes.emitRate = 36 * this.#scale * particleDensity * depthPresence;
+      // Modulate alpha softly with physical depth lighting so motes dim naturally toward the abyss.
+      const l = 0.14 + 0.86 * Math.min(1, Math.max(0, underwaterLight));
+      this.#motes.color1.a = 0.24 * l;
+      this.#motes.color2.a = 0.16 * l;
     } else {
       this.#motes.emitRate = 0;
     }

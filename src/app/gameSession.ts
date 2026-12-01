@@ -1,4 +1,5 @@
 import type { AbstractEngine } from '@babylonjs/core/Engines/abstractEngine';
+import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { DEFAULT_AUDIO_SETTINGS, type AudioPerspective } from '../audio/audioConfig.ts';
 import type { GameAudio, SpatialEmitterPose } from '../audio/gameAudio.ts';
 import { MusicDirector } from '../audio/musicDirector.ts';
@@ -46,11 +47,17 @@ import type { Command, SimulationSnapshot } from '../simulation/types.ts';
 import { visibilityForLightingPreset } from '../simulation/vesselPerception.ts';
 import { DebugOverlay } from '../ui/debugOverlay.ts';
 import type { DestroyerSandboxPanel } from '../ui/destroyerSandboxPanel.ts';
+import type { EncounterDebugPanel } from '../ui/encounterDebugPanel.ts';
 import { formatTorpedoDepthLimitMessage } from '../ui/format.ts';
 import { GameOverOverlay, type GameOverChoice, type GameOverStats } from '../ui/gameOverOverlay.ts';
 import { HelmController } from '../ui/helmController.ts';
 import { Hud, type HudHost, type HudMode, type HudView } from '../ui/hud.ts';
 import type { NavalSandboxControls, NavalSandboxPanel } from '../ui/navalSandboxPanel.ts';
+import type {
+  OceanTestOpticalState,
+  OceanTestPanel,
+  OceanTestPanelControls,
+} from '../ui/oceanTestPanel.ts';
 import { PauseMenu, type PauseMenuChoice } from '../ui/pauseMenu.ts';
 import type { PlayerSettingsAdapter } from '../ui/settingsPanel.ts';
 import {
@@ -102,8 +109,12 @@ export interface GameSessionDeps {
   readonly startInMenu?: boolean;
   /** Development builds only: show the depth/pressure testing scenario panel (`?depthtest`). */
   readonly depthTestPanel?: boolean;
+  /** Development builds only: show the ocean & underwater optics validation panel (`?oceantest`). */
+  readonly oceanTestPanel?: boolean;
   /** Development builds only: show the G-class destroyer sandbox controls & entity overlay (`?destroyer`). */
   readonly destroyerSandbox?: boolean;
+  /** Development builds only: show the encounter inspector and triggers (`?encounter`). */
+  readonly encounterDebug?: boolean;
   /** Callback invoked when the dev depth-test panel applies a fresh scenario configuration. */
   readonly onScenarioOverride?: (scenario: Scenario) => void;
   /** Called only when torpedo controls cross the operational depth lock threshold (for TouchHelm). */
@@ -143,7 +154,9 @@ export class GameSession implements Disposable {
   #previous: SimulationSnapshot;
   #current: SimulationSnapshot;
   #sandboxPanel: NavalSandboxPanel | null = null;
+  #oceanTestPanel: OceanTestPanel | null = null;
   #destroyerPanel: DestroyerSandboxPanel | null = null;
+  #encounterPanel: EncounterDebugPanel | null = null;
   #perceptionViz: PerceptionDebugVisualizer | null = null;
   #disposed = false;
   #implosionActive = false;
@@ -198,6 +211,7 @@ export class GameSession implements Disposable {
         ...(deps.scenario.wreckRetentionS !== undefined
           ? { wreckRetentionS: deps.scenario.wreckRetentionS }
           : {}),
+        ...(deps.scenario.encounters ? { encounters: deps.scenario.encounters } : {}),
       },
     );
     this.#previous = this.simulation.snapshot;
@@ -305,6 +319,11 @@ export class GameSession implements Disposable {
         this.#mountNavalSandbox(NavalSandboxPanel),
       );
     }
+    if (import.meta.env.DEV && deps.oceanTestPanel) {
+      void import('../ui/oceanTestPanel.ts').then(({ OceanTestPanel }) =>
+        this.#mountOceanTestPanel(OceanTestPanel),
+      );
+    }
     if (import.meta.env.DEV && deps.depthTestPanel && deps.onScenarioOverride) {
       const onApply = deps.onScenarioOverride;
       void import('../ui/depthTestPanel.ts').then(({ DepthTestPanel }) => {
@@ -321,6 +340,25 @@ export class GameSession implements Disposable {
             () => this.#deps.focusTarget?.focus({ preventScroll: true }),
           ),
         );
+      });
+    }
+    if (import.meta.env.DEV && deps.encounterDebug) {
+      void import('../ui/encounterDebugPanel.ts').then(({ EncounterDebugPanel }) => {
+        if (this.#disposed) return;
+        const panel = this.#bag.use(
+          new EncounterDebugPanel(
+            this.#deps.uiRoot,
+            {
+              issue: (command) => this.issue(command),
+              restart: () => this.#deps.onRestartRequested(),
+              toggleFreeRoam: () =>
+                this.selectStation(this.#station === 'external' ? 'command' : 'external'),
+            },
+            () => this.#deps.focusTarget?.focus({ preventScroll: true }),
+          ),
+        );
+        this.#encounterPanel = panel;
+        panel.update(this.#current, 1);
       });
     }
     if (import.meta.env.DEV && deps.destroyerSandbox) {
@@ -630,7 +668,9 @@ export class GameSession implements Disposable {
     }
     this.#perceptionViz?.update(this.#current.ships);
     this.#sandboxPanel?.update(frameDtS);
+    this.#oceanTestPanel?.update(frameDtS);
     this.#destroyerPanel?.update(this.#current, frameDtS);
+    this.#encounterPanel?.update(this.#current, frameDtS);
     this.#updateHud();
     this.#debug.update(frameDtS, () => this.#renderer.getStats(), this.loop.droppedSteps);
   };
@@ -996,6 +1036,84 @@ export class GameSession implements Disposable {
         `${sandbox.phase ?? '—'} · ${sandbox.variant ?? ''} · ${Math.round(sandbox.progress * 100)}%`,
     };
     this.#sandboxPanel = this.#bag.use(
+      new Panel(this.#deps.uiRoot, controls, () =>
+        this.#deps.focusTarget?.focus({ preventScroll: true }),
+      ),
+    );
+  }
+
+  #mountOceanTestPanel(Panel: typeof OceanTestPanel): void {
+    if (this.#disposed) return;
+    const sandbox = this.#renderer.navalSandbox;
+    const eye = new Vector3();
+    const target = new Vector3();
+    let opticalOverrides: Partial<OceanTestOpticalState> = {};
+
+    const controls: OceanTestPanelControls = {
+      quality: () => this.quality,
+      setQuality: (quality) => this.setQuality(quality),
+      lighting: () => this.lighting,
+      setLighting: (preset) => this.setLighting(preset),
+      opticalState: () => {
+        const cfg = this.#renderer.oceanOpticalConfig;
+        return {
+          waterTurbidity: opticalOverrides.waterTurbidity ?? cfg.waterTurbidity,
+          sunRayIntensity: opticalOverrides.sunRayIntensity ?? cfg.sunRayIntensity,
+          causticsIntensity: opticalOverrides.causticsIntensity ?? cfg.causticsIntensity,
+          surfaceRefractionStrength:
+            opticalOverrides.surfaceRefractionStrength ?? cfg.surfaceRefractionStrength,
+          particleDensity: opticalOverrides.particleDensity ?? cfg.particleDensity,
+        };
+      },
+      setOpticalState: (next) => {
+        opticalOverrides = { ...opticalOverrides, ...next };
+        this.#renderer.setOceanOpticalOverrides(opticalOverrides);
+      },
+      triggerSinking: () => sandbox.setDamage('heavilyDamaged'),
+      hitShip: () => sandbox.explode(),
+      resetShip: () => sandbox.reset(),
+      setSinkingTimeScale: (scale) => sandbox.setTimeScale(scale),
+      inspectView: (view) => {
+        if (!sandbox.inspect(view)) return;
+        this.#helm.reset();
+        this.#station = 'external';
+        this.#deps.onInputContextChange?.('freeRoam');
+      },
+      inspectDepth: (depthM) => {
+        // Reload validation scenario with Type VIIC at requested depth and position Free Roam nearby.
+        if (this.#deps.onScenarioOverride) {
+          void import('../gameplay/oceanValidationScenario.ts').then(
+            ({ createOceanValidationScenario }) => {
+              this.#deps.onScenarioOverride?.(
+                createOceanValidationScenario({ startingDepthM: depthM }),
+              );
+            },
+          );
+          return;
+        }
+        const sub = this.#current.submarine;
+        eye.set(sub.positionM.x - 24, -depthM + 2, sub.positionM.z - 18);
+        target.set(sub.positionM.x, -depthM + 1.5, sub.positionM.z);
+        if (this.#renderer.inspectFrom(eye, target)) {
+          this.#helm.reset();
+          this.#station = 'external';
+          this.#deps.onInputContextChange?.('freeRoam');
+        }
+      },
+      telemetry: () => {
+        const stats = this.#renderer.getStats();
+        const camD = this.#renderer.cameraDepthM;
+        const subD = this.#current.submarine.depthM;
+        const shipP = sandbox.phase ?? '—';
+        return [
+          `Cam depth: ${camD.toFixed(1)} m | Sub: ${subD.toFixed(0)} m`,
+          `Ship: ${shipP} (${Math.round(sandbox.progress * 100)}%)`,
+          `FPS: ${stats.fps.toFixed(0)} | Meshes: ${stats.activeMeshes}`,
+          `Quality: ${this.quality} | Light: ${this.lighting}`,
+        ].join('\n');
+      },
+    };
+    this.#oceanTestPanel = this.#bag.use(
       new Panel(this.#deps.uiRoot, controls, () =>
         this.#deps.focusTarget?.focus({ preventScroll: true }),
       ),

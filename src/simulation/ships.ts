@@ -35,7 +35,11 @@ import {
   EMPTY_VESSEL_KNOWLEDGE,
   type VesselTransitionReason,
 } from './vesselEvents.ts';
-import { ZERO_VESSEL_COOLDOWNS, type VesselFsmCallbacks } from './vesselFsm.ts';
+import {
+  ZERO_VESSEL_COOLDOWNS,
+  type VesselFsmCallbacks,
+  type VesselFsmConfig,
+} from './vesselFsm.ts';
 import { stepVesselNavigation } from './vesselNavigation.ts';
 
 export { G_CLASS_DESTROYER_HULL, MERCHANT_CARGO_HULL };
@@ -74,6 +78,8 @@ export interface NavalVesselInit {
   /** Enable autonomous AI/navigation controller (default true for warships, false for static merchants). */
   readonly autonomous?: boolean;
   readonly spawnGeneration?: number;
+  /** Per-vessel FSM tuning merged over the class defaults (scenario behaviour profile). */
+  readonly fsmOverrides?: Partial<VesselFsmConfig>;
 }
 
 export interface DestroyerInit {
@@ -89,6 +95,8 @@ export interface DestroyerInit {
   readonly waypoints?: readonly VesselWaypoint[];
   readonly loopPatrol?: boolean;
   readonly spawnGeneration?: number;
+  /** Per-vessel FSM tuning merged over the class defaults (scenario behaviour profile). */
+  readonly fsmOverrides?: Partial<VesselFsmConfig>;
 }
 
 export interface ShipDebugPatch {
@@ -140,6 +148,9 @@ export function createNavalVessel(init: NavalVesselInit): NavalShipState {
         speedMps,
         waypoints,
         loop: init.loopPatrol ?? true,
+        ...(init.fsmOverrides
+          ? { fsmConfig: Object.freeze({ ...cls.fsm, ...init.fsmOverrides }) }
+          : {}),
       })
     : undefined;
 
@@ -240,6 +251,7 @@ export function createGClassDestroyer(init: DestroyerInit): NavalShipState {
     ...(init.waypoints !== undefined ? { waypoints: init.waypoints } : {}),
     ...(init.loopPatrol !== undefined ? { loopPatrol: init.loopPatrol } : {}),
     ...(init.spawnGeneration !== undefined ? { spawnGeneration: init.spawnGeneration } : {}),
+    ...(init.fsmOverrides !== undefined ? { fsmOverrides: init.fsmOverrides } : {}),
     autonomous: true,
   });
 }
@@ -321,6 +333,7 @@ export function sanitizeShip(ship: NavalShipState): NavalShipState {
           ? Math.floor(ai.nextTransitionId)
           : 1,
       lastLifecycleEvents: ai.lastLifecycleEvents ?? [],
+      ...(ai.fsmConfig ? { fsmConfig: ai.fsmConfig } : {}),
     };
   }
 

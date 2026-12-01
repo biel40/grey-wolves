@@ -272,7 +272,7 @@ export class FreeRoamCameraController implements Disposable {
 
     const camera = new FreeCamera('freeRoamCamera', Vector3.Zero(), scene);
     camera.rotationQuaternion = null;
-    camera.minZ = 0.4;
+    camera.minZ = 0.22;
     camera.maxZ = 12000;
     camera.fov = 0.9;
     camera.inertia = 0;

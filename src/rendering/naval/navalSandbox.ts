@@ -8,15 +8,26 @@ import type { ShipProfileId, SinkingVariant } from './shipProfiles.ts';
 import type { SinkingPhase } from './sinkingController.ts';
 
 /** Viewpoints for inspecting effects above, close-up, at and below the waterline. */
-export const NAVAL_INSPECT_VIEWS = ['above', 'closeup', 'waterline', 'below'] as const;
+export const NAVAL_INSPECT_VIEWS = [
+  'above',
+  'closeup',
+  'waterline',
+  'below',
+  'justBelow',
+  'underClose',
+  'underFar',
+] as const;
 export type NavalInspectView = (typeof NAVAL_INSPECT_VIEWS)[number];
 
 /** Eye offsets from the test vessel: (starboard, up, forward) metres; target height above it. */
 const VIEWS: Readonly<Record<NavalInspectView, readonly [number, number, number, number]>> = {
   above: [150, 60, -70, 4],
   closeup: [58, 13, -18, 12],
-  waterline: [105, 2.2, -25, 7],
+  waterline: [62, 0.0, -18, 2],
   below: [115, -14, -45, -4],
+  justBelow: [52, -1.6, -14, -3],
+  underClose: [24, -10, -8, -5],
+  underFar: [86, -18, -28, -8],
 };
 
 /**
@@ -101,7 +112,10 @@ export class NavalSandbox {
     const sz = rz / len;
     const x = m[12] ?? 0;
     const z = m[14] ?? 0;
-    const y = view === 'below' ? Math.min(m[13] ?? 0, 0) : 0;
+    const y =
+      view === 'below' || view === 'underClose' || view === 'underFar'
+        ? Math.min(m[13] ?? 0, 0)
+        : 0;
     this.#eye.set(x + sx * right - sz * fwd, y + up, z + sz * right + sx * fwd);
     this.#target.set(x, y + targetUp, z);
     return this.#cameraRig.inspectFrom(this.#eye, this.#target);

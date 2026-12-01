@@ -171,7 +171,7 @@ export const ca: Messages = {
   // --- Scenarios ---
   'scenario.training.title': 'Entorn naval de proves — Atlàntic Nord',
   'scenario.training.summary':
-    'Navegació lliure i entorn de proves navals. Inspecciona el Tipus VIIC i el carguer mercant amb la càmera lliure (C), obre les comportes exteriors (G) i dispara torpedes de prova de proa (T) o el tub de popa V (R).',
+    'Navegació lliure i entorn de proves navals. Inspecciona el Tipus VIIC, el carguer mercant i el destructor que patrulla a l’horitzó amb la càmera lliure (C), obre les comportes exteriors (G) i dispara torpedes de prova de proa (T) o el tub de popa V (R).',
 
   // --- Stations ---
   'station.command.label': 'Sala de comandament',

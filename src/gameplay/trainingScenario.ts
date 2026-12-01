@@ -2,10 +2,16 @@ import { t } from '../i18n/index.ts';
 import { DEFAULT_BATHYMETRY_CONFIG, type BathymetryConfig } from '../simulation/bathymetry.ts';
 import { DEFAULT_SUBMARINE_CONFIG, type NavalGroupConfig } from '../simulation/config.ts';
 import { createDiveDynamics } from '../simulation/diving.ts';
+import type { EncounterDefinition } from '../simulation/encounters.ts';
 import type { NavalGroupState } from '../simulation/navalGroups.ts';
 import { createMerchantShip } from '../simulation/ships.ts';
 import type { NavalShipState, SubmarineState } from '../simulation/types.ts';
 import type { VesselPerceptionConfig } from '../simulation/vesselPerception.ts';
+import {
+  createSandboxEncounterDefinition,
+  createSandboxEncounterDestroyer,
+  SANDBOX_MERCHANT_ID,
+} from './sandboxEncounter.ts';
 
 /** Data describing a playable scenario. Missions/AI arrive in later milestones. */
 export interface Scenario {
@@ -26,12 +32,15 @@ export interface Scenario {
   readonly groupConfig?: NavalGroupConfig;
   /** Optional seconds a sunk vessel stays in `ships` before moving to `wrecks`. */
   readonly wreckRetentionS?: number;
+  /** Optional encounters activated by gameplay events (e.g. a ship's loss alerting an escort). */
+  readonly encounters?: readonly EncounterDefinition[];
 }
 
 /**
  * Naval testing sandbox in a fictional stretch of the North Atlantic:
- * Type VIIC submarine, static merchant cargo target off the bow, free-roam
- * observation camera and test torpedoes.
+ * Type VIIC submarine, static merchant cargo target off the bow, a G-class destroyer
+ * patrolling on the horizon (alerted by the merchant's loss, see `sandboxEncounter.ts`),
+ * free-roam observation camera and test torpedoes.
  */
 export const TRAINING_SCENARIO: Scenario = Object.freeze({
   id: 'training-m1',
@@ -64,13 +73,17 @@ export const TRAINING_SCENARIO: Scenario = Object.freeze({
   }),
   initialShips: Object.freeze([
     createMerchantShip({
-      id: 'merchant-1',
+      id: SANDBOX_MERCHANT_ID,
       name: 'SS Northwood',
       positionM: { x: 380, z: 0 },
       headingDeg: 18,
       speedMps: 0,
       maxHits: 2,
     }),
+    createSandboxEncounterDestroyer(),
   ]),
   bathymetry: DEFAULT_BATHYMETRY_CONFIG,
+  // Perception stays off until the encounter reports the loss (no initial hostility).
+  perception: Object.freeze({ enabled: false }),
+  encounters: Object.freeze([createSandboxEncounterDefinition()]),
 });

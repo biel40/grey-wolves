@@ -166,6 +166,7 @@ export function applyHelmCommand(
     case 'debugRemoveVessel':
     case 'injectVesselEvent':
     case 'setPerceptionConfig':
+    case 'triggerEncounter':
       return state;
   }
 }

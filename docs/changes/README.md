@@ -49,3 +49,5 @@ Template:
 - [2026-12-01 Modular deterministic enemy naval FSM (Phase 2)](2026-12-01-enemy-naval-fsm.md)
 - [2026-12-01 Abstract enemy perception system (Phase 3)](2026-12-01-enemy-perception-system.md)
 - [2026-12-01 Modular convoy and escort system (Phase 4)](2026-12-01-convoy-escort-system.md)
+- [2026-12-01 Sandbox enemy encounter foundation](2026-12-01-sandbox-enemy-encounter.md)
+- [2026-12-01 Ocean and underwater rendering overhaul](2026-12-01-ocean-underwater-overhaul.md)

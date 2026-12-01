@@ -43,6 +43,15 @@ superseded context in [changes](changes/), not here.
 - **Performance guard rails.** DPR capped by quality profile (max 1.5), no real-time shadow maps
   or GPU particle systems, cached procedural geometry/textures, allocation-free render loop.
   Targets are not results until [measured](PERFORMANCE.md).
+- **Encounters react to domain events, not to each other (owner, 2026-12-01).** Ship loss is
+  detected once in `Simulation.step` as a `shipFoundering` gameplay event; scenario encounters
+  map events to responders and hand them abstract, imprecise `distressReport` intel through the
+  existing FSM pipeline. This keeps merchant and destroyer decoupled, keeps enemies non-omniscient
+  and lets missions reuse the same events. Re-offering the report until the FSM takes it up covers
+  dwell/cooldown windows without new information; a per-vessel FSM profile with an `ALERT` transit
+  hold (`alertTransitMaxS`, default off) lets a distant responder actually reach the datum
+  without changing class defaults. Sandbox perception stays off until the report so the destroyer
+  is not hostile beforehand.
 - **Naval damage presentation is separate from gameplay.** Explosions and sinking poses live in
   `src/rendering/naval/`, driven only by the gameplay damage state; phases only advance, so hits
   never reset a sinking. Sinking variants and timing are seeded per ship, artistic, not naval

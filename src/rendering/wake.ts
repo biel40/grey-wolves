@@ -115,6 +115,7 @@ export class SurfaceWake {
     mat.emissiveTexture = this.#foamTex;
     mat.backFaceCulling = false;
     mat.disableDepthWrite = true;
+    mat.zOffset = -2;
     mat.alpha = 0.85;
     this.#material = mat;
 
@@ -158,6 +159,8 @@ export class SurfaceWake {
       ageS: 0,
     }));
 
+    this.bowMesh.alphaIndex = 200;
+    this.sternMesh.alphaIndex = 200;
     this.bowMesh.setEnabled(false);
     this.sternMesh.setEnabled(false);
   }
@@ -184,6 +187,8 @@ export class SurfaceWake {
       const node = this.#trail[i];
       if (node) node.strength = 0;
     }
+    this.bowMesh.alphaIndex = 200;
+    this.sternMesh.alphaIndex = 200;
     this.bowMesh.setEnabled(false);
     this.sternMesh.setEnabled(false);
   }

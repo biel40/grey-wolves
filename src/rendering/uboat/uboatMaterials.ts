@@ -5,16 +5,15 @@ import { Color3 } from '@babylonjs/core/Maths/math.color';
 import type { Scene } from '@babylonjs/core/scene';
 import { clamp } from '../../simulation/math.ts';
 import type { QualityProfile } from '../quality.ts';
+import { attachUnderwaterOptics, type OceanOpticsUniforms } from '../underwaterOpticsPlugin.ts';
 import type { MaterialSlot } from './uboatModel.ts';
 import { generateUboatTextures, type TextureSet, type UboatTextures } from './uboatTextures.ts';
 import type { TextureWorkerRequest, TextureWorkerResponse } from './uboatTextureWorker.ts';
 
-const DEPTH_FOR_FULL_TINT_M = 60;
-const MAX_DEPTH_TINT = 0.82;
 const WATER_IOR = 1.33;
 const DRY_WHITE = new Color3(1, 1, 1);
-const WET_PAINT_TINT = new Color3(0.76, 0.79, 0.81);
-const WET_WOOD_TINT = new Color3(0.62, 0.61, 0.59);
+const WET_PAINT_TINT = new Color3(0.78, 0.81, 0.83);
+const WET_WOOD_TINT = new Color3(0.64, 0.63, 0.61);
 
 /**
  * Main-thread cache of generated texture payloads so session restarts reuse
@@ -137,7 +136,12 @@ export class UboatMaterials {
   #deepColor = new Color3(0.05, 0.12, 0.14);
   #disposed = false;
 
-  constructor(scene: Scene, profile: QualityProfile, isHeadless: boolean) {
+  constructor(
+    scene: Scene,
+    profile: QualityProfile,
+    isHeadless: boolean,
+    optics?: OceanOpticsUniforms,
+  ) {
     this.#scene = scene;
     this.#profile = profile;
 
@@ -149,6 +153,11 @@ export class UboatMaterials {
       wood: this.wood,
       palette: this.palette,
     };
+
+    // Share the centralized Beer-Lambert / depth-lighting underwater optical model.
+    attachUnderwaterOptics(this.paint, optics);
+    attachUnderwaterOptics(this.wood, optics);
+    attachUnderwaterOptics(this.palette, optics);
 
     // Enable clear-coat water film for hull/deck wetness when quality permits.
     for (const mat of [this.paint, this.wood]) {
@@ -312,15 +321,16 @@ export class UboatMaterials {
 
   #applySurfaceState(): void {
     const wet = this.#wetness;
-    const depthTint = clamp(this.#depthM / DEPTH_FOR_FULL_TINT_M, 0, MAX_DEPTH_TINT);
 
+    // Wet steel/wood darkening only; underwater spectral attenuation & scattering are handled
+    // uniformly per-fragment by UnderwaterOpticsPlugin (prevents double-attenuation at depth).
     Color3.LerpToRef(DRY_WHITE, WET_PAINT_TINT, wet, this.#paintTint);
-    Color3.LerpToRef(this.#paintTint, this.#deepColor, depthTint, this.paint.albedoColor);
+    this.paint.albedoColor.copyFrom(this.#paintTint);
 
     Color3.LerpToRef(DRY_WHITE, WET_WOOD_TINT, wet, this.#woodTint);
-    Color3.LerpToRef(this.#woodTint, this.#deepColor, depthTint, this.wood.albedoColor);
+    this.wood.albedoColor.copyFrom(this.#woodTint);
 
-    Color3.LerpToRef(DRY_WHITE, this.#deepColor, depthTint, this.#paletteTint);
+    this.#paletteTint.copyFrom(DRY_WHITE);
     this.palette.albedoColor.copyFrom(this.#paletteTint);
 
     const coatOn = this.#profile.wetnessClearCoat && wet > 0.04;

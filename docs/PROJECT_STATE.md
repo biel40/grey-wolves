@@ -48,6 +48,12 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   automatic post-sinking wreck removal into `SimulationSnapshot.wrecks` (preserving HUD & Game Over
   tallies via `tallySinkings`), clean group dissolution, and dev-only 3-merchant + 2-destroyer
   convoy sandbox (`?convoy`) with multi-vessel inspection and group telemetry overlay.
+- First hostile encounter in the naval sandbox: HMS Griffin patrols ~2.6 km away from the start
+  (not hostile, perception off); the merchant's foundering raises a one-shot `shipFoundering`
+  gameplay event that activates the encounter (`gameplayEvents.ts`, `encounters.ts`), and after
+  a simulated delay the destroyer runs in on an imprecise incident datum, searches, then resumes
+  patrol. Sandbox layout and behaviour in `src/gameplay/sandboxEncounter.ts`; dev inspector
+  `?encounter`. No guns or depth charges. Contracts: [ARCHITECTURE](ARCHITECTURE.md#contracts).
 - Gameplay foundering: mortally damaged ships sink after a configurable time and stop taking
   hits; further hits hurry them. See [naval effects](GAME_SYSTEMS.md#naval-effects).
 - Naval explosions and sinking: 5-phase overlapping torpedo impact lifecycle with hybrid 3D
@@ -126,6 +132,10 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   still need the owner's inspection in a visible browser (`?destroyer`).
   Remaining naval ambient loops (fire, bubbles, steam, plunge) use synthesized fallbacks while
   torpedo launch and impact cues use licensed Wikimedia Commons recordings.
+- The sandbox encounter was verified by deterministic tests; in the browser only the `?encounter`
+  panel and the destroyer's initial state were checked (the hidden pane delivers no frames).
+  Watching the run-in, its distance visibility through the periscope/free camera and the ~2.6 km
+  start range need the owner's check in a visible browser.
 - Naval VFX were reviewed in a hidden browser pane (~1 FPS); the look and feel at 60 FPS, the
   audio mix and frame cost still need the owner's check in a visible browser.
 - PWA installability not verified (needs a real HTTPS deployment).

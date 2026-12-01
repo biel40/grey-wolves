@@ -43,6 +43,7 @@ import {
 import { smoothstep } from './uboat/typeVIIC.ts';
 import type { TorpedoTubeIndex, TorpedoTubeSnapshot } from './uboat/torpedoTubeStateMachine.ts';
 import type { Uboat } from './uboat/uboat.ts';
+import { attachUnderwaterOptics, type OceanOpticsUniforms } from './underwaterOpticsPlugin.ts';
 import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight, type WaveComponent } from './waves.ts';
 
 const TRAIL_NODES = 40;
@@ -430,6 +431,7 @@ export class TorpedoRenderer {
     lighting: LightingConfig,
     waves: readonly WaveComponent[] = DEFAULT_WAVE_COMPONENTS,
     fxConfig: TorpedoLaunchFxConfig = DEFAULT_TORPEDO_LAUNCH_FX_CONFIG,
+    optics?: OceanOpticsUniforms,
   ) {
     this.#scene = scene;
     this.#waves = waves;
@@ -445,12 +447,14 @@ export class TorpedoRenderer {
     this.#bodyMat.metallic = 0.82;
     this.#bodyMat.roughness = 0.34;
     this.#bodyMat.maxSimultaneousLights = 2;
+    attachUnderwaterOptics(this.#bodyMat, optics);
 
     this.#brassMat = new PBRMaterial('torpedoBrassMat', scene);
     this.#brassMat.albedoColor = new Color3(0.72, 0.54, 0.28);
     this.#brassMat.metallic = 0.92;
     this.#brassMat.roughness = 0.28;
     this.#brassMat.maxSimultaneousLights = 2;
+    attachUnderwaterOptics(this.#brassMat, optics);
 
     this.#propBlurTex = createPropBlurTexture(scene);
     this.#propBlurMat = new StandardMaterial('torpedoPropBlurMat', scene);
@@ -498,6 +502,7 @@ export class TorpedoRenderer {
     this.#surfWakeMat.opacityTexture = this.#bubbleTex;
     this.#surfWakeMat.backFaceCulling = false;
     this.#surfWakeMat.disableDepthWrite = true;
+    this.#surfWakeMat.zOffset = -2;
     this.#surfWakeMat.alpha = 0.78;
 
     this.#plumes = Array.from({ length: MAX_LAUNCH_PLUMES }, () => ({

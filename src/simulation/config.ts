@@ -320,6 +320,34 @@ export const DEFAULT_SHIP_DAMAGE_CONFIG: ShipDamageConfig = Object.freeze({
   wreckRetentionS: 90,
 });
 
+/** Shared tuning for enemy encounters (`encounters.ts`); scenarios override per encounter. */
+export interface EncounterTuning {
+  /** Simulated delay between the incident and the report reaching responders, s. */
+  readonly responseDelayS: number;
+  /**
+   * Confidence of the abstract incident report in [0, 1]. Kept below the FSM encounter
+   * threshold so responders investigate (`ALERT`) rather than treat it as a confirmed contact.
+   */
+  readonly reportConfidence: number;
+  /** Radius of the deterministic error applied to the reported incident datum, m. */
+  readonly datumErrorM: number;
+  /** Seconds the report keeps being offered to a responder that has not taken it up. */
+  readonly acknowledgeTimeoutS: number;
+  /** Enables abstract enemy perception when the report reaches responders. */
+  readonly enablePerceptionOnActivation: boolean;
+}
+
+export const DEFAULT_ENCOUNTER_TUNING: EncounterTuning = Object.freeze({
+  responseDelayS: 6,
+  reportConfidence: 0.6,
+  datumErrorM: 90,
+  acknowledgeTimeoutS: 20,
+  enablePerceptionOnActivation: true,
+});
+
+/** Gameplay domain events kept in `SimulationSnapshot.gameplayEvents` (newest last). */
+export const GAMEPLAY_EVENT_LOG_SIZE = 16;
+
 /** Station keeping for vessels that sail in a naval group (convoy or escort group). */
 export interface FormationSteeringConfig {
   /** Distance ahead of its station a member steers toward (smooths heading), m. */

@@ -3,9 +3,18 @@ import {
   DEFAULT_NAVAL_GROUP_CONFIG,
   DEFAULT_SHIP_DAMAGE_CONFIG,
   DEFAULT_SUBMARINE_CONFIG,
+  GAMEPLAY_EVENT_LOG_SIZE,
   type NavalGroupConfig,
   type SubmarineConfig,
 } from './config.ts';
+import {
+  createEncounterState,
+  dispatchEncounterIntel,
+  receiveGameplayEvents,
+  triggerEncounterManually,
+  type EncounterDefinition,
+} from './encounters.ts';
+import { appendGameplayEvents, detectShipFounderingEvents } from './gameplayEvents.ts';
 import { DEG_TO_RAD } from './math.ts';
 import { applyHelmCommand, getDiveState, sanitizeState, stepSubmarine } from './navigation.ts';
 import { planNavalGroups, resolveNavalGroups, type NavalGroupState } from './navalGroups.ts';
@@ -55,6 +64,8 @@ export interface SimulationOptions {
   readonly groupConfig?: NavalGroupConfig;
   /** Seconds a sunk vessel stays in `ships` before it is moved to `wrecks`. */
   readonly wreckRetentionS?: number;
+  /** Encounters activated by gameplay events (see `encounters.ts`). */
+  readonly encounters?: readonly EncounterDefinition[];
 }
 
 /**
@@ -76,6 +87,7 @@ export class Simulation {
   #snapshot: SimulationSnapshot;
   #nextTorpedoId = 1;
   #nextImpactId = 1;
+  #nextGameplayEventId = 1;
 
   constructor(
     initialState: SubmarineState,
@@ -109,6 +121,8 @@ export class Simulation {
       perception: this.#perceptionConfig,
       groups: options?.groups ?? [],
       wrecks: [],
+      gameplayEvents: [],
+      encounters: Object.freeze((options?.encounters ?? []).map(createEncounterState)),
     };
   }
 
@@ -131,6 +145,8 @@ export class Simulation {
     let vesselEventsByShipId: Map<string, VesselIntelEvent[]> | null = null;
     let groups = previous.groups ?? [];
     let wrecks = previous.wrecks ?? [];
+    let encounters = previous.encounters ?? [];
+    let gameplayEvents = previous.gameplayEvents ?? [];
 
     for (const command of commands) {
       if (command.type === 'pause') {
@@ -207,6 +223,14 @@ export class Simulation {
         } else {
           ships = [...ships, { ...clean, spawnGeneration: (clean.spawnGeneration ?? 0) + 1 }];
         }
+      } else if (command.type === 'triggerEncounter') {
+        encounters = triggerEncounterManually(
+          encounters,
+          command.encounterId,
+          ships,
+          paused ? previous.timeS : previous.timeS + dtS,
+          command.datumM,
+        );
       } else if (command.type === 'debugRemoveVessel') {
         ships = ships.filter((s) => s.id !== command.shipId);
       } else if (submarine.pressure?.imploded) {
@@ -286,6 +310,27 @@ export class Simulation {
         }
         list.push(...evs);
       }
+      if (encounters.length > 0) {
+        const dispatch = dispatchEncounterIntel(encounters, ships, nextTimeS);
+        encounters = dispatch.encounters;
+        if (dispatch.enablePerception && !this.#perceptionConfig.enabled) {
+          this.#perceptionConfig = createPerceptionConfig({
+            ...this.#perceptionConfig,
+            enabled: true,
+          });
+        }
+        if (dispatch.intel) {
+          for (const [shipId, evs] of dispatch.intel) {
+            vesselEventsByShipId ??= new Map();
+            let list = vesselEventsByShipId.get(shipId);
+            if (!list) {
+              list = [];
+              vesselEventsByShipId.set(shipId, list);
+            }
+            list.push(...evs);
+          }
+        }
+      }
       ships = stepShips(ships, dtS, {
         timeS: nextTimeS,
         ...(vesselEventsByShipId ? { eventsByShipId: vesselEventsByShipId } : {}),
@@ -313,6 +358,23 @@ export class Simulation {
       wrecks = pruned.wrecks;
     }
 
+    // Gameplay domain events: compare against the previous tick so each loss fires once.
+    const founderingEvents = detectShipFounderingEvents(
+      previous.ships,
+      ships,
+      nextTimeS,
+      this.#nextGameplayEventId,
+    );
+    if (founderingEvents) {
+      this.#nextGameplayEventId += founderingEvents.length;
+      gameplayEvents = appendGameplayEvents(
+        gameplayEvents,
+        founderingEvents,
+        GAMEPLAY_EVENT_LOG_SIZE,
+      );
+      encounters = receiveGameplayEvents(encounters, founderingEvents, nextTimeS);
+    }
+
     this.#snapshot = {
       tick: previous.tick + 1,
       timeS: nextTimeS,
@@ -327,6 +389,8 @@ export class Simulation {
       perception: this.#perceptionConfig,
       groups,
       wrecks,
+      gameplayEvents,
+      encounters,
     };
     return this.#snapshot;
   }

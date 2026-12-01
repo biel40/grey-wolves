@@ -45,8 +45,12 @@ export interface GameAppOptions {
   readonly navalSandbox?: boolean;
   /** Dev-only: show the depth/seabed/pressure test panel (`?depthtest`). */
   readonly depthTestPanel?: boolean;
+  /** Dev-only: show the ocean & underwater optics validation panel (`?oceantest`). */
+  readonly oceanTestPanel?: boolean;
   /** Dev-only: show the enemy G-class destroyer sandbox controls & overlay (`?destroyer`). */
   readonly destroyerSandbox?: boolean;
+  /** Dev-only: show the encounter inspector and triggers (`?encounter`). */
+  readonly encounterDebug?: boolean;
   /** Optional deterministic vessel hull-resistance seed override. */
   readonly vesselSeed?: number;
   readonly webGLVersion?: number;
@@ -388,7 +392,9 @@ export class GameApp implements Disposable {
       debugVisible: this.#session === null ? (o.debugVisible ?? false) : false,
       navalSandbox: o.navalSandbox ?? false,
       depthTestPanel: o.depthTestPanel ?? false,
+      oceanTestPanel: o.oceanTestPanel ?? false,
       destroyerSandbox: o.destroyerSandbox ?? false,
+      encounterDebug: o.encounterDebug ?? false,
       onScenarioOverride: (scenario) => this.loadScenario(scenario),
       onTorpedoDepthLockChange: (locked, reason) =>
         this.#touchHelm.setTorpedoLocked(locked, reason),

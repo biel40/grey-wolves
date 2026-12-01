@@ -19,6 +19,7 @@ import {
   stepVesselFsm,
   ZERO_VESSEL_COOLDOWNS,
   type VesselFsmCallbacks,
+  type VesselFsmConfig,
   type VesselFsmCooldowns,
   type VesselSearchPattern,
 } from './vesselFsm.ts';
@@ -82,6 +83,8 @@ export interface VesselAiStateData {
   readonly nextTransitionId: number;
   /** State-exit / state-entry events fired during the most recent simulation tick. */
   readonly lastLifecycleEvents: readonly VesselFsmLifecycleEvent[];
+  /** Per-vessel behaviour profile replacing the class FSM tuning (scenario-assigned). */
+  readonly fsmConfig?: VesselFsmConfig;
 }
 
 /** Input context provided to an AI controller on each fixed simulation tick. */
@@ -126,6 +129,8 @@ export function createVesselAiState(options: {
   readonly speedMps: number;
   readonly waypoints?: readonly VesselWaypoint[];
   readonly loop?: boolean;
+  /** Optional per-vessel FSM profile (defaults to the vessel class tuning). */
+  readonly fsmConfig?: VesselFsmConfig;
 }): VesselAiStateData {
   const waypoints = sanitizeWaypoints(options.waypoints);
   const patrol: VesselPatrolRoute | undefined =
@@ -149,6 +154,7 @@ export function createVesselAiState(options: {
     transitionHistory: fsm.transitionHistory,
     nextTransitionId: fsm.nextTransitionId,
     lastLifecycleEvents: Object.freeze([]),
+    ...(options.fsmConfig ? { fsmConfig: options.fsmConfig } : {}),
   });
 }
 
@@ -277,7 +283,7 @@ export const DEFAULT_VESSEL_AI_CONTROLLER: VesselAiController = Object.freeze({
     const { ai, classConfig, dtS, timeS } = ctx;
     const nav = classConfig.navigation;
     const dmg = classConfig.damage;
-    const fsmCfg = classConfig.fsm;
+    const fsmCfg = ai.fsmConfig ?? classConfig.fsm;
 
     let patrol = ai.patrol;
     const hasPatrolRoute = Boolean(patrol && patrol.waypoints.length > 0);
@@ -510,6 +516,7 @@ export const DEFAULT_VESSEL_AI_CONTROLLER: VesselAiController = Object.freeze({
       transitionHistory: nextFsm.transitionHistory,
       nextTransitionId: nextFsm.nextTransitionId,
       lastLifecycleEvents: fsmResult.lifecycleEvents,
+      ...(ai.fsmConfig ? { fsmConfig: ai.fsmConfig } : {}),
     });
 
     return {

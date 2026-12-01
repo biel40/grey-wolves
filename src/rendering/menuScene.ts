@@ -709,7 +709,15 @@ export class MenuScene implements Disposable {
     this.#stormLight.intensity = 0;
 
     this.#ocean = new Ocean(scene, profile, MENU_LIGHTING, undefined, MENU_WAVE_COMPONENTS);
-    this.#uboat = new Uboat(scene, profile, MENU_LIGHTING, this.#isHeadless, MENU_WAVE_COMPONENTS);
+    this.#uboat = new Uboat(
+      scene,
+      profile,
+      MENU_LIGHTING,
+      this.#isHeadless,
+      MENU_WAVE_COMPONENTS,
+      undefined,
+      this.#ocean.optics,
+    );
     this.#wake = new SurfaceWake(scene, profile, MENU_LIGHTING, MENU_WAVE_COMPONENTS);
 
     // Preload the canonical in-game WWII merchant cargo ship on the isolated periscope corridor.
@@ -878,6 +886,7 @@ export class MenuScene implements Disposable {
     this.#rainMesh.dispose();
     this.#rainMat.dispose();
     this.#periscopeOptics.dispose();
+    this.#ocean.dispose();
     this.#uboat.dispose();
     this.#environment.dispose();
     this.scene.dispose();

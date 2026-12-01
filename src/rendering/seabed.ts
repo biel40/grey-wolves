@@ -16,8 +16,10 @@ import {
 } from '../simulation/bathymetry.ts';
 import { clamp } from '../simulation/math.ts';
 import type { LightingConfig } from './lighting.ts';
+import { OCEAN_OPTICS_GLSL, OCEAN_OPTICS_UNIFORM_NAMES } from './oceanOpticsGlsl.ts';
 import { generateTileableHeightField, heightFieldToNormalMap } from './proceduralTextures.ts';
 import type { QualityProfile } from './quality.ts';
+import type { OceanOpticsUniforms } from './underwaterOpticsPlugin.ts';
 
 /** Bitmask indicating which chunk borders adjoin a coarser (2:1) LOD neighbor. */
 export const COARSE_EDGE_NONE = 0;
@@ -227,11 +229,13 @@ uniform vec3 uCameraPos;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform vec3 uSkyLightColor;
-uniform vec3 uFogColor;
-uniform float uFogDensity;
 uniform float uTime;
 uniform float uSunIntensity;
-uniform float uUnderwaterLight;
+uniform float uHasOptics;
+uniform vec3 uFallbackFogColor;
+uniform float uFallbackFogDensity;
+
+${OCEAN_OPTICS_GLSL}
 
 varying vec3 vWorldPos;
 varying vec3 vNormal;
@@ -240,7 +244,8 @@ varying vec4 vSubstrate;
 void main(void) {
   vec3 toCam = uCameraPos - vWorldPos;
   float dist = length(toCam);
-  float depthM = max(0.0, -vWorldPos.y);
+  float waveY = uHasOptics > 0.5 ? opticsApproxWaveY(vWorldPos.xz, uOpticsParamsC.x) : 0.0;
+  float depthM = max(0.0, waveY - vWorldPos.y);
 
   // Multi-scale procedural detail (sand ripples, silt mottling, rock grain) faded with distance.
   float nearFade = 1.0 - smoothstep(65.0, 340.0, dist);
@@ -265,33 +270,36 @@ void main(void) {
   vec3 rockCol = mix(vec3(0.10, 0.11, 0.12), vec3(0.21, 0.22, 0.23), micro * 0.85 + 0.15 * d2.a);
   vec3 albedo = sandCol * sandW + mudCol * mudW + rockCol * rockW;
 
-  // Depth-dependent sunlight attenuation & desaturation (oppressive cold abyss at great depths).
-  float sunAtten = exp(-depthM / 58.0);
-  float ambientAtten = 0.12 + 0.88 * exp(-depthM / 110.0);
-  float desat = smoothstep(50.0, 210.0, depthM) * 0.62;
-  float luma = dot(albedo, vec3(0.299, 0.587, 0.114));
-  albedo = mix(albedo, vec3(luma * 0.85, luma * 0.94, luma * 1.04), desat);
-
   vec3 L = normalize(-uSunDir);
   float NdotL = max(dot(N, L), 0.0);
 
-  // Subtle sunlight caustics strictly in shallow waters (< 42 m), zero in deep water.
-  float causticFade = (1.0 - smoothstep(14.0, 42.0, depthM)) * nearFade * sunAtten;
-  float caustic = 0.0;
-  if (causticFade > 0.005) {
-    float c1 = texture2D(uDetailNormal, vWorldPos.xz / 13.0 + vec2(uTime * 0.04, uTime * 0.025)).a;
-    float c2 = texture2D(uDetailNormal, vWorldPos.xz / 9.5 + vec2(-uTime * 0.03, uTime * 0.045)).a;
-    caustic = pow(clamp(c1 * c2 * 2.2, 0.0, 1.0), 3.0) * causticFade * 0.42;
+  vec3 direct = uSunColor * (uSunIntensity * 0.68 * NdotL);
+  vec3 hemi = uSkyLightColor * (0.30 + 0.24 * N.y);
+  vec3 lit = albedo * (direct + hemi);
+
+  vec3 color;
+  if (uHasOptics > 0.5) {
+    // Unified depth-dependent illumination + shallow non-repetitive caustics + Beer-Lambert medium.
+    vec3 depthAtten = opticsDepthLightMultiplier(depthM, NdotL);
+    lit *= pow(max(depthAtten, vec3(0.0001)), vec3(0.4545));
+    lit += albedo * opticsShallowCaustics(vWorldPos, N, depthM, dist) * 1.4;
+    if (uOpticsParamsC.w > 0.5) {
+      // Underwater refraction RTT pass: apply underwater path only (ocean applies air haze).
+      vec3 rayDir = (vWorldPos - uOpticsCameraPos) / max(dist, 0.0001);
+      vec4 paths = opticsPathDecomposition(uOpticsCameraPos, vWorldPos, waveY);
+      vec3 trans = exp(-uOpticsExtinction * paths.y);
+      float effDepth = mix(max(0.0, paths.z), max(0.0, paths.w), 0.42);
+      vec3 scatter = opticsInScatterColor(effDepth, rayDir);
+      color = lit * trans + scatter * (1.0 - trans);
+    } else {
+      color = opticsApplyMedium(lit, vWorldPos, waveY);
+    }
+  } else {
+    float sunAtten = exp(-depthM / 58.0);
+    float fogArg = dist * uFallbackFogDensity;
+    float fogFactor = clamp(exp(-(fogArg * fogArg)), 0.0, 1.0);
+    color = mix(uFallbackFogColor, lit * (0.14 + 0.86 * sunAtten), fogFactor);
   }
-
-  vec3 direct = uSunColor * (uSunIntensity * 0.62 * NdotL * sunAtten + caustic * uSunIntensity);
-  vec3 hemi = uSkyLightColor * (0.28 + 0.22 * N.y) * ambientAtten * max(0.25, uUnderwaterLight);
-  vec3 color = albedo * (direct + hemi);
-
-  // Exponential-squared fog matching Babylon Scene.FOGMODE_EXP2.
-  float fogArg = dist * uFogDensity;
-  float fogFactor = clamp(exp(-(fogArg * fogArg)), 0.0, 1.0);
-  color = mix(uFogColor, color, fogFactor);
 
   gl_FragColor = vec4(color, 1.0);
 }
@@ -326,6 +334,7 @@ interface PooledChunk {
 export class SeabedRenderer implements Disposable {
   readonly #scene: Scene;
   readonly #options: SeabedOptions;
+  readonly #optics: OceanOpticsUniforms | undefined;
   readonly #material: ShaderMaterial;
   readonly #detailTex: RawTexture;
   readonly #cameraPos = new Vector3();
@@ -346,11 +355,13 @@ export class SeabedRenderer implements Disposable {
     lighting: LightingConfig,
     bathymetry: BathymetryConfig = DEFAULT_BATHYMETRY_CONFIG,
     options: SeabedOptions = DEFAULT_SEABED_OPTIONS,
+    optics?: OceanOpticsUniforms,
   ) {
     this.#scene = scene;
     this.#profile = profile;
     this.#bathymetry = bathymetry;
     this.#options = options;
+    this.#optics = optics;
     this.#lodSubdivs = lodSubdivisionsFor(profile);
 
     registerSeabedShader();
@@ -384,11 +395,12 @@ export class SeabedRenderer implements Disposable {
           'uSunDir',
           'uSunColor',
           'uSkyLightColor',
-          'uFogColor',
-          'uFogDensity',
           'uTime',
           'uSunIntensity',
-          'uUnderwaterLight',
+          'uHasOptics',
+          'uFallbackFogColor',
+          'uFallbackFogDensity',
+          ...OCEAN_OPTICS_UNIFORM_NAMES,
         ],
         samplers: ['uDetailNormal'],
       },
@@ -396,7 +408,13 @@ export class SeabedRenderer implements Disposable {
     mat.backFaceCulling = true;
     mat.setTexture('uDetailNormal', this.#detailTex);
     mat.setFloat('uTime', 0);
-    mat.setFloat('uUnderwaterLight', 1);
+    mat.setFloat('uHasOptics', optics ? 1 : 0);
+    if (optics) {
+      mat.onBindObservable.add(() => {
+        const effect = mat.getEffect();
+        if (effect) optics.bindToEffect(effect);
+      });
+    }
     this.#material = mat;
     this.applyLighting(lighting);
 
@@ -452,8 +470,8 @@ export class SeabedRenderer implements Disposable {
     mat.setColor3('uSunColor', lighting.sunColor);
     mat.setColor3('uSkyLightColor', lighting.skyLightColor);
     mat.setFloat('uSunIntensity', lighting.sunIntensity);
-    mat.setColor3('uFogColor', this.#scene.fogColor);
-    mat.setFloat('uFogDensity', this.#scene.fogDensity);
+    mat.setColor3('uFallbackFogColor', this.#scene.fogColor);
+    mat.setFloat('uFallbackFogDensity', this.#scene.fogDensity);
   }
 
   /** Updates shader uniforms and streams/recycles chunks around `(focusX, focusZ)`. */
@@ -462,16 +480,17 @@ export class SeabedRenderer implements Disposable {
     focusZ: number,
     timeS: number,
     cameraPos: Vector3,
-    underwaterLight: number,
+    _underwaterLight = 1,
   ): void {
     if (this.#disposed) return;
     this.#cameraPos.copyFrom(cameraPos);
     const mat = this.#material;
     mat.setVector3('uCameraPos', this.#cameraPos);
-    mat.setColor3('uFogColor', this.#scene.fogColor);
-    mat.setFloat('uFogDensity', this.#scene.fogDensity);
     mat.setFloat('uTime', timeS);
-    mat.setFloat('uUnderwaterLight', underwaterLight);
+    if (!this.#optics) {
+      mat.setColor3('uFallbackFogColor', this.#scene.fogColor);
+      mat.setFloat('uFallbackFogDensity', this.#scene.fogDensity);
+    }
 
     const size = this.#options.chunkSizeM;
     const cx = Math.floor(focusX / size);

@@ -45,6 +45,14 @@ export interface VesselFsmConfig {
   readonly deescalationGraceS: number;
   /** Maximum seconds spent investigating an unconfirmed `ALERT` before shifting to `SEARCH`/return. */
   readonly alertDurationS: number;
+  /**
+   * Upper bound on `ALERT` while the vessel is still closing a distant datum: the
+   * `alertDurationS` expiry waits until it is within `alertArrivalRadiusM` of the datum or this
+   * many seconds have passed. `0` disables the hold (expiry after `alertDurationS` only).
+   */
+  readonly alertTransitMaxS: number;
+  /** Distance to the datum at which an `ALERT` transit counts as arrived, m. */
+  readonly alertArrivalRadiusM: number;
   /** Seconds without fresh positive contact in `ENCOUNTER` before transitioning to `SEARCH`. */
   readonly encounterLostS: number;
   /** Maximum seconds spent sweeping in `SEARCH` before returning to patrol. */
@@ -89,6 +97,8 @@ export const DEFAULT_VESSEL_FSM_CONFIG: VesselFsmConfig = Object.freeze({
   reEncounterCooldownS: 6,
   deescalationGraceS: 4,
   alertDurationS: 22,
+  alertTransitMaxS: 0,
+  alertArrivalRadiusM: 150,
   encounterLostS: 14,
   searchDurationS: 45,
   searchLegLengthM: 180,
@@ -195,6 +205,19 @@ export function buildSearchPattern(
     legIndex: 0,
     waypoints: Object.freeze(waypoints),
   });
+}
+
+/** True once an `ALERT` transit toward the datum no longer holds the alert timer open. */
+function alertTransitDone(
+  datum: Vec2 | null,
+  positionM: Vec2,
+  stateTimeS: number,
+  config: VesselFsmConfig,
+): boolean {
+  if (config.alertTransitMaxS <= 0 || datum === null || stateTimeS >= config.alertTransitMaxS) {
+    return true;
+  }
+  return Math.hypot(datum.x - positionM.x, datum.z - positionM.z) <= config.alertArrivalRadiusM;
 }
 
 /** Creates an initial clean FSM state snapshot. */
@@ -350,7 +373,9 @@ export function stepVesselFsm(input: VesselFsmStepInput): VesselFsmStepOutput {
         } else if (
           dwellMet &&
           ((hasContactLost && deescalationS <= 0) ||
-            (nextStateTimeS >= config.alertDurationS && deescalationS <= 0))
+            (nextStateTimeS >= config.alertDurationS &&
+              deescalationS <= 0 &&
+              alertTransitDone(knowledge.datumPositionM, input.positionM, nextStateTimeS, config)))
         ) {
           if (knowledge.datumPositionM !== null) {
             targetState = 'SEARCH';

@@ -63,7 +63,7 @@ export class CameraRig {
     camera.upperRadiusLimit = 650;
     camera.lowerBetaLimit = 0.12;
     camera.upperBetaLimit = Math.PI / 2 + 0.35; // allows peeking below the surface
-    camera.minZ = 0.5;
+    camera.minZ = 0.25;
     camera.maxZ = 12000;
     camera.fov = 0.9;
     camera.wheelDeltaPercentage = 0.015;

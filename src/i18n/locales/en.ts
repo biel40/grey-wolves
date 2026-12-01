@@ -165,7 +165,7 @@ export const en: Messages = {
   // --- Scenarios ---
   'scenario.training.title': 'Naval Sandbox — North Atlantic',
   'scenario.training.summary':
-    'Free navigation and naval testing sandbox. Inspect the Type VIIC and merchant freighter with Free Roam (C), open the outer torpedo doors (G), fire bow test torpedoes (T) or stern Tube V (R).',
+    'Free navigation and naval testing sandbox. Inspect the Type VIIC, the merchant freighter and the destroyer patrolling on the horizon with Free Roam (C), open the outer torpedo doors (G), fire bow test torpedoes (T) or stern Tube V (R).',
 
   // --- Stations ---
   'station.command.label': 'Command room',

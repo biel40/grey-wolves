@@ -1,4 +1,6 @@
 import type { BathymetryConfig } from './bathymetry.ts';
+import type { EncounterState } from './encounters.ts';
+import type { GameplayEvent } from './gameplayEvents.ts';
 import type { NavalGroupState } from './navalGroups.ts';
 import type { SubmarinePressureState } from './pressure.ts';
 import type { SeabedContactState } from './seabedCollision.ts';
@@ -263,6 +265,13 @@ export type Command =
       readonly enabled?: boolean;
       readonly difficulty?: PerceptionDifficultyId;
       readonly visibilityFactor?: number;
+    }
+  | {
+      /** Activates a dormant encounter as if its trigger had fired (development tool). */
+      readonly type: 'triggerEncounter';
+      readonly encounterId: string;
+      /** Incident datum; defaults to the encounter's first trigger ship still present. */
+      readonly datumM?: Vec2;
     };
 
 export type CommandType = Command['type'];
@@ -298,4 +307,8 @@ export interface SimulationSnapshot {
   readonly groups?: readonly NavalGroupState[];
   /** Sunk vessels already removed from `ships`. */
   readonly wrecks?: readonly WreckRecord[];
+  /** Recent gameplay domain events, oldest first (bounded log). */
+  readonly gameplayEvents?: readonly GameplayEvent[];
+  /** Scenario encounters and their activation state. */
+  readonly encounters?: readonly EncounterState[];
 }

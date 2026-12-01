@@ -74,6 +74,13 @@ Simulation.step(dtSeconds, commands) -> SimulationSnapshot  // { tick, timeS, pa
 - Naval groups (`navalGroups.ts`, `formationSteering.ts`) coordinate shared routes, moving
   formation slots, pairwise CPA collision avoidance and abstract non-omniscient group alerts
   without overriding individual vessels' lifecycles, visual views or AI FSMs.
+- Gameplay domain events (`gameplayEvents.ts`) are derived inside `Simulation.step` by comparing
+  the previous and next ships, so each change fires once (`shipFoundering` on entering
+  `heavilyDamaged`/`sunk`); a bounded log lives in `SimulationSnapshot.gameplayEvents`.
+  Encounters (`encounters.ts`) consume them: `DORMANT → TRIGGERED → ACTIVE`, activated once, then
+  after `responseDelayS` of simulated time each responder gets an abstract `distressReport` intel
+  event (imprecise incident datum, never the submarine) until its FSM takes it up. Producer
+  (sinking) and responder (destroyer) never reference each other.
 - Naval sound cues leave rendering as plain world-space events (`drainNavalSounds`, ambience
   levels); `GameSession` forwards them with the camera pose to `GameAudio` (no layer imports).
 - Particles and water columns draw in rendering group 1 with the depth of group 0 kept, so they
@@ -122,7 +129,11 @@ Simulation.step(dtSeconds, commands) -> SimulationSnapshot  // { tick, timeS, pa
   `SinkingController`, `NavalEffects`, `SurfaceWake`) and wire it in `NavalFleetRenderer`. Enemy AI
   decisions (`vesselFsm.ts`, `vesselAi.ts`) never read player state directly; abstract perception
   (`vesselPerception.ts`) or dev injectors deliver uncertain `VesselIntelEvent`s (`vesselEvents.ts`)
-  into the FSM pipeline.
+  into the FSM pipeline. A scenario can give one vessel its own FSM profile
+  (`fsmOverrides` → `VesselAiStateData.fsmConfig`) without touching the class registry.
+- **New encounter:** add an `EncounterDefinition` (trigger event + ship ids, responder ids,
+  `EncounterTuning` overrides) to the scenario's `encounters`; new trigger kinds start as a
+  detector in `gameplayEvents.ts`. Example: `src/gameplay/sandboxEncounter.ts`.
 - **New player-facing text:** a key in `src/i18n/locales/es.ts`, `en.ts` and `ca.ts`, read with
   `t()` (or `data-i18n` in templates); tables of labels use getters. See [I18N](I18N.md).
 - **Dev-only UI:** import it dynamically inside an `import.meta.env.DEV` branch (as the naval

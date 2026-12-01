@@ -29,6 +29,7 @@ import {
 } from '../naval/sinkingController.ts';
 import type { Ocean } from '../ocean.ts';
 import type { QualityProfile } from '../quality.ts';
+import { attachUnderwaterOptics } from '../underwaterOpticsPlugin.ts';
 import type { MeshData } from '../uboat/meshBuilder.ts';
 import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight, type WaveComponent } from '../waves.ts';
 import {
@@ -162,6 +163,9 @@ export class MerchantMaterialSet {
     }
 
     this.bySlot = { hull, superstructure, deck, palette, damage };
+    for (const mat of Object.values(this.bySlot)) {
+      attachUnderwaterOptics(mat, ocean.optics);
+    }
 
     // Alpha-blended upward-fanning blast scorch & soot halo (no hard rectangular box edges!).
     const scorchTex = this.#makeTex(
@@ -185,6 +189,7 @@ export class MerchantMaterialSet {
     scorch.zOffset = -2;
     const waterline = new ScorchWaterline(scorch, ocean);
     waterline.enable();
+    attachUnderwaterOptics(scorch, ocean.optics);
     this.scorchMaterial = scorch;
 
     // Glowing smoldering ember core inside freshly blasted torpedo breaches.
@@ -193,6 +198,7 @@ export class MerchantMaterialSet {
     ember.diffuseColor = Color3.Black();
     ember.specularColor = Color3.Black();
     ember.emissiveColor = new Color3(0.95, 0.34, 0.06);
+    attachUnderwaterOptics(ember, ocean.optics);
     this.emberMaterial = ember;
 
     this.setQuality(profile);

@@ -27,6 +27,8 @@ export const VESSEL_INTEL_KINDS = [
   'contactLost',
   'allClear',
   'damageImpact',
+  /** Abstract report that a ship was lost near a datum (radio distress / sighted sinking). */
+  'distressReport',
 ] as const;
 export type VesselIntelKind = (typeof VESSEL_INTEL_KINDS)[number];
 
@@ -111,6 +113,7 @@ const DEFAULT_CONFIDENCE_BY_KIND: Readonly<Record<VesselIntelKind, number>> = Ob
   contactLost: 0,
   allClear: 0,
   damageImpact: 0.72,
+  distressReport: 0.6,
 });
 
 export function isVesselAiState(value: string): value is VesselAiState {

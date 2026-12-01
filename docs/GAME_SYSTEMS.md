@@ -136,9 +136,13 @@ Naval command interface (Silent Hunter III art direction, SH IV ergonomics; orig
 
 Sober Atlantic: grey-blue, dark steel, haze, wide horizon, natural light; period-inspired
 instruments without ornament. Lighting presets live in `src/rendering/lighting.ts` (`day`,
-`overcast`, `sunset`, `night`) and graphics profiles in `src/rendering/quality.ts`. The displaced
-ocean shares its 5-wave spectrum with hull buoyancy and stays translucent enough to read a
-submerged boat from the external camera; the hull wets with clear-coat sheen and darkens with depth.
+`overcast`, `sunset`, `night`) and graphics profiles in `src/rendering/quality.ts`. Ocean and
+underwater optics are centralized in `src/rendering/oceanOptics.ts` / `oceanOpticsGlsl.ts` and
+shared across `ocean.ts`, `seabed.ts`, `underwaterAtmospherePass.ts` and all vessel/debris/torpedo
+materials via `UnderwaterOpticsPlugin` (per-fragment Beer-Lambert spectral transmittance, directional
+North Atlantic in-scattering, depth-dependent illumination, shallow caustics, Fresnel surface with
+quality-tiered refraction RTT, underside Snell's window + TIR, and wave-coupled waterline split /
+analytical sun rays; dev validation scene: `?oceantest`).
 
 Dive visuals (`src/rendering/diveVisuals.ts` tuning, `diveEffects.ts` pools) react only to the
 simulated depth, vertical speed and ballast rate plus the local wave height:
@@ -147,10 +151,10 @@ simulated depth, vertical speed and ballast rate plus the local wave height:
 - Vent spray from the casing while the tanks flood near the surface; waterline foam where the
   casing or tower cuts the surface; rising bubbles from vents and flood ports underwater; runoff
   from the casing holes and deck edge after surfacing. Emission scales with the graphics profile.
-- The stern wake and bow foam fade out as casing and tower go under.
-- Hydroplanes follow the simulated planesman.
-- Air/underwater atmosphere blends over a thin band around the camera's local surface and darkens
-  with camera depth; it depends on the camera, never on the boat's depth.
+- The stern wake and bow foam fade out as casing and tower go under; hydroplanes follow the
+  simulated planesman.
+- Air/underwater transitions follow the dynamic local wave height at the camera without collapsing
+  global scene lighting; every submerged surface attenuates by its own water-column depth.
 
 ## Naval effects
 

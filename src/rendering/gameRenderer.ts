@@ -20,6 +20,12 @@ import { NavalEffects, type NavalAmbience, type NavalSoundSink } from './naval/n
 import { NavalSandbox } from './naval/navalSandbox.ts';
 import type { SinkingPhase } from './naval/sinkingController.ts';
 import { Ocean } from './ocean.ts';
+import {
+  computeDepthLighting,
+  createDepthLightSample,
+  type OceanOpticalConfig,
+  type OceanOpticalOverrides,
+} from './oceanOptics.ts';
 import { PeriscopeOpticsPass } from './periscopeOpticsPass.ts';
 import { getQualityProfile } from './quality.ts';
 import { SeabedRenderer } from './seabed.ts';
@@ -36,6 +42,7 @@ import {
   type TorpedoTubeIndex,
 } from './uboat/torpedoTubeStateMachine.ts';
 import { Uboat } from './uboat/uboat.ts';
+import { UnderwaterAtmospherePass } from './underwaterAtmospherePass.ts';
 import { DiveEffects } from './diveEffects.ts';
 import {
   computeUnderwaterBlend,
@@ -106,8 +113,11 @@ export class GameRenderer implements Disposable {
   readonly #wake: SurfaceWake;
   readonly #diveEffects: DiveEffects;
   readonly #underwaterParticles: UnderwaterParticles;
+  readonly #underwaterPass: UnderwaterAtmospherePass;
   readonly #implosionFx: ImplosionEffects;
   readonly #waterBlend: UnderwaterBlend = { water: 0, light: 1, deep: 0 };
+  readonly #depthLight = createDepthLightSample();
+  #cameraDepthM = 0;
   readonly #naval: NavalEffects;
   readonly #fleet: NavalFleetRenderer;
   readonly #torpedoes: TorpedoRenderer;
@@ -156,11 +166,23 @@ export class GameRenderer implements Disposable {
       profile,
       lighting,
       options.bathymetry ?? DEFAULT_BATHYMETRY_CONFIG,
+      undefined,
+      this.#ocean.optics,
     );
-    this.#submarine = new Uboat(scene, profile, lighting, this.#isHeadless);
+    this.#submarine = new Uboat(
+      scene,
+      profile,
+      lighting,
+      this.#isHeadless,
+      undefined,
+      undefined,
+      this.#ocean.optics,
+    );
     this.#wake = new SurfaceWake(scene, profile, lighting);
     this.#diveEffects = new DiveEffects(scene, this.#submarine.mesh, profile, lighting);
     this.#underwaterParticles = new UnderwaterParticles(scene, profile, lighting);
+    this.#underwaterPass = new UnderwaterAtmospherePass(this.#isHeadless);
+    this.#underwaterPass.syncFromOptics(this.#ocean.optics, lighting, this.#ocean.opticalConfig);
     this.#implosionFx = new ImplosionEffects(scene, profile, lighting);
     this.#naval = new NavalEffects(scene, this.#ocean, profile, lighting);
     this.#fleet = new NavalFleetRenderer(
@@ -177,6 +199,7 @@ export class GameRenderer implements Disposable {
       lighting,
       DEFAULT_WAVE_COMPONENTS,
       options.torpedoLaunchFxConfig,
+      this.#ocean.optics,
     );
     this.#tubes = new TorpedoTubeController(options.torpedoTubeConfig);
     this.#cameraRig = new CameraRig(scene, this.#submarine.mesh, {
@@ -212,6 +235,34 @@ export class GameRenderer implements Disposable {
   /** Camera eye water blend (0 = air, 1 = underwater), smoothed across the waterline band. */
   get cameraWaterBlend(): number {
     return this.#waterBlend.water;
+  }
+
+  /** Active camera depth below the dynamic local wave surface (m; negative = above water). */
+  get cameraDepthM(): number {
+    return this.#cameraDepthM;
+  }
+
+  /** Active resolved North Atlantic ocean optical configuration. */
+  get oceanOpticalConfig(): OceanOpticalConfig {
+    return this.#ocean.opticalConfig;
+  }
+
+  /** Applies runtime ocean optical overrides (turbidity, sun rays, caustics, refraction, particles). */
+  setOceanOpticalOverrides(overrides?: OceanOpticalOverrides): void {
+    if (this.#disposed) return;
+    this.#ocean.setOpticalOverrides(overrides);
+    this.#underwaterPass.syncFromOptics(
+      this.#ocean.optics,
+      getLightingConfig(this.#lighting),
+      this.#ocean.opticalConfig,
+    );
+  }
+
+  /** Positions Free Roam camera directly at `eye` looking toward `target` (validation / inspection). */
+  inspectFrom(eye: Vector3, target: Vector3): boolean {
+    const entered = this.#cameraRig.inspectFrom(eye, target);
+    this.#periscopeOptics.setActive(false);
+    return entered;
   }
 
   /** Active camera position and direction for spatial audio. */
@@ -382,6 +433,11 @@ export class GameRenderer implements Disposable {
     this.#periscopeOptics.setQuality(quality);
     this.#submarine.setQuality(profile, this.#isHeadless);
     this.#ocean.setQuality(profile);
+    this.#underwaterPass.syncFromOptics(
+      this.#ocean.optics,
+      getLightingConfig(this.#lighting),
+      this.#ocean.opticalConfig,
+    );
     this.#seabed.setQuality(profile);
     this.#wake.setQuality(profile);
     this.#diveEffects.setQuality(profile);
@@ -398,6 +454,7 @@ export class GameRenderer implements Disposable {
     const lighting = getLightingConfig(preset);
     this.#environment.applyLighting(lighting);
     this.#ocean.applyLighting(lighting);
+    this.#underwaterPass.syncFromOptics(this.#ocean.optics, lighting, this.#ocean.opticalConfig);
     this.#seabed.applyLighting(lighting);
     this.#submarine.applyLighting(lighting);
     this.#wake.applyLighting(lighting);
@@ -491,31 +548,53 @@ export class GameRenderer implements Disposable {
     );
     const camPos = this.#cameraRig.activePosition;
 
-    // 4. Transition surface <-> underwater atmosphere first so underwater VFX & seabed share current lighting.
+    // 4. Transition surface <-> underwater atmosphere using dynamic local wave height at camera.
     const surfaceAtCam = sampleWaveHeight(camPos.x, camPos.z, timeS, DEFAULT_WAVE_COMPONENTS);
     const cameraDepthM = surfaceAtCam - camPos.y;
+    this.#cameraDepthM = cameraDepthM;
+    const opticsCfg = this.#ocean.opticalConfig;
     const blend = computeUnderwaterBlend(cameraDepthM, this.#waterBlend);
+    const depthLight = computeDepthLighting(
+      Math.max(0, cameraDepthM),
+      this.#environment.lighting.sunDirection.y,
+      opticsCfg,
+      this.#depthLight,
+    );
     const extraFog = Math.min(
       DEFAULT_DIVE_VISUAL_CONFIG.maxExtraUnderwaterFog,
       Math.max(0, cameraDepthM) * DEFAULT_DIVE_VISUAL_CONFIG.underwaterFogPerM,
     );
-    this.#environment.setAtmosphere(blend.water, blend.light, extraFog, blend.deep ?? 0);
+    this.#environment.setAtmosphere(
+      blend.water,
+      depthLight.scalar,
+      extraFog,
+      blend.deep ?? 0,
+      cameraDepthM,
+      opticsCfg,
+    );
     this.#ocean.setUnderwater(this.#cameraRig.isUnderwater(surfaceAtCam));
 
     // 5. Re-centre ocean & procedural seabed chunks on the camera in Free Roam, or on the boat in follow mode.
     const focusX = this.#cameraRig.isFreeRoam ? camPos.x : pose.x;
     const focusZ = this.#cameraRig.isFreeRoam ? camPos.z : pose.z;
-    this.#ocean.update(focusX, focusZ, timeS, camPos, cameraDepthM);
-    this.#seabed.update(focusX, focusZ, timeS, camPos, blend.light);
+    this.#ocean.update(focusX, focusZ, timeS, camPos, cameraDepthM, surfaceAtCam);
+    this.#underwaterPass.update(
+      this.scene.activeCamera,
+      cameraDepthM,
+      timeS,
+      this.#cameraRig.mode === 'periscope',
+    );
+    this.#seabed.update(focusX, focusZ, timeS, camPos, depthLight.scalar);
     this.#wake.update(pose, this.#submarine.surfaceFactor, timeS, simDt);
     this.#diveEffects.update(pose, timeS, simDt);
     this.#underwaterParticles.update(
       camPos,
       blend.water,
       cameraDepthM,
-      blend.light,
+      depthLight.scalar,
       current.submarine.seabedContact,
       simDt,
+      opticsCfg.particleDensity,
     );
 
     // 6. Update naval surface entities, active torpedoes, underwater launch FX and impact VFX.
@@ -532,7 +611,7 @@ export class GameRenderer implements Disposable {
       this.#tubes.tubes,
       undefined,
       undefined,
-      blend.light,
+      depthLight.scalar,
     );
 
     // Collect synchronized per-tube audio events anchored to each tube's world muzzle.
@@ -606,12 +685,14 @@ export class GameRenderer implements Disposable {
     if (this.#disposed) return;
     this.#disposed = true;
     this.#implosionFx.dispose();
+    this.#underwaterPass.dispose();
     this.#underwaterParticles.dispose();
     this.#diveEffects.dispose();
     this.#torpedoes.dispose();
     this.#fleet.dispose();
     this.#naval.dispose();
     this.#seabed.dispose();
+    this.#ocean.dispose();
     this.#wake.dispose();
     this.#submarine.dispose();
     this.#environment.dispose();

@@ -11,6 +11,11 @@ import { CreateSphere } from '@babylonjs/core/Meshes/Builders/sphereBuilder';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { Scene } from '@babylonjs/core/scene';
 import type { LightingConfig } from './lighting.ts';
+import {
+  computeInScatterColor,
+  DEFAULT_OCEAN_OPTICAL_CONFIG,
+  type OceanOpticalConfig,
+} from './oceanOptics.ts';
 
 const ENV_CUBE_SIZE = 64;
 
@@ -29,10 +34,13 @@ export class Environment {
   readonly #clearAir = new Color4(0, 0, 0, 1);
   readonly #clearWater = new Color4(0, 0, 0, 1);
   readonly #clearColor = new Color4(0, 0, 0, 1);
-  /** Last applied atmosphere: water blend [0, 1], underwater light, extra fog density. */
+  readonly #scatterScratch = { r: 0, g: 0, b: 0 };
+  /** Last applied atmosphere: water blend [0, 1], camera depth (m), turbidity. */
   #water = -1;
   #light = 1;
   #extraFog = 0;
+  #cameraDepthM = 0;
+  #optics: OceanOpticalConfig = DEFAULT_OCEAN_OPTICAL_CONFIG;
   #envTexture: RawCubeTexture | null = null;
   #lighting: LightingConfig;
 
@@ -99,7 +107,7 @@ export class Environment {
     // Re-apply the active atmosphere immediately.
     const water = Math.max(0, this.#water);
     this.#water = -1;
-    this.setAtmosphere(water, this.#light, this.#extraFog);
+    this.setAtmosphere(water, this.#light, this.#extraFog, 0, this.#cameraDepthM, this.#optics);
   }
 
   /** True while the camera sees the underwater atmosphere (more water than air). */
@@ -108,57 +116,73 @@ export class Environment {
   }
 
   /**
-   * Blends air and underwater atmosphere for the active camera (allocation-free).
-   * @param water 0 = air, 1 = under water (from the camera's depth below the local surface).
-   * @param light underwater light factor (darker with camera depth).
-   * @param extraFog additional underwater fog density (thicker with camera depth).
+   * Blends air and underwater background/particle atmosphere for the active camera (allocation-free).
+   *
+   * Note: Scene lights (sun, skylight, PBR IBL) stay at true surface intensity so submerged
+   * geometry receives exact per-fragment depth attenuation from `UnderwaterOpticsPlugin` and
+   * `SeabedRenderer` regardless of whether the camera is above or below water.
    */
-  setAtmosphere(water: number, light: number, extraFog = 0, deepFactor = 0): void {
+  setAtmosphere(
+    water: number,
+    light: number,
+    extraFog = 0,
+    _deepFactor = 0,
+    cameraDepthM = 0,
+    optics: OceanOpticalConfig = this.#optics,
+  ): void {
+    const depth = Math.max(0, cameraDepthM);
     if (
       Math.abs(water - this.#water) < 1e-3 &&
       Math.abs(light - this.#light) < 1e-3 &&
-      Math.abs(extraFog - this.#extraFog) < 1e-6
+      Math.abs(extraFog - this.#extraFog) < 1e-6 &&
+      Math.abs(depth - this.#cameraDepthM) < 0.05 &&
+      optics === this.#optics
     ) {
       return;
     }
     this.#water = water;
     this.#light = light;
     this.#extraFog = extraFog;
+    this.#cameraDepthM = depth;
+    this.#optics = optics;
     const scene = this.#scene;
     const l = this.#lighting;
     const air = 1 - water;
-    // Desaturate and darken underwater fog smoothly toward cold abyssal tones at great depth.
-    const abyssMix = Math.min(1, Math.max(0, deepFactor));
-    const uwR = l.underwaterFog.r * (1 - abyssMix * 0.72) + l.abyss.r * (abyssMix * 0.35);
-    const uwG = l.underwaterFog.g * (1 - abyssMix * 0.76) + l.abyss.g * (abyssMix * 0.35);
-    const uwB = l.underwaterFog.b * (1 - abyssMix * 0.65) + l.abyss.b * (abyssMix * 0.45);
-    const deep = water * light;
+
+    // Far-field underwater background & particle fog colour matched to the Beer-Lambert volume scatter.
+    const scatter = computeInScatterColor(depth, 0, l, optics, this.#scatterScratch);
+    const uwR = scatter.r;
+    const uwG = scatter.g;
+    const uwB = scatter.b;
+
     scene.fogColor.set(
-      l.horizonHaze.r * air + uwR * deep,
-      l.horizonHaze.g * air + uwG * deep,
-      l.horizonHaze.b * air + uwB * deep,
+      l.horizonHaze.r * air + uwR * water,
+      l.horizonHaze.g * air + uwG * water,
+      l.horizonHaze.b * air + uwB * water,
     );
-    scene.fogDensity = l.fogDensityAir * air + (l.fogDensityUnderwater + extraFog) * water;
+    // Gentler matched density for non-plugged particles (vessels & seabed use exact Beer-Lambert).
+    const uwParticleFog = Math.min(
+      0.01,
+      0.0038 * optics.waterTurbidity + Math.min(0.004, depth * 0.00002),
+    );
+    scene.fogDensity = l.fogDensityAir * air + (uwParticleFog + extraFog * 0.25) * water;
     this.#clearColor.set(
-      this.#clearAir.r * air + uwR * deep,
-      this.#clearAir.g * air + uwG * deep,
-      this.#clearAir.b * air + uwB * deep,
+      this.#clearAir.r * air + uwR * water,
+      this.#clearAir.g * air + uwG * water,
+      this.#clearAir.b * air + uwB * water,
       1,
     );
     scene.clearColor = this.#clearColor;
-    // Progressive sunlight attenuation: direct sunlight fades faster than ambient fill in deep water.
-    const sunDepthFactor = light * (1 - abyssMix * 0.78);
-    const ambientDepthFactor = light * (1 - abyssMix * 0.42);
-    this.#sun.intensity = l.sunIntensity * (air + water * 0.52 * sunDepthFactor);
-    this.#skylight.intensity = l.skyLightIntensity * (air + water * 0.72 * ambientDepthFactor);
-    scene.environmentIntensity =
-      l.environmentIntensity * (air + water * (0.28 + 0.55 * ambientDepthFactor));
-    scene.ambientColor.set(
-      l.ambientColor.r * (air + water * ambientDepthFactor * 0.75),
-      l.ambientColor.g * (air + water * ambientDepthFactor * 0.85),
-      l.ambientColor.b * (air + water * ambientDepthFactor * 0.95),
-    );
-    this.#sky.setEnabled(water < 0.5);
+
+    // Keep global lights at surface values so above-water parts and submerged hulls are lit
+    // coherently by their own physical depth rather than camera submersion.
+    this.#sun.intensity = l.sunIntensity;
+    this.#skylight.intensity = l.skyLightIntensity;
+    scene.environmentIntensity = l.environmentIntensity;
+    scene.ambientColor.copyFrom(l.ambientColor);
+
+    // Keep sky dome active while straddling the waterline; disable once fully beneath the waves.
+    this.#sky.setEnabled(water < 0.95);
   }
 
   /** Hard switch kept for callers without a camera depth (equivalent to a full blend). */
