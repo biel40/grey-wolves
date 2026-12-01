@@ -21,9 +21,6 @@ export const NAVAL_SYNTH_SOUNDS = [
   'torpedoDoorOpen',
   'torpedoDoorClose',
   'torpedoLaunch',
-  'hullStressDeform',
-  'seabedImpact',
-  'hullImplosion',
 ] as const;
 export type NavalSynthSound = (typeof NAVAL_SYNTH_SOUNDS)[number];
 
@@ -42,9 +39,6 @@ export const NAVAL_SYNTH_SECONDS: Readonly<Record<NavalSynthSound, number>> = {
   torpedoDoorOpen: 3,
   torpedoDoorClose: 2.7,
   torpedoLaunch: 3.8,
-  hullStressDeform: 1.5,
-  seabedImpact: 1.5,
-  hullImplosion: 2.5,
 };
 
 const PEAK = 0.9;
@@ -519,119 +513,6 @@ export function synthesizeNaval(
         );
       }
       saturate(out, 1.5);
-      break;
-    }
-    case 'hullStressDeform': {
-      // Groaning steel pressure-hull ribs flexing + sharp popping rivet snaps.
-      let groanPhase = 0;
-      let overtonePhase = 0;
-      for (let i = 0; i < out.length; i++) {
-        const t = i / rate;
-        const env = Math.min(1, t / 0.16) * Math.exp(-Math.max(0, t - 0.35) / 0.55);
-        const f = 92 - 28 * Math.min(1, t / 1.3) + 7 * Math.sin(TWO_PI * 3.1 * t);
-        groanPhase += (TWO_PI * f) / rate;
-        overtonePhase += (TWO_PI * (f * 2.74)) / rate;
-        const metal =
-          Math.sin(groanPhase) * 0.65 +
-          Math.sin(groanPhase * 1.98) * 0.3 +
-          Math.sin(overtonePhase) * 0.22;
-        out[i] = metal * env * 0.72;
-      }
-      noise(out, rate, next, 120, 950, 0.52, (t) => Math.min(1, t / 0.12) * Math.exp(-t / 0.65));
-      // Sharp steel rivet pings / weld cracks.
-      for (let k = 0; k < 5; k++) {
-        const at = 0.08 + next() * 0.95;
-        ping(
-          out,
-          rate,
-          Math.floor(at * rate),
-          620 + next() * 1450,
-          -0.14,
-          0.025 + next() * 0.04,
-          0.42 + next() * 0.25,
-        );
-      }
-      saturate(out, 1.4);
-      break;
-    }
-    case 'seabedImpact': {
-      // Heavy muffled steel-keel impact against ocean floor + grinding rock/sediment scrape.
-      let thudPhase = 0;
-      for (let i = 0; i < out.length; i++) {
-        const t = i / rate;
-        const f = 34 + 54 * Math.exp(-t / 0.09);
-        thudPhase += (TWO_PI * f) / rate;
-        out[i] = Math.sin(thudPhase) * decay(0.28, 0.003)(t) * 1.15;
-      }
-      noise(out, rate, next, 32, 240, 1.2, decay(0.36, 0.008));
-      noise(out, rate, next, 160, 1100, 0.68, (t) => Math.min(1, t / 0.06) * Math.exp(-t / 0.58));
-      for (let k = 0; k < 7; k++) {
-        const at = 0.03 + next() * 0.45;
-        ping(
-          out,
-          rate,
-          Math.floor(at * rate),
-          120 + next() * 320,
-          -0.1,
-          0.06 + next() * 0.09,
-          0.26 * Math.exp(-at / 0.4),
-        );
-      }
-      saturate(out, 1.45);
-      break;
-    }
-    case 'hullImplosion': {
-      // Short, brutally violent hydrostatic pressure-hull collapse:
-      // 1) Instantaneous inward steel crunch + buckling bulkhead snap (0..0.28 s);
-      // 2) Massive sub-bass underwater cavitation/implosion pressure pulse;
-      // 3) Compact violent rushing-water & trapped-air collapse tail (no surface splash).
-      let subPhase = 0;
-      let crunchPhase = 0;
-      for (let i = 0; i < out.length; i++) {
-        const t = i / rate;
-        // Sharp implosive sub-bass pressure spike dropping 118 Hz -> 22 Hz in 90 ms.
-        const fSub = 22 + 96 * Math.exp(-t / 0.085);
-        subPhase += (TWO_PI * fSub) / rate;
-        const subEnv = Math.min(1, t / 0.003) * Math.exp(-t / 0.42);
-        // Harsh inharmonic buckling steel roar.
-        const fCrunch = 165 - 75 * Math.min(1, t / 0.25);
-        crunchPhase += (TWO_PI * fCrunch) / rate;
-        const crunchEnv = Math.min(1, t / 0.004) * Math.exp(-t / 0.2);
-        out[i] =
-          Math.sin(subPhase) * subEnv * 1.45 +
-          (Math.sin(crunchPhase) * 0.55 + Math.sin(crunchPhase * 2.41) * 0.35) * crunchEnv;
-      }
-      // Violent metallic shearing burst (very fast collapse window).
-      noise(out, rate, next, 380, 4200, 1.45, decay(0.14, 0.001));
-      noise(out, rate, next, 45, 540, 1.65, decay(0.42, 0.005));
-      noise(out, rate, next, 18, 120, 1.85, (t) => Math.min(1, t / 0.025) * Math.exp(-t / 0.95));
-      // Rapid cluster of snapping ribs / collapsing bulkheads during the first 280 ms.
-      for (let k = 0; k < 22; k++) {
-        const at = next() ** 1.4 * 0.28;
-        ping(
-          out,
-          rate,
-          Math.floor(at * rate),
-          210 + next() * 1350,
-          -0.22,
-          0.03 + next() * 0.075,
-          0.45 * Math.exp(-at / 0.22),
-        );
-      }
-      // Compact pressurized air-pocket collapse glugs following the crunch.
-      for (let k = 0; k < 48; k++) {
-        const at = 0.12 + next() ** 1.5 * 1.9;
-        ping(
-          out,
-          rate,
-          Math.floor(at * rate),
-          95 + next() * 340,
-          1.45,
-          0.035 + next() * 0.055,
-          0.18 * Math.exp(-at / 0.95),
-        );
-      }
-      saturate(out, 1.75);
       break;
     }
   }

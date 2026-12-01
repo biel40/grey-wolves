@@ -94,7 +94,7 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
     expect(gaugeOrder('speed').textContent).toContain('5.0 kn');
     expect(gaugeOrder('heading').textContent).toContain('095°');
     expect(gaugeOrder('depth').textContent).toContain('13 m');
-    expect(hudText('[data-hud="dive-state"]')).toBe('Preparing to dive');
+    expect(snapshot.diveState).toBe('preparingDive');
 
     // Run 90 s of game time: actual values converge gradually (AC-02 end to end).
     scheduler.frames(90 * 60, FRAME_MS);
@@ -103,7 +103,7 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
     expect(Math.abs(later.depthM - 13)).toBeLessThanOrEqual(0.3);
     expect(later.headingDeg).toBe(95);
     expect(hudText('[data-gauge="depth"] [data-hud="value"]')).toBe('13 m');
-    expect(hudText('[data-hud="dive-state"]')).toBe('Periscope depth');
+    expect(app!.session!.snapshot.diveState).toBe('submerged');
     expect(gaugeOrder('depth').hidden).toBe(true);
   });
 
@@ -147,11 +147,10 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
     const scene = session.scene;
     const skyDome = scene.getMeshByName('skyDome')!;
 
-    expect(hudText('[data-hud="camera"]')).toContain('orbit');
+    expect(session.cameraMode).toBe('orbit');
     // Switch external follow mode to chase with V first so we verify restoring chase on exit.
     tap('KeyV', scheduler);
     expect(session.cameraMode).toBe('chase');
-    expect(hudText('[data-hud="camera"]')).toContain('chase');
 
     // Order the submarine forward before entering Free Roam so we verify it keeps running.
     for (let i = 0; i < 4; i++) tap('KeyW', scheduler);
@@ -164,8 +163,11 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
     tap('KeyC', scheduler);
     expect(session.cameraMode).toBe('freeRoam');
     expect(scene.activeCamera?.name).toBe('freeRoamCamera');
-    expect(hudText('[data-hud="camera"]')).toContain('Free Roam');
-    expect(hudText('[data-hud="hints"]')).toContain('Exit Free Roam');
+    expect(document.querySelector<HTMLElement>('[data-hud="camera-controls"]')?.hidden).toBe(false);
+    expect(hudText('[data-hud="camera-controls"]')).toContain('Free Roam');
+    expect(hudText('[data-hud="camera-controls"]')).toContain('Exit');
+    expect(hudText('[data-hud="hints"]')).toContain('Move');
+    expect(hudText('[data-hud="hints"]')).not.toContain('Exit');
 
     const startY = scene.activeCamera!.position.y;
     // Hold Q (descend) and W (forward) in Free Roam: camera moves underwater, submarine orders stay untouched!
@@ -200,7 +202,6 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
     tap('KeyC', scheduler);
     expect(session.cameraMode).toBe('chase');
     expect(scene.activeCamera?.name).toBe('externalCamera');
-    expect(hudText('[data-hud="camera"]')).toContain('chase');
   });
 
   it('G animates all five torpedo doors through opening and closing', () => {
@@ -409,20 +410,38 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
 
   it('switches graphics quality and lighting presets live and preserves them across restart', () => {
     tap('Escape', scheduler);
-    const lowBtn = document.querySelector<HTMLButtonElement>(
-      '[data-menu="quality"] [data-value="low"]',
-    )!;
-    const sunsetBtn = document.querySelector<HTMLButtonElement>(
-      '[data-menu="lighting"] [data-value="sunset"]',
+    const pauseDialog = document.querySelector<HTMLDialogElement>('dialog.pause-menu')!;
+    expect(pauseDialog.open).toBe(true);
+
+    // Graphics quality lives in the shared SettingsPanel (Display category).
+    pauseDialog.querySelector<HTMLButtonElement>('[data-pause-action="settings"]')!.click();
+    const settingsOverlay = document.querySelector<HTMLElement>('[data-panel="options"]')!;
+    expect(settingsOverlay.hidden).toBe(false);
+    settingsOverlay.querySelector<HTMLButtonElement>('[data-category="graphics"]')!.click();
+    const lowBtn = settingsOverlay.querySelector<HTMLButtonElement>(
+      '[data-setting="quality"] [data-value="low"]',
     )!;
     lowBtn.click();
-    sunsetBtn.click();
+    settingsOverlay.querySelector<HTMLButtonElement>('[data-settings-action="apply"]')!.click();
     expect(app!.session!.quality).toBe('low');
-    expect(app!.session!.lighting).toBe('sunset');
     expect(lowBtn.getAttribute('aria-pressed')).toBe('true');
-    expect(sunsetBtn.getAttribute('aria-pressed')).toBe('true');
+    settingsOverlay.querySelector<HTMLButtonElement>('[data-settings-action="back"]')!.click();
+    expect(pauseDialog.open).toBe(true);
 
-    document.querySelector('dialog')!.close('restart');
+    // Environmental lighting lives in the dedicated ScenarioConfigPanel.
+    pauseDialog.querySelector<HTMLButtonElement>('[data-pause-action="scenario"]')!.click();
+    const scenarioOverlay = document.querySelector<HTMLElement>('[data-panel="scenario-config"]')!;
+    expect(scenarioOverlay.hidden).toBe(false);
+    const sunsetBtn = scenarioOverlay.querySelector<HTMLButtonElement>(
+      '[data-setting="scenario-lighting"] [data-value="sunset"]',
+    )!;
+    sunsetBtn.click();
+    expect(app!.session!.lighting).toBe('sunset');
+    expect(sunsetBtn.getAttribute('aria-pressed')).toBe('true');
+    scenarioOverlay.querySelector<HTMLButtonElement>('[data-scenario-action="back"]')!.click();
+    expect(pauseDialog.open).toBe(true);
+
+    pauseDialog.close('restart');
     scheduler.frames(2, FRAME_MS);
     expect(app!.session!.quality).toBe('low');
     expect(app!.session!.lighting).toBe('sunset');
@@ -460,7 +479,6 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
 
     tap('KeyX', scheduler); // alarm dive to the default alarm depth
     expect(app!.session!.snapshot.diveState).toBe('crashDiving');
-    expect(hudText('[data-hud="dive-state"]')).toBe('Alarm dive');
     let sawFoam = false;
     let sawSpray = false;
     let sawBubbles = false;
@@ -524,7 +542,8 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
     expect(scheduler.pendingCount).toBe(1);
     expect(engine.scenes.length).toBe(1);
     expect(document.querySelectorAll('.hud').length).toBe(1);
-    expect(document.querySelectorAll('dialog').length).toBe(1);
+    expect(document.querySelectorAll('dialog.pause-menu').length).toBe(1);
+    expect(document.querySelectorAll('dialog.pause-confirm').length).toBe(1);
     expect(document.querySelectorAll('.debug-overlay').length).toBe(1);
     expect(tracker.active().length).toBe(baselineListeners);
     // Fresh scenario state after restart.

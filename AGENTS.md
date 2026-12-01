@@ -23,6 +23,9 @@ only for disputes). Priority: the owner's latest instructions > confirmed brief 
 8. Minimal change: reuse existing contracts, no premature abstractions, no circular imports
    (`import/no-cycle`), preserve unrelated changes, delete dead code your change leaves behind.
 9. New logic gets deterministic tests first. Keep the render loop allocation-free.
+10. **Every player-facing text is translated: Spanish (default), English and Catalan.** Add new
+    literals as keys in `src/i18n/locales/es.ts`, then `en.ts` and `ca.ts` in the same change, and
+    read them with `t()` or `data-i18n`; never hard-code UI text ([translations](docs/I18N.md)).
 
 ## Reading routes
 
@@ -37,6 +40,7 @@ Identify the area, then read only its row. Use `npm run codemap -- --query <symb
 | Rendering (ocean, sky, boat, cameras) | [camera](docs/GAME_SYSTEMS.md#camera), [art](docs/GAME_SYSTEMS.md#art-direction)           | `src/rendering/gameRenderer.ts`                                           | `unit/rendering`                                                                        |
 | Naval explosions, sinking, sounds     | [naval effects](docs/GAME_SYSTEMS.md#naval-effects)                                        | `src/rendering/naval/`, `src/audio/navalSynth.ts`                         | `unit/sinkingController`, `unit/navalFx`, `unit/navalAudio`, `integration/navalEffects` |
 | HUD and menus                         | [HUD](docs/GAME_SYSTEMS.md#hud)                                                            | `src/ui/hud.ts`, `src/ui/format.ts`, `src/ui/pauseMenu.ts`                | `unit/format`, `integration/`                                                           |
+| Translations (es/en/ca)               | [translations](docs/I18N.md)                                                               | `src/i18n/index.ts`, `src/i18n/locales/`                                  | `unit/i18n`                                                                             |
 | Scenarios and missions                | [brief](docs/BRIEF.md#first-mission), [roadmap](docs/ROADMAP.md)                           | `src/gameplay/trainingScenario.ts`                                        | `integration/`                                                                          |
 | Assets and licences                   | [ASSETS](docs/ASSETS.md)                                                                   | `public/`, `scripts/generate-icons.mjs`                                   | `unit/architecture` (AC-06)                                                             |
 | PWA and offline                       | [PWA](docs/PWA.md)                                                                         | `vite.config.ts`, `src/main.ts`, `src/ui/pwaUpdate.ts`                    | `npm run build` + manual preview                                                        |

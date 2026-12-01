@@ -1,4 +1,6 @@
 import type { InputAction } from '../core/input/actions.ts';
+import { formatInteger, t, type MessageKey } from '../i18n/index.ts';
+import type { GraphicsQuality } from '../core/visualSettings.ts';
 import { DEFAULT_SUBMARINE_CONFIG, type SubmarineConfig } from '../simulation/config.ts';
 import { isSubmergedPhase } from '../simulation/diving.ts';
 import {
@@ -29,7 +31,8 @@ import {
   headingDisplayUnits,
   speedDisplayUnits,
 } from './format.ts';
-import { periscopeOptics, STATIONS, type StationId } from './stations.ts';
+import { PeriscopeOpticsView } from './periscopeOptics.ts';
+import { formatOpticsState, periscopeOptics, STATIONS, type StationId } from './stations.ts';
 
 /** Per-frame presentation state shared by the HUD and station panels (reused object). */
 export interface HudView {
@@ -37,8 +40,11 @@ export interface HudView {
   freeRoamSpeedMps: number;
   station: StationId;
   opticBearingDeg: number;
+  opticPitchDeg: number;
   magnification: number;
   binoculars: boolean;
+  quality: GraphicsQuality;
+  stripInsetPx: number;
   timeScale: number;
 }
 
@@ -84,7 +90,12 @@ function panelShell(
   const spacer = document.createElement('span');
   spacer.className = 'spacer';
   const close = mechButton(
-    { label: 'Close', keyHint: 'Esc', tip: 'Return to the command room', onPress: ctx.onClose },
+    {
+      label: t('common.close'),
+      keyHint: 'Esc',
+      tip: t('common.returnToCommand'),
+      onPress: ctx.onClose,
+    },
     ctx.signal,
   );
   head.append(h, s, spacer, close);
@@ -163,14 +174,9 @@ export function tubeGroupState(
     : 'doorsShut';
 }
 
-const TUBE_STATE_TEXT: Readonly<Record<TubeGroupState, string>> = {
-  ready: 'Ready',
-  doorsShut: 'Doors shut',
-  doorsMoving: 'Doors moving',
-  interval: 'Firing interval',
-  depthLocked: 'Depth limit',
-  empty: 'Empty',
-};
+function tubeStateText(state: TubeGroupState): string {
+  return t(`tube.${state}`);
+}
 
 const TUBE_STATE_LAMP: Readonly<Record<TubeGroupState, LampState>> = {
   ready: 'ok',
@@ -210,9 +216,9 @@ class TubeRows {
       state.className = 'status-row';
       const fire = mechButton(
         {
-          label: stern ? 'Fire V' : 'Fire bow',
+          label: t(stern ? 'tube.fireStern' : 'tube.fireBow'),
           keyHint: stern ? 'R' : 'T',
-          tip: stern ? 'Fire stern tube V' : 'Fire the next bow tube',
+          tip: t(stern ? 'tube.fireSternTip' : 'tube.fireBowTip'),
           className: 'mech-guarded',
           onPress: () => ctx.trigger(stern ? 'launchSternTorpedo' : 'launchTorpedo'),
         },
@@ -237,12 +243,17 @@ class TubeRows {
       if (key === r.lastKey) continue;
       r.lastKey = key;
       setLamp(r.lamp, TUBE_STATE_LAMP[st]);
-      setText(r.name, r.stern ? `Stern V · ${count}` : `Bow ${ROMAN[nextBow]} · ${count}`);
-      setText(r.state, TUBE_STATE_TEXT[st]);
+      setText(
+        r.name,
+        r.stern
+          ? t('tube.sternName', { count })
+          : t('tube.bowName', { tube: ROMAN[nextBow] ?? '', count }),
+      );
+      setText(r.state, tubeStateText(st));
       setDisabled(r.fire, st !== 'ready');
       setTip(
         r.fire,
-        st === 'depthLocked' ? lockedMsg : r.stern ? 'Fire stern tube V' : 'Fire the next bow tube',
+        st === 'depthLocked' ? lockedMsg : t(r.stern ? 'tube.fireSternTip' : 'tube.fireBowTip'),
         st === 'depthLocked' ? undefined : r.stern ? 'R' : 'T',
       );
     }
@@ -254,17 +265,19 @@ class TubeRows {
 // ---------------------------------------------------------------------------
 
 /**
- * Optical overlay for the bridge watch and the attack periscope: original circular mask,
- * reticle, rotating bearing ring, a notepad with real own-ship data and (periscope) a compact
- * firing panel. Contact data is not shown: the game has no detection model yet.
+ * Optical overlay for the bridge watch and the attack periscope:
+ * - Attack periscope delegates 100% of its circular aperture, optical vignetting, glass
+ *   grading and UBOAT-inspired Zeiss reticle to the shared `PeriscopeOpticsView`.
+ * - Bridge watch renders only its lightweight naked-eye reticle / twin-lens binocular mask.
+ * - Context-specific gameplay instrumentation (observation notepad, torpedo firing panel,
+ *   periscope status prompt) stays cleanly separate from the shared optical renderer.
  */
 export class OpticsOverlay implements StationPanel {
   readonly element: HTMLElement;
-  readonly #svg: SVGSVGElement;
-  readonly #mask: SVGPathElement;
-  readonly #ring: SVGGElement;
-  readonly #reticle: SVGGElement;
-  readonly #shutter: SVGCircleElement;
+  readonly #periscope: PeriscopeOpticsView;
+  readonly #bridgeSvg: SVGSVGElement;
+  readonly #bridgeMask: SVGPathElement;
+  readonly #bridgeReticle: SVGGElement;
   readonly #status: HTMLElement;
   readonly #fields: Record<
     'rel' | 'true' | 'zoom' | 'course' | 'speed' | 'depth' | 'scope',
@@ -281,7 +294,6 @@ export class OpticsOverlay implements StationPanel {
   #height = 0;
   #mode: 'periscope' | 'bridge' | null = null;
   #binoculars: boolean | null = null;
-  #lastBearing = Number.NaN;
   #lastOptics = '';
   #lastKey = '';
   #lastDepthLocked: boolean | null = null;
@@ -290,12 +302,21 @@ export class OpticsOverlay implements StationPanel {
     this.#config = ctx.config;
     const root = document.createElement('div');
     root.className = 'optics';
-    const s = svg('svg', { class: 'optics-mask', 'aria-hidden': 'true' });
-    this.#svg = s;
-    this.#mask = svg('path', { class: 'mask-fill', 'fill-rule': 'evenodd' }, s);
-    this.#shutter = svg('circle', { class: 'shutter' }, s);
-    this.#reticle = svg('g', { class: 'reticle' }, s);
-    this.#ring = svg('g', { class: 'bearing-ring' }, s);
+
+    // Shared unified periscope optical viewport (identical core renderer to the main menu intro).
+    this.#periscope = new PeriscopeOpticsView({ context: 'gameplay' });
+    this.#periscope.update({ iris: 'hidden', shutter: 'open' });
+    ctx.signal.addEventListener('abort', () => this.#periscope.dispose(), { once: true });
+
+    // Bridge watch only (naked eye hairline or twin-lens binoculars).
+    const bridgeSvg = svg('svg', {
+      class: 'optics-mask optics-bridge-mask',
+      'aria-hidden': 'true',
+    });
+    this.#bridgeSvg = bridgeSvg;
+    this.#bridgeMask = svg('path', { class: 'mask-fill', 'fill-rule': 'nonzero' }, bridgeSvg);
+    this.#bridgeReticle = svg('g', { class: 'reticle' }, bridgeSvg);
+
     this.#status = document.createElement('div');
     this.#status.className = 'optics-status';
     this.#status.setAttribute('role', 'status');
@@ -304,27 +325,27 @@ export class OpticsOverlay implements StationPanel {
     notepad.className = 'notepad paper';
     notepad.dataset['interactive'] = '';
     const h = document.createElement('h4');
-    h.textContent = 'Observation';
+    h.textContent = t('optics.observation');
     const dl = document.createElement('dl');
-    const field = (label: string): HTMLElement => {
+    const field = (label: MessageKey): HTMLElement => {
       const dt = document.createElement('dt');
-      dt.textContent = label;
+      dt.textContent = t(label);
       const dd = document.createElement('dd');
       dl.append(dt, dd);
       return dd;
     };
     this.#fields = {
-      rel: field('Rel. bearing'),
-      true: field('True bearing'),
-      zoom: field('Magnification'),
-      course: field('Own course'),
-      speed: field('Own speed'),
-      depth: field('Keel depth'),
-      scope: field('Periscope'),
+      rel: field('optics.relBearing'),
+      true: field('optics.trueBearing'),
+      zoom: field('optics.magnification'),
+      course: field('optics.ownCourse'),
+      speed: field('optics.ownSpeed'),
+      depth: field('optics.keelDepth'),
+      scope: field('optics.periscope'),
     };
     const note = document.createElement('p');
     note.className = 'note';
-    note.textContent = 'Target data: no contact or fire-control model in this build.';
+    note.textContent = t('optics.note');
     notepad.append(h, dl, note);
 
     const fire = document.createElement('div');
@@ -332,12 +353,12 @@ export class OpticsOverlay implements StationPanel {
     fire.dataset['interactive'] = '';
     const fireTitle = document.createElement('span');
     fireTitle.className = 'engraved';
-    fireTitle.textContent = 'Torpedo firing';
+    fireTitle.textContent = t('optics.firing');
     this.#raise = mechButton(
       {
-        label: 'Raise scope',
+        label: t('optics.raise'),
         keyHint: 'P',
-        tip: 'Raise or lower the attack periscope',
+        tip: t('optics.raiseTip'),
         toggle: true,
         onPress: () => ctx.trigger('togglePeriscope'),
       },
@@ -345,18 +366,18 @@ export class OpticsOverlay implements StationPanel {
     );
     this.#zoom = mechButton(
       {
-        label: 'Zoom',
+        label: t('optics.zoom'),
         keyHint: 'Tab',
-        tip: 'Change magnification (wheel also works)',
+        tip: t('optics.zoomTip'),
         onPress: () => ctx.trigger('opticZoom'),
       },
       ctx.signal,
     );
     this.#doors = mechButton(
       {
-        label: 'Tube doors',
+        label: t('optics.doors'),
         keyHint: 'G',
-        tip: 'Open or close the outer torpedo doors',
+        tip: t('doors.tip'),
         onPress: () => ctx.trigger('toggleTorpedoDoor'),
       },
       ctx.signal,
@@ -375,8 +396,13 @@ export class OpticsOverlay implements StationPanel {
     fire.append(fireTitle, controls, this.#depthNotice, this.#tubes.element);
     this.#fire = fire;
 
-    root.append(s, this.#status, notepad, fire);
+    root.append(this.#periscope.element, bridgeSvg, this.#status, notepad, fire);
     this.element = root;
+  }
+
+  /** Shared periscope optical viewport instance (diagnostics & tests). */
+  get periscopeOptics(): PeriscopeOpticsView {
+    return this.#periscope;
   }
 
   update(snapshot: SimulationSnapshot, view: HudView): void {
@@ -393,33 +419,52 @@ export class OpticsOverlay implements StationPanel {
       this.#width = w;
       this.#height = hgt;
       this.#binoculars = view.binoculars;
-      this.#layout(w, hgt, mode, view.binoculars);
+      this.element.dataset['mode'] = mode;
       this.#fire.hidden = mode !== 'periscope';
-      this.#lastBearing = Number.NaN;
+      this.#bridgeSvg.toggleAttribute('hidden', mode !== 'bridge');
+      if (mode === 'bridge') {
+        this.#periscope.update({ iris: 'hidden' });
+        this.#layoutBridge(w, hgt, view.binoculars);
+      } else {
+        this.#periscope.resize(window.innerWidth || w, window.innerHeight || hgt);
+      }
     }
+
     const sub = snapshot.submarine;
-    const bearing = Math.round(view.opticBearingDeg * 2) / 2;
-    if (bearing !== this.#lastBearing) {
-      this.#lastBearing = bearing;
-      this.#ring.style.transform = `rotate(${-bearing}deg)`;
-    }
     const optics = mode === 'bridge' ? 'up' : periscopeOptics(snapshot);
+    if (mode === 'periscope') {
+      this.#periscope.setQuality(view.quality);
+      this.#periscope.update({
+        bearingDeg: view.opticBearingDeg,
+        pitchDeg: view.opticPitchDeg,
+        magnification: view.magnification,
+        iris: 'open',
+        shutter: optics === 'up' ? 'open' : optics === 'lowered' ? 'closed' : 'partial',
+        bottomInsetPx: view.stripInsetPx,
+      });
+    }
+
     if (optics !== this.#lastOptics) {
       this.#lastOptics = optics;
       this.element.dataset['optics'] = optics;
       setText(
         this.#status,
         optics === 'lowered'
-          ? 'Periscope lowered — raise it [P]'
+          ? t('optics.lowered')
           : optics === 'raising'
-            ? 'Raising…'
+            ? t('optics.raising')
             : optics === 'lowering'
-              ? 'Lowering…'
+              ? t('optics.lowering')
               : '',
       );
-      setText(this.#raise.firstElementChild!, sub.periscopeRaised ? 'Lower scope' : 'Raise scope');
+      setText(
+        this.#raise.firstElementChild!,
+        t(sub.periscopeRaised ? 'optics.lower' : 'optics.raise'),
+      );
       setPressed(this.#raise, sub.periscopeRaised);
     }
+
+    const bearing = Math.round(view.opticBearingDeg * 2) / 2;
     const trueBearing = (sub.headingDeg + view.opticBearingDeg) % 360;
     const key = `${bearing}|${Math.round(trueBearing)}|${view.magnification}|${headingDisplayUnits(sub.headingDeg)}|${speedDisplayUnits(sub.speedMps)}|${Math.round(sub.depthM)}|${optics}`;
     if (key !== this.#lastKey) {
@@ -432,7 +477,9 @@ export class OpticsOverlay implements StationPanel {
       setText(this.#fields.depth, formatDepth(Math.round(sub.depthM)));
       setText(
         this.#fields.scope,
-        mode === 'bridge' ? (view.binoculars ? 'Binoculars' : 'Naked eye') : optics,
+        mode === 'bridge'
+          ? t(view.binoculars ? 'optics.binoculars' : 'optics.nakedEye')
+          : formatOpticsState(optics),
       );
     }
     const depthLocked = isTorpedoDepthExceeded(sub.depthM, this.#config);
@@ -444,86 +491,39 @@ export class OpticsOverlay implements StationPanel {
         this.#doors,
         depthLocked
           ? formatTorpedoDepthLimitMessage(this.#config.maxTorpedoOperationalDepth)
-          : 'Open or close the outer torpedo doors',
+          : t('doors.tip'),
         depthLocked ? undefined : 'G',
       );
     }
     this.#tubes.update(sub);
   }
 
-  #layout(w: number, h: number, mode: 'periscope' | 'bridge', binoculars: boolean): void {
-    this.#svg.setAttribute('viewBox', `0 0 ${w} ${this.#height}`);
+  #layoutBridge(w: number, h: number, binoculars: boolean): void {
+    this.#bridgeSvg.setAttribute('viewBox', `0 0 ${w} ${h}`);
     const cx = w / 2;
     const cy = h / 2;
     const r = Math.max(80, Math.min(w, h) * 0.47);
-    const frame = `M0 0H${w}V${this.#height}H0Z`;
-    let hole = '';
-    if (mode === 'periscope') {
-      hole = `M${cx - r} ${cy}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0Z`;
-    } else if (binoculars) {
-      const br = r * 0.78;
-      const dx = br * 0.62;
-      hole = `M${cx - dx - br} ${cy}a${br} ${br} 0 1 0 ${2 * br} 0a${br} ${br} 0 1 0 ${-2 * br} 0ZM${cx + dx - br} ${cy}a${br} ${br} 0 1 0 ${2 * br} 0a${br} ${br} 0 1 0 ${-2 * br} 0Z`;
-    }
-    this.#mask.setAttribute('d', hole ? frame + hole : '');
-    this.#mask.setAttribute('fill-rule', mode === 'bridge' ? 'nonzero' : 'evenodd');
-    if (mode === 'bridge' && binoculars) {
-      // Two overlapping lenses: draw the dark frame minus the union with a mask element.
-      this.#mask.setAttribute('d', '');
-      this.#mask.removeAttribute('mask');
-      let defs = this.#svg.querySelector('defs');
-      if (!defs) defs = svg('defs', {}, this.#svg);
+    const frame = `M0 0H${w}V${h}H0Z`;
+    if (binoculars) {
+      // Two overlapping binocular eyepieces: dark surround minus the union of two circles.
+      let defs = this.#bridgeSvg.querySelector('defs');
+      if (!defs) defs = svg('defs', {}, this.#bridgeSvg);
       defs.replaceChildren();
       const m = svg('mask', { id: 'gw-bino' }, defs);
-      svg('rect', { x: 0, y: 0, width: w, height: this.#height, fill: 'white' }, m);
+      svg('rect', { x: 0, y: 0, width: w, height: h, fill: 'white' }, m);
       const br = r * 0.78;
       const dx = br * 0.62;
       svg('circle', { cx: cx - dx, cy, r: br, fill: 'black' }, m);
       svg('circle', { cx: cx + dx, cy, r: br, fill: 'black' }, m);
-      this.#mask.setAttribute('d', frame);
-      this.#mask.setAttribute('mask', 'url(#gw-bino)');
+      this.#bridgeMask.setAttribute('d', frame);
+      this.#bridgeMask.setAttribute('mask', 'url(#gw-bino)');
     } else {
-      this.#mask.removeAttribute('mask');
-    }
-    this.#shutter.setAttribute('cx', String(cx));
-    this.#shutter.setAttribute('cy', String(cy));
-    this.#shutter.setAttribute('r', mode === 'periscope' ? String(r + 1) : '0');
-
-    this.#reticle.replaceChildren();
-    if (mode === 'periscope') {
-      svg('line', { x1: cx - r, y1: cy, x2: cx + r, y2: cy }, this.#reticle);
-      svg('line', { x1: cx, y1: cy - r, x2: cx, y2: cy + r * 0.12 }, this.#reticle);
-      for (let i = -8; i <= 8; i++) {
-        if (i === 0) continue;
-        const x = cx + (i * r) / 9;
-        const tall = i % 2 === 0 ? 10 : 5;
-        svg('line', { x1: x, y1: cy - tall, x2: x, y2: cy }, this.#reticle);
-      }
-      for (let i = 1; i <= 4; i++) {
-        const y = cy - (i * r) / 5;
-        svg('line', { x1: cx - 6, y1: y, x2: cx + 6, y2: y }, this.#reticle);
-      }
-    } else {
-      svg('path', { d: `M${cx - 14} ${cy}h28M${cx} ${cy - 8}v16` }, this.#reticle);
+      this.#bridgeMask.setAttribute('d', '');
+      this.#bridgeMask.removeAttribute('mask');
     }
 
-    this.#ring.replaceChildren();
-    this.#ring.style.transformOrigin = `${cx}px ${cy}px`;
-    const ringR = mode === 'periscope' ? r + 16 : Math.min(w, h) * 0.5 - 10;
-    if (mode === 'periscope') {
-      const bezel = svg('circle', { cx, cy, r: r + 4, class: 'ring' });
-      this.#ring.append(bezel);
-      for (let d = 0; d < 360; d += 10) {
-        const a = polar(ringR, d);
-        const b = polar(ringR + (d % 30 === 0 ? 9 : 5), d);
-        svg('line', { x1: cx + a.x, y1: cy + a.y, x2: cx + b.x, y2: cy + b.y }, this.#ring);
-        if (d % 30 === 0) {
-          const t = polar(ringR + 20, d);
-          const text = svg('text', { x: cx + t.x, y: cy + t.y }, this.#ring);
-          text.textContent = String(d).padStart(3, '0');
-        }
-      }
-    }
+    this.#bridgeReticle.replaceChildren();
+    svg('path', { d: `M${cx - 14} ${cy}h28M${cx} ${cy - 8}v16` }, this.#bridgeReticle);
   }
 }
 
@@ -552,17 +552,12 @@ export class WeaponsPanel implements StationPanel {
   constructor(ctx: PanelContext) {
     this.#config = ctx.config;
     this.#initialBow = ctx.initialBow;
-    const { root, body } = panelShell(
-      ctx,
-      'weapons',
-      'Torpedo management',
-      'Bow tubes I–IV · stern tube V',
-    );
+    const { root, body } = panelShell(ctx, 'weapons', t('weapons.title'), t('weapons.sub'));
     const schematic = svg('svg', {
       viewBox: '0 0 400 90',
       class: 'schematic',
       role: 'img',
-      'aria-label': 'Torpedo tube schematic',
+      'aria-label': t('weapons.schematic'),
     });
     svg(
       'path',
@@ -590,12 +585,12 @@ export class WeaponsPanel implements StationPanel {
 
     const grid = document.createElement('div');
     grid.className = 'station-grid';
-    const inventory = card('Inventory', grid);
-    this.#bow = row('Bow reserve', inventory).output;
-    this.#stern = row('Stern reserve', inventory).output;
-    this.#next = row('Next bow tube', inventory).output;
-    const doors = card('Outer doors', grid);
-    this.#doorState = row('Doors', doors, true);
+    const inventory = card(t('weapons.inventory'), grid);
+    this.#bow = row(t('weapons.bowReserve'), inventory).output;
+    this.#stern = row(t('weapons.sternReserve'), inventory).output;
+    this.#next = row(t('weapons.nextBow'), inventory).output;
+    const doors = card(t('weapons.outerDoors'), grid);
+    this.#doorState = row(t('weapons.doors'), doors, true);
     const meter = document.createElement('div');
     meter.className = 'meter';
     this.#doorMeter = document.createElement('span');
@@ -605,9 +600,9 @@ export class WeaponsPanel implements StationPanel {
     doorActions.className = 'card-actions';
     this.#doorButton = mechButton(
       {
-        label: 'Open / close',
+        label: t('weapons.openClose'),
         keyHint: 'G',
-        tip: 'Operate all outer torpedo doors together',
+        tip: t('weapons.openCloseTip'),
         onPress: () => ctx.trigger('toggleTorpedoDoor'),
       },
       ctx.signal,
@@ -621,8 +616,8 @@ export class WeaponsPanel implements StationPanel {
     );
     this.#depthNotice.hidden = true;
     doors.append(doorActions, this.#depthNotice);
-    const firing = card('Firing', grid);
-    this.#interval = row('Interval', firing, true);
+    const firing = card(t('weapons.firing'), grid);
+    this.#interval = row(t('weapons.interval'), firing, true);
     const im = document.createElement('div');
     im.className = 'meter';
     this.#intervalMeter = document.createElement('span');
@@ -630,10 +625,8 @@ export class WeaponsPanel implements StationPanel {
     firing.append(im);
     this.#rows = new TubeRows(ctx);
     firing.append(this.#rows.element);
-    const note = card('Not simulated', grid);
-    note.append(
-      statusChip('unavailable', 'Reloading from reserve · torpedo types · depth/speed settings'),
-    );
+    const note = card(t('weapons.notSimulated'), grid);
+    note.append(statusChip('unavailable', t('weapons.notSimulatedList')));
     body.append(grid);
     this.element = root;
   }
@@ -649,12 +642,14 @@ export class WeaponsPanel implements StationPanel {
     setText(this.#stern, String(sub.sternTorpedoesRemaining));
     setText(
       this.#next,
-      sub.torpedoesRemaining > 0 ? `Tube ${ROMAN[nextBowTube(sub, this.#initialBow)]}` : '—',
+      sub.torpedoesRemaining > 0
+        ? t('weapons.tube', { tube: ROMAN[nextBowTube(sub, this.#initialBow)] ?? '' })
+        : '—',
     );
     const lockedClosed = depthLocked && sub.torpedoDoorState === 'CLOSED';
     setText(
       this.#doorState.output,
-      lockedClosed ? 'locked (depth)' : sub.torpedoDoorState.toLowerCase(),
+      lockedClosed ? t('weapons.lockedDepth') : t(`doorState.${sub.torpedoDoorState}`),
     );
     if (this.#doorState.lamp)
       setLamp(
@@ -672,7 +667,7 @@ export class WeaponsPanel implements StationPanel {
       this.#doorButton,
       depthLocked
         ? formatTorpedoDepthLimitMessage(this.#config.maxTorpedoOperationalDepth)
-        : 'Operate all outer torpedo doors together',
+        : t('weapons.openCloseTip'),
       depthLocked ? undefined : 'G',
     );
     this.#depthNotice.hidden = !depthLocked;
@@ -680,7 +675,7 @@ export class WeaponsPanel implements StationPanel {
     const interval = this.#config.torpedoLaunchCooldownS;
     setText(
       this.#interval.output,
-      sub.torpedoCooldownS > 0 ? `${sub.torpedoCooldownS.toFixed(1)} s` : 'clear',
+      sub.torpedoCooldownS > 0 ? `${sub.torpedoCooldownS.toFixed(1)} s` : t('weapons.clear'),
     );
     if (this.#interval.lamp) setLamp(this.#interval.lamp, sub.torpedoCooldownS > 0 ? 'warn' : 'ok');
     this.#intervalMeter.style.setProperty(
@@ -712,22 +707,23 @@ export class WeaponsPanel implements StationPanel {
 // Crew and damage (compartment schematic)
 // ---------------------------------------------------------------------------
 
+type CompartmentId = 'stern' | 'diesel' | 'galley' | 'control' | 'officers' | 'forward' | 'bow';
+
 interface Compartment {
-  readonly id: string;
-  readonly name: string;
+  readonly id: CompartmentId;
   readonly x0: number;
   readonly x1: number;
 }
 
 /** Type VIIC compartments, stern (left) to bow (right) on a 400-unit side profile. */
 const COMPARTMENTS: readonly Compartment[] = [
-  { id: 'stern', name: 'Stern torpedo / E-motors', x0: 40, x1: 95 },
-  { id: 'diesel', name: 'Diesel room', x0: 95, x1: 150 },
-  { id: 'galley', name: 'Aft quarters & galley', x0: 150, x1: 182 },
-  { id: 'control', name: 'Control room', x0: 182, x1: 232 },
-  { id: 'officers', name: 'Officers & radio/sound', x0: 232, x1: 275 },
-  { id: 'forward', name: 'Forward quarters', x0: 275, x1: 310 },
-  { id: 'bow', name: 'Bow torpedo room', x0: 310, x1: 365 },
+  { id: 'stern', x0: 40, x1: 95 },
+  { id: 'diesel', x0: 95, x1: 150 },
+  { id: 'galley', x0: 150, x1: 182 },
+  { id: 'control', x0: 182, x1: 232 },
+  { id: 'officers', x0: 232, x1: 275 },
+  { id: 'forward', x0: 275, x1: 310 },
+  { id: 'bow', x0: 310, x1: 365 },
 ];
 
 interface SystemLine {
@@ -736,24 +732,26 @@ interface SystemLine {
 }
 
 function systemsFor(id: string, config: SubmarineConfig): readonly SystemLine[] {
-  const notSim = (name: string): SystemLine => ({
-    name,
-    read: () => ['unavailable', 'not simulated'],
+  const notSim = (name: MessageKey): SystemLine => ({
+    name: t(name),
+    read: () => ['unavailable', t('common.notSimulated')],
   });
   switch (id) {
     case 'stern':
       return [
         {
-          name: 'E-motors',
+          name: t('system.emotors'),
           read: (s) => [
             'operational',
-            isSubmergedPhase(s.diveState) && Math.abs(s.submarine.speedMps) > 0.05
-              ? 'driving'
-              : 'idle',
+            t(
+              isSubmergedPhase(s.diveState) && Math.abs(s.submarine.speedMps) > 0.05
+                ? 'value.driving'
+                : 'value.idle',
+            ),
           ],
         },
         {
-          name: 'Tube V',
+          name: t('system.tubeV'),
           read: (s) => {
             const st = tubeGroupState(s.submarine, true, config);
             return [
@@ -762,55 +760,68 @@ function systemsFor(id: string, config: SubmarineConfig): readonly SystemLine[] 
                 : s.submarine.sternTorpedoesRemaining > 0
                   ? 'operational'
                   : 'degraded',
-              TUBE_STATE_TEXT[st].toLowerCase(),
+              tubeStateText(st).toLowerCase(),
             ];
           },
         },
         {
-          name: 'Rudders & stern planes',
-          read: (s) => ['operational', `planes ${Math.round(s.submarine.dive.planeAngle * 100)}%`],
+          name: t('system.sternPlanes'),
+          read: (s) => [
+            'operational',
+            t('value.planes', { pct: Math.round(s.submarine.dive.planeAngle * 100) }),
+          ],
         },
       ];
     case 'diesel':
       return [
         {
-          name: 'Diesels',
+          name: t('system.diesels'),
           read: (s) => [
             'operational',
-            !isSubmergedPhase(s.diveState) && Math.abs(s.submarine.speedMps) > 0.05
-              ? 'running'
-              : 'stopped',
+            t(
+              !isSubmergedPhase(s.diveState) && Math.abs(s.submarine.speedMps) > 0.05
+                ? 'value.running'
+                : 'value.stopped',
+            ),
           ],
         },
-        notSim('Fuel'),
+        notSim('system.fuel'),
       ];
     case 'galley':
-      return [notSim('Provisions'), notSim('Air quality')];
+      return [notSim('system.provisions'), notSim('system.airQuality')];
     case 'control':
       return [
-        { name: 'Attack periscope', read: (s) => ['operational', periscopeOptics(s)] },
         {
-          name: 'Main ballast',
-          read: (s) => ['operational', `${Math.round(s.submarine.dive.ballast * 100)}% flooded`],
+          name: t('system.attackPeriscope'),
+          read: (s) => ['operational', formatOpticsState(periscopeOptics(s))],
         },
         {
-          name: 'Trim',
+          name: t('system.mainBallast'),
           read: (s) => [
             'operational',
-            `${s.submarine.dive.pitchDeg.toFixed(1)}° bow ${s.submarine.dive.pitchDeg >= 0 ? 'down' : 'up'}`,
+            t('value.flooded', { pct: Math.round(s.submarine.dive.ballast * 100) }),
           ],
         },
-        notSim('Compressed air'),
-        notSim('Battery'),
+        {
+          name: t('system.trim'),
+          read: (s) => [
+            'operational',
+            t(s.submarine.dive.pitchDeg >= 0 ? 'value.trimDown' : 'value.trimUp', {
+              angle: s.submarine.dive.pitchDeg.toFixed(1),
+            }),
+          ],
+        },
+        notSim('system.compressedAir'),
+        notSim('system.battery'),
       ];
     case 'officers':
-      return [notSim('Hydrophone (GHG)'), notSim('Radio')];
+      return [notSim('system.hydrophone'), notSim('system.radio')];
     case 'forward':
-      return [notSim('Torpedo reserve reload')];
+      return [notSim('system.torpedoReload')];
     case 'bow':
       return [
         {
-          name: 'Tubes I–IV',
+          name: t('system.bowTubes'),
           read: (s) => {
             const st = tubeGroupState(s.submarine, false, config);
             return [
@@ -819,21 +830,27 @@ function systemsFor(id: string, config: SubmarineConfig): readonly SystemLine[] 
                 : s.submarine.torpedoesRemaining > 0
                   ? 'operational'
                   : 'degraded',
-              `${s.submarine.torpedoesRemaining} left · ${TUBE_STATE_TEXT[st].toLowerCase()}`,
+              t('value.tubesLeft', {
+                count: s.submarine.torpedoesRemaining,
+                state: tubeStateText(st).toLowerCase(),
+              }),
             ];
           },
         },
         {
-          name: 'Outer doors',
+          name: t('system.outerDoors'),
           read: (s) =>
             isTorpedoDepthExceeded(s.submarine.depthM, config) &&
             s.submarine.torpedoDoorState === 'CLOSED'
-              ? ['degraded', 'locked (depth limit)']
-              : ['operational', s.submarine.torpedoDoorState.toLowerCase()],
+              ? ['degraded', t('value.lockedDepthLimit')]
+              : ['operational', t(`doorState.${s.submarine.torpedoDoorState}`)],
         },
         {
-          name: 'Bow planes',
-          read: (s) => ['operational', `planes ${Math.round(s.submarine.dive.planeAngle * 100)}%`],
+          name: t('system.bowPlanes'),
+          read: (s) => [
+            'operational',
+            t('value.planes', { pct: Math.round(s.submarine.dive.planeAngle * 100) }),
+          ],
         },
       ];
     default:
@@ -854,22 +871,17 @@ export class CompartmentPanel implements StationPanel {
 
   constructor(ctx: PanelContext) {
     this.#config = ctx.config;
-    const { root, body, head } = panelShell(
-      ctx,
-      'crew',
-      'Crew & damage control',
-      'Type VIIC compartments',
-    );
+    const { root, body, head } = panelShell(ctx, 'crew', t('crew.title'), t('crew.sub'));
     this.#title = head.querySelector('h2')!;
     const tabs = document.createElement('div');
     tabs.className = 'doc-tabs';
     this.#tabs = {
       damage: mechButton(
-        { label: 'Damage control', toggle: true, onPress: () => this.setTab('damage') },
+        { label: t('crew.tabDamage'), toggle: true, onPress: () => this.setTab('damage') },
         ctx.signal,
       ),
       crew: mechButton(
-        { label: 'Crew', toggle: true, onPress: () => this.setTab('crew') },
+        { label: t('crew.tabCrew'), toggle: true, onPress: () => this.setTab('crew') },
         ctx.signal,
       ),
     };
@@ -878,7 +890,7 @@ export class CompartmentPanel implements StationPanel {
       viewBox: '0 0 400 100',
       class: 'schematic',
       role: 'group',
-      'aria-label': 'Compartments',
+      'aria-label': t('crew.compartments'),
     });
     svg(
       'path',
@@ -900,7 +912,7 @@ export class CompartmentPanel implements StationPanel {
           class: 'compartment',
           tabindex: 0,
           role: 'button',
-          'aria-label': c.name,
+          'aria-label': t(`compartment.${c.id}`),
           'aria-pressed': 'false',
         },
         schematic,
@@ -924,17 +936,17 @@ export class CompartmentPanel implements StationPanel {
         { x: (c.x0 + c.x1) / 2, y: 88, class: 'schematic-label' },
         schematic,
       );
-      label.textContent = c.name.split(' ')[0]!.toUpperCase();
+      label.textContent = t(`compartmentShort.${c.id}`);
     }
     this.#detail = document.createElement('div');
     this.#detail.className = 'station-grid';
     const legend = document.createElement('div');
     legend.className = 'status-legend';
     legend.append(
-      statusChip('operational', 'Operational'),
-      statusChip('degraded', 'Degraded'),
-      statusChip('critical', 'Critical'),
-      statusChip('unavailable', 'Unavailable / not simulated'),
+      statusChip('operational', t('crew.legend.operational')),
+      statusChip('degraded', t('crew.legend.degraded')),
+      statusChip('critical', t('crew.legend.critical')),
+      statusChip('unavailable', t('crew.legend.unavailable')),
     );
     body.append(tabs, schematic, legend, this.#detail);
     this.element = root;
@@ -945,7 +957,7 @@ export class CompartmentPanel implements StationPanel {
     this.#tab = tab;
     setPressed(this.#tabs.crew, tab === 'crew');
     setPressed(this.#tabs.damage, tab === 'damage');
-    setText(this.#title, tab === 'crew' ? 'Crew management' : 'Damage control');
+    setText(this.#title, t(tab === 'crew' ? 'crew.crewTitle' : 'crew.damageTitle'));
     this.select(this.#selected);
   }
 
@@ -955,11 +967,9 @@ export class CompartmentPanel implements StationPanel {
     const comp = COMPARTMENTS.find((c) => c.id === id)!;
     this.#detail.replaceChildren();
     this.#lines = [];
-    const c = card(comp.name, this.#detail);
+    const c = card(t(`compartment.${comp.id}`), this.#detail);
     if (this.#tab === 'crew') {
-      c.append(
-        statusChip('unavailable', 'Crew assignments, fatigue and qualifications are not simulated'),
-      );
+      c.append(statusChip('unavailable', t('crew.crewNotSimulated')));
     } else {
       for (const line of systemsFor(id, this.#config)) {
         const r = document.createElement('div');
@@ -971,44 +981,44 @@ export class CompartmentPanel implements StationPanel {
         c.append(r);
         this.#lines.push({ line, chip });
       }
-      const hull = card('Pressure hull & sounding', this.#detail);
+      const hull = card(t('system.hullCard'), this.#detail);
       const hullLines: readonly SystemLine[] = [
         {
-          name: 'Hull integrity',
+          name: t('system.hullIntegrity'),
           read: (s) => {
             const p = s.submarine.pressure;
-            if (!p) return ['unavailable', 'not simulated'];
+            if (!p) return ['unavailable', t('common.notSimulated')];
             const pct = Math.round(p.hullIntegrity * 100);
             const st: SystemStatus = pct <= 45 ? 'critical' : pct < 80 ? 'degraded' : 'operational';
             return [st, `${pct}%`];
           },
         },
         {
-          name: 'Structural stress',
+          name: t('system.structuralStress'),
           read: (s) => {
             const p = s.submarine.pressure;
-            if (!p) return ['unavailable', 'not simulated'];
+            if (!p) return ['unavailable', t('common.notSimulated')];
             const st: SystemStatus =
               p.stressLevel === 'critical' || p.stressLevel === 'imploded'
                 ? 'critical'
                 : p.stressLevel === 'dangerous' || p.stressLevel === 'warning'
                   ? 'degraded'
                   : 'operational';
-            return [st, p.stressLevel === 'none' ? 'normal' : p.stressLevel];
+            return [st, t(`stress.${p.stressLevel}`)];
           },
         },
         {
-          name: 'Water ingress',
+          name: t('system.waterIngress'),
           read: (s) => {
             const p = s.submarine.pressure;
-            if (!p) return ['unavailable', 'not simulated'];
+            if (!p) return ['unavailable', t('common.notSimulated')];
             const pct = Math.round(p.flooding * 100);
             const st: SystemStatus = pct >= 35 ? 'critical' : pct > 0 ? 'degraded' : 'operational';
-            return [st, pct > 0 ? `${pct}% flooding` : 'dry'];
+            return [st, pct > 0 ? t('value.flooding', { pct }) : t('value.dry')];
           },
         },
         {
-          name: 'Diving control',
+          name: t('system.divingControl'),
           read: (s) => {
             const p = s.submarine.pressure;
             if (!p) return ['operational', '100%'];
@@ -1018,10 +1028,10 @@ export class CompartmentPanel implements StationPanel {
           },
         },
         {
-          name: 'Sounding / UKC',
+          name: t('system.sounding'),
           read: (s) => {
             const c = s.submarine.seabedContact;
-            if (!c) return ['unavailable', 'no sounding'];
+            if (!c) return ['unavailable', t('value.noSounding')];
             const st: SystemStatus = c.grounded
               ? 'critical'
               : c.underKeelClearanceM <= 12
@@ -1030,8 +1040,11 @@ export class CompartmentPanel implements StationPanel {
             return [
               st,
               c.grounded
-                ? `${Math.round(c.waterDepthM)} m · GROUNDED`
-                : `${Math.round(c.waterDepthM)} m (UKC ${Math.round(c.underKeelClearanceM)} m)`,
+                ? t('value.grounded', { depth: Math.round(c.waterDepthM) })
+                : t('value.sounding', {
+                    depth: Math.round(c.waterDepthM),
+                    ukc: Math.round(c.underKeelClearanceM),
+                  }),
             ];
           },
         },
@@ -1046,7 +1059,7 @@ export class CompartmentPanel implements StationPanel {
         hull.append(r);
         this.#lines.push({ line, chip });
       }
-      hull.append(statusChip('unavailable', 'Repair parties are not simulated'));
+      hull.append(statusChip('unavailable', t('crew.repairNotSimulated')));
     }
   }
 
@@ -1071,14 +1084,14 @@ export class HydrophonePanel implements StationPanel {
     const { root, body } = panelShell(
       ctx,
       'hydrophone',
-      'Hydrophone',
-      'GHG group listening apparatus',
+      STATIONS.hydrophone.label,
+      t('hydrophone.sub'),
     );
     const face = svg('svg', {
       viewBox: '-60 -60 120 120',
       class: 'hydrophone-face',
       role: 'img',
-      'aria-label': 'Hydrophone bearing dial, no contacts',
+      'aria-label': t('hydrophone.dial'),
     });
     svg('circle', { r: 56, class: 'face' }, face);
     for (let d = 0; d < 360; d += 10) {
@@ -1086,29 +1099,24 @@ export class HydrophonePanel implements StationPanel {
       const b = polar(d % 30 === 0 ? 46 : 50, d);
       svg('line', { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: 'tick' }, face);
       if (d % 30 === 0) {
-        const t = polar(39, d);
-        const text = svg('text', { x: t.x, y: t.y, class: 'dial-text' }, face);
+        const at = polar(39, d);
+        const text = svg('text', { x: at.x, y: at.y, class: 'dial-text' }, face);
         text.textContent = d === 0 ? 'BUG' : d === 180 ? 'HECK' : String(d);
       }
     }
     svg('circle', { r: 4, fill: '#3a403c' }, face);
-    const status = card('Operator', body);
-    const r = row('Listening watch', status, true);
+    const status = card(t('hydrophone.operator'), body);
+    const r = row(t('hydrophone.watch'), status, true);
     this.#state = r.output;
     this.#lamp = r.lamp;
-    status.append(
-      statusChip(
-        'unavailable',
-        'No acoustic model yet: contacts are not simulated, so none are shown',
-      ),
-    );
+    status.append(statusChip('unavailable', t('hydrophone.noModel')));
     body.prepend(face);
     this.element = root;
   }
 
   update(snapshot: SimulationSnapshot): void {
     const submerged = isSubmergedPhase(snapshot.diveState);
-    setText(this.#state, submerged ? 'manned — no data' : 'surfaced — limited');
+    setText(this.#state, t(submerged ? 'hydrophone.manned' : 'hydrophone.surfaced'));
     if (this.#lamp) setLamp(this.#lamp, 'off');
   }
 }
@@ -1132,31 +1140,36 @@ export class LogPanel implements StationPanel {
 
   constructor(ctx: PanelContext) {
     this.#ctx = ctx;
-    const { root, body } = panelShell(
-      ctx,
-      'log',
-      "Captain's log",
-      'Kriegstagebuch · mission orders',
-    );
+    const { root, body } = panelShell(ctx, 'log', STATIONS.log.label, t('log.sub'));
     const doc = document.createElement('article');
     doc.className = 'doc paper';
     const tabs = document.createElement('div');
     tabs.className = 'doc-tabs';
     this.#tabs = {
       orders: mechButton(
-        { label: 'Orders', keyHint: 'F8', toggle: true, onPress: () => this.setTab('orders') },
+        {
+          label: t('log.tabOrders'),
+          keyHint: 'F8',
+          toggle: true,
+          onPress: () => this.setTab('orders'),
+        },
         ctx.signal,
       ),
       journal: mechButton(
-        { label: 'Journal', keyHint: 'K', toggle: true, onPress: () => this.setTab('journal') },
+        {
+          label: t('log.tabJournal'),
+          keyHint: 'K',
+          toggle: true,
+          onPress: () => this.setTab('journal'),
+        },
         ctx.signal,
       ),
       summary: mechButton(
-        { label: 'Patrol summary', toggle: true, onPress: () => this.setTab('summary') },
+        { label: t('log.tabSummary'), toggle: true, onPress: () => this.setTab('summary') },
         ctx.signal,
       ),
       radio: mechButton(
-        { label: 'Radio', toggle: true, onPress: () => this.setTab('radio') },
+        { label: t('log.tabRadio'), toggle: true, onPress: () => this.setTab('radio') },
         ctx.signal,
       ),
     };
@@ -1178,48 +1191,46 @@ export class LogPanel implements StationPanel {
     const h = document.createElement('h3');
     const c = this.#content;
     if (tab === 'orders') {
-      h.textContent = 'Mission orders';
+      h.textContent = t('log.missionOrders');
       const stamp = document.createElement('span');
       stamp.className = 'stamp';
-      stamp.textContent = 'Training';
+      stamp.textContent = t('log.stamp');
       const title = document.createElement('h4');
       title.textContent = this.#ctx.scenarioTitle;
       const p = document.createElement('p');
       p.textContent = this.#ctx.scenarioSummary;
       const objectives = document.createElement('p');
-      objectives.textContent =
-        'Objectives: none assigned — free sandbox patrol. Mission objectives, scoring and results arrive with the mission milestones.';
+      objectives.textContent = t('log.objectives');
       c.append(h, stamp, title, p, objectives);
     } else if (tab === 'journal') {
-      h.textContent = 'War diary';
+      h.textContent = t('log.warDiary');
       this.#journal = document.createElement('ol');
       this.#journal.className = 'journal';
       c.append(h, this.#journal);
     } else if (tab === 'summary') {
-      h.textContent = 'Patrol summary';
+      h.textContent = t('log.patrolSummary');
       const dl = document.createElement('dl');
-      for (const [key, label] of [
-        ['time', 'Time on patrol'],
-        ['distance', 'Distance run'],
-        ['maxDepth', 'Maximum depth'],
-        ['bow', 'Bow torpedoes expended'],
-        ['stern', 'Stern torpedoes expended'],
-        ['hits', 'Hits'],
-        ['sunk', 'Ships sunk'],
-        ['tonnage', 'Tonnage sunk'],
+      for (const key of [
+        'time',
+        'distance',
+        'maxDepth',
+        'bow',
+        'stern',
+        'hits',
+        'sunk',
+        'tonnage',
       ] as const) {
         const dt = document.createElement('dt');
-        dt.textContent = label;
+        dt.textContent = t(`log.summary.${key}`);
         const dd = document.createElement('dd');
         dl.append(dt, dd);
         this.#summary[key] = dd;
       }
       c.append(h, dl);
     } else {
-      h.textContent = 'Wireless room';
+      h.textContent = t('log.wireless');
       const p = document.createElement('p');
-      p.textContent =
-        'No radio traffic received. Radio communications are not simulated in this build.';
+      p.textContent = t('log.noRadio');
       c.append(h, p);
     }
   }
@@ -1241,13 +1252,13 @@ export class LogPanel implements StationPanel {
         this.#journal.replaceChildren(
           ...entries.map((e) => {
             const li = document.createElement('li');
-            const t = document.createElement('span');
-            t.textContent = formatClock(e.timeS);
+            const time = document.createElement('span');
+            time.textContent = formatClock(e.timeS);
             const s = document.createElement('span');
             s.textContent = e.source;
             const m = document.createElement('span');
             m.textContent = e.count > 1 ? `${e.message} (×${e.count})` : e.message;
-            li.append(t, s, m);
+            li.append(time, s, m);
             return li;
           }),
         );
@@ -1260,13 +1271,13 @@ export class LogPanel implements StationPanel {
       const sunkShips = snapshot.ships.filter((ship) => ship.damageState === 'sunk');
       const sunkTonnage = sunkShips.reduce((acc, ship) => acc + (ship.tonnageGrt ?? 0), 0);
       setText(s['time']!, formatClock(snapshot.timeS));
-      setText(s['distance']!, `${(distM / 1852).toFixed(2)} nm`);
+      setText(s['distance']!, `${(distM / 1852).toFixed(2)} ${t('unit.nm')}`);
       setText(s['maxDepth']!, `${Math.round(maxDepthM)} m`);
       setText(s['bow']!, String(this.#ctx.initialBow - sub.torpedoesRemaining));
       setText(s['stern']!, String(this.#ctx.initialStern - sub.sternTorpedoesRemaining));
       setText(s['hits']!, String(snapshot.ships.reduce((n, ship) => n + ship.hitCount, 0)));
       setText(s['sunk']!, String(sunkShips.length));
-      setText(s['tonnage']!, `${sunkTonnage.toLocaleString('en-US')} GRT`);
+      setText(s['tonnage']!, `${formatInteger(sunkTonnage)} ${t('unit.grt')}`);
     }
   }
 }
@@ -1279,12 +1290,7 @@ export class HelpPanel implements StationPanel {
   readonly element: HTMLElement;
 
   constructor(ctx: PanelContext) {
-    const { root, body } = panelShell(
-      ctx,
-      'command',
-      'Controls reference',
-      'All keys have on-screen equivalents',
-    );
+    const { root, body } = panelShell(ctx, 'command', t('help.title'), t('help.sub'));
     root.classList.add('panel-help');
     const columns = document.createElement('div');
     columns.className = 'help-columns';

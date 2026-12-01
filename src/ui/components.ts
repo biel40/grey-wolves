@@ -152,12 +152,30 @@ export const PICTOGRAMS: Readonly<Record<string, string>> = {
   log: '<path d="M6 3h10l3 3v15H6z"/><path d="M16 3v3h3"/><path d="M9 10h7M9 13h7M9 16h5"/>',
   external:
     '<path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.6"/><path d="M12 3V1.5M20 5l1-1M4 5L3 4"/>',
+  viewMode:
+    '<path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><circle cx="12" cy="12" r="2.75"/>',
+  cinematic:
+    '<rect x="3" y="5" width="18" height="14" rx="1.5"/><path d="M7.5 5v14M16.5 5v14M3 9.5h4.5M3 14.5h4.5M16.5 9.5H21M16.5 14.5H21"/>',
+  exitCamera:
+    '<path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4"/><path d="M15 8l4 4-4 4"/><path d="M9 12h10"/>',
 };
 
 export function pictogram(name: string): SVGSVGElement {
   const icon = svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false' });
   icon.innerHTML = PICTOGRAMS[name] ?? '';
   return icon;
+}
+
+function stopEventPropagation(event: Event): void {
+  event.stopPropagation();
+}
+
+/** Prevents pointer and wheel interactions inside interactive HUD panels from reaching 3D cameras. */
+export function stopCameraPointerPropagation(element: HTMLElement, signal: AbortSignal): void {
+  element.addEventListener('pointerdown', stopEventPropagation, { signal });
+  element.addEventListener('mousedown', stopEventPropagation, { signal });
+  element.addEventListener('touchstart', stopEventPropagation, { signal, passive: true });
+  element.addEventListener('wheel', stopEventPropagation, { signal, passive: true });
 }
 
 /** Formats seconds as HH:MM:SS (simulated time). */

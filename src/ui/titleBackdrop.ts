@@ -261,7 +261,7 @@ export class TitleBackdrop implements Disposable {
     if (!ctx || !paint) return;
     const w = this.#width;
     const h = this.#height;
-    const horizon = h * HORIZON;
+    const horizon = h * (this.#view === 'periscope' ? 0.5 : HORIZON);
     const aspect = w / Math.max(1, h);
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -327,11 +327,11 @@ export class TitleBackdrop implements Disposable {
     horizon: number,
   ): void {
     const minDim = Math.min(w, h);
-    const scale = (minDim * 0.44) / 118;
+    const scale = (minDim * 0.64) / 118;
     const motion = this.#reducedMotion ? 0 : 1;
-    const cx = w * 0.5 + Math.sin(t * 0.18) * minDim * 0.015 * motion;
-    const cy = horizon + h * 0.018 + Math.sin(t * 0.68) * h * 0.002 * motion;
-    const pitch = Math.sin(t * 0.52) * 0.012 * motion;
+    const cx = w * 0.5 + Math.sin(t * 0.15) * minDim * 0.012 * motion;
+    const cy = horizon + h * 0.004 + Math.sin(t * 0.62) * h * 0.0022 * motion;
+    const pitch = Math.sin(t * 0.48) * 0.01 * motion;
 
     ctx.save();
     ctx.translate(cx, cy);

@@ -1,6 +1,8 @@
 import { DisposableBag, type Disposable } from '../core/lifecycle.ts';
-import { isSubmergedPhase } from '../simulation/diving.ts';
-import type { SimulationSnapshot } from '../simulation/types.ts';
+import type { SubmarineConfig } from '../simulation/config.ts';
+import { isSubmergedPhase, reserveImmersion } from '../simulation/diving.ts';
+import { clamp } from '../simulation/math.ts';
+import type { DiveState, SimulationSnapshot } from '../simulation/types.ts';
 import {
   AUDIO_CUES,
   AUDIO_MIX,
@@ -10,6 +12,9 @@ import {
   NAVAL_IMPACT_AUDIO_CUES,
   NAVAL_IMPACT_PERSPECTIVE_MIX,
   PRESSURE_AUDIO_CONFIG,
+  SUBMARINE_AUDIO,
+  SUBMARINE_LOOPS,
+  SUBMARINE_TRANSIENTS,
   TORPEDO_AUDIO_CONFIG,
   TORPEDO_AUDIO_CUES,
   TORPEDO_PERSPECTIVE_MIX,
@@ -18,8 +23,11 @@ import {
   navalDistanceGain,
   type AudioCue,
   type AudioPerspective,
+  type AudioSettings,
   type NavalImpactAudioCue,
   type NavalSound,
+  type SubmarineLoop,
+  type SubmarineTransient,
   type TorpedoAudioCue,
 } from './audioConfig.ts';
 import type { StructuralStressLevel } from '../simulation/pressure.ts';
@@ -35,13 +43,17 @@ export interface SpatialEmitterPose {
   readonly torpedoType?: 'G7a' | 'G7e';
 }
 
-interface AudioSettings {
-  readonly volume: number;
-  readonly muted: boolean;
-}
+export type { AudioSettings };
 
-type TrackSlot = 'music' | 'water' | 'engine';
-type EffectCue = 'alarm' | 'creak';
+type AudioBus = 'sfx' | 'ambience';
+const SUBMARINE_CUES = [
+  ...SUBMARINE_LOOPS,
+  ...SUBMARINE_TRANSIENTS,
+  'creak',
+  'deform',
+  'collapse',
+] as const;
+type SubmarineCue = (typeof SUBMARINE_CUES)[number];
 
 interface Voice {
   readonly source: AudioBufferSourceNode;
@@ -73,15 +85,27 @@ interface Ambience {
   z: number;
 }
 
-interface Track {
-  readonly cue: AudioCue;
-  requested: boolean;
-  voice: Voice | null;
+interface LoopPlayback {
+  readonly voice: Voice;
+  level: number;
+  rate: number;
+  retireTime: number;
 }
 
 interface ClipLoad {
   readonly request: XMLHttpRequest;
   readonly buffer: Promise<AudioBuffer | null>;
+}
+
+function clampUnit(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.min(1, Math.max(0, value))
+    : fallback;
+}
+
+function busForCue(cue: AudioCue): AudioBus {
+  if (cue === 'surface' || cue === 'submerged') return 'ambience';
+  return 'sfx';
 }
 
 function readSettings(host: Window): AudioSettings {
@@ -90,10 +114,10 @@ function readSettings(host: Window): AudioSettings {
       host.localStorage.getItem(AUDIO_STORAGE_KEY) ?? 'null',
     ) as Partial<AudioSettings> | null;
     return {
-      volume:
-        typeof saved?.volume === 'number' && Number.isFinite(saved.volume)
-          ? Math.min(1, Math.max(0, saved.volume))
-          : DEFAULT_AUDIO_SETTINGS.volume,
+      volume: clampUnit(saved?.volume, DEFAULT_AUDIO_SETTINGS.volume),
+      musicVolume: clampUnit(saved?.musicVolume, DEFAULT_AUDIO_SETTINGS.musicVolume),
+      sfxVolume: clampUnit(saved?.sfxVolume, DEFAULT_AUDIO_SETTINGS.sfxVolume),
+      ambienceVolume: clampUnit(saved?.ambienceVolume, DEFAULT_AUDIO_SETTINGS.ambienceVolume),
       muted: typeof saved?.muted === 'boolean' ? saved.muted : DEFAULT_AUDIO_SETTINGS.muted,
     };
   } catch {
@@ -123,8 +147,11 @@ export class GameAudio implements Disposable {
   readonly #propulsionEmitters = new Map<number, TrackedPropulsion>();
   readonly #seenPropulsionIds = new Set<number>();
   readonly #voices = new Set<Voice>();
-  readonly #pendingEffects = new Set<EffectCue>();
-  readonly #tracks: Record<TrackSlot, Track | null> = { music: null, water: null, engine: null };
+  readonly #pendingEffects = new Set<SubmarineTransient>();
+  readonly #submarineEffects = new Map<SubmarineTransient, Voice>();
+  readonly #submarineBuffers = new Map<SubmarineCue, AudioBuffer>();
+  readonly #submarineLoops = new Map<SubmarineLoop, LoopPlayback>();
+  #submarinePreloaded = false;
   readonly #navalBuffers = new Map<NavalSynthSound, AudioBuffer>();
   readonly #listener = { x: 0, y: 0, z: 0 };
   readonly #fire: Ambience = { voice: null, level: 0, x: 0, y: 0, z: 0 };
@@ -134,23 +161,34 @@ export class GameAudio implements Disposable {
   #settings: AudioSettings;
   #context: AudioContext | null = null;
   #master: GainNode | null = null;
+  #sfxBus: GainNode | null = null;
+  #ambienceBus: GainNode | null = null;
   #limiter: DynamicsCompressorNode | null = null;
-  /** Low-pass for sounds heard from outside the hull; swept by the camera's water blend. */
-  #outside: BiquadFilterNode | null = null;
+  /** Low-pass filters for outside-hull sounds per channel; swept by camera water blend. */
+  #outsideSfx: BiquadFilterNode | null = null;
+  #outsideAmbience: BiquadFilterNode | null = null;
+  #hullFilter: BiquadFilterNode | null = null;
+  #hullCutoffHz = 0;
   #unlocked = false;
-  #session = 0;
   #active = false;
   #paused = false;
-  #submergedAtKeelDepthM = 0;
-  #submerged = false;
-  #diving = false;
-  #patrolling = false;
+  #navigation: SubmarineConfig | null = null;
+  #phase: DiveState = 'surfaced';
+  #immersion = 0;
+  #shaftSpeedMps = 0;
+  #powerOrdered = false;
+  #electricRunning = false;
+  #ballast = 0;
+  #ballastTimeS = 0;
+  #flood = 0;
+  #blow = 0;
   #listenerBlend = 0;
-  #listenerUnderwater = false;
   #perspective: AudioPerspective = 'aboveWater';
+  #periscope = false;
   #appliedBlend = -1;
   #lastStressLevel: StructuralStressLevel = 'none';
   #stressNextCueTimeS = 0;
+  #stressVoice: Voice | null = null;
   #implosionPlayed = false;
   #lastSeabedImpactTimeS = -10;
 
@@ -168,27 +206,69 @@ export class GameAudio implements Disposable {
 
   setVolume(volume: number): void {
     if (!Number.isFinite(volume)) return;
-    this.#setSettings(Math.min(1, Math.max(0, volume)), this.#settings.muted);
+    this.setSettings({ volume });
+  }
+
+  setMusicVolume(musicVolume: number): void {
+    if (!Number.isFinite(musicVolume)) return;
+    this.setSettings({ musicVolume });
+  }
+
+  setSfxVolume(sfxVolume: number): void {
+    if (!Number.isFinite(sfxVolume)) return;
+    this.setSettings({ sfxVolume });
+  }
+
+  setAmbienceVolume(ambienceVolume: number): void {
+    if (!Number.isFinite(ambienceVolume)) return;
+    this.setSettings({ ambienceVolume });
   }
 
   setMuted(muted: boolean): void {
-    this.#setSettings(this.#settings.volume, muted);
+    this.setSettings({ muted });
   }
 
-  beginSession(snapshot: SimulationSnapshot, surfacedDraughtM: number): void {
+  /**
+   * Updates one or more audio settings. Set `persist: false` for live slider previews that
+   * should revert unless explicitly applied.
+   */
+  setSettings(patch: Partial<AudioSettings>, options?: { readonly persist?: boolean }): void {
+    const prev = this.#settings;
+    const next: AudioSettings = {
+      volume: patch.volume !== undefined ? clampUnit(patch.volume, prev.volume) : prev.volume,
+      musicVolume:
+        patch.musicVolume !== undefined
+          ? clampUnit(patch.musicVolume, prev.musicVolume)
+          : prev.musicVolume,
+      sfxVolume:
+        patch.sfxVolume !== undefined ? clampUnit(patch.sfxVolume, prev.sfxVolume) : prev.sfxVolume,
+      ambienceVolume:
+        patch.ambienceVolume !== undefined
+          ? clampUnit(patch.ambienceVolume, prev.ambienceVolume)
+          : prev.ambienceVolume,
+      muted: patch.muted !== undefined ? patch.muted : prev.muted,
+    };
+    this.#applySettings(next, options?.persist ?? true);
+  }
+
+  beginSession(snapshot: SimulationSnapshot, navigation: SubmarineConfig): void {
     this.#active = true;
     this.#paused = snapshot.paused;
-    this.#diving = false;
-    this.#submergedAtKeelDepthM = surfacedDraughtM + AUDIO_MIX.submergedBelowTrimM;
-    this.#submerged = snapshot.submarine.depthM >= this.#submergedAtKeelDepthM;
-    this.#patrolling = false;
-    // Until the renderer reports the camera, assume it follows the boat.
-    this.#listenerUnderwater = this.#submerged;
-    this.#listenerBlend = this.#submerged ? 1 : 0;
-    this.#perspective = this.#submerged ? 'underwater' : 'aboveWater';
-    this.#lastStressLevel = snapshot.submarine.pressure?.stressLevel ?? 'none';
-    this.#stressNextCueTimeS = snapshot.timeS + 1.2;
-    this.#implosionPlayed = Boolean(snapshot.submarine.pressure?.imploded);
+    this.#navigation = navigation;
+    const sub = snapshot.submarine;
+    this.#phase = snapshot.diveState;
+    this.#ballast = sub.dive.ballast;
+    this.#ballastTimeS = snapshot.timeS;
+    this.#flood = 0;
+    this.#blow = 0;
+    this.#immersion = clamp(reserveImmersion(sub.depthM, navigation.dive), 0, 1);
+    this.#electricRunning = this.#electricEngaged(this.#phase, sub.targetSpeedMps);
+    this.#listenerBlend = this.#immersion;
+    this.#perspective = this.#immersion >= 0.5 ? 'underwater' : 'aboveWater';
+    this.#periscope = false;
+    this.#lastStressLevel = 'none';
+    this.#stressNextCueTimeS = snapshot.timeS;
+    this.#implosionPlayed = Boolean(sub.pressure?.imploded);
     this.#lastSeabedImpactTimeS = -10;
     this.update(snapshot);
     this.#applyListenerFilter();
@@ -196,50 +276,27 @@ export class GameAudio implements Disposable {
   }
 
   update(snapshot: SimulationSnapshot): void {
-    if (!this.#active) return;
+    const navigation = this.#navigation;
+    if (!this.#active || !navigation) return;
     const wasPaused = this.#paused;
     this.#paused = snapshot.paused;
     if (!snapshot.paused) {
-      const phase = snapshot.diveState;
-      const diving = phase === 'preparingDive' || phase === 'diving' || phase === 'crashDiving';
-      const submerged = snapshot.submarine.depthM >= this.#submergedAtKeelDepthM;
-
-      const pressure = snapshot.submarine.pressure;
-      const imploded = Boolean(pressure?.imploded);
-
-      if (imploded) {
+      this.#updateSubmarine(snapshot, navigation);
+      const sub = snapshot.submarine;
+      const pressure = sub.pressure;
+      if (pressure?.imploded) {
         if (!this.#implosionPlayed) {
           this.#implosionPlayed = true;
-          this.#pendingEffects.delete('alarm');
-          const sub = snapshot.submarine;
           this.playNaval('hullImplosion', sub.positionM.x, -sub.depthM + 2.4, sub.positionM.z, 1.4);
         }
-        this.#select('music', null);
-        this.#select('water', 'submerged');
-        this.#select('engine', null);
-      } else {
-        if (diving && !this.#diving) this.#playEffect('alarm');
-        if (!diving && this.#diving) this.#pendingEffects.delete('alarm');
-        if (submerged && !this.#submerged) this.#playEffect('creak');
-        if (!submerged && this.#submerged) this.#pendingEffects.delete('creak');
-        this.#diving = diving;
-        this.#submerged = submerged;
-        if (diving) this.#patrolling = true;
-
-        this.#select('music', diving ? 'descent' : this.#patrolling ? 'patrol' : 'opening');
-        this.#select('water', this.#listenerUnderwater ? 'submerged' : 'surface');
-        const dieselRunning =
-          !isSubmergedPhase(phase) && snapshot.submarine.speedMps > AUDIO_MIX.dieselMinSpeedMps;
-        this.#select('engine', dieselRunning ? 'diesel' : null);
-
-        if (pressure) {
-          this.#updatePressureStressAudio(
-            snapshot,
-            pressure.stressLevel,
-            pressure.structuralStress,
-          );
-        }
       }
+
+      this.#updatePressureStressAudio(
+        snapshot.timeS,
+        pressure?.stressLevel ?? 'none',
+        pressure?.structuralStress ?? 0,
+      );
+      this.#syncSubmarineMix();
 
       const seabed = snapshot.submarine.seabedContact;
       if (
@@ -260,65 +317,123 @@ export class GameAudio implements Disposable {
     if (wasPaused !== this.#paused) this.#syncTransport();
   }
 
-  #updatePressureStressAudio(
-    snapshot: SimulationSnapshot,
-    level: StructuralStressLevel,
-    stress: number,
-  ): void {
-    const t = snapshot.timeS;
-    const escalated =
-      (level === 'warning' && this.#lastStressLevel === 'none') ||
-      (level === 'dangerous' &&
-        (this.#lastStressLevel === 'none' || this.#lastStressLevel === 'warning')) ||
-      (level === 'critical' && this.#lastStressLevel !== 'critical');
-    this.#lastStressLevel = level;
-    if (level === 'none' || level === 'imploded') return;
-
-    if (escalated) {
-      // Cue quickly on entering a higher stress band without overlapping existing voices.
-      this.#stressNextCueTimeS = Math.min(this.#stressNextCueTimeS, t + 0.35);
-    }
-    if (t < this.#stressNextCueTimeS) return;
-
-    const sub = snapshot.submarine;
-    const x = sub.positionM.x;
-    const y = -sub.depthM + 2.4;
-    const z = sub.positionM.z;
-    const v = this.#nextVariation();
-
-    if (level === 'warning') {
-      const [lo, hi] = PRESSURE_AUDIO_CONFIG.warningIntervalS;
-      this.#stressNextCueTimeS = t + lo + (hi - lo) * v;
-      this.playNaval('creak', x, y, z, 0.55 + stress * 0.4);
-    } else if (level === 'dangerous') {
-      const [lo, hi] = PRESSURE_AUDIO_CONFIG.dangerousIntervalS;
-      this.#stressNextCueTimeS = t + lo + (hi - lo) * v;
-      const cue: NavalSound = v > 0.45 ? 'hullStressDeform' : 'creak';
-      this.playNaval(cue, x, y, z, 0.8 + stress * 0.45);
-    } else {
-      const [lo, hi] = PRESSURE_AUDIO_CONFIG.criticalIntervalS;
-      this.#stressNextCueTimeS = t + lo + (hi - lo) * v;
-      const cue: NavalSound = v > 0.25 ? 'hullStressDeform' : 'creak';
-      this.playNaval(cue, x, y, z, 1.15 + stress * 0.5);
-    }
+  #electricEngaged(phase: DiveState, orderMps: number): boolean {
+    return (
+      isSubmergedPhase(phase) &&
+      phase !== 'preparingDive' &&
+      Math.abs(orderMps) >= SUBMARINE_AUDIO.minShaftSpeedMps
+    );
   }
 
-  /**
-   * Camera water blend from the renderer (0 = eye in air, 1 = eye under water), every frame.
-   * The sea bed follows the camera, not the boat; outside sounds are low-passed smoothly.
-   */
+  #updateSubmarine(snapshot: SimulationSnapshot, navigation: SubmarineConfig): void {
+    const sub = snapshot.submarine;
+    const phase = snapshot.diveState;
+    const imploded = Boolean(sub.pressure?.imploded);
+    const previousPhase = this.#phase;
+    this.#phase = phase;
+    this.#immersion = clamp(reserveImmersion(sub.depthM, navigation.dive), 0, 1);
+    this.#shaftSpeedMps = imploded ? 0 : Math.abs(sub.speedMps);
+    this.#powerOrdered =
+      !imploded && Math.abs(sub.targetSpeedMps) >= SUBMARINE_AUDIO.minShaftSpeedMps;
+
+    // Normal and crash dives leave the surface once. Depth changes with filled tanks and
+    // reversals from surfacing use the vent cue only if water actually enters the tanks.
+    if (!imploded && previousPhase === 'surfaced' && phase !== 'surfaced') {
+      this.#queueSubmarineEffect('alarm');
+      this.#queueSubmarineEffect('hatch');
+    } else if (
+      (imploded && !this.#implosionPlayed) ||
+      (phase !== previousPhase && (phase === 'surfacing' || phase === 'surfaced'))
+    ) {
+      this.#cancelSubmarineEffect('alarm');
+      this.#cancelSubmarineEffect('hatch');
+    }
+
+    const electric = !imploded && this.#electricEngaged(phase, sub.targetSpeedMps);
+    if (electric && !this.#electricRunning) this.#queueSubmarineEffect('motorStart');
+    if (!electric && this.#electricRunning) this.#cancelSubmarineEffect('motorStart');
+    this.#electricRunning = electric;
+
+    const dt = snapshot.timeS - this.#ballastTimeS;
+    if (dt <= 0 && !imploded) return;
+    const ballast = sub.dive.ballast;
+    const flow = dt > 0 && !imploded ? (ballast - this.#ballast) / dt : 0;
+    this.#ballast = ballast;
+    this.#ballastTimeS = snapshot.timeS;
+    const flooding = flow > SUBMARINE_AUDIO.minBallastFlowPerS;
+    if (flooding && this.#flood === 0) this.#queueSubmarineEffect('valve');
+    if (!flooding && this.#flood > 0) this.#cancelSubmarineEffect('valve');
+    this.#flood = flooding
+      ? Math.sqrt(clamp(flow / navigation.dive.crashFloodRatePerS, 0, 1)) * (1 - 0.5 * ballast)
+      : 0;
+    this.#blow =
+      phase === 'surfacing' && flow < -SUBMARINE_AUDIO.minBallastFlowPerS
+        ? clamp(-flow / navigation.dive.blowRatePerS, 0, 1) * (0.5 + 0.5 * ballast)
+        : 0;
+  }
+
+  #updatePressureStressAudio(timeS: number, level: StructuralStressLevel, stress: number): void {
+    const config = PRESSURE_AUDIO_CONFIG;
+    const previous = this.#lastStressLevel;
+    this.#lastStressLevel = level;
+    if (level === 'none' || level === 'imploded') {
+      if (previous !== level && this.#stressVoice) {
+        this.#fadeStopVoice(this.#stressVoice, SUBMARINE_AUDIO.cueReleaseS);
+      }
+      this.#stressNextCueTimeS = timeS + config.escalationDelayS;
+      return;
+    }
+
+    const escalated =
+      previous === 'none' ||
+      (level === 'dangerous' && previous === 'warning') ||
+      (level === 'critical' && previous !== 'critical');
+    if (escalated) {
+      this.#stressNextCueTimeS = Math.min(
+        this.#stressNextCueTimeS,
+        timeS + config.escalationDelayS,
+      );
+    }
+    const context = this.#context;
+    if (!this.#playing || !context || this.#stressVoice || timeS < this.#stressNextCueTimeS) return;
+    const variation = this.#nextVariation();
+    const cue =
+      level === 'critical' || (level === 'dangerous' && variation > 0.45) ? 'deform' : 'creak';
+    const buffer = this.#submarineBuffers.get(cue);
+    if (!buffer) return;
+    const [lo, hi] =
+      level === 'critical'
+        ? config.criticalIntervalS
+        : level === 'dangerous'
+          ? config.dangerousIntervalS
+          : config.warningIntervalS;
+    const baseGain =
+      level === 'critical'
+        ? config.criticalGain
+        : level === 'dangerous'
+          ? config.dangerousGain
+          : config.warningGain;
+    this.#stressNextCueTimeS = timeS + lo + (hi - lo) * variation;
+    this.#stressVoice = this.#playVoice(
+      context,
+      cue,
+      buffer,
+      AUDIO_CUES[cue].level * (baseGain + stress * config.stressGain),
+      this.#cueRate(),
+      () => {
+        this.#stressVoice = null;
+      },
+    );
+  }
+
+  /** Camera water blend from the renderer (0 = eye in air, 1 = eye under water), every frame. */
   setListenerWater(blend: number): void {
     if (!Number.isFinite(blend)) return;
-    const water = Math.min(1, Math.max(0, blend));
+    const water = clamp(blend, 0, 1);
+    if (water === this.#listenerBlend) return;
     this.#listenerBlend = water;
-    const underwater = this.#listenerUnderwater
-      ? water > AUDIO_MIX.listenerExitWaterBlend
-      : water >= AUDIO_MIX.listenerEnterWaterBlend;
-    if (underwater !== this.#listenerUnderwater) {
-      this.#listenerUnderwater = underwater;
-      if (this.#active) this.#select('water', underwater ? 'submerged' : 'surface');
-    }
     this.#applyListenerFilter();
+    this.#syncSubmarineMix();
   }
 
   /** Active camera position and view direction (world space), every frame. */
@@ -350,9 +465,13 @@ export class GameAudio implements Disposable {
   }
 
   /** Updates listening perspective and reshapes any active continuous torpedo emitters. */
-  setListenerPerspective(perspective: AudioPerspective): void {
-    if (this.#perspective === perspective) return;
+  setListenerPerspective(perspective: AudioPerspective, periscope = false): void {
+    const changed = this.#perspective !== perspective;
+    if (!changed && this.#periscope === periscope) return;
+    this.#periscope = periscope;
     this.#perspective = perspective;
+    this.#syncSubmarineMix();
+    if (!changed) return;
     const context = this.#context;
     if (!context) return;
     const now = context.currentTime;
@@ -625,12 +744,32 @@ export class GameAudio implements Disposable {
     if (kind === 'creak') {
       const [lo, hi] = NAVAL_AUDIO.creakPlaybackRate;
       const rate = lo + (hi - lo) * variation;
-      const session = this.#session;
-      void this.#loadClip(context, 'creak').then((buffer) => {
-        if (buffer && this.#playing && this.#session === session) {
-          this.#playSpatial(context, buffer, x, y, z, level, cue.refDistanceM, delayS, rate);
-        }
-      });
+      const buffer = this.#submarineBuffers.get('creak');
+      if (buffer)
+        this.#playSpatial(context, buffer, x, y, z, level, cue.refDistanceM, delayS, rate);
+      return;
+    }
+    if (kind === 'hullImplosion' || kind === 'seabedImpact') {
+      const buffer =
+        kind === 'hullImplosion'
+          ? this.#submarineBuffers.get('collapse')
+          : this.#impactBuffers.get('explosionMetal');
+      if (buffer) {
+        this.#playSpatial(
+          context,
+          buffer,
+          x,
+          y,
+          z,
+          level,
+          cue.refDistanceM,
+          delayS,
+          this.#cueRate(),
+          false,
+          true,
+          Math.min(SUBMARINE_AUDIO.perspective.underwater.wetHz, navalAbsorptionHz(distance)),
+        );
+      }
       return;
     }
     const recorded = isImpactAudioCue(kind) ? this.#impactBuffers.get(kind) : undefined;
@@ -714,15 +853,15 @@ export class GameAudio implements Disposable {
   endSession(): void {
     if (!this.#active) return;
     this.#active = false;
-    this.#session++;
     this.#lastStressLevel = 'none';
     this.#stressNextCueTimeS = 0;
     this.#implosionPlayed = false;
     this.#lastSeabedImpactTimeS = -10;
-    this.#tracks.music = null;
-    this.#tracks.water = null;
-    this.#tracks.engine = null;
+    this.#navigation = null;
     this.#pendingEffects.clear();
+    this.#submarineEffects.clear();
+    this.#submarineLoops.clear();
+    this.#stressVoice = null;
     this.#tubeMoveVoices.clear();
     this.#submarineTubeVoices.clear();
     this.#tubeLastCueTime.clear();
@@ -736,7 +875,6 @@ export class GameAudio implements Disposable {
     this.#bubbles.voice = null;
     this.#fire.level = 0;
     this.#bubbles.level = 0;
-    for (const cue of this.#loads.keys()) this.#forgetClip(cue);
     for (const clip of this.#torpedoLoads.values()) clip.request.abort();
     this.#torpedoLoads.clear();
     for (const clip of this.#impactLoads.values()) clip.request.abort();
@@ -748,14 +886,24 @@ export class GameAudio implements Disposable {
     if (this.#bag.disposed) return;
     this.#bag.dispose();
     this.endSession();
-    this.#outside?.disconnect();
+    this.#outsideSfx?.disconnect();
+    this.#outsideAmbience?.disconnect();
+    this.#hullFilter?.disconnect();
+    this.#sfxBus?.disconnect();
+    this.#ambienceBus?.disconnect();
     this.#master?.disconnect();
     this.#limiter?.disconnect();
     void this.#context?.close().catch(() => {});
     this.#master = null;
+    this.#sfxBus = null;
+    this.#ambienceBus = null;
     this.#limiter = null;
-    this.#outside = null;
+    this.#outsideSfx = null;
+    this.#outsideAmbience = null;
+    this.#hullFilter = null;
     this.#context = null;
+    for (const cue of this.#loads.keys()) this.#forgetClip(cue);
+    this.#submarineBuffers.clear();
   }
 
   get #enabled(): boolean {
@@ -778,7 +926,7 @@ export class GameAudio implements Disposable {
         const context = new AudioContext();
         this.#context = context;
         this.#master = context.createGain();
-        this.#master.gain.value = this.#settings.volume;
+        this.#master.gain.value = this.#settings.muted ? 0 : this.#settings.volume;
         // Peak safety limiter protects against digital clipping without squashing explosion punch.
         if (typeof context.createDynamicsCompressor === 'function') {
           const limiter = context.createDynamicsCompressor();
@@ -793,10 +941,29 @@ export class GameAudio implements Disposable {
         } else {
           this.#master.connect(context.destination);
         }
-        this.#outside = context.createBiquadFilter();
-        this.#outside.type = 'lowpass';
-        this.#outside.frequency.value = listenerCutoffHz(this.#listenerBlend);
-        this.#outside.connect(this.#master);
+        this.#sfxBus = context.createGain();
+        this.#sfxBus.gain.value = this.#settings.sfxVolume;
+        this.#sfxBus.connect(this.#master);
+
+        this.#ambienceBus = context.createGain();
+        this.#ambienceBus.gain.value = this.#settings.ambienceVolume;
+        this.#ambienceBus.connect(this.#master);
+
+        const cutoff = listenerCutoffHz(this.#listenerBlend);
+        this.#outsideSfx = context.createBiquadFilter();
+        this.#outsideSfx.type = 'lowpass';
+        this.#outsideSfx.frequency.value = cutoff;
+        this.#outsideSfx.connect(this.#sfxBus);
+
+        this.#outsideAmbience = context.createBiquadFilter();
+        this.#outsideAmbience.type = 'lowpass';
+        this.#outsideAmbience.frequency.value = cutoff;
+        this.#outsideAmbience.connect(this.#ambienceBus);
+
+        this.#hullFilter = context.createBiquadFilter();
+        this.#hullFilter.type = 'lowpass';
+        this.#hullFilter.connect(this.#sfxBus);
+        this.#hullCutoffHz = this.#hullFilter.frequency.value;
         this.#appliedBlend = this.#listenerBlend;
       }
       const context = this.#context;
@@ -813,25 +980,38 @@ export class GameAudio implements Disposable {
     }
   };
 
-  #setSettings(volume: number, muted: boolean): void {
-    if (this.#settings.volume === volume && this.#settings.muted === muted) return;
+  #applySettings(next: AudioSettings, persist: boolean): void {
+    const prev = this.#settings;
+    const changed =
+      prev.volume !== next.volume ||
+      prev.musicVolume !== next.musicVolume ||
+      prev.sfxVolume !== next.sfxVolume ||
+      prev.ambienceVolume !== next.ambienceVolume ||
+      prev.muted !== next.muted;
     const wasEnabled = this.#enabled;
-    this.#settings = { volume, muted };
-    if (!this.#enabled) this.#pendingEffects.clear();
-    if (this.#master) this.#master.gain.value = muted ? 0 : volume;
-    try {
-      this.#host.localStorage.setItem(AUDIO_STORAGE_KEY, JSON.stringify(this.#settings));
-    } catch {
-      // The current settings still apply when storage is blocked.
+    if (changed) {
+      this.#settings = next;
+      if (!this.#enabled) this.#pendingEffects.clear();
+      if (this.#master) this.#master.gain.value = next.muted ? 0 : next.volume;
+      if (this.#sfxBus) this.#sfxBus.gain.value = next.sfxVolume;
+      if (this.#ambienceBus) this.#ambienceBus.gain.value = next.ambienceVolume;
     }
-    if (wasEnabled !== this.#enabled) this.#syncTransport();
+    if (persist) {
+      try {
+        this.#host.localStorage.setItem(AUDIO_STORAGE_KEY, JSON.stringify(this.#settings));
+      } catch {
+        // The current settings still apply when storage is blocked.
+      }
+    }
+    if (changed && wasEnabled !== this.#enabled) this.#syncTransport();
   }
 
   #applyListenerFilter(): void {
-    const filter = this.#outside;
+    const sfxFilter = this.#outsideSfx;
+    const ambFilter = this.#outsideAmbience;
     const context = this.#context;
     const blend = this.#listenerBlend;
-    if (!filter || !context) return;
+    if ((!sfxFilter && !ambFilter) || !context) return;
     const settled = blend === 0 || blend === 1;
     if (
       Math.abs(blend - this.#appliedBlend) < AUDIO_MIX.blendEpsilon &&
@@ -839,11 +1019,18 @@ export class GameAudio implements Disposable {
     )
       return;
     this.#appliedBlend = blend;
-    filter.frequency.setTargetAtTime(
-      listenerCutoffHz(blend),
-      context.currentTime,
-      AUDIO_MIX.cutoffTimeS,
-    );
+    const cutoff = listenerCutoffHz(blend);
+    sfxFilter?.frequency.setTargetAtTime(cutoff, context.currentTime, AUDIO_MIX.cutoffTimeS);
+    ambFilter?.frequency.setTargetAtTime(cutoff, context.currentTime, AUDIO_MIX.cutoffTimeS);
+  }
+
+  #targetNode(bus: AudioBus, muffled: boolean): AudioNode | null {
+    if (bus === 'ambience') {
+      return muffled && this.#outsideAmbience
+        ? this.#outsideAmbience
+        : (this.#ambienceBus ?? this.#master);
+    }
+    return muffled && this.#outsideSfx ? this.#outsideSfx : (this.#sfxBus ?? this.#master);
   }
 
   #syncTransport(): void {
@@ -855,11 +1042,24 @@ export class GameAudio implements Disposable {
     void this.#context.resume().catch(() => {});
     this.#preloadTorpedoAudio(this.#context);
     this.#preloadImpactAudio(this.#context);
-    this.#startTrack('music');
-    this.#startTrack('water');
-    this.#startTrack('engine');
-    for (const cue of this.#pendingEffects) this.#playEffect(cue);
-    this.#pendingEffects.clear();
+    this.#preloadSubmarineAudio(this.#context);
+    this.#syncSubmarineMix();
+    this.#flushSubmarineEffects();
+  }
+
+  #preloadSubmarineAudio(context: AudioContext): void {
+    if (this.#submarinePreloaded) return;
+    this.#submarinePreloaded = true;
+    for (const cue of SUBMARINE_CUES) {
+      void this.#loadClip(context, cue).then((buffer) => {
+        this.#loads.delete(cue);
+        if (this.#context !== context) return;
+        if (buffer) this.#submarineBuffers.set(cue, buffer);
+        else this.#pendingEffects.delete(cue as SubmarineTransient);
+        this.#syncSubmarineMix();
+        this.#flushSubmarineEffects();
+      });
+    }
   }
 
   /** Preloads and decodes all 8 recorded torpedo clips once per AudioContext to prevent first-launch hitches. */
@@ -961,66 +1161,145 @@ export class GameAudio implements Disposable {
     }
   }
 
-  #select(slot: TrackSlot, cue: AudioCue | null): void {
-    const previous = this.#tracks[slot];
-    if (previous?.cue === cue || (!previous && !cue)) return;
-    if (previous) {
-      if (previous.voice && this.#context) {
-        const now = this.#context.currentTime;
-        previous.voice.gain.gain.setTargetAtTime(0, now, AUDIO_MIX.fadeS / 5);
-        previous.voice.source.stop(now + AUDIO_MIX.fadeS);
-      }
-      this.#forgetClip(previous.cue);
+  #syncSubmarineMix(): void {
+    const context = this.#context;
+    const navigation = this.#navigation;
+    const filter = this.#hullFilter;
+    if (!this.#playing || !context || !navigation || !filter) return;
+    const config = SUBMARINE_AUDIO;
+    const mix = config.perspective[this.#periscope ? 'periscope' : this.#perspective];
+    const immersion = this.#immersion;
+    const wet = Math.max(this.#listenerBlend, immersion * mix.depthShare);
+    const cutoff = mix.airHz * (mix.wetHz / mix.airHz) ** Math.max(this.#listenerBlend, immersion);
+    const now = context.currentTime;
+    if (Math.abs(cutoff - this.#hullCutoffHz) > this.#hullCutoffHz * AUDIO_MIX.blendEpsilon) {
+      this.#hullCutoffHz = cutoff;
+      filter.frequency.setTargetAtTime(cutoff, now, AUDIO_MIX.cutoffTimeS);
     }
-    this.#tracks[slot] = cue ? { cue, requested: false, voice: null } : null;
-    this.#startTrack(slot);
+
+    const surfaced = !isSubmergedPhase(this.#phase);
+    const surfaceShaft = clamp(this.#shaftSpeedMps / navigation.maxSpeedSurfacedMps, 0, 1);
+    const submergedShaft = clamp(this.#shaftSpeedMps / navigation.maxSpeedSubmergedMps, 0, 1);
+    const [minRate, maxRate] = config.propulsionRate;
+    const diesel = surfaced
+      ? Number(this.#powerOrdered)
+      : this.#phase === 'surfacing' || this.#shaftSpeedMps < config.minShaftSpeedMps
+        ? 0
+        : config.dieselCoastShare * (1 - immersion);
+    const electric = this.#electricRunning
+      ? config.electricNearSurfaceShare + (1 - config.electricNearSurfaceShare) * immersion
+      : 0;
+    const idle = config.propulsionIdleShare;
+
+    this.#syncSubmarineLoop(context, 'surface', mix.surface * (1 - wet));
+    this.#syncSubmarineLoop(context, 'submerged', mix.water * wet);
+    this.#syncSubmarineLoop(
+      context,
+      'diesel',
+      mix.hull * diesel * (idle + (1 - idle) * surfaceShaft),
+      minRate + (maxRate - minRate) * surfaceShaft,
+    );
+    this.#syncSubmarineLoop(
+      context,
+      'electric',
+      mix.hull * electric * (idle + (1 - idle) * submergedShaft),
+      minRate + (maxRate - minRate) * submergedShaft,
+    );
+    this.#syncSubmarineLoop(
+      context,
+      'propeller',
+      mix.propeller * submergedShaft * immersion,
+      minRate + (maxRate - minRate) * submergedShaft,
+    );
+    this.#syncSubmarineLoop(context, 'flood', mix.hull * this.#flood);
+    this.#syncSubmarineLoop(context, 'blow', mix.hull * this.#blow);
   }
 
-  #startTrack(slot: TrackSlot): void {
-    const track = this.#tracks[slot];
-    const context = this.#context;
-    if (!this.#playing || !context || !track || track.requested) return;
-    track.requested = true;
-    void this.#loadClip(context, track.cue).then((buffer) => {
-      if (this.#tracks[slot] !== track) return;
-      if (!buffer) {
-        if (track.cue === 'opening') this.#finishOpening();
-        return;
+  #syncSubmarineLoop(context: AudioContext, cue: SubmarineLoop, amount: number, rate = 1): void {
+    const config = SUBMARINE_AUDIO;
+    const requested = amount * AUDIO_CUES[cue].level;
+    const level = requested >= config.minGain ? requested : 0;
+    const now = context.currentTime;
+    const loop = this.#submarineLoops.get(cue);
+    if (!loop) {
+      const buffer = this.#submarineBuffers.get(cue);
+      if (level && buffer) {
+        const voice = this.#playVoice(context, cue, buffer, level, rate);
+        if (voice) this.#submarineLoops.set(cue, { voice, level, rate, retireTime: Infinity });
       }
-      track.voice = this.#playVoice(context, track.cue, buffer, () => {
-        if (this.#tracks[slot] === track && track.cue === 'opening') {
-          track.voice = null;
-          this.#finishOpening();
-        }
-      });
-    });
+      return;
+    }
+    if (level === 0 && now >= loop.retireTime) {
+      this.#submarineLoops.delete(cue);
+      loop.voice.source.stop();
+      this.#releaseVoice(loop.voice);
+      return;
+    }
+    if (Math.abs(loop.level - level) >= config.minGain || (level === 0 && loop.level !== 0)) {
+      loop.level = level;
+      loop.retireTime = level === 0 ? now + config.retireAfterS : Infinity;
+      loop.voice.gain.gain.setTargetAtTime(level, now, config.fadeTimeS);
+    }
+    if (Math.abs(loop.rate - rate) >= config.rateEpsilon) {
+      loop.rate = rate;
+      loop.voice.source.playbackRate.setTargetAtTime(rate, now, config.fadeTimeS);
+    }
   }
 
-  #finishOpening(): void {
-    this.#patrolling = true;
-    this.#select('music', 'patrol');
+  #cueRate(): number {
+    return 1 + (2 * this.#nextVariation() - 1) * SUBMARINE_AUDIO.cueRateVariation;
   }
 
-  #playEffect(cue: EffectCue): void {
-    if (!this.#unlocked && this.#enabled) this.#pendingEffects.add(cue);
+  #queueSubmarineEffect(cue: SubmarineTransient): void {
+    if (!this.#enabled || this.#submarineEffects.has(cue)) return;
+    if (!this.#submarinePreloaded || this.#loads.has(cue) || this.#submarineBuffers.has(cue)) {
+      this.#pendingEffects.add(cue);
+    }
+    this.#flushSubmarineEffects();
+  }
+
+  #cancelSubmarineEffect(cue: SubmarineTransient): void {
+    this.#pendingEffects.delete(cue);
+    const voice = this.#submarineEffects.get(cue);
+    if (voice) this.#fadeStopVoice(voice, SUBMARINE_AUDIO.cueReleaseS);
+  }
+
+  #flushSubmarineEffects(): void {
     const context = this.#context;
-    if (!this.#playing || !context) return;
-    const session = this.#session;
-    void this.#loadClip(context, cue).then((buffer) => {
-      if (this.#playing && this.#session === session && buffer)
-        this.#playVoice(context, cue, buffer);
-    });
+    if (!this.#playing || !context || !this.#pendingEffects.size) return;
+    const mix = SUBMARINE_AUDIO.perspective[this.#periscope ? 'periscope' : this.#perspective];
+    for (const cue of this.#pendingEffects) {
+      const buffer = this.#submarineBuffers.get(cue);
+      if (!buffer) continue;
+      this.#pendingEffects.delete(cue);
+      const voice = this.#playVoice(
+        context,
+        cue,
+        buffer,
+        AUDIO_CUES[cue].level * mix.hull,
+        this.#cueRate(),
+        () => {
+          this.#submarineEffects.delete(cue);
+        },
+        cue === 'hatch' ? SUBMARINE_AUDIO.hatchDelayS : 0,
+      );
+      if (voice) this.#submarineEffects.set(cue, voice);
+    }
   }
 
   #playVoice(
     context: AudioContext,
     cue: AudioCue,
     buffer: AudioBuffer,
+    level: number,
+    rate: number,
     onEnded?: () => void,
+    delayS = 0,
   ): Voice | null {
-    const master = this.#master;
-    if (!master) return null;
     const sound = AUDIO_CUES[cue];
+    const bus = busForCue(cue);
+    const target = bus === 'sfx' ? this.#hullFilter : this.#targetNode(bus, sound.muffled);
+    if (!target) return null;
     const source = context.createBufferSource();
     const gain = context.createGain();
     const voice: Voice = {
@@ -1033,13 +1312,16 @@ export class GameAudio implements Disposable {
     };
     source.buffer = buffer;
     source.loop = sound.loop;
-    gain.gain.setValueAtTime(0, context.currentTime);
-    gain.gain.setTargetAtTime(sound.level, context.currentTime, AUDIO_MIX.fadeS / 5);
+    source.playbackRate.value = rate;
+    const now = context.currentTime;
+    gain.gain.setValueAtTime(0, now);
+    const timeConstant = sound.loop ? SUBMARINE_AUDIO.fadeTimeS : AUDIO_MIX.fadeS / 5;
+    gain.gain.setTargetAtTime(level, now, timeConstant);
     source.connect(gain);
-    gain.connect(sound.muffled && this.#outside ? this.#outside : master);
+    gain.connect(target);
     source.addEventListener('ended', voice.onEnded, { once: true });
     this.#voices.add(voice);
-    source.start();
+    source.start(now + delayS);
     return voice;
   }
 
@@ -1087,9 +1369,10 @@ export class GameAudio implements Disposable {
     muffled = true,
     cutoffOverrideHz?: number,
     onDone?: () => void,
+    bus: AudioBus = 'sfx',
   ): Voice | null {
-    const master = this.#master;
-    if (!master) return null;
+    const target = this.#targetNode(bus, muffled);
+    if (!target) return null;
     const source = context.createBufferSource();
     const gain = context.createGain();
     const absorb = context.createBiquadFilter();
@@ -1117,7 +1400,7 @@ export class GameAudio implements Disposable {
       nodes.push(panner);
       tail = panner;
     }
-    tail.connect(muffled && this.#outside ? this.#outside : master);
+    tail.connect(target);
     const voice: Voice = {
       source,
       gain,
@@ -1154,7 +1437,22 @@ export class GameAudio implements Disposable {
       if (target === 0) return;
       const buffer = this.#navalBuffer(context, sound);
       if (!buffer) return;
-      amb.voice = this.#playSpatial(context, buffer, x, y, z, 0, refDistanceM, 0, 1, true, muffled);
+      amb.voice = this.#playSpatial(
+        context,
+        buffer,
+        x,
+        y,
+        z,
+        0,
+        refDistanceM,
+        0,
+        1,
+        true,
+        muffled,
+        undefined,
+        undefined,
+        'ambience',
+      );
       amb.level = 0;
       amb.x = x;
       amb.y = y;

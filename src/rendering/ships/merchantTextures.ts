@@ -355,8 +355,8 @@ function samplePlimsollMark(u: number, v: number): number {
   const ladderSpine = Math.abs(du - 0.75) < 0.05 && Math.abs(dv) < 0.36 ? 1 : 0;
   const rungs =
     du > 0.75 &&
-      du < 1.08 &&
-      (Math.abs(dv - 0.3) < 0.045 || Math.abs(dv) < 0.045 || Math.abs(dv + 0.3) < 0.045)
+    du < 1.08 &&
+    (Math.abs(dv - 0.3) < 0.045 || Math.abs(dv) < 0.045 || Math.abs(dv + 0.3) < 0.045)
       ? 1
       : 0;
   return Math.max(ring, bar, ladderSpine, rungs);

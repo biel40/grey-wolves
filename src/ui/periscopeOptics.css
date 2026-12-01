@@ -1,0 +1,268 @@
+/*
+ * Shared UBOAT-inspired Type VIIC periscope optical presentation
+ * (src/ui/periscopeOptics.ts + src/core/periscopeConfig.ts).
+ *
+ * Single source of truth used identically by:
+ *   1. The cinematic main menu intro (PERISCOPE_IDLE -> CINEMATIC_TRANSITION -> SUBMARINE_REVEAL)
+ *   2. The playable in-game attack periscope station
+ *
+ * Visual identity: pure deep-black surround (no decorative metallic bezel), generous
+ * circular exit pupil, smooth natural peripheral light falloff, sharp readable center,
+ * and razor-thin dark engraved Kriegsmarine Zeiss Strichplatte markings.
+ */
+
+.periscope-optics {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  contain: layout style;
+}
+
+/* Circular exit-pupil optical aperture seated in pure deep black. */
+.periscope-aperture {
+  position: absolute;
+  left: var(--po-cx, 50%);
+  top: var(--po-cy, 50%);
+  width: var(--po-diameter, 86vmin);
+  height: var(--po-diameter, 86vmin);
+  border-radius: 50%;
+  overflow: hidden;
+  transform: translate(-50%, -50%);
+  /* Pure deep-black viewport surround without any decorative metallic ring or glowing bezel.
+     Deliberately no `will-change: transform`: the iris animates its real diameter (repainted
+     crisply each frame) instead of GPU-magnifying a rasterized bitmap — see the iris rules. */
+  box-shadow:
+    0 0 0 260vmax var(--po-surround, #000),
+    inset 0 0 2.6vmin 0.65vmin rgb(0 0 0 / 0.94);
+}
+
+/* Natural optical peripheral light falloff & soft exit-pupil rim feathering. */
+.periscope-lens-falloff {
+  position: absolute;
+  inset: -1px;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(
+    circle at 50% 50%,
+    transparent 0%,
+    transparent var(--po-vignette-start, 56%),
+    rgb(2 5 8 / calc(var(--po-vignette-alpha, 0.24) * 0.42)) 78%,
+    rgb(1 3 5 / calc(var(--po-vignette-alpha, 0.24) * 0.85)) var(--po-edge-feather, 95%),
+    rgb(0 0 0 / 0.96) 100%
+  );
+  transition: opacity 0.24s ease;
+}
+
+/* Subtle cold North Atlantic Zeiss optical glass tint & restrained upper meniscus sheen. */
+.periscope-lens-glass {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      circle at 50% 50%,
+      rgb(154 180 192 / calc(var(--po-tint-alpha, 0.04) * 0.45)) 0%,
+      rgb(122 152 166 / var(--po-tint-alpha, 0.04)) 62%,
+      rgb(16 30 38 / calc(var(--po-tint-alpha, 0.04) * 1.45)) 92%,
+      transparent 100%
+    ),
+    radial-gradient(
+      ellipse 52% 20% at 34% 12%,
+      rgb(212 228 236 / var(--po-imperfection-alpha, 0.08)) 0%,
+      rgb(212 228 236 / calc(var(--po-imperfection-alpha, 0.08) * 0.25)) 48%,
+      transparent 78%
+    ),
+    radial-gradient(
+      ellipse 34% 12% at 68% 88%,
+      rgb(172 194 204 / calc(var(--po-imperfection-alpha, 0.08) * 0.42)) 0%,
+      transparent 72%
+    );
+  transition: opacity 0.24s ease;
+}
+
+/* ---------- Resolution-independent SVG engraved Zeiss Strichplatte ---------- */
+
+.periscope-reticle {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  opacity: var(--po-reticle-opacity, 0.86);
+  transition: opacity 0.22s ease;
+}
+
+.periscope-reticle .po-hair,
+.periscope-reticle .po-fine,
+.periscope-reticle .po-major,
+.periscope-reticle .po-stub {
+  fill: none;
+  stroke: var(--po-ink, rgb(6 10 12));
+  vector-effect: non-scaling-stroke;
+  shape-rendering: geometricPrecision;
+}
+
+.periscope-reticle .po-hair {
+  stroke-width: var(--po-hairline-w, 0.95px);
+  opacity: 0.88;
+  filter: drop-shadow(0 0 0.55px rgb(208 220 226 / 0.22));
+}
+
+.periscope-reticle .po-fine {
+  stroke-width: var(--po-fine-w, 0.72px);
+  opacity: 0.74;
+}
+
+.periscope-reticle .po-major {
+  stroke-width: var(--po-major-w, 0.95px);
+  opacity: 0.88;
+  filter: drop-shadow(0 0 0.45px rgb(208 220 226 / 0.18));
+}
+
+.periscope-reticle .po-stub {
+  stroke-width: var(--po-stub-w, 2.15px);
+  stroke-linecap: butt;
+  opacity: 0.94;
+  filter: drop-shadow(0 0 0.55px rgb(208 220 226 / 0.16));
+}
+
+.periscope-reticle .po-label {
+  fill: var(--po-ink, rgb(6 10 12));
+  font-family: var(--font-instrument);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  opacity: 0.86;
+  filter: drop-shadow(0 0 0.45px rgb(208 220 226 / 0.26));
+}
+
+.periscope-reticle .po-bearing-label {
+  font-size: 16.5px;
+}
+
+.periscope-reticle .po-stadia-label {
+  font-size: 17px;
+}
+
+.periscope-reticle .po-lower-label {
+  font-size: 16.5px;
+}
+
+.periscope-reticle .po-micro-label {
+  font-size: 13.5px;
+  opacity: 0.78;
+}
+
+.periscope-reticle .po-mag-label {
+  font-size: 14.5px;
+}
+
+.periscope-reticle .po-mag-sep,
+.periscope-reticle .po-mag-step {
+  opacity: 0.56;
+}
+
+.periscope-reticle .po-mag-step.is-active {
+  opacity: 0.98;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Night/emergency illumination: subtly tint etched glass markings so they remain legible in dark seas. */
+.ui-layer[data-illumination='night'] .periscope-reticle .po-hair,
+.ui-layer[data-illumination='night'] .periscope-reticle .po-fine,
+.ui-layer[data-illumination='night'] .periscope-reticle .po-major,
+.ui-layer[data-illumination='night'] .periscope-reticle .po-stub {
+  stroke: rgb(14 8 8 / 0.92);
+  filter: drop-shadow(0 0 0.7px rgb(192 84 68 / 0.34));
+}
+
+.ui-layer[data-illumination='night'] .periscope-reticle .po-label {
+  fill: rgb(16 8 8 / 0.92);
+  filter: drop-shadow(0 0 0.7px rgb(192 84 68 / 0.36));
+}
+
+/* ---------- Optical shutter (gameplay mast state & cinematic blackout peak) ---------- */
+
+.periscope-shutter {
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  background: rgb(2 4 6 / 1);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.32s ease;
+}
+
+.periscope-optics[data-shutter='partial'] .periscope-shutter {
+  opacity: 0.56;
+}
+
+.periscope-optics[data-shutter='closed'] .periscope-shutter {
+  opacity: 0.98;
+}
+
+/* ---------- Cinematic iris transitions ----------
+   The iris animates the aperture's real diameter, never `transform: scale()`. Scaling the
+   aperture magnified its rasterized rim shadow and its 260vmax surround (a layer far beyond
+   GPU texture limits, rasterized at reduced resolution) up to 3.8x, which swept a soft,
+   low-resolution dark smear across the exterior reveal. One absolutely positioned element
+   with `contain` on the root keeps the per-frame layout cost negligible. */
+
+.periscope-optics[data-iris='closing'] .periscope-aperture {
+  width: 0;
+  height: 0;
+  transition:
+    width 0.42s cubic-bezier(0.55, 0.05, 0.75, 0.25),
+    height 0.42s cubic-bezier(0.55, 0.05, 0.75, 0.25);
+}
+
+.periscope-optics[data-iris='closing'] .periscope-reticle,
+.periscope-optics[data-iris='closing'] .periscope-lens-falloff,
+.periscope-optics[data-iris='closing'] .periscope-lens-glass {
+  opacity: 0;
+}
+
+.periscope-optics[data-iris='closing'] .periscope-shutter {
+  opacity: 1;
+  transition: opacity 0.22s ease-in 0.14s;
+}
+
+/* 170vmax clears the viewport diagonal (~141vmax) even with an offset aperture centre. */
+.periscope-optics[data-iris='expanding'] .periscope-aperture {
+  width: 170vmax;
+  height: 170vmax;
+  opacity: 0;
+  transition:
+    width 1.28s cubic-bezier(0.22, 0.88, 0.3, 1),
+    height 1.28s cubic-bezier(0.22, 0.88, 0.3, 1),
+    opacity 0.52s ease 0.68s;
+}
+
+.periscope-optics[data-iris='expanding'] .periscope-reticle,
+.periscope-optics[data-iris='expanding'] .periscope-lens-falloff,
+.periscope-optics[data-iris='expanding'] .periscope-lens-glass {
+  opacity: 0;
+}
+
+.periscope-optics[data-iris='expanding'] .periscope-shutter {
+  opacity: 0;
+  transition: opacity 0.14s ease-out;
+}
+
+.periscope-optics[data-iris='hidden'] {
+  display: none;
+}
+
+/* ---------- Reduced motion ---------- */
+
+.periscope-optics.is-reduced-motion *,
+.periscope-optics.is-reduced-motion {
+  transition-duration: 1ms !important;
+  transition-delay: 0s !important;
+  animation-duration: 1ms !important;
+  animation-delay: 0s !important;
+}

@@ -8,6 +8,8 @@ export interface UiPreferences {
   /** Communications log opacity in [0.3, 1]. */
   readonly logOpacity: number;
   readonly logCollapsed: boolean;
+  /** Show contextual keyboard shortcut hints along the bottom of the HUD. */
+  readonly showHints: boolean;
 }
 
 export const UI_STORAGE_KEY = 'grey-wolves.ui.v1';
@@ -17,6 +19,7 @@ export const DEFAULT_UI_PREFERENCES: UiPreferences = Object.freeze({
   uiVolume: 0.6,
   logOpacity: 0.88,
   logCollapsed: false,
+  showHints: true,
 });
 
 function clamp(value: unknown, min: number, max: number, fallback: number): number {
@@ -36,6 +39,7 @@ export function readUiPreferences(storage: Storage | null): UiPreferences {
       uiVolume: clamp(raw?.uiVolume, 0, 1, d.uiVolume),
       logOpacity: clamp(raw?.logOpacity, 0.3, 1, d.logOpacity),
       logCollapsed: typeof raw?.logCollapsed === 'boolean' ? raw.logCollapsed : d.logCollapsed,
+      showHints: typeof raw?.showHints === 'boolean' ? raw.showHints : d.showHints,
     };
   } catch {
     return DEFAULT_UI_PREFERENCES;
@@ -46,6 +50,7 @@ export function readUiPreferences(storage: Storage | null): UiPreferences {
 export class UiPreferenceStore {
   #value: UiPreferences;
   readonly #storage: Storage | null;
+  readonly #listeners = new Set<(prefs: UiPreferences) => void>();
 
   constructor(storage: Storage | null) {
     this.#storage = storage;
@@ -56,13 +61,37 @@ export class UiPreferenceStore {
     return this.#value;
   }
 
-  update(patch: Partial<UiPreferences>): void {
-    this.#value = { ...this.#value, ...patch };
-    try {
-      this.#storage?.setItem(UI_STORAGE_KEY, JSON.stringify(this.#value));
-    } catch {
-      // Preferences still apply for this session when storage is blocked.
+  subscribe(listener: (prefs: UiPreferences) => void): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  update(patch: Partial<UiPreferences>, options?: { readonly persist?: boolean }): void {
+    const d = this.#value;
+    const next: UiPreferences = {
+      illumination:
+        patch.illumination !== undefined
+          ? patch.illumination === 'night'
+            ? 'night'
+            : 'standard'
+          : d.illumination,
+      uiVolume: patch.uiVolume !== undefined ? clamp(patch.uiVolume, 0, 1, d.uiVolume) : d.uiVolume,
+      logOpacity:
+        patch.logOpacity !== undefined
+          ? clamp(patch.logOpacity, 0.3, 1, d.logOpacity)
+          : d.logOpacity,
+      logCollapsed: patch.logCollapsed !== undefined ? Boolean(patch.logCollapsed) : d.logCollapsed,
+      showHints: patch.showHints !== undefined ? Boolean(patch.showHints) : d.showHints,
+    };
+    this.#value = next;
+    if (options?.persist ?? true) {
+      try {
+        this.#storage?.setItem(UI_STORAGE_KEY, JSON.stringify(this.#value));
+      } catch {
+        // Preferences still apply for this session when storage is blocked.
+      }
     }
+    for (const listener of this.#listeners) listener(this.#value);
   }
 }
 

@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.ts';
 import { DEFAULT_BATHYMETRY_CONFIG, type BathymetryConfig } from '../simulation/bathymetry.ts';
 import { DEFAULT_SUBMARINE_CONFIG } from '../simulation/config.ts';
 import { createDiveDynamics } from '../simulation/diving.ts';
@@ -24,9 +25,13 @@ export interface Scenario {
  */
 export const TRAINING_SCENARIO: Scenario = Object.freeze({
   id: 'training-m1',
-  title: 'Naval Sandbox — North Atlantic',
-  summary:
-    'Free navigation and naval testing sandbox. Inspect the Type VIIC and merchant freighter with Free Roam (C), open the outer torpedo doors (G), fire bow test torpedoes (T) or stern Tube V (R).',
+  // Player-facing text follows the active language (read when a patrol is built).
+  get title(): string {
+    return t('scenario.training.title');
+  },
+  get summary(): string {
+    return t('scenario.training.summary');
+  },
   initialSubmarine: Object.freeze({
     positionM: Object.freeze({ x: 0, z: 0 }),
     headingDeg: 90,

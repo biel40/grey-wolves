@@ -1,0 +1,32 @@
+# Submarine audio credits
+
+The patrol uses edited recordings from the sources below. Runtime files are mono MP3 under
+`public/assets/audio/sfx/submarine/`. The lossless archive masters are available at the archive links
+and are kept outside the production asset tree. USC's [Gold Tape collection](https://archive.org/details/GOLD_TAPE_45_Submarine_Effects)
+and [Sunset Editorial boat collection](https://archive.org/details/SSE_Library_BOATS) identify these as
+professional archival sound effects. The provenance of individual effects does not establish a recording
+aboard a Type VIIC.
+
+| Runtime file | Original filename and source | Author or archive | License | Modifications |
+| --- | --- | --- | --- | --- |
+| `alarm.mp3` | [G45-15-Hornlike Sub Alarm.wav](https://freesound.org/people/craigsmith/sounds/438717/) | USC Cinema Gold Library, digitized by Craig Smith | [CC0 1.0][cc0] | Horn bursts excerpted, filtered and faded |
+| `hatch.mp3` | [G45-30-Submarine Hatch Opening.wav](https://freesound.org/people/craigsmith/sounds/438732/) | USC Cinema Gold Library, digitized by Craig Smith | [CC0 1.0][cc0] | Mechanism excerpt with closure assembled from recorded latch and metal impacts |
+| `valve.mp3` | [S28-20 Submarine ballast release.wav](https://freesound.org/people/craigsmith/sounds/675792/) | Sunset Editorial / USC Cinema, digitized by Craig Smith | [CC0 1.0][cc0] | Vent opening excerpt, filtered and faded |
+| `motor-start.mp3` | [G45-26-Submarine Motor Start Up.wav](https://freesound.org/people/craigsmith/sounds/438728/) | USC Cinema Gold Library, digitized by Craig Smith | [CC0 1.0][cc0] | Startup transient excerpted and tapered |
+| `electric.mp3` | [G45-20-Submarine Motor Underwater.wav](https://freesound.org/people/craigsmith/sounds/438722/) | USC Cinema Gold Library, digitized by Craig Smith | [CC0 1.0][cc0] | Steady section filtered and crossfaded at its loop seam |
+| `propeller.mp3` | [S34-28 Submarine propeller under water.wav](https://freesound.org/people/craigsmith/sounds/675797/) | Sunset Editorial / USC Cinema, digitized by Craig Smith | [CC0 1.0][cc0] | Rumble filtered and crossfaded at its loop seam |
+| `ballast-blow.mp3` | [S29-02 Submarine ballast tubes blowing out.wav](https://freesound.org/people/craigsmith/sounds/675795/) | Sunset Editorial / USC Cinema, digitized by Craig Smith | [CC0 1.0][cc0] | Sustained compressed-air section filtered and crossfaded at its loop seam |
+| `submerged.mp3` | [Underwater sound of a river.mp3](https://commons.wikimedia.org/wiki/File:Underwater_sound_of_a_river.mp3) | Thomas Bresson | [CC BY 4.0][by4] | Excerpt downmixed, filtered and crossfaded at its loop seam |
+| `ballast-flood.mp3` | [Underwater sound of a river.mp3](https://commons.wikimedia.org/wiki/File:Underwater_sound_of_a_river.mp3) and [UnderWater.wav](https://freesound.org/people/Sclolex/sounds/261002/) | Thomas Bresson and Sclolex | [CC BY 4.0][by4] and [CC0 1.0][cc0] | Recorded flow mixed with compressed-air bubbles from the public HQ preview, filtered and crossfaded |
+| `surface.mp3` | [Oceanwavescrushing.ogg](https://commons.wikimedia.org/wiki/File:Oceanwavescrushing.ogg) and [WIND_Steady wind_CS_USC.wav](https://archive.org/details/SSE_Library_WIND) | Luftrum and Sunset Editorial / USC Cinema, digitized by Craig Smith | [CC BY 3.0][by3] and [CC0 1.0][cc0] | Ocean field recording downmixed, layered with wind and crossfaded at its loop seam |
+| `diesel.mp3` | [WWS H.C.rstedenginerunning.ogg](https://commons.wikimedia.org/wiki/File:WWS_H.C.rstedenginerunning.ogg) | Work With Sounds / Torsten Nilsson | [CC BY 4.0][by4] | Stationary excerpt of the 1933 diesel run downmixed, filtered and crossfaded at its loop seam |
+| `hull-creak.mp3`, `hull-deform.mp3` | [Stereotypical sinking submarine sound (NO REVERB).aif](https://freesound.org/people/Ubehag/sounds/232021/) | Ubehag | [CC0 1.0][cc0] | Two excerpts from the public HQ preview of the 2014 designed steel-stress effect, downmixed, filtered and faded |
+| `hull-collapse.mp3` | [Stereotypical sinking submarine sound (NO REVERB).aif](https://freesound.org/people/Ubehag/sounds/232021/) and [Underwater sound of a river.mp3](https://commons.wikimedia.org/wiki/File:Underwater_sound_of_a_river.mp3) | Ubehag and Thomas Bresson | [CC0 1.0][cc0] and [CC BY 4.0][by4] | Short steel-and-water collapse edit, layered, pitched down and faded |
+
+Freesound requires login to download the master files `Stereotypical sinking submarine sound (NO REVERB).aif`
+and `UnderWater.wav`. The two respective runtime edits use the uploader's publicly playable HQ MP3.
+The [U-Boat Aces collection](https://www.uboataces.com/ref-submarine-sounds.shtml) was an artistic reference.
+
+[cc0]: https://creativecommons.org/publicdomain/zero/1.0/
+[by3]: https://creativecommons.org/licenses/by/3.0/
+[by4]: https://creativecommons.org/licenses/by/4.0/

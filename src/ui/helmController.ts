@@ -1,5 +1,6 @@
 import type { ActionSource, EngineOrderAction, HelmAction } from '../core/input/actions.ts';
 import { ENGINE_ORDER_ACTIONS, HELM_ACTIONS } from '../core/input/actions.ts';
+import { t } from '../i18n/index.ts';
 import { isSubmergedPhase } from '../simulation/diving.ts';
 import type { SubmarineConfig } from '../simulation/config.ts';
 import { clamp, normalizeHeadingDeg } from '../simulation/math.ts';
@@ -30,17 +31,31 @@ export interface EngineOrder {
 
 /** Telegraph positions, astern full to ahead flank (provisional balance values). */
 export const ENGINE_ORDERS: readonly EngineOrder[] = Object.freeze([
-  { action: 'engineAsternFull', label: 'Full astern', mark: 'FULL', fraction: -1 },
-  { action: 'engineAsternStandard', label: 'Standard astern', mark: 'STD', fraction: -0.75 },
-  { action: 'engineAsternHalf', label: 'Half astern', mark: '½', fraction: -0.5 },
-  { action: 'engineAsternSlow', label: 'Slow astern', mark: 'SLOW', fraction: -0.25 },
-  { action: 'engineStop', label: 'All stop', mark: 'STOP', fraction: 0 },
-  { action: 'engineAheadSlow', label: 'Ahead slow', mark: 'SLOW', fraction: 0.2 },
-  { action: 'engineAheadHalf', label: 'Ahead half', mark: '½', fraction: 0.4 },
-  { action: 'engineAheadStandard', label: 'Ahead standard', mark: 'STD', fraction: 0.6 },
-  { action: 'engineAheadFull', label: 'Ahead full', mark: 'FULL', fraction: 0.8 },
-  { action: 'engineAheadFlank', label: 'Ahead flank', mark: 'FLANK', fraction: 1 },
+  engineOrder('engineAsternFull', -1),
+  engineOrder('engineAsternStandard', -0.75),
+  engineOrder('engineAsternHalf', -0.5),
+  engineOrder('engineAsternSlow', -0.25),
+  engineOrder('engineStop', 0),
+  engineOrder('engineAheadSlow', 0.2),
+  engineOrder('engineAheadHalf', 0.4),
+  engineOrder('engineAheadStandard', 0.6),
+  engineOrder('engineAheadFull', 0.8),
+  engineOrder('engineAheadFlank', 1),
 ]);
+
+/** Label and engraving are read through `t()` so they follow the active language. */
+function engineOrder(action: EngineOrderAction, fraction: number): EngineOrder {
+  return Object.freeze({
+    action,
+    fraction,
+    get label(): string {
+      return t(`engine.${action}`);
+    },
+    get mark(): string {
+      return t(`engineMark.${action}`);
+    },
+  });
+}
 
 /** Ordered speed of a telegraph position, m/s. */
 export function engineOrderSpeedMps(order: EngineOrder, config: SubmarineConfig): number {

@@ -1,3 +1,4 @@
+import { t as tr } from '../i18n/index.ts';
 import type { SubmarineConfig } from '../simulation/config.ts';
 import { arcPath, pointerAngleDeg, polar, setTip, svg, unwrapDeg } from './components.ts';
 import { setText } from './dom.ts';
@@ -140,7 +141,12 @@ export interface CompassCallbacks {
   readonly onOrderHeading: (headingDeg: number) => void;
 }
 
-const COMPASS_LABELS: Readonly<Record<number, string>> = { 0: 'N', 90: 'E', 180: 'S', 270: 'W' };
+const COMPASS_LABEL_KEYS = { 0: 'dir.n', 90: 'dir.e', 180: 'dir.s', 270: 'dir.w' } as const;
+
+function compassLabel(deg: number): string | undefined {
+  const key = COMPASS_LABEL_KEYS[deg as keyof typeof COMPASS_LABEL_KEYS];
+  return key ? tr(key) : undefined;
+}
 
 export class CompassInstrument {
   readonly element: HTMLElement;
@@ -155,16 +161,13 @@ export class CompassInstrument {
   #lastOrder = Number.NaN;
 
   constructor(callbacks: CompassCallbacks, signal: AbortSignal) {
-    const { root, dial } = createShell('heading', 'Course');
+    const { root, dial } = createShell('heading', tr('instr.course'));
     this.element = root;
     this.#dial = dial;
-    dial.setAttribute('aria-label', 'Ordered heading (drag or use arrow keys)');
+    dial.setAttribute('aria-label', tr('instr.courseAria'));
     dial.setAttribute('aria-valuemin', '0');
     dial.setAttribute('aria-valuemax', '359');
-    setTip(
-      root,
-      'Compass: needle = actual heading, brass marker = ordered course. Drag to order a course.',
-    );
+    setTip(root, tr('instr.courseTip'));
 
     for (let deg = 0; deg < 360; deg += 5) {
       const major = deg % 30 === 0;
@@ -183,11 +186,11 @@ export class CompassInstrument {
           {
             x: p.x,
             y: p.y,
-            class: COMPASS_LABELS[deg] ? 'dial-text' : 'dial-text dial-text-small',
+            class: compassLabel(deg) ? 'dial-text' : 'dial-text dial-text-small',
           },
           dial,
         );
-        text.textContent = COMPASS_LABELS[deg] ?? String(deg / 10).padStart(2, '0');
+        text.textContent = compassLabel(deg) ?? String(deg / 10).padStart(2, '0');
       }
     }
     this.#drag = svg('line', { x1: 0, y1: 0, x2: 0, y2: -50, class: 'drag-marker' }, dial);
@@ -197,7 +200,7 @@ export class CompassInstrument {
     this.#needle = needle(dial, 44);
     svg('circle', { r: 4.2, class: 'hub' }, dial);
 
-    this.#readout = createReadout('HDG');
+    this.#readout = createReadout(tr('instr.courseTag'));
     root.append(this.#readout.root);
 
     bindDialDrag(
@@ -248,7 +251,10 @@ export class CompassInstrument {
       this.#dial.setAttribute('aria-valuenow', String(order));
     }
     this.#readout.order.hidden = value === order;
-    this.#dial.setAttribute('aria-valuetext', `Ordered ${format(order)}, heading ${format(value)}`);
+    this.#dial.setAttribute(
+      'aria-valuetext',
+      tr('instr.courseValue', { order: format(order), value: format(value) }),
+    );
     this.#lastValue = value;
     this.#lastOrder = order;
   }
@@ -284,16 +290,13 @@ export class TelegraphInstrument {
 
   constructor(config: SubmarineConfig, callbacks: TelegraphCallbacks, signal: AbortSignal) {
     this.#config = config;
-    const { root, dial } = createShell('speed', 'Engine telegraph');
+    const { root, dial } = createShell('speed', tr('instr.telegraph'));
     this.element = root;
     this.#dial = dial;
-    dial.setAttribute('aria-label', 'Engine order (click a sector or use arrow keys)');
+    dial.setAttribute('aria-label', tr('instr.telegraphAria'));
     dial.setAttribute('aria-valuemin', '0');
     dial.setAttribute('aria-valuemax', String(ENGINE_ORDERS.length - 1));
-    setTip(
-      root,
-      'Engine telegraph: brass lever = ordered, red pointer = actual speed. Keys 0-5 ahead, 6-9 astern.',
-    );
+    setTip(root, tr('instr.telegraphTip'));
 
     const step = (2 * TELEGRAPH_SWEEP_DEG) / (ENGINE_ORDERS.length - 1);
     ENGINE_ORDERS.forEach((order, index) => {
@@ -336,13 +339,13 @@ export class TelegraphInstrument {
       { x: -15, y: 30, class: 'dial-text dial-text-tiny sector-astern-text' },
       dial,
     );
-    astern.textContent = 'ASTERN';
+    astern.textContent = tr('instr.astern');
     const ahead = svg(
       'text',
       { x: 15, y: 30, class: 'dial-text dial-text-tiny sector-ahead-text' },
       dial,
     );
-    ahead.textContent = 'AHEAD';
+    ahead.textContent = tr('instr.ahead');
     svg(
       'path',
       { d: arcPath(52.5, -TELEGRAPH_SWEEP_DEG, 0), class: 'zone zone-alert', 'stroke-width': 1.5 },
@@ -360,7 +363,7 @@ export class TelegraphInstrument {
     svg('path', { d: 'M-2.2 2L-1.6 -44L0 -48L1.6 -44L2.2 2Z' }, this.#lever);
     svg('circle', { r: 5, class: 'hub' }, dial);
 
-    this.#readout = createReadout('KN');
+    this.#readout = createReadout(tr('instr.speedTag'));
     root.append(this.#readout.root);
 
     dial.addEventListener(
@@ -409,7 +412,7 @@ export class TelegraphInstrument {
       this.#dial.setAttribute('aria-valuenow', String(Math.round(this.#orderPosition)));
       this.#dial.setAttribute(
         'aria-valuetext',
-        `${Number.isInteger(this.#orderPosition) && nearest ? nearest.label : 'Ordered'} ${format(orderUnits)}`,
+        `${Number.isInteger(this.#orderPosition) && nearest ? nearest.label : tr('instr.ordered')} ${format(orderUnits)}`,
       );
     }
     this.#readout.order.hidden = valueUnits === orderUnits;
@@ -472,18 +475,15 @@ export class DepthGaugeInstrument {
     presets: HTMLElement,
     signal: AbortSignal,
   ) {
-    const { root, dial } = createShell('depth', 'Depth · m');
+    const { root, dial } = createShell('depth', tr('instr.depth'));
     this.element = root;
     this.#dial = dial;
     const scaleMax = depthScaleMaxM(config.maxDepthM);
     this.#scaleMaxM = scaleMax;
-    dial.setAttribute('aria-label', 'Ordered depth (drag, or arrow keys to step)');
+    dial.setAttribute('aria-label', tr('instr.depthAria'));
     dial.setAttribute('aria-valuemin', '0');
     dial.setAttribute('aria-valuemax', String(config.maxDepthM));
-    setTip(
-      root,
-      'Depth gauge (keel depth): needle = actual, brass marker = ordered. Green = periscope depth, amber/red = approaching test depth.',
-    );
+    setTip(root, tr('instr.depthTip'));
 
     const zone = (from: number, to: number, cls: string): void => {
       svg(
@@ -525,7 +525,7 @@ export class DepthGaugeInstrument {
       }
     }
     const unit = svg('text', { x: 0, y: 26, class: 'dial-text dial-text-small' }, dial);
-    unit.textContent = 'METER';
+    unit.textContent = tr('instr.depthUnit');
 
     this.#drag = svg('line', { x1: 0, y1: 0, x2: 0, y2: -50, class: 'drag-marker' }, dial);
     this.#drag.style.display = 'none';
@@ -534,7 +534,7 @@ export class DepthGaugeInstrument {
     this.#needle = needle(dial, 43);
     svg('circle', { r: 4.2, class: 'hub' }, dial);
 
-    this.#readout = createReadout('DEPTH');
+    this.#readout = createReadout(tr('instr.depthTag'));
     root.append(this.#readout.root, presets);
 
     bindDialDrag(
@@ -578,7 +578,10 @@ export class DepthGaugeInstrument {
       this.#dial.setAttribute('aria-valuenow', String(order));
     }
     this.#readout.order.hidden = value === order;
-    this.#dial.setAttribute('aria-valuetext', `Ordered ${format(order)}, depth ${format(value)}`);
+    this.#dial.setAttribute(
+      'aria-valuetext',
+      tr('instr.depthValue', { order: format(order), value: format(value) }),
+    );
     this.#lastValue = value;
     this.#lastOrder = order;
   }

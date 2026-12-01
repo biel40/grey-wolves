@@ -785,7 +785,7 @@ export class NavalEffects implements Disposable {
         this.#spray,
         K_EXPLOSION + 8,
         index,
-        sprayTotal * 0.92 * curtainT,
+        sprayTotal * 0.6 * curtainT,
         ex.curtain,
       );
     }
@@ -821,7 +821,7 @@ export class NavalEffects implements Disposable {
 
     // Phase 1-2: Intense incandescent breach detonation fireball breaking through the water base.
     if (this.#layers.fire) {
-      const fireT = clamp(t / (0.68 * stretch), 0, 1);
+      const fireT = clamp(t / (0.95 * stretch), 0, 1);
       ex.fire = this.#queueUpTo(
         this.#fire,
         K_EXPLOSION,
@@ -1032,7 +1032,7 @@ export class NavalEffects implements Disposable {
     const apex = cfg.plumeHeightM * ex.scale * (ex.deep ? 0.24 : 1);
     const radius = cfg.plumeRadiusM * ex.scale * (ex.deep ? 1.6 : 1);
     if (ex.ageS > plumeFallS(ex.scale) * 2.2 + 2.2) return;
-    const lean = ex.deep ? 0 : 0.14;
+    const lean = ex.deep ? 0 : 0.04;
 
     // 1. Dense opaque main water column core.
     this.#plumes.push(
@@ -1055,8 +1055,8 @@ export class NavalEffects implements Disposable {
       ex.y,
       ex.z + ex.outZ * radius * 0.3,
       ex.ageS * 1.1,
-      apex * 0.38,
-      radius * 2.45,
+      apex * 0.26,
+      radius * 1.5,
       ex.seed + 1.9,
       PLUME_SHELL_DOME,
       glow * 1.15,
@@ -1066,7 +1066,7 @@ export class NavalEffects implements Disposable {
 
     // 3. Asymmetric angled branching water jets (scaled cleanly by graphics quality).
     if (!ex.deep) {
-      const jetCount = this.#quality >= 0.9 ? 6 : this.#quality >= 0.6 ? 3 : 2;
+      const jetCount = this.#quality >= 0.9 ? 4 : 2;
       for (let j = 0; j < jetCount; j++) {
         const h1 = fractSin(ex.seed * 13.7 + j * 4.31);
         const h2 = fractSin(ex.seed * 29.3 + j * 7.17);
@@ -1075,16 +1075,16 @@ export class NavalEffects implements Disposable {
         const jDirX = Math.cos(angle) * 0.72 + ex.outX * 0.64;
         const jDirZ = Math.sin(angle) * 0.72 + ex.outZ * 0.64;
         const jLen = Math.hypot(jDirX, jDirZ) || 1;
-        const jetLean = 0.28 + h2 * 0.32;
+        const jetLean = 0.05 + h2 * 0.07;
         const jetApex = apex * (0.7 + h1 * 0.38);
         const jetRadius = radius * (0.52 + h2 * 0.24);
         const jetDelay = j * 0.025;
         const jetAge = Math.max(0, ex.ageS - jetDelay);
         if (jetAge > 0.001) {
           this.#plumes.push(
-            ex.x + (jDirX / jLen) * radius * 0.55,
+            ex.x + (jDirX / jLen) * radius * 0.35,
             ex.y,
-            ex.z + (jDirZ / jLen) * radius * 0.55,
+            ex.z + (jDirZ / jLen) * radius * 0.35,
             jetAge,
             jetApex,
             jetRadius,
@@ -1105,12 +1105,12 @@ export class NavalEffects implements Disposable {
       ex.z,
       Math.max(0, ex.ageS * 0.9 - 0.04),
       apex * 1.0,
-      radius * 1.34,
+      radius * 1.08,
       ex.seed + 11.7,
       PLUME_SHELL_CURTAIN,
       glow * 0.55,
-      ex.outX * lean * 1.55,
-      ex.outZ * lean * 1.55,
+      ex.outX * lean,
+      ex.outZ * lean,
     );
   }
 
@@ -1274,21 +1274,21 @@ export class NavalEffects implements Disposable {
     let side: number;
     if (kind === K_EXPLOSION) {
       // Massive burst of water clumps & jets erupting around the column base.
-      const r = this.#cfg.plumeRadiusM * s * Math.sqrt(Math.random()) * 1.05;
+      const r = this.#cfg.plumeRadiusM * s * Math.sqrt(Math.random()) * 0.8;
       out.set(ex.x + ca * r, ex.y + Math.random() * 2.2, ex.z + sa * r);
       const apex = this.#cfg.plumeHeightM * s * (ex.deep ? 0.25 : 1);
       up = Math.sqrt(2 * g * apex) * (0.22 + 0.72 * Math.random() ** 0.75);
-      side = (2.2 + Math.random() * 7.2) * Math.sqrt(s);
+      side = (0.8 + Math.random() * 2.6) * Math.sqrt(s);
     } else {
       // Heavy falling water curtains peeling outward as the massive crown collapses.
       const apex = this.#cfg.plumeHeightM * s;
       const h = apex * (0.22 + 0.68 * Math.random());
-      const r = this.#cfg.plumeRadiusM * s * (1.1 + Math.random() * 1.55);
+      const r = this.#cfg.plumeRadiusM * s * (0.85 + Math.random() * 0.6);
       out.set(ex.x + ca * r, ex.y + h, ex.z + sa * r);
       up = -1.5 + Math.random() * 4.5;
-      side = (1.6 + Math.random() * 5.2) * Math.sqrt(s);
+      side = (0.6 + Math.random() * 2.0) * Math.sqrt(s);
     }
-    const lean = up * 0.14;
+    const lean = up * 0.04;
     p.direction.set(ca * side + ex.outX * lean, up, sa * side + ex.outZ * lean);
     const height = out.y - ex.y;
     p.lifeTime = ballisticLandingS(up, height, g);
@@ -1323,7 +1323,7 @@ export class NavalEffects implements Disposable {
       const v0 = Math.sqrt(2 * g * apex);
       const top = Math.max(2, Math.min(apex, v0 * ex.ageS - 0.5 * g * ex.ageS * ex.ageS));
       const a = Math.random() * Math.PI * 2;
-      const r = cfg.plumeRadiusM * s * (0.8 + Math.random() * 1.2) * (1 + ex.ageS * 0.4);
+      const r = cfg.plumeRadiusM * s * (0.6 + Math.random() * 0.8) * (1 + ex.ageS * 0.25);
       out.set(ex.x + Math.cos(a) * r, ex.y + top * Math.random() ** 0.8, ex.z + Math.sin(a) * r);
       const outward = 1 + Math.random() * 3;
       p.direction.set(
@@ -1507,10 +1507,10 @@ export class NavalEffects implements Disposable {
           7.5 + Math.random() * 16.5,
           Math.sin(a) * burst + ex.outZ * 8.5,
         );
-        p.lifeTime = 0.72 + Math.random() * 1.05;
+        p.lifeTime = 0.95 + Math.random() * 1.35;
         this.#scaleParticle(
           this.#fire,
-          7.6 * Math.sqrt(s) * (ex.oily ? 1.35 : 1) * (0.76 + Math.random() * 0.74),
+          9.4 * Math.sqrt(s) * (ex.oily ? 1.35 : 1) * (0.76 + Math.random() * 0.74),
         );
       }
       return;

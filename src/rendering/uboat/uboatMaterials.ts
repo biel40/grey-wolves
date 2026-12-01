@@ -284,7 +284,7 @@ export class UboatMaterials {
     if (detail) {
       mat.detailMap.texture = detail;
       mat.detailMap.diffuseBlendLevel = 0.24;
-      mat.detailMap.bumpLevel = 0.38;
+      mat.detailMap.bumpLevel = 0.2;
       mat.detailMap.roughnessBlendLevel = 0.25;
       mat.detailMap.isEnabled = this.#profile.detailMap;
     }

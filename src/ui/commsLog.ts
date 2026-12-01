@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.ts';
 import { formatClock, mechButton } from './components.ts';
 import type { Report } from './reports.ts';
 import type { UiPreferenceStore } from './uiPreferences.ts';
@@ -34,19 +35,19 @@ export class CommsLog {
     this.#prefs = prefs;
     const root = document.createElement('section');
     root.className = 'comms hud-plate';
-    root.setAttribute('aria-label', 'Communications log');
+    root.setAttribute('aria-label', t('comms.label'));
     root.dataset['interactive'] = '';
     const head = document.createElement('div');
     head.className = 'comms-head';
     const title = document.createElement('span');
     title.className = 'engraved';
-    title.textContent = 'Communications';
+    title.textContent = t('comms.title');
     const opacity = document.createElement('input');
     opacity.type = 'range';
     opacity.min = '30';
     opacity.max = '100';
     opacity.value = String(Math.round(prefs.value.logOpacity * 100));
-    opacity.setAttribute('aria-label', 'Log opacity');
+    opacity.setAttribute('aria-label', t('comms.opacity'));
     opacity.addEventListener(
       'input',
       () => {
@@ -59,8 +60,8 @@ export class CommsLog {
     const collapse = mechButton(
       {
         label: prefs.value.logCollapsed ? '▾' : '▴',
-        ariaLabel: 'Collapse or show the log',
-        tip: 'Collapse the log to its latest line',
+        ariaLabel: t('comms.collapseAria'),
+        tip: t('comms.collapseTip'),
         toggle: true,
         onPress: () => this.setCollapsed(!(root.dataset['collapsed'] === 'true')),
       },
@@ -68,9 +69,9 @@ export class CommsLog {
     );
     const history = mechButton(
       {
-        label: 'Hist',
-        ariaLabel: 'Review previous messages',
-        tip: 'Review previous messages',
+        label: t('comms.history'),
+        ariaLabel: t('comms.historyTip'),
+        tip: t('comms.historyTip'),
         keyHint: 'F9',
         toggle: true,
         onPress: () => this.toggleExpanded(),
@@ -85,11 +86,23 @@ export class CommsLog {
     root.append(head, this.#list);
     root.style.setProperty('--comms-opacity', String(prefs.value.logOpacity));
     this.element = root;
+    this.#opacityInput = opacity;
     this.#collapseButton = collapse;
     this.#historyButton = history;
-    this.setCollapsed(prefs.value.logCollapsed);
+    this.#applyCollapsed(prefs.value.logCollapsed);
+
+    const unsubscribe = prefs.subscribe((next) => {
+      const pct = String(Math.round(next.logOpacity * 100));
+      if (this.#opacityInput.value !== pct) this.#opacityInput.value = pct;
+      root.style.setProperty('--comms-opacity', String(next.logOpacity));
+      if ((root.dataset['collapsed'] === 'true') !== next.logCollapsed) {
+        this.#applyCollapsed(next.logCollapsed);
+      }
+    });
+    signal.addEventListener('abort', unsubscribe, { once: true });
   }
 
+  readonly #opacityInput: HTMLInputElement;
   readonly #collapseButton: HTMLButtonElement;
   readonly #historyButton: HTMLButtonElement;
 
@@ -103,11 +116,15 @@ export class CommsLog {
   }
 
   setCollapsed(collapsed: boolean): void {
+    this.#applyCollapsed(collapsed);
+    this.#prefs.update({ logCollapsed: collapsed });
+  }
+
+  #applyCollapsed(collapsed: boolean): void {
     this.element.dataset['collapsed'] = String(collapsed);
     this.#collapseButton.setAttribute('aria-pressed', String(collapsed));
     const label = this.#collapseButton.firstElementChild;
     if (label) label.textContent = collapsed ? '▾' : '▴';
-    this.#prefs.update({ logCollapsed: collapsed });
     if (collapsed && this.#expanded) this.toggleExpanded();
     this.#trim();
   }

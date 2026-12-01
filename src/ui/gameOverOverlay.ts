@@ -1,4 +1,5 @@
 import { DisposableBag, type Disposable } from '../core/lifecycle.ts';
+import { formatInteger, t } from '../i18n/index.ts';
 import type { SubmarineLossCause } from '../simulation/pressure.ts';
 import { formatClock } from './components.ts';
 import { fromTemplate, requireElement, setText } from './dom.ts';
@@ -20,11 +21,6 @@ export interface GameOverOverlayOptions {
   readonly onChoice: (choice: GameOverChoice) => void;
 }
 
-const LOSS_CAUSE_COPY: Readonly<Record<SubmarineLossCause, string>> = Object.freeze({
-  pressureHullFailure: 'Catastrophic pressure hull failure.',
-  seabedImpact: 'Catastrophic hull breach from seabed impact.',
-});
-
 const TEMPLATE = /* html */ `
 <div class="gameover-layer" data-hud="gameover-layer" hidden>
   <div class="gameover-fade" data-gameover="fade" aria-hidden="true"></div>
@@ -32,31 +28,31 @@ const TEMPLATE = /* html */ `
     <form method="dialog" class="gameover-form">
       <header class="gameover-header">
         <span class="engraved gameover-kicker" data-gameover="scenario"></span>
-        <h2 id="gameover-title" class="gameover-title">SUBMARINE LOST</h2>
+        <h2 id="gameover-title" class="gameover-title" data-i18n="gameover.title"></h2>
         <p id="gameover-cause" class="gameover-cause" data-gameover="cause"></p>
       </header>
-      <section class="gameover-dossier paper" aria-label="Patrol report">
-        <h3 class="gameover-section-title">Final Patrol Report</h3>
+      <section class="gameover-dossier paper" data-i18n-aria-label="gameover.reportLabel">
+        <h3 class="gameover-section-title" data-i18n="gameover.finalReport"></h3>
         <dl class="gameover-stats">
-          <dt>Cause of loss</dt>
+          <dt data-i18n="gameover.cause"></dt>
           <dd data-gameover="stat-cause"></dd>
-          <dt>Maximum depth reached</dt>
+          <dt data-i18n="gameover.maxDepth"></dt>
           <dd data-gameover="stat-max-depth"></dd>
-          <dt>Depth at structural collapse</dt>
+          <dt data-i18n="gameover.collapseDepth"></dt>
           <dd data-gameover="stat-collapse-depth"></dd>
-          <dt>Patrol duration</dt>
+          <dt data-i18n="gameover.duration"></dt>
           <dd data-gameover="stat-duration"></dd>
-          <dt>Distance travelled</dt>
+          <dt data-i18n="gameover.distance"></dt>
           <dd data-gameover="stat-distance"></dd>
-          <dt>Ships sunk</dt>
+          <dt data-i18n="gameover.ships"></dt>
           <dd data-gameover="stat-ships"></dd>
-          <dt>Tonnage sunk</dt>
+          <dt data-i18n="gameover.tonnage"></dt>
           <dd data-gameover="stat-tonnage"></dd>
         </dl>
       </section>
       <div class="gameover-actions">
-        <button type="submit" value="restart" class="button button-primary" data-gameover="restart">Restart patrol</button>
-        <button type="submit" value="menu" class="button" data-gameover="menu">Return to menu</button>
+        <button type="submit" value="restart" class="button button-primary" data-gameover="restart" data-i18n="gameover.restart"></button>
+        <button type="submit" value="menu" class="button" data-gameover="menu" data-i18n="gameover.menu"></button>
       </div>
     </form>
   </dialog>
@@ -118,15 +114,15 @@ export class GameOverOverlay implements Disposable {
     root.hidden = false;
     fade.style.opacity = '1';
 
-    const causeText = LOSS_CAUSE_COPY[stats.cause];
+    const causeText = t(`gameover.cause.${stats.cause}`);
     setText(fields['cause']!, causeText);
     setText(fields['statCause']!, causeText);
     setText(fields['maxDepth']!, `${Math.round(stats.maxDepthReachedM)} m`);
     setText(fields['collapseDepth']!, `${Math.round(stats.collapseDepthM)} m`);
     setText(fields['duration']!, formatClock(stats.patrolDurationS));
-    setText(fields['distance']!, `${(stats.distanceTravelledM / 1852).toFixed(2)} nm`);
+    setText(fields['distance']!, `${(stats.distanceTravelledM / 1852).toFixed(2)} ${t('unit.nm')}`);
     setText(fields['ships']!, String(stats.shipsSunk));
-    setText(fields['tonnage']!, `${stats.tonnageSunkGrt.toLocaleString('en-US')} GRT`);
+    setText(fields['tonnage']!, `${formatInteger(stats.tonnageSunkGrt)} ${t('unit.grt')}`);
 
     dialog.returnValue = '';
     if (!dialog.open) {

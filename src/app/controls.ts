@@ -1,5 +1,6 @@
 import { describeKeyCode, keyForAction, type KeyBindings } from '../core/input/keyBindings.ts';
 import type { InputAction } from '../core/input/actions.ts';
+import { t } from '../i18n/index.ts';
 
 function keys(bindings: KeyBindings, ...actions: InputAction[]): string {
   return actions.map((action) => describeKeyCode(keyForAction(bindings, action) ?? '?')).join(' ');
@@ -9,17 +10,24 @@ function key(bindings: KeyBindings, action: InputAction): string {
   return describeKeyCode(keyForAction(bindings, action) ?? '?');
 }
 
-/** Help rows [group, keys, description], derived from the active bindings. */
+/** Help rows [group, keys, description], derived from the active bindings and language. */
 export function helpReference(
   bindings: KeyBindings,
 ): ReadonlyArray<readonly [string, string, string]> {
   const k = (...actions: InputAction[]): string => keys(bindings, ...actions);
+  const helm = t('help.group.helm');
+  const diving = t('help.group.diving');
+  const weapons = t('help.group.weapons');
+  const stations = t('help.group.stations');
+  const optics = t('help.group.optics');
+  const camera = t('help.group.camera');
+  const time = t('help.group.time');
   return [
-    ['Helm', k('speedUp', 'speedDown'), 'Ordered speed up / down (1 kn steps)'],
-    ['Helm', k('turnPort', 'turnStarboard'), 'Ordered course port / starboard (5° steps)'],
-    ['Helm', k('depthUp', 'depthDown'), 'Ordered depth shallower / deeper'],
+    [helm, k('speedUp', 'speedDown'), t('help.speed')],
+    [helm, k('turnPort', 'turnStarboard'), t('help.course')],
+    [helm, k('depthUp', 'depthDown'), t('help.depth')],
     [
-      'Helm',
+      helm,
       k(
         'engineStop',
         'engineAheadSlow',
@@ -28,56 +36,51 @@ export function helpReference(
         'engineAheadFull',
         'engineAheadFlank',
       ),
-      'Telegraph: stop, ahead slow … flank',
+      t('help.telegraphAhead'),
     ],
     [
-      'Helm',
+      helm,
       k('engineAsternSlow', 'engineAsternHalf', 'engineAsternStandard', 'engineAsternFull'),
-      'Telegraph: astern slow … full',
+      t('help.telegraphAstern'),
     ],
-    ['Diving', k('orderSurface'), 'Surface'],
-    ['Diving', k('orderDive'), 'Dive (ordinary)'],
-    ['Diving', k('orderPeriscopeDepth'), 'Periscope depth'],
-    ['Diving', k('orderHoldDepth'), 'Hold the current depth'],
-    ['Diving', k('crashDive'), 'Alarm (crash) dive'],
-    ['Weapons', k('togglePeriscope'), 'Raise / lower the attack periscope'],
-    ['Weapons', k('toggleTorpedoDoor'), 'Open / close the outer torpedo doors'],
-    ['Weapons', k('launchTorpedo'), 'Fire the next bow tube (doors open)'],
-    ['Weapons', k('launchSternTorpedo'), 'Fire stern tube V (doors open)'],
-    ['Stations', k('help'), 'Controls reference'],
-    ['Stations', k('stationCommand'), 'Command room'],
-    ['Stations', k('stationPeriscope'), 'Attack periscope'],
-    ['Stations', k('stationBridge'), 'Bridge (surfaced only)'],
-    ['Stations', `${key(bindings, 'stationChart')} M`, 'Navigation chart'],
-    ['Stations', k('stationWeapons'), 'Torpedo management'],
-    ['Stations', k('stationCrew'), 'Crew & damage control'],
-    ['Stations', k('stationOrders'), 'Mission orders'],
-    ['Stations', k('stationLog'), "Captain's log"],
-    ['Stations', k('stationHydrophone'), 'Hydrophone'],
-    ['Stations', k('stationComms'), 'Communications history'],
-    ['Stations', k('toggleFreeRoam'), 'Free camera (press again to exit)'],
-    ['Optics', k('binoculars'), 'Binoculars (bridge)'],
-    ['Optics', k('opticZoom'), 'Magnification (bridge / periscope)'],
-    ['Optics', k('trainLeft', 'trainRight'), 'Train the optic (or drag; wheel zooms)'],
-    ['Camera', k('cycleCamera'), 'External follow camera: orbit / chase'],
+    [diving, k('orderSurface'), t('order.surface')],
+    [diving, k('orderDive'), t('order.dive')],
+    [diving, k('orderPeriscopeDepth'), t('order.periscopeDepth')],
+    [diving, k('orderHoldDepth'), t('order.hold')],
+    [diving, k('crashDive'), t('order.crashDive')],
+    [weapons, k('togglePeriscope'), t('help.periscope')],
+    [weapons, k('toggleTorpedoDoor'), t('help.doors')],
+    [weapons, k('launchTorpedo'), t('help.fireBow')],
+    [weapons, k('launchSternTorpedo'), t('help.fireStern')],
+    [stations, k('help'), t('help.title')],
+    [stations, k('stationCommand'), t('station.command.label')],
+    [stations, k('stationPeriscope'), t('station.periscope.label')],
+    [stations, k('stationBridge'), t('help.bridge')],
+    [stations, `${key(bindings, 'stationChart')} M`, t('station.chart.label')],
+    [stations, k('stationWeapons'), t('weapons.title')],
+    [stations, k('stationCrew'), t('crew.title')],
+    [stations, k('stationOrders'), t('log.missionOrders')],
+    [stations, k('stationLog'), t('station.log.label')],
+    [stations, k('stationHydrophone'), t('station.hydrophone.label')],
+    [stations, k('stationComms'), t('help.comms')],
+    [stations, k('toggleFreeRoam'), t('help.freeCamera')],
+    [optics, k('binoculars'), t('help.binoculars')],
+    [optics, k('opticZoom'), t('help.magnification')],
+    [optics, k('trainLeft', 'trainRight'), t('help.train')],
+    [camera, k('cycleCamera'), t('help.cycleCamera')],
     [
-      'Camera',
+      camera,
       `${k('speedUp', 'turnPort', 'speedDown', 'turnStarboard')} ${k('depthUp', 'depthDown')}`,
-      'Free camera: move / down / up',
+      t('help.freeMove'),
     ],
-    ['Camera', k('cameraBoost', 'cameraPrecision'), 'Free camera: fast / precise (wheel = speed)'],
-    ['Time & interface', k('tacticalPause'), 'Pause / resume (no menu)'],
-    ['Time & interface', k('timeSlower', 'timeFaster'), 'Time compression down / up'],
-    ['Time & interface', k('togglePause'), 'Close station, or pause menu'],
-    ['Time & interface', k('toggleHud'), 'Hide / show interface (F12 stays with the browser)'],
-    ['Time & interface', k('toggleIllumination'), 'Red night illumination'],
-    ['Time & interface', k('toggleDebug'), 'Performance overlay'],
+    [camera, k('cameraBoost', 'cameraPrecision'), t('help.freeSpeed')],
+    [time, k('tacticalPause'), t('help.tacticalPause')],
+    [time, k('timeSlower', 'timeFaster'), t('help.timeCompression')],
+    [time, k('togglePause'), t('help.escape')],
+    [time, k('toggleHud'), t('help.toggleHud')],
+    [time, k('toggleIllumination'), t('help.nightLights')],
+    [time, k('toggleDebug'), t('help.debug')],
   ];
-}
-
-/** Rows for the pause-menu controls reference, derived from the active bindings. */
-export function controlsReference(bindings: KeyBindings): ReadonlyArray<readonly [string, string]> {
-  return helpReference(bindings).map(([, keyText, text]) => [keyText, text] as const);
 }
 
 /** Compact hints for the HUD footer while controlling the submarine. */
@@ -85,11 +88,11 @@ export function keyHints(bindings: KeyBindings): ReadonlyArray<readonly [string,
   const pair = (a: InputAction, b: InputAction): string =>
     `${key(bindings, a)}/${key(bindings, b)}`;
   return [
-    [pair('speedUp', 'speedDown'), 'Speed'],
-    [pair('turnPort', 'turnStarboard'), 'Course'],
-    [pair('depthUp', 'depthDown'), 'Depth'],
-    ['0–9', 'Telegraph'],
-    [key(bindings, 'help'), 'Help'],
+    [pair('speedUp', 'speedDown'), t('hint.speed')],
+    [pair('turnPort', 'turnStarboard'), t('hint.course')],
+    [pair('depthUp', 'depthDown'), t('hint.depth')],
+    ['0–9', t('hint.telegraph')],
+    [key(bindings, 'help'), t('help.short')],
   ];
 }
 
@@ -99,11 +102,9 @@ export function freeRoamKeyHints(bindings: KeyBindings): ReadonlyArray<readonly 
   const qe = `${key(bindings, 'depthUp')}/${key(bindings, 'depthDown')}`;
   const speedMod = `${key(bindings, 'cameraBoost')}/${key(bindings, 'cameraPrecision')}`;
   return [
-    [wasd, 'Move'],
-    [qe, 'Down/Up'],
-    ['Mouse', 'Look'],
-    [speedMod, 'Fast/Slow'],
-    [key(bindings, 'toggleHud'), 'Cinematic'],
-    [key(bindings, 'toggleFreeRoam'), 'Exit Free Roam'],
+    [wasd, t('hint.move')],
+    [qe, t('hint.altitude')],
+    [t('hint.mouse'), t('hint.look')],
+    [speedMod, t('hint.cameraSpeed')],
   ];
 }

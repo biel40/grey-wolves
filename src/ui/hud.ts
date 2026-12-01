@@ -1,6 +1,7 @@
 import type { InputAction } from '../core/input/actions.ts';
 import { keyLabel, type KeyBindings } from '../core/input/keyBindings.ts';
 import { DisposableBag, type Disposable } from '../core/lifecycle.ts';
+import { t, type MessageKey } from '../i18n/index.ts';
 import type { SubmarineConfig } from '../simulation/config.ts';
 import { isSubmergedPhase } from '../simulation/diving.ts';
 import { isTorpedoDepthExceeded } from '../simulation/torpedoes.ts';
@@ -10,6 +11,7 @@ import type {
   SimulationSnapshot,
   TorpedoDoorState,
 } from '../simulation/types.ts';
+import { CameraControlsBar } from './cameraControls.ts';
 import { ChartStation, TrackRecorder } from './chartStation.ts';
 import { CommsLog } from './commsLog.ts';
 import {
@@ -22,13 +24,13 @@ import {
   setPressed,
   setTip,
   sharedDefs,
+  stopCameraPointerPropagation,
   type LampState,
 } from './components.ts';
 import { setText } from './dom.ts';
 import {
   depthDisplayUnits,
   formatDepth,
-  formatDiveState,
   formatHeading,
   formatPeriscopeStatus,
   formatSpeed,
@@ -50,6 +52,7 @@ import {
   type DepthGaugeZones,
 } from './instruments.ts';
 import { ReportGenerator, type Report } from './reports.ts';
+import { ShortcutHintsBar } from './shortcutHints.ts';
 import {
   CompartmentPanel,
   HelpPanel,
@@ -61,13 +64,8 @@ import {
   type PanelContext,
   type StationPanel,
 } from './stationPanels.ts';
-import {
-  atPeriscopeDepth,
-  STATION_IDS,
-  STATIONS,
-  stationAvailability,
-  type StationId,
-} from './stations.ts';
+import { StationNav } from './stationNav.ts';
+import { STATIONS, type StationId } from './stations.ts';
 import type { PanelIllumination, UiPreferenceStore } from './uiPreferences.ts';
 
 export type { HudView } from './stationPanels.ts';
@@ -86,6 +84,8 @@ export interface HudHost {
   setOpticBearing(relativeDeg: number): void;
   focusGame(): void;
   playUi?(kind: UiSoundKind): void;
+  /** Called whenever the bottom command strip height changes (keeps periscope optics aligned). */
+  onStripInsetChange?(insetPx: number): void;
 }
 
 export interface HudOptions {
@@ -104,13 +104,14 @@ export interface HudOptions {
   readonly host: HudHost;
 }
 
-export const CAMERA_MODE_LABELS: Readonly<Record<string, string>> = {
-  orbit: 'External · orbit',
-  chase: 'External · chase',
-  freeRoam: 'Free Roam',
-  bridge: 'Bridge watch',
-  periscope: 'Attack periscope',
-};
+const CAMERA_MODES = ['orbit', 'chase', 'freeRoam', 'bridge', 'periscope'] as const;
+
+/** Translated camera-mode placard (unknown modes show their id). */
+export function cameraModeLabel(mode: string): string {
+  return (CAMERA_MODES as readonly string[]).includes(mode)
+    ? t(`camera.${mode as (typeof CAMERA_MODES)[number]}`)
+    : mode;
+}
 
 /**
  * Persistent naval command interface (HTML/SVG over the canvas). Shows actual simulation
@@ -134,11 +135,10 @@ export class Hud implements Disposable {
   readonly #depth: DepthGaugeInstrument;
   readonly #strip: HTMLElement;
   readonly #stationLayer: HTMLElement;
-  readonly #stationButtons = new Map<StationId, HTMLButtonElement>();
+  readonly #stationNav: StationNav;
+  readonly #cameraControls: CameraControlsBar;
   readonly #context: HTMLElement;
-  readonly #hints: HTMLElement;
-  readonly #diveState: HTMLElement;
-  readonly #camera: HTMLElement;
+  readonly #hints: ShortcutHintsBar;
   readonly #paused: HTMLElement;
   readonly #periscope: HTMLButtonElement;
   readonly #torpedoDoor: HTMLButtonElement;
@@ -165,13 +165,11 @@ export class Hud implements Disposable {
   #lastMode: HudMode | null = null;
   #lastIllumination = '';
   #lastDiveState: DiveState | null = null;
-  #lastAtPeriscopeDepth = false;
   #lastPeriscopeStatus: PeriscopeStatus | null = null;
   #lastTorpedoDoor: TorpedoDoorState | null = null;
   #lastTorpedoDepthLocked: boolean | null = null;
   #lastTorpedoes = -1;
   #lastSternTorpedoes = -1;
-  #lastCameraLabel = '';
   #lastFreeRoam: boolean | null = null;
   #lastPaused: boolean | null = null;
   #lastStatusKey = '';
@@ -181,6 +179,7 @@ export class Hud implements Disposable {
   #lastHeadingOrder = Number.NaN;
   #lastMagnification = -1;
   #lastBinoculars: boolean | null = null;
+  #stripInsetPx = 0;
 
   constructor(container: HTMLElement, options: HudOptions) {
     this.#options = options;
@@ -206,41 +205,23 @@ export class Hud implements Disposable {
     // --- Placards (top right) ---
     const placards = document.createElement('div');
     placards.className = 'hud-placards';
-    this.#diveState = document.createElement('span');
-    this.#diveState.className = 'placard';
-    this.#diveState.dataset['hud'] = 'dive-state';
-    this.#diveState.setAttribute('role', 'status');
-    this.#diveState.setAttribute('aria-live', 'polite');
-    this.#camera = document.createElement('span');
-    this.#camera.className = 'placard placard-muted';
-    this.#camera.dataset['hud'] = 'camera';
     this.#paused = document.createElement('span');
     this.#paused.className = 'placard placard-alert';
     this.#paused.dataset['hud'] = 'paused';
-    this.#paused.textContent = 'Paused';
+    this.#paused.textContent = t('hud.paused');
     this.#paused.hidden = true;
-    const help = mechButton(
-      {
-        label: '?',
-        ariaLabel: 'Controls reference',
-        tip: 'Controls reference',
-        keyHint: key('help'),
-        onPress: () => this.toggleHelp(),
-      },
-      signal,
-    );
     const menu = mechButton(
       {
-        label: 'Menu',
-        ariaLabel: 'Pause and show menu',
-        tip: 'Pause menu and settings',
+        label: t('hud.menu'),
+        ariaLabel: t('hud.menuAria'),
+        tip: t('hud.menuTip'),
         keyHint: key('togglePause'),
         onPress: () => host.requestMenu(),
       },
       signal,
     );
     menu.dataset['hud'] = 'pause-button';
-    placards.append(this.#diveState, this.#camera, this.#paused, help, menu);
+    placards.append(this.#paused, menu);
 
     // --- Station layer (panels and optics) ---
     this.#stationLayer = document.createElement('div');
@@ -250,70 +231,47 @@ export class Hud implements Disposable {
     // --- Command strip ---
     const strip = document.createElement('footer');
     strip.className = 'command-strip';
-    strip.setAttribute('aria-label', 'Command strip');
+    strip.setAttribute('aria-label', t('hud.commandStrip'));
     this.#strip = strip;
 
     const left = document.createElement('div');
     left.className = 'strip-left';
-    left.dataset['collapsed'] = 'true';
+
+    this.#cameraControls = new CameraControlsBar({
+      bindings: options.bindings,
+      onCinematic: () => host.trigger('toggleHud'),
+      onExitFreeRoam: () => host.trigger('toggleFreeRoam'),
+      signal,
+    });
+
     this.#context = document.createElement('div');
     this.#context.className = 'context-row';
     this.#context.dataset['hud'] = 'context';
-    const selector = document.createElement('nav');
-    selector.className = 'station-selector';
-    selector.setAttribute('aria-label', 'Stations');
-    for (const id of STATION_IDS) {
-      const info = STATIONS[id];
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'mech station-button';
-      button.dataset['station'] = id;
-      button.setAttribute('aria-label', info.label);
-      const keyText = info.action ? key(info.action) : '';
-      setTip(button, info.tooltip, keyText || undefined);
-      const mark = document.createElement('span');
-      mark.className = 'station-mark';
-      mark.textContent = info.mark;
-      button.append(pictogram(id), mark);
-      if (keyText) {
-        const k = document.createElement('span');
-        k.className = 'station-key';
-        k.textContent = keyText;
-        button.append(k);
-      }
-      button.addEventListener('click', () => host.selectStation(id), { signal });
-      selector.append(button);
-      this.#stationButtons.set(id, button);
-    }
-    const collapse = mechButton(
-      {
-        label: '☰',
-        ariaLabel: 'Show all stations',
-        tip: 'Show or hide the station buttons',
-        className: 'strip-collapse',
-        toggle: true,
-        onPress: () => {
-          const collapsed = left.dataset['collapsed'] !== 'true';
-          left.dataset['collapsed'] = String(collapsed);
-          setPressed(collapse, !collapsed);
-        },
-      },
+    stopCameraPointerPropagation(this.#context, signal);
+
+    this.#stationNav = new StationNav({
+      bindings: options.bindings,
+      onSelect: (id) => host.selectStation(id),
       signal,
+    });
+
+    this.#hints = new ShortcutHintsBar({
+      prefs: options.prefs,
+      signal,
+      onVisibilityChange: () => this.#measureStrip(),
+    });
+
+    left.append(
+      this.#cameraControls.element,
+      this.#context,
+      this.#stationNav.element,
+      this.#hints.element,
     );
-    this.#hints = document.createElement('div');
-    this.#hints.className = 'hud-hints';
-    this.#hints.dataset['hud'] = 'hints';
-    const selectorRow = document.createElement('div');
-    selectorRow.style.display = 'flex';
-    selectorRow.style.gap = '0.3rem';
-    selectorRow.style.alignItems = 'end';
-    selectorRow.append(collapse, selector);
-    left.append(this.#context, selectorRow, this.#hints);
 
     // Instruments
     const instruments = document.createElement('section');
     instruments.className = 'strip-instruments';
-    instruments.setAttribute('aria-label', 'Instruments');
+    instruments.setAttribute('aria-label', t('hud.instruments'));
     this.#telegraph = new TelegraphInstrument(
       options.config,
       { onEngineOrder: (i) => host.trigger(ENGINE_ORDERS[i]!.action) },
@@ -326,15 +284,15 @@ export class Hud implements Disposable {
     const presets = document.createElement('div');
     presets.className = 'instrument-presets';
     const preset = (
-      label: string,
+      label: MessageKey,
       action: InputAction,
-      tip: string,
+      tip: MessageKey,
       cls?: string,
     ): HTMLButtonElement =>
       mechButton(
         {
-          label,
-          tip,
+          label: t(label),
+          tip: t(tip),
           keyHint: key(action),
           onPress: () => host.trigger(action),
           ...(cls ? { className: cls } : {}),
@@ -342,11 +300,11 @@ export class Hud implements Disposable {
         signal,
       );
     presets.append(
-      preset('Surf', 'orderSurface', 'Surface'),
-      preset('Peri', 'orderPeriscopeDepth', 'Periscope depth'),
-      preset('Hold', 'orderHoldDepth', 'Hold the current depth'),
-      preset('Dive', 'orderDive', 'Dive (ordinary)'),
-      preset('Alarm', 'crashDive', 'Alarm (crash) dive', 'mech-guarded'),
+      preset('preset.surface', 'orderSurface', 'order.surface'),
+      preset('preset.periscope', 'orderPeriscopeDepth', 'order.periscopeDepth'),
+      preset('preset.hold', 'orderHoldDepth', 'order.hold'),
+      preset('preset.dive', 'orderDive', 'order.dive'),
+      preset('preset.crashDive', 'crashDive', 'order.crashDive', 'mech-guarded'),
     );
     for (const b of presets.querySelectorAll('kbd')) b.remove();
     this.#depth = new DepthGaugeInstrument(
@@ -366,30 +324,27 @@ export class Hud implements Disposable {
     right.className = 'strip-right';
     const status = document.createElement('div');
     status.className = 'status-block';
-    status.setAttribute('aria-label', 'Boat status');
+    status.setAttribute('aria-label', t('hud.boatStatus'));
     const statusRow = (
-      label: string,
-      tip: string,
+      label: MessageKey,
+      tip: MessageKey,
     ): { output: HTMLOutputElement; lamp: HTMLSpanElement } => {
       const r = document.createElement('div');
       r.className = 'status-row';
-      setTip(r, tip);
+      setTip(r, t(tip));
       const l = lamp();
       const output = document.createElement('output');
-      r.append(l, label, output);
+      r.append(l, t(label), output);
       status.append(r);
       return { output, lamp: l };
     };
     this.#status = {
-      propulsion: statusRow(
-        'Drive',
-        'Diesels surfaced, electric motors submerged (simulation speed limits)',
-      ),
-      ballast: statusRow('Ballast', 'Main ballast flooded'),
-      trim: statusRow('Trim', 'Hull trim angle (+ bow down)'),
-      sounding: statusRow('Seabed / UKC', 'Water depth beneath boat and under-keel clearance'),
-      hull: statusRow('Hull', 'Pressure hull structural integrity'),
-      depth: statusRow('Hull stress', 'Hydrostatic pressure load and structural stress warning'),
+      propulsion: statusRow('hud.status.drive', 'hud.status.driveTip'),
+      ballast: statusRow('hud.status.ballast', 'hud.status.ballastTip'),
+      trim: statusRow('hud.status.trim', 'hud.status.trimTip'),
+      sounding: statusRow('hud.status.sounding', 'hud.status.soundingTip'),
+      hull: statusRow('hud.status.hull', 'hud.status.hullTip'),
+      depth: statusRow('hud.status.stress', 'hud.status.stressTip'),
     };
     this.#status.sounding.output.dataset['hud'] = 'seabed-sounding';
     this.#status.hull.output.dataset['hud'] = 'hull-integrity';
@@ -402,16 +357,16 @@ export class Hud implements Disposable {
     this.#periscope.className = 'mech';
     this.#periscope.dataset['hud'] = 'periscope';
     this.#periscope.setAttribute('aria-pressed', 'false');
-    this.#periscope.setAttribute('aria-label', 'Toggle periscope');
-    setTip(this.#periscope, 'Raise or lower the attack periscope', key('togglePeriscope'));
+    this.#periscope.setAttribute('aria-label', t('hud.periscopeAria'));
+    setTip(this.#periscope, t('optics.raiseTip'), key('togglePeriscope'));
     this.#periscope.addEventListener('click', () => host.trigger('togglePeriscope'), { signal });
     this.#torpedoDoor = document.createElement('button');
     this.#torpedoDoor.type = 'button';
     this.#torpedoDoor.className = 'mech';
     this.#torpedoDoor.dataset['hud'] = 'torpedo-door';
     this.#torpedoDoor.setAttribute('aria-pressed', 'false');
-    this.#torpedoDoor.setAttribute('aria-label', 'Toggle outer torpedo doors');
-    setTip(this.#torpedoDoor, 'Open or close the outer torpedo doors', key('toggleTorpedoDoor'));
+    this.#torpedoDoor.setAttribute('aria-label', t('hud.doorsAria'));
+    setTip(this.#torpedoDoor, t('doors.tip'), key('toggleTorpedoDoor'));
     this.#torpedoDoor.addEventListener('click', () => host.trigger('toggleTorpedoDoor'), {
       signal,
     });
@@ -425,12 +380,12 @@ export class Hud implements Disposable {
 
     const time = document.createElement('div');
     time.className = 'time-block';
-    time.setAttribute('aria-label', 'Time controls');
+    time.setAttribute('aria-label', t('hud.timeControls'));
     this.#pauseButton = mechButton(
       {
         label: '❚❚',
-        ariaLabel: 'Pause or resume',
-        tip: 'Pause / resume the simulation',
+        ariaLabel: t('hud.pauseAria'),
+        tip: t('hud.pauseTip'),
         keyHint: key('tacticalPause'),
         toggle: true,
         onPress: () => host.toggleTacticalPause(),
@@ -440,8 +395,8 @@ export class Hud implements Disposable {
     this.#slower = mechButton(
       {
         label: '−',
-        ariaLabel: 'Slower time compression',
-        tip: 'Decrease time compression',
+        ariaLabel: t('hud.slowerAria'),
+        tip: t('hud.slowerTip'),
         keyHint: key('timeSlower'),
         onPress: () => host.stepTimeScale(-1),
       },
@@ -450,8 +405,8 @@ export class Hud implements Disposable {
     this.#faster = mechButton(
       {
         label: '+',
-        ariaLabel: 'Faster time compression',
-        tip: 'Increase time compression',
+        ariaLabel: t('hud.fasterAria'),
+        tip: t('hud.fasterTip'),
         keyHint: key('timeFaster'),
         onPress: () => host.stepTimeScale(1),
       },
@@ -460,29 +415,39 @@ export class Hud implements Disposable {
     for (const b of [this.#pauseButton, this.#slower, this.#faster])
       b.querySelector('kbd')?.remove();
     this.#timeScale = document.createElement('output');
-    this.#timeScale.setAttribute('aria-label', 'Time compression');
+    this.#timeScale.setAttribute('aria-label', t('hud.timeScaleAria'));
     this.#clock = document.createElement('output');
     this.#clock.className = 'clock';
-    this.#clock.setAttribute('aria-label', 'Elapsed simulated time');
-    setTip(this.#clock, 'Elapsed patrol time (the calendar date is not simulated)');
+    this.#clock.setAttribute('aria-label', t('hud.clockAria'));
+    setTip(this.#clock, t('hud.clockTip'));
     time.append(this.#pauseButton, this.#slower, this.#timeScale, this.#faster, this.#clock);
 
     right.append(status, boat, time);
     strip.append(left, instruments, right);
 
-    const restore = mechButton(
-      {
-        label: 'Interface',
-        keyHint: key('toggleHud'),
-        tip: 'Show the interface again',
-        className: 'hud-restore',
-        onPress: () => host.trigger('toggleHud'),
-      },
-      signal,
-    );
+    const restore = document.createElement('button');
+    restore.type = 'button';
+    restore.className = 'hud-restore';
+    restore.dataset['hud'] = 'cinematic-exit';
+    restore.setAttribute('aria-label', t('hud.restoreTip'));
+    const restoreKey = key('toggleHud');
+    setTip(restore, t('hud.restoreTip'), restoreKey || undefined);
+    const restoreIcon = pictogram('cinematic');
+    restoreIcon.classList.add('hud-action-icon');
+    const restoreLabel = document.createElement('span');
+    restoreLabel.textContent = t('hud.exitCinematic');
+    restore.append(restoreIcon, restoreLabel);
+    if (restoreKey) {
+      const kbd = document.createElement('kbd');
+      kbd.className = 'hud-kbd';
+      kbd.textContent = restoreKey;
+      restore.append(kbd);
+    }
+    restore.addEventListener('click', () => host.trigger('toggleHud'), { signal });
+    stopCameraPointerPropagation(restore, signal);
     const orientation = document.createElement('div');
     orientation.className = 'orientation-hint paper';
-    orientation.textContent = 'Turn the device to landscape for the full command strip.';
+    orientation.textContent = t('hud.orientation');
 
     root.append(this.#stationLayer, this.log.element, placards, strip, restore, orientation);
 
@@ -539,7 +504,7 @@ export class Hud implements Disposable {
       delete container.dataset['illumination'];
       container.style.removeProperty('--strip-h');
     });
-    this.#renderHints(options.helmHints);
+    this.#hints.setHints(options.helmHints);
   }
 
   /** Whether a full-screen panel or help is open (Esc closes it before opening the menu). */
@@ -552,6 +517,11 @@ export class Hud implements Disposable {
 
   get helpOpen(): boolean {
     return this.#helpOpen;
+  }
+
+  /** Measured bottom command-strip height in CSS px (0 when HUD is hidden). */
+  get stripInsetPx(): number {
+    return this.#stripInsetPx;
   }
 
   toggleHelp(): void {
@@ -615,14 +585,9 @@ export class Hud implements Disposable {
     this.#lastSpeedOrder = speedOrder;
     this.#lastHeadingOrder = headingOrder;
 
-    const atPeri = atPeriscopeDepth(snapshot, this.#config);
-    if (snapshot.diveState !== this.#lastDiveState || atPeri !== this.#lastAtPeriscopeDepth) {
-      const phaseChanged = snapshot.diveState !== this.#lastDiveState;
+    if (snapshot.diveState !== this.#lastDiveState) {
       this.#lastDiveState = snapshot.diveState;
-      this.#lastAtPeriscopeDepth = atPeri;
-      setText(this.#diveState, formatDiveState(snapshot.diveState, atPeri));
-      this.#diveState.dataset['state'] = snapshot.diveState;
-      if (phaseChanged) this.#refreshAvailability(snapshot);
+      this.#stationNav.syncAvailability(snapshot);
     }
 
     const scopeStatus = getPeriscopeStatus(sub.periscopeRaised, sub.periscopeExtension);
@@ -642,7 +607,7 @@ export class Hud implements Disposable {
       const lockedClosed = torpedoDepthLocked && sub.torpedoDoorState === 'CLOSED';
       setText(
         this.#torpedoDoor,
-        lockedClosed ? 'Tube doors · locked' : formatTorpedoDoorState(sub.torpedoDoorState),
+        lockedClosed ? t('doors.locked') : formatTorpedoDoorState(sub.torpedoDoorState),
       );
       this.#torpedoDoor.dataset['state'] = lockedClosed
         ? 'locked'
@@ -657,7 +622,7 @@ export class Hud implements Disposable {
         this.#torpedoDoor,
         torpedoDepthLocked
           ? formatTorpedoDepthLimitMessage(this.#config.maxTorpedoOperationalDepth)
-          : 'Open or close the outer torpedo doors',
+          : t('doors.tip'),
         torpedoDepthLocked ? undefined : keyLabel(this.#options.bindings, 'toggleTorpedoDoor'),
       );
     }
@@ -680,19 +645,13 @@ export class Hud implements Disposable {
 
     this.#updateStatus(snapshot);
 
-    const cameraLabel = isFreeRoam
-      ? `${CAMERA_MODE_LABELS['freeRoam']} · ${Math.round(view.freeRoamSpeedMps)} m/s`
-      : view.station === 'bridge' || view.station === 'periscope'
-        ? `${CAMERA_MODE_LABELS[view.cameraMode] ?? view.cameraMode} · ${view.magnification}×`
-        : (CAMERA_MODE_LABELS[view.cameraMode] ?? view.cameraMode);
-    if (cameraLabel !== this.#lastCameraLabel) {
-      this.#lastCameraLabel = cameraLabel;
-      setText(this.#camera, cameraLabel);
-      this.#camera.dataset['mode'] = view.cameraMode;
+    const cameraModeText = cameraModeLabel(view.cameraMode);
+    if (this.#cameraControls.update(view.cameraMode, cameraModeText, view.freeRoamSpeedMps)) {
+      this.#measureStrip();
     }
     if (isFreeRoam !== this.#lastFreeRoam) {
       this.#lastFreeRoam = isFreeRoam;
-      this.#renderHints(isFreeRoam ? this.#options.freeRoamHints : this.#options.helmHints);
+      this.#hints.setHints(isFreeRoam ? this.#options.freeRoamHints : this.#options.helmHints);
     }
 
     if (snapshot.paused !== this.#lastPaused) {
@@ -719,7 +678,10 @@ export class Hud implements Disposable {
       this.#lastBinoculars = view.binoculars;
       if (this.#binocularButton) setPressed(this.#binocularButton, view.binoculars);
       if (this.#zoomButton)
-        setText(this.#zoomButton.firstElementChild!, `Zoom ${view.magnification}×`);
+        setText(
+          this.#zoomButton.firstElementChild!,
+          t('hud.ctx.zoomLevel', { mag: view.magnification }),
+        );
     }
 
     this.#activePanel?.update(snapshot, view);
@@ -748,7 +710,10 @@ export class Hud implements Disposable {
   #measureStrip(): void {
     const h = this.#strip.offsetHeight;
     const visible = this.element.dataset['mode'] !== 'hidden';
-    this.#uiRoot.style.setProperty('--strip-h', visible && h > 0 ? `${h + 12}px` : '0px');
+    const insetPx = visible && h > 0 ? h + 12 : 0;
+    this.#stripInsetPx = insetPx;
+    this.#uiRoot.style.setProperty('--strip-h', `${insetPx}px`);
+    this.#host.onStripInsetChange?.(insetPx);
   }
 
   #ensureLog(): LogPanel {
@@ -800,11 +765,7 @@ export class Hud implements Disposable {
   #applyStation(id: StationId): void {
     const changed = this.#lastStation !== null && this.#lastStation !== id;
     this.#lastStation = id;
-    for (const [sid, button] of this.#stationButtons) {
-      const selected = sid === id;
-      if (button.getAttribute('aria-current') !== String(selected))
-        button.setAttribute('aria-current', String(selected));
-    }
+    this.#stationNav.setActive(id);
     const panel = this.#panelFor(id);
     if (panel instanceof CompartmentPanel) panel.setTab(id === 'crew' ? 'crew' : 'damage');
     if (panel !== this.#activePanel) {
@@ -817,58 +778,67 @@ export class Hud implements Disposable {
     if (changed) this.#host.playUi?.('relay');
   }
 
-  #refreshAvailability(snapshot: SimulationSnapshot): void {
-    for (const [id, button] of this.#stationButtons) {
-      const availability = stationAvailability(id, snapshot);
-      setDisabled(button, !availability.available);
-      const info = STATIONS[id];
-      const keyText = info.action ? keyLabel(this.#options.bindings, info.action) : '';
-      setTip(
-        button,
-        availability.available ? info.tooltip : `${info.label}: ${availability.reason}`,
-        keyText || undefined,
-      );
-    }
-  }
-
   #buildContext(id: StationId): void {
+    this.#binocularButton = null;
+    this.#zoomButton = null;
+    if (id === 'external') {
+      // Free Roam camera controls live in the dedicated CameraControlsBar component.
+      this.#context.hidden = true;
+      this.#context.replaceChildren();
+      this.#lastMagnification = -1;
+      return;
+    }
+    this.#context.hidden = false;
     const signal = this.#bag.signal;
     const host = this.#host;
     const key = (action: InputAction): string => keyLabel(this.#options.bindings, action);
     const button = (
-      label: string,
-      tip: string,
+      label: MessageKey,
+      tip: MessageKey,
       onPress: () => void,
       action?: InputAction,
       toggle = false,
-    ): HTMLButtonElement =>
-      mechButton(
-        { label, tip, onPress, toggle, ...(action ? { keyHint: key(action) } : {}) },
-        signal,
-      );
+    ): HTMLButtonElement => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'hud-action-btn';
+      const keyHint = action ? key(action) : '';
+      const text = document.createElement('span');
+      text.className = 'hud-action-label';
+      text.textContent = t(label);
+      btn.append(text);
+      if (keyHint) {
+        const kbd = document.createElement('kbd');
+        kbd.className = 'hud-kbd';
+        kbd.textContent = keyHint;
+        btn.append(kbd);
+      }
+      setTip(btn, t(tip), keyHint || undefined);
+      if (toggle) btn.setAttribute('aria-pressed', 'false');
+      btn.addEventListener('click', onPress, { signal });
+      return btn;
+    };
     const title = document.createElement('span');
-    title.className = 'engraved context-title';
-    title.textContent = this.#helpOpen ? 'Help' : STATIONS[id].label;
+    title.className = 'context-title';
+    title.textContent = this.#helpOpen ? t('help.short') : STATIONS[id].label;
     const items: HTMLElement[] = [title];
-    this.#binocularButton = null;
-    this.#zoomButton = null;
     if (id === 'command') {
       items.push(
         button(
-          'Orbit / chase',
-          'Switch the external follow camera',
+          'hud.ctx.cycleCamera',
+          'hud.ctx.cycleCameraTip',
           () => host.trigger('cycleCamera'),
           'cycleCamera',
         ),
         button(
-          'Night lights',
-          'Red night illumination for the panels',
+          'hud.ctx.nightLights',
+          'hud.ctx.nightLightsTip',
           () => host.trigger('toggleIllumination'),
           'toggleIllumination',
         ),
         button(
-          'Hide HUD',
-          'Hide the interface (cinematic view)',
+          'hud.ctx.hideHud',
+          'hud.ctx.hideHudTip',
           () => host.trigger('toggleHud'),
           'toggleHud',
         ),
@@ -876,8 +846,8 @@ export class Hud implements Disposable {
     } else if (id === 'bridge' || id === 'periscope') {
       if (id === 'bridge') {
         this.#binocularButton = button(
-          'Binoculars',
-          'Raise or lower the binoculars',
+          'hud.ctx.binoculars',
+          'hud.ctx.binocularsTip',
           () => host.trigger('binoculars'),
           'binoculars',
           true,
@@ -885,40 +855,28 @@ export class Hud implements Disposable {
         items.push(this.#binocularButton);
       } else {
         this.#zoomButton = button(
-          'Zoom',
-          'Change periscope magnification',
+          'hud.ctx.zoom',
+          'hud.ctx.zoomTip',
           () => host.trigger('opticZoom'),
           'opticZoom',
         );
         items.push(this.#zoomButton);
       }
       items.push(
-        button('Ahead', 'Train the optic dead ahead', () => host.setOpticBearing(0)),
-        button('Beam', 'Train to the starboard beam', () => host.setOpticBearing(90)),
-        button('Astern', 'Train the optic astern', () => host.setOpticBearing(180)),
+        button('hud.ctx.ahead', 'hud.ctx.aheadTip', () => host.setOpticBearing(0)),
+        button('hud.ctx.beam', 'hud.ctx.beamTip', () => host.setOpticBearing(90)),
+        button('hud.ctx.astern', 'hud.ctx.asternTip', () => host.setOpticBearing(180)),
       );
       const train = document.createElement('span');
-      train.className = 'hud-hints';
-      train.textContent = `${key('trainLeft')}/${key('trainRight')} or drag to train · wheel zoom`;
+      train.className = 'context-note';
+      train.textContent = t('hud.ctx.trainHint', {
+        left: key('trainLeft'),
+        right: key('trainRight'),
+      });
       items.push(train);
-    } else if (id === 'external') {
-      items.push(
-        button(
-          'Exit camera',
-          'Leave the free camera',
-          () => host.trigger('toggleFreeRoam'),
-          'toggleFreeRoam',
-        ),
-        button(
-          'Cinematic',
-          'Hide the whole interface',
-          () => host.trigger('toggleHud'),
-          'toggleHud',
-        ),
-      );
     } else {
       items.push(
-        button('Close', 'Return to the command room', () => host.closeStation(), 'togglePause'),
+        button('common.close', 'common.returnToCommand', () => host.closeStation(), 'togglePause'),
       );
     }
     this.#context.replaceChildren(...items);
@@ -931,13 +889,15 @@ export class Hud implements Disposable {
     const seabed = sub.seabedContact;
     const submerged = isSubmergedPhase(snapshot.diveState);
     const moving = Math.abs(sub.speedMps) > 0.05;
-    const propulsion = pressure?.imploded
-      ? 'Offline'
-      : moving
-        ? submerged
-          ? 'E-motors'
-          : 'Diesels'
-        : 'Stopped';
+    const propulsion = t(
+      pressure?.imploded
+        ? 'hud.drive.offline'
+        : moving
+          ? submerged
+            ? 'hud.drive.emotors'
+            : 'hud.drive.diesels'
+          : 'hud.drive.stopped',
+    );
     const ballast = Math.round(sub.dive.ballast * 100);
     const trim = Math.round(sub.dive.pitchDeg * 10) / 10;
 
@@ -946,7 +906,7 @@ export class Hud implements Disposable {
     const grounded = Boolean(seabed?.grounded);
     const soundingText = seabed
       ? grounded
-        ? `${waterDepth}m · GND`
+        ? `${waterDepth}m · ${t('hud.grounded')}`
         : `${waterDepth}m · ${ukc}m`
       : '—';
     const soundingLamp: LampState = grounded ? 'alert' : seabed && ukc <= 12 ? 'warn' : 'off';
@@ -967,23 +927,25 @@ export class Hud implements Disposable {
         : ratio >= this.#zones.warnFrom
           ? 'warn'
           : 'off';
-    const stressText = pressure
-      ? stressLevel === 'none'
-        ? sub.dive.emergency
-          ? 'ALARM'
-          : 'normal'
-        : stressLevel === 'warning'
-          ? 'strain'
-          : stressLevel === 'dangerous'
-            ? 'danger'
-            : stressLevel === 'critical'
-              ? 'CRITICAL'
-              : 'LOST'
-      : depthState === 'off'
-        ? 'normal'
-        : depthState === 'warn'
-          ? 'deep'
-          : 'critical';
+    const stressText = t(
+      pressure
+        ? stressLevel === 'none'
+          ? sub.dive.emergency
+            ? 'hud.stress.alarm'
+            : 'hud.stress.normal'
+          : stressLevel === 'warning'
+            ? 'hud.stress.strain'
+            : stressLevel === 'dangerous'
+              ? 'hud.stress.danger'
+              : stressLevel === 'critical'
+                ? 'hud.stress.critical'
+                : 'hud.stress.lost'
+        : depthState === 'off'
+          ? 'hud.stress.normal'
+          : depthState === 'warn'
+            ? 'hud.stress.deep'
+            : 'hud.stress.criticalDepth',
+    );
 
     const key = `${propulsion}|${ballast}|${trim}|${soundingText}|${soundingLamp}|${hullPct}|${stressText}|${depthState}`;
     if (key === this.#lastStatusKey) return;
@@ -1001,17 +963,5 @@ export class Hud implements Disposable {
     setLamp(s.hull.lamp, hullLamp);
     setText(s.depth.output, stressText);
     setLamp(s.depth.lamp, sub.dive.emergency && depthState === 'off' ? 'alert' : depthState);
-  }
-
-  #renderHints(items: ReadonlyArray<readonly [string, string]>): void {
-    this.#hints.replaceChildren();
-    for (const [keys, label] of items) {
-      const item = document.createElement('span');
-      item.className = 'hint';
-      const kbd = document.createElement('kbd');
-      kbd.textContent = keys;
-      item.append(kbd, ` ${label}`);
-      this.#hints.append(item);
-    }
   }
 }

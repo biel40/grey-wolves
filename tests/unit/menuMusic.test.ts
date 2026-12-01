@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MENU_AUDIO, MENU_THEME } from '../../src/audio/audioConfig.ts';
+import { MENU_AUDIO, MENU_CREDITS_THEME, MENU_THEME } from '../../src/audio/audioConfig.ts';
 import {
   MenuMusic,
   menuMusicVolume,
@@ -193,5 +193,87 @@ describe('menu theme fades', () => {
       expect(el.paused).toBe(true);
       expect(el.src).toBe('');
     }
+  });
+
+  it('scales music, ambience and sfx channels independently', () => {
+    const created: FakeAudio[] = [];
+    const frames: Array<(t: number) => void> = [];
+    const settings = {
+      volume: 0.8,
+      musicVolume: 0.5,
+      ambienceVolume: 0.25,
+      sfxVolume: 0.6,
+      muted: false,
+    };
+    const music = new MenuMusic({
+      settings: () => settings,
+      createElement: () => {
+        const el = new FakeAudio();
+        created.push(el);
+        return el;
+      },
+      requestFrame: (cb) => frames.push(cb),
+      cancelFrame: () => {},
+    });
+    let now = 0;
+    const run = (seconds: number): void => {
+      const end = now + seconds * 1000;
+      while (frames.length > 0 && now < end) {
+        now += 16;
+        frames.shift()!(now);
+      }
+    };
+
+    music.startPeriscopeAmbience();
+    music.start();
+    run(MENU_THEME.fadeInS + 0.5);
+    expect(created[0]!.volume).toBeCloseTo(0.8 * 0.25 * MENU_AUDIO.periscopeAmbience.level);
+    expect(created[1]!.volume).toBeCloseTo(0.8 * 0.5 * MENU_THEME.level);
+
+    music.playPeriscopeTransition();
+    expect(created[2]!.volume).toBeCloseTo(0.8 * 0.6 * MENU_AUDIO.periscopeTransition.level);
+    music.dispose();
+  });
+
+  it('crossfades to the credits music while the panel is open and back to the theme after', () => {
+    const created: FakeAudio[] = [];
+    const frames: Array<(t: number) => void> = [];
+    const music = new MenuMusic({
+      settings: () => ({ volume: 1, muted: false }),
+      createElement: () => {
+        const el = new FakeAudio();
+        created.push(el);
+        return el;
+      },
+      requestFrame: (cb) => frames.push(cb),
+      cancelFrame: () => {},
+    });
+    let now = 0;
+    const run = (seconds: number): void => {
+      const end = now + seconds * 1000;
+      while (frames.length > 0 && now < end) {
+        now += 16;
+        frames.shift()!(now);
+      }
+    };
+    music.start();
+    run(MENU_THEME.fadeInS + 0.1);
+    const theme = created[0]!;
+    theme.currentTime = 42;
+
+    music.showCredits(true);
+    const credits = created[1]!;
+    expect(credits.src).toBe(`/assets/audio/${MENU_CREDITS_THEME.file}`);
+    run(Math.max(MENU_CREDITS_THEME.fadeInS, MENU_CREDITS_THEME.fadeOutS) + 0.1);
+    expect(credits.volume).toBeCloseTo(MENU_CREDITS_THEME.level);
+    expect(theme.paused).toBe(true);
+
+    music.showCredits(false);
+    expect(theme.paused).toBe(false);
+    expect(theme.currentTime).toBe(42);
+    run(MENU_THEME.fadeInS + 0.1);
+    expect(credits.paused).toBe(true);
+    expect(music.fade).toBe(1);
+    music.dispose();
   });
 });

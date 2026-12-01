@@ -75,7 +75,9 @@ fallback; defaults in `src/core/input/keyBindings.ts`). Player-facing table: [RE
 - Station views (`src/rendering/stationCamera.ts`): bridge watch (eye above the bulwark, binoculars
   7×, surfaced only) and attack periscope (eye rides the mast extension, 1.5× / 6×). Both are trained
   with arrows or drag, zoom with `Tab`/wheel, and keep a level line of sight while the eye rides the
-  boat's heave, pitch and roll.
+  boat's heave, pitch and roll. The attack periscope uses the unified UBOAT-inspired optical system
+  (`src/core/periscopeConfig.ts`, `src/rendering/periscopeOpticsPass.ts`, `src/ui/periscopeOptics.ts`),
+  shared directly with the main menu intro periscope.
 
 ## Title screen
 
@@ -86,12 +88,13 @@ fallback; defaults in `src/core/input/keyBindings.ts`). Player-facing table: [RE
   Type VIIC (`Uboat`), displaced `Ocean`, `Environment`, `SurfaceWake` and subtle rain, with a
   matching 2D Canvas fallback (`src/ui/titleBackdrop.ts`) on `low` quality or when 3D
   initialization fails; respects `prefers-reduced-motion`.
-- Gate & transition: opens with a black fade-in (`TITLE_TIMING.introFadeInS`) onto the circular
-  periscope mask and etched reticle tracking the merchant ship while `"Legionnaire"` (`MENU_THEME`)
-  and ocean ambience start on load (retrying on first gesture if autoplay is blocked). Any input
-  contracts the iris shut to hide the camera switch, plays the mechanical cue, keeps the theme
-  uninterrupted and crossfades to surface ambience as the iris opens onto the Type VIIC and
-  left-aligned navigation (Begin patrol, Options, Credits); pause and Game Over skip the gate.
+- Gate & transition: opens with a black fade-in (`TITLE_TIMING.introFadeInS`) onto the shared
+  UBOAT-inspired circular periscope viewport (`PeriscopeOpticsView` + `PeriscopeOpticsPass`)
+  tracking the merchant ship at sea level while `"Legionnaire"` (`MENU_THEME`) and ocean ambience
+  start on load (retrying on first gesture if autoplay is blocked). Any input contracts the iris
+  shut to hide the camera switch, plays the mechanical cue, keeps the theme uninterrupted and
+  crossfades to surface ambience as the iris opens onto the Type VIIC and left-aligned navigation
+  (Begin patrol, Options, Credits); pause and Game Over skip the gate.
 - Begin patrol: theme and ambience fade, dive klaxon plays, menu 3D scene disposes cleanly before
   the patrol scene is created under the blackout, then the blackout lifts (`TITLE_TIMING`).
 
@@ -122,8 +125,9 @@ Naval command interface (Silent Hunter III art direction, SH IV ergonomics; orig
   first; compact instruments and collapsible station row on short/narrow screens; portrait shows
   an orientation hint. `prefers-reduced-motion` removes needle and panel transitions.
 - Writes to the DOM only when a displayed value changes; needles move by CSS transform.
-- Pause menu: resume, restart, display (quality, lighting), audio, interface (panel lights, UI sound
-  volume), controls. Debug overlay with `` ` `` or `?debug`.
+- Pause menu: compact navigation dialog (resume, shared two-column settings, controls reference,
+  dedicated scenario configuration for environmental lighting, restart scenario and return to main
+  menu with confirmation). Debug overlay with `` ` `` or `?debug`.
 
 ## Art direction
 
@@ -185,24 +189,4 @@ never written back. Tuning: `src/rendering/naval/navalFxConfig.ts`; per-class lo
 
 ## Audio
 
-- The first click, tap or key press unlocks audio. The opening theme gives way to a patrol track.
-  A dive changes the score and plays the klaxon. The hull creaks as the boat goes underwater.
-- Waves and surface diesel give way to muffled hull ambience underwater. The sea bed follows the
-  camera's eye, not the boat: crossing the waterline swaps the bed (with hysteresis so wave bob
-  does not flap it) and sweeps a low-pass over outside sounds (sea, diesel); music, klaxon and
-  creak are unfiltered. The diesel is audible when the boat is moving on the surface. The sonar cue is reserved for future contact feedback.
-- Naval cues are spatial: explosion, falling water, secondary splashes, steam, final plunge and
-  metal groans (the hull creak, pitched down) play at their world position with inverse-distance
-  attenuation, air absorption, a speed-of-sound delay (faster with the camera underwater) and the
-  camera's underwater low-pass; fire crackle and escaping-air loops follow the strongest source.
-  They are synthesized at runtime (`src/audio/navalSynth.ts`); tuning in `NAVAL_AUDIO`.
-- Torpedo tube and launch cues use eight separately preloaded local PD / CC BY 4.0 recordings
-  (`public/assets/audio/sfx/torpedo/`, manifest in [ASSETS](ASSETS.md#torpedo-tube--launch-audio-manifest)):
-  unlock, door opening, open complete, launch impact, underwater turbulence, continuous looping
-  torpedo propulsion attached to each moving torpedo's tail, door closing and close complete.
-  Spatial emitters attach to each tube muzzle / torpedo with distance attenuation, deduplication,
-  clean disposal and perspective-aware filtering (`underwater`, `aboveWater` and hull-conducted
-  `interior` station listening).
-- **Audio** in the pause menu provides **Master volume** and **Mute audio**. Both preferences
-  persist locally across restarts and reloads. Pausing or hiding the tab suspends playback.
-- The MP3s are [bundled locally](ASSETS.md#audio-library) and precached in production.
+[Audio](AUDIO.md) covers the recorded dive sequence, listening perspectives, naval cues and controls.

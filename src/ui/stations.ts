@@ -1,5 +1,6 @@
 import type { InputContext } from '../core/input/inputContext.ts';
 import type { StationAction } from '../core/input/actions.ts';
+import { t } from '../i18n/index.ts';
 import type { SubmarineConfig } from '../simulation/config.ts';
 import type { SimulationSnapshot } from '../simulation/types.ts';
 
@@ -28,6 +29,8 @@ export type StationCamera = 'follow' | 'bridge' | 'periscope' | 'freeRoam';
 export interface StationInfo {
   readonly id: StationId;
   readonly label: string;
+  /** Short readable name displayed on station navigation buttons. */
+  readonly short: string;
   /** Engraving on the selector button (2-4 letters). */
   readonly mark: string;
   readonly tooltip: string;
@@ -37,96 +40,44 @@ export interface StationInfo {
   readonly camera: StationCamera;
 }
 
+/** Label, short name, engraving and tooltip are read through `t()` so they follow the active language. */
+function station(
+  id: StationId,
+  kind: StationInfo['kind'],
+  camera: StationCamera,
+  action?: StationInfo['action'],
+): StationInfo {
+  return Object.freeze({
+    id,
+    kind,
+    camera,
+    ...(action ? { action } : {}),
+    get label(): string {
+      return t(`station.${id}.label`);
+    },
+    get short(): string {
+      return t(`station.${id}.short`);
+    },
+    get mark(): string {
+      return t(`station.${id}.mark`);
+    },
+    get tooltip(): string {
+      return t(`station.${id}.tooltip`);
+    },
+  });
+}
+
 export const STATIONS: Readonly<Record<StationId, StationInfo>> = Object.freeze({
-  command: {
-    id: 'command',
-    label: 'Command room',
-    mark: 'CMD',
-    tooltip: 'Command room: instruments over the external follow camera',
-    action: 'stationCommand',
-    kind: 'view',
-    camera: 'follow',
-  },
-  bridge: {
-    id: 'bridge',
-    label: 'Bridge',
-    mark: 'BRG',
-    tooltip: 'Bridge watch: look-out from the conning tower (surfaced only)',
-    action: 'stationBridge',
-    kind: 'view',
-    camera: 'bridge',
-  },
-  periscope: {
-    id: 'periscope',
-    label: 'Attack periscope',
-    mark: 'PER',
-    tooltip: 'Attack periscope optics, tube status and firing panel',
-    action: 'stationPeriscope',
-    kind: 'view',
-    camera: 'periscope',
-  },
-  chart: {
-    id: 'chart',
-    label: 'Navigation chart',
-    mark: 'MAP',
-    tooltip: 'Navigation chart: own track, waypoints, ruler and notes',
-    action: 'stationChart',
-    kind: 'panel',
-    camera: 'follow',
-  },
-  hydrophone: {
-    id: 'hydrophone',
-    label: 'Hydrophone',
-    mark: 'GHG',
-    tooltip: 'Hydrophone (GHG) station',
-    action: 'stationHydrophone',
-    kind: 'panel',
-    camera: 'follow',
-  },
-  weapons: {
-    id: 'weapons',
-    label: 'Weapons',
-    mark: 'TOR',
-    tooltip: 'Torpedo management: tubes, doors and inventory',
-    action: 'stationWeapons',
-    kind: 'panel',
-    camera: 'follow',
-  },
-  crew: {
-    id: 'crew',
-    label: 'Crew',
-    mark: 'CRW',
-    tooltip: 'Crew management by compartment',
-    action: 'stationCrew',
-    kind: 'panel',
-    camera: 'follow',
-  },
-  damage: {
-    id: 'damage',
-    label: 'Damage control',
-    mark: 'DMG',
-    tooltip: 'Damage control: compartment and system status',
-    kind: 'panel',
-    camera: 'follow',
-  },
-  log: {
-    id: 'log',
-    label: "Captain's log",
-    mark: 'LOG',
-    tooltip: "Captain's log, mission orders and patrol summary",
-    action: 'stationLog',
-    kind: 'panel',
-    camera: 'follow',
-  },
-  external: {
-    id: 'external',
-    label: 'Free camera',
-    mark: 'EXT',
-    tooltip: 'External free-roam observation camera',
-    action: 'toggleFreeRoam',
-    kind: 'view',
-    camera: 'freeRoam',
-  },
+  command: station('command', 'view', 'follow', 'stationCommand'),
+  bridge: station('bridge', 'view', 'bridge', 'stationBridge'),
+  periscope: station('periscope', 'view', 'periscope', 'stationPeriscope'),
+  chart: station('chart', 'panel', 'follow', 'stationChart'),
+  hydrophone: station('hydrophone', 'panel', 'follow', 'stationHydrophone'),
+  weapons: station('weapons', 'panel', 'follow', 'stationWeapons'),
+  crew: station('crew', 'panel', 'follow', 'stationCrew'),
+  damage: station('damage', 'panel', 'follow'),
+  log: station('log', 'panel', 'follow', 'stationLog'),
+  external: station('external', 'view', 'freeRoam', 'toggleFreeRoam'),
 });
 
 export function inputContextFor(station: StationId): InputContext {
@@ -145,7 +96,9 @@ export interface StationAvailability {
 const AVAILABLE: StationAvailability = Object.freeze({ available: true, reason: '' });
 const BRIDGE_CLOSED: StationAvailability = Object.freeze({
   available: false,
-  reason: 'Bridge cleared: the boat is not surfaced',
+  get reason(): string {
+    return t('station.bridgeClosed');
+  },
 });
 
 /** Availability follows the simulation only (no UI-side rules of its own). */
@@ -159,6 +112,10 @@ export function stationAvailability(
 
 /** Periscope optics as the attack-periscope station shows them. */
 export type OpticsState = 'lowered' | 'raising' | 'lowering' | 'up';
+
+export function formatOpticsState(state: OpticsState): string {
+  return t(`opticsState.${state}`);
+}
 
 export function periscopeOptics(snapshot: SimulationSnapshot): OpticsState {
   const sub = snapshot.submarine;

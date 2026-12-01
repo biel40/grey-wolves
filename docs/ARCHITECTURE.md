@@ -24,6 +24,7 @@ main.ts -> RenderEngine (one WebGL context) + GameApp (input devices, restarts) 
 | `src/simulation/` | Pure state, navigation, commands and config. No Babylon, DOM or audio.                                      |
 | `src/rendering/`  | Everything Babylon: engine, scene, displaced ocean, wake, lighting/IBL, Type VIIC (`uboat/`), camera rig.   |
 | `src/gameplay/`   | Scenarios (M1: training). Missions and AI arrive later.                                                     |
+| `src/i18n/`       | Player-facing text: `t()`, Spanish source catalog and English/Catalan translations ([I18N](I18N.md)).       |
 | `src/ui/`         | Naval HUD (`hud.ts`), instruments, stations, crew reports, comms log, menus, helm, touch, formatting.       |
 | `tests/`          | `unit/`, `integration/` (real Babylon on `NullEngine` + happy-dom), `helpers/` (fake rAF, leaks).           |
 | `src/audio/`      | Gesture-unlocked Web Audio mixer, bundled MP3s and local audio preferences.                                 |
@@ -87,7 +88,9 @@ Simulation.step(dtSeconds, commands) -> SimulationSnapshot  // { tick, timeS, pa
 - With `mainMenu`, `GameApp` starts on the title screen (`MainMenu` + `MenuMusic`) and has
   no session until a patrol begins; returning to the menu disposes the session the same way.
 - `GameApp` keeps one audio context and the volume preferences. `GameSession` selects sounds from
-  simulation snapshots and releases its sources and asset loads on restart.
+  simulation snapshots and, each frame, the soundtrack mood (`MusicDirector`, pure) that
+  `PatrolMusic` (owned by `GameApp`, streaming) plays; the session stops it on dispose. The mixer releases session voices on restart and reuses the submarine
+  recordings decoded for that audio context.
 - In dev, `import.meta.hot.dispose` tears the whole app down before a hot update.
 
 ## Conventions
@@ -112,6 +115,8 @@ Simulation.step(dtSeconds, commands) -> SimulationSnapshot  // { tick, timeS, pa
 - **New ship presentation:** add a profile to `SHIP_CLASS_PROFILES` and map the gameplay
   `ShipClass` in `shipProfiles.ts`; a new hull model implements `NavalEntityView`
   (`src/rendering/ships/merchantShip.ts`) and reuses `SinkingController` and `NavalEffects`.
+- **New player-facing text:** a key in `src/i18n/locales/es.ts`, `en.ts` and `ca.ts`, read with
+  `t()` (or `data-i18n` in templates); tables of labels use getters. See [I18N](I18N.md).
 - **Dev-only UI:** import it dynamically inside an `import.meta.env.DEV` branch (as the naval
   sandbox in `GameSession` does) so production builds drop the code, CSS and precache entry.
 - **New station:** add it to `STATIONS` (`src/ui/stations.ts`: camera, kind, key), a panel

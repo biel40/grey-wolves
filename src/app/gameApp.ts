@@ -1,6 +1,7 @@
 import type { AbstractEngine } from '@babylonjs/core/Engines/abstractEngine';
 import { GameAudio } from '../audio/gameAudio.ts';
 import { MenuMusic } from '../audio/menuMusic.ts';
+import { PatrolMusic } from '../audio/patrolMusic.ts';
 import { UiSounds } from '../audio/uiSounds.ts';
 import type { FrameScheduler } from '../core/gameLoop.ts';
 import { ActionState } from '../core/input/actions.ts';
@@ -8,16 +9,22 @@ import { DEFAULT_KEY_BINDINGS, type KeyBindings } from '../core/input/keyBinding
 import { KeyboardInput } from '../core/input/keyboardInput.ts';
 import type { Disposable } from '../core/lifecycle.ts';
 import {
+  clampRenderScale,
   DEFAULT_GRAPHICS_QUALITY,
   DEFAULT_LIGHTING_PRESET,
+  DEFAULT_RENDER_SCALE,
+  storeGraphicsPreferences,
   type GraphicsQuality,
   type LightingPreset,
 } from '../core/visualSettings.ts';
 import { TRAINING_SCENARIO, type Scenario } from '../gameplay/trainingScenario.ts';
+import { getLocale, setLocale, storeLocale } from '../i18n/index.ts';
 import { MenuScene } from '../rendering/menuScene.ts';
 import { MainMenu } from '../ui/mainMenu.ts';
+import type { PlayerSettingsAdapter } from '../ui/settingsPanel.ts';
 import { TouchHelm } from '../ui/touchHelm.ts';
 import { safeLocalStorage, UiPreferenceStore } from '../ui/uiPreferences.ts';
+import { helpReference } from './controls.ts';
 import { GameSession } from './gameSession.ts';
 
 export interface GameAppOptions {
@@ -30,8 +37,10 @@ export interface GameAppOptions {
   readonly bindings?: KeyBindings;
   readonly attachCameraControls?: boolean;
   readonly quality?: GraphicsQuality;
+  readonly renderScale?: number;
   readonly lighting?: LightingPreset;
   readonly onQualityChange?: (quality: GraphicsQuality) => void;
+  readonly onRenderScaleChange?: (renderScale: number) => void;
   readonly debugVisible?: boolean;
   readonly navalSandbox?: boolean;
   /** Dev-only: show the depth/seabed/pressure test panel (`?depthtest`). */
@@ -61,11 +70,13 @@ export class GameApp implements Disposable {
   readonly #uiPrefs = new UiPreferenceStore(safeLocalStorage());
   readonly #uiSounds: UiSounds;
   readonly #menuMusic: MenuMusic;
+  readonly #patrolMusic: PatrolMusic;
   #session: GameSession | null = null;
   #menu: MainMenu | null = null;
   #menuScene: MenuScene | null = null;
   #scenario: Scenario;
   #quality: GraphicsQuality;
+  #renderScale: number;
   #lighting: LightingPreset;
   #disposed = false;
   #sessionCount = 0;
@@ -74,6 +85,7 @@ export class GameApp implements Disposable {
     this.#options = options;
     this.#scenario = options.scenario ?? TRAINING_SCENARIO;
     this.#quality = options.quality ?? DEFAULT_GRAPHICS_QUALITY;
+    this.#renderScale = clampRenderScale(options.renderScale ?? DEFAULT_RENDER_SCALE);
     this.#lighting = options.lighting ?? DEFAULT_LIGHTING_PRESET;
     const host = options.window ?? window;
     this.#audio = new GameAudio(host);
@@ -88,6 +100,7 @@ export class GameApp implements Disposable {
     );
     this.#touchHelm = new TouchHelm(options.uiRoot, this.actions);
     this.#menuMusic = new MenuMusic({ settings: () => this.#audio.settings });
+    this.#patrolMusic = new PatrolMusic({ settings: () => this.#audio.settings });
     try {
       if (options.mainMenu) this.#showMainMenu(false);
       else this.#session = this.#createSession();
@@ -95,6 +108,7 @@ export class GameApp implements Disposable {
       this.#menuScene?.dispose();
       this.#menuScene = null;
       this.#menuMusic.dispose();
+      this.#patrolMusic.dispose();
       this.#touchHelm.dispose();
       this.#keyboard.dispose();
       this.#uiSounds.dispose();
@@ -126,6 +140,10 @@ export class GameApp implements Disposable {
     return this.#quality;
   }
 
+  get renderScale(): number {
+    return this.#renderScale;
+  }
+
   get lighting(): LightingPreset {
     return this.#lighting;
   }
@@ -155,6 +173,7 @@ export class GameApp implements Disposable {
     this.#menuMusic.dispose();
     this.#session?.dispose();
     this.#session = null;
+    this.#patrolMusic.dispose();
     this.#keyboard.setFreeCameraCapture(false);
     this.#touchHelm.dispose();
     this.#keyboard.dispose();
@@ -193,6 +212,71 @@ export class GameApp implements Disposable {
     this.#menuScene = null;
   }
 
+  #playerSettingsAdapter(): PlayerSettingsAdapter {
+    const o = this.#options;
+    const audio = this.#audio;
+    return {
+      read: () => ({
+        locale: getLocale(),
+        audio: audio.settings,
+        graphics: { quality: this.#quality, renderScale: this.#renderScale },
+        ui: this.#uiPrefs.value,
+      }),
+      onAudioPreview: (nextAudio, uiVolume) => {
+        audio.setSettings(nextAudio, { persist: false });
+        this.#uiPrefs.update({ uiVolume }, { persist: false });
+        if (this.#menu) this.#menuMusic.refresh();
+      },
+      onApply: (next) => {
+        if (next.locale !== getLocale()) {
+          setLocale(next.locale);
+          storeLocale(safeLocalStorage(), next.locale);
+          const doc = o.uiRoot.ownerDocument;
+          if (doc?.documentElement) doc.documentElement.lang = next.locale;
+          this.#touchHelm.refreshLanguage();
+        }
+
+        audio.setSettings(next.audio, { persist: true });
+        if (this.#menu) this.#menuMusic.refresh();
+
+        this.#uiPrefs.update(next.ui, { persist: true });
+
+        const prevQuality = this.#quality;
+        const prevScale = this.#renderScale;
+        this.#quality = next.graphics.quality;
+        this.#renderScale = clampRenderScale(next.graphics.renderScale);
+        storeGraphicsPreferences(safeLocalStorage(), {
+          quality: this.#quality,
+          renderScale: this.#renderScale,
+        });
+        if (this.#quality !== prevQuality) {
+          o.onQualityChange?.(this.#quality);
+          const menu = this.#menu;
+          if (menu) {
+            if (this.#quality === 'low') {
+              this.#disposeMenuScene();
+              menu.setBackdropMode(false);
+            } else if (this.#menuScene) {
+              this.#menuScene.setQuality(this.#quality);
+            } else {
+              this.#menuScene = this.#createMenuScene(
+                menu.phase === 'gate' ? 'gate' : 'menu',
+                menu.cinematicState,
+              );
+              menu.setBackdropMode(this.#menuScene !== null);
+            }
+          }
+          if (this.#session && this.#session.quality !== this.#quality) {
+            this.#session.setQuality(this.#quality);
+          }
+        }
+        if (this.#renderScale !== prevScale) {
+          o.onRenderScaleChange?.(this.#renderScale);
+        }
+      },
+    };
+  }
+
   #showMainMenu(skipGate: boolean): void {
     this.#session?.dispose();
     this.#session = null;
@@ -203,45 +287,15 @@ export class GameApp implements Disposable {
     const o = this.#options;
     const audio = this.#audio;
     this.#menuScene = this.#createMenuScene(skipGate ? 'menu' : 'gate');
+    const bindings = o.bindings ?? DEFAULT_KEY_BINDINGS;
     const menu = new MainMenu(o.uiRoot, {
       ...(o.window ? { host: o.window } : {}),
+      getControls: () => helpReference(bindings),
       skipGate,
       reducedMotion: o.reducedMotion ?? false,
       use3DBackdrop: this.#menuScene !== null,
-      audio: {
-        ...audio.settings,
-        onVolumeChange: (volume) => {
-          audio.setVolume(volume);
-          this.#menuMusic.refresh();
-        },
-        onMutedChange: (muted) => {
-          audio.setMuted(muted);
-          this.#menuMusic.refresh();
-        },
-      },
       quality: this.#quality,
-      lighting: this.#lighting,
-      onQualityChange: (quality) => {
-        this.#quality = quality;
-        o.onQualityChange?.(quality);
-        if (this.#menu === menu) {
-          if (quality === 'low') {
-            this.#disposeMenuScene();
-            menu.setBackdropMode(false);
-          } else if (this.#menuScene) {
-            this.#menuScene.setQuality(quality);
-          } else {
-            this.#menuScene = this.#createMenuScene(
-              menu.phase === 'gate' ? 'gate' : 'menu',
-              menu.cinematicState,
-            );
-            menu.setBackdropMode(this.#menuScene !== null);
-          }
-        }
-      },
-      onLightingChange: (lighting) => {
-        this.#lighting = lighting;
-      },
+      settings: this.#playerSettingsAdapter(),
       onEngage: () => {
         if (!skipGate) {
           this.#menuScene?.setCinematicState('CINEMATIC_TRANSITION');
@@ -256,6 +310,7 @@ export class GameApp implements Disposable {
       onRevealComplete: () => {
         this.#menuScene?.setCinematicState('MAIN_MENU_IDLE');
       },
+      onPanelChange: (panel) => this.#menuMusic.showCredits(panel === 'credits'),
       onDepart: () => {
         this.#menuScene?.setPhase('departing');
         this.#menuMusic.stop();
@@ -301,16 +356,24 @@ export class GameApp implements Disposable {
       input: this.actions,
       scenario: this.#scenario,
       audio: this.#audio,
+      music: this.#patrolMusic,
       vesselSeed: sessionVesselSeed,
       startInMenu,
+      ...(o.window ? { window: o.window } : {}),
       ...(o.scheduler ? { scheduler: o.scheduler } : {}),
       ...(o.bindings ? { bindings: o.bindings } : {}),
       ...(o.focusTarget ? { focusTarget: o.focusTarget } : {}),
       attachCameraControls: o.attachCameraControls ?? true,
       quality: this.#quality,
       lighting: this.#lighting,
+      settings: this.#playerSettingsAdapter(),
       onQualityChange: (quality) => {
+        if (this.#quality === quality) return;
         this.#quality = quality;
+        storeGraphicsPreferences(safeLocalStorage(), {
+          quality: this.#quality,
+          renderScale: this.#renderScale,
+        });
         o.onQualityChange?.(quality);
       },
       onLightingChange: (lighting) => {

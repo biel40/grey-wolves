@@ -26,6 +26,7 @@ import type { LightingConfig } from './lighting.ts';
 import { cloudAtlas } from './naval/navalTextures.ts';
 import { SHIP_CLASS_PROFILES } from './naval/shipProfiles.ts';
 import { Ocean } from './ocean.ts';
+import { PeriscopeOpticsPass } from './periscopeOpticsPass.ts';
 import { getQualityProfile, type QualityProfile } from './quality.ts';
 import { MERCHANT_DIMENSIONS } from './ships/merchantGeometry.ts';
 import { MerchantMaterialSet, MerchantShip } from './ships/merchantShip.ts';
@@ -108,11 +109,11 @@ export const DEFAULT_MENU_SCENE_CONFIG: MenuSceneConfig = Object.freeze({
   trimDepthM: 4.74,
   periscopeExtension: 0.52,
   rainStreakCount: 440,
-  periscopeRangeM: 610,
-  periscopeHeightM: 2.55,
-  periscopeFovRad: 0.34,
-  periscopeTargetY: 6.4,
-  merchantHeadingDeg: 83,
+  periscopeRangeM: 470,
+  periscopeHeightM: 2.15,
+  periscopeFovRad: 0.275,
+  periscopeTargetY: 2.35,
+  merchantHeadingDeg: 86,
   merchantSpeedMps: 4.5,
 });
 
@@ -147,12 +148,12 @@ export const MENU_LIGHTING: LightingConfig = Object.freeze({
   groundBounceColor: new Color3(0.12, 0.16, 0.2),
   skyLightIntensity: 0.95,
   ambientColor: new Color3(0.18, 0.21, 0.24),
-  environmentIntensity: 0.92,
-  skyZenith: new Color3(0.14, 0.19, 0.24),
-  skyLowerBand: new Color3(0.28, 0.34, 0.39),
-  horizonHaze: new Color3(0.39, 0.45, 0.49),
+  environmentIntensity: 0.94,
+  skyZenith: new Color3(0.18, 0.24, 0.3),
+  skyLowerBand: new Color3(0.35, 0.42, 0.48),
+  horizonHaze: new Color3(0.47, 0.54, 0.59),
   abyss: new Color3(0.025, 0.045, 0.06),
-  fogDensityAir: 0.00062,
+  fogDensityAir: 0.00056,
   underwaterFog: new Color3(0.03, 0.075, 0.095),
   fogDensityUnderwater: 0.0075,
   seaDeep: new Color3(0.035, 0.065, 0.09),
@@ -270,13 +271,13 @@ export function computePeriscopeCameraFrame(
   const waveSlope = (waveFore - waveCenter) / 8;
 
   const motion = reducedMotion ? 0 : 1;
-  const waveHeave = waveCenter * 0.36 * motion;
-  const gentleBreath = Math.sin(timeS * 0.42) * 0.12 * motion;
+  const waveHeave = waveCenter * 0.42 * motion;
+  const gentleBreath = Math.sin(timeS * 0.38) * 0.09 * motion;
   const camY = Math.max(waveCenter + 1.35, config.periscopeHeightM + waveHeave + gentleBreath);
 
-  // Subtle slow bearing drift & gentle swell pitch nod — calm, tense, never shaky.
-  const leadDriftX = Math.sin(timeS * 0.14) * 5.2 * motion;
-  const pitchNodY = (waveSlope * 11 + Math.sin(timeS * 0.31 + 0.8) * 0.85) * motion;
+  // Subtle slow bearing drift & restrained wave-driven pitch — calm, tense, never shaky.
+  const leadDriftX = Math.sin(timeS * 0.12) * 3.8 * motion;
+  const pitchNodY = (waveSlope * 8.5 + Math.sin(timeS * 0.28 + 0.8) * 0.52) * motion;
 
   return {
     camX,
@@ -630,6 +631,7 @@ export class MenuScene implements Disposable {
   readonly #funnelSmoke: ParticleSystem;
   readonly #funnelSmokeTex: RawTexture;
   readonly #camera: FreeCamera;
+  readonly #periscopeOptics: PeriscopeOpticsPass;
   readonly #rainMesh: Mesh;
   readonly #rainMat: ShaderMaterial;
   readonly #pose = createPose();
@@ -680,6 +682,8 @@ export class MenuScene implements Disposable {
     this.#camera.minZ = 0.6;
     this.#camera.maxZ = 3800;
     scene.activeCamera = this.#camera;
+
+    this.#periscopeOptics = new PeriscopeOpticsPass(this.#camera, { quality });
 
     this.#environment = new Environment(scene, this.#camera.maxZ * 0.8, MENU_LIGHTING);
 
@@ -786,6 +790,11 @@ export class MenuScene implements Disposable {
     return this.#isPeriscopeView() ? 'merchant' : 'submarine';
   }
 
+  /** Shared WebGL periscope optical post-process pass (active only during the periscope shot). */
+  get periscopeOptics(): PeriscopeOpticsPass {
+    return this.#periscopeOptics;
+  }
+
   /** Transitions the deterministic 4-state intro camera and active subject cleanly. */
   setCinematicState(state: MenuCinematicState): void {
     if (this.#disposed || this.#cinematicState === state) return;
@@ -833,6 +842,7 @@ export class MenuScene implements Disposable {
     if (this.#disposed) return;
     const profile = getQualityProfile(quality);
     this.#rainAllowed = profile.id !== 'low';
+    this.#periscopeOptics.setQuality(quality);
     this.#ocean.setQuality(profile);
     this.#uboat.setQuality(profile, this.#isHeadless);
     this.#merchantMaterials.setQuality(profile);
@@ -867,6 +877,7 @@ export class MenuScene implements Disposable {
     this.#merchantMaterials.dispose();
     this.#rainMesh.dispose();
     this.#rainMat.dispose();
+    this.#periscopeOptics.dispose();
     this.#uboat.dispose();
     this.#environment.dispose();
     this.scene.dispose();
@@ -881,6 +892,7 @@ export class MenuScene implements Disposable {
 
   #syncSubjectVisibility(): void {
     const periscope = this.#isPeriscopeView();
+    this.#periscopeOptics.setActive(periscope);
     this.#merchant.root.setEnabled(periscope);
     // Keep subtle rain focused on the external Type VIIC shot so periscope optics stay clean.
     this.#rainMesh.setEnabled(!periscope && this.#rainAllowed);

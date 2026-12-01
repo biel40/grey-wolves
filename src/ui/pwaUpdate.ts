@@ -1,4 +1,5 @@
 import { registerSW } from 'virtual:pwa-register';
+import { t } from '../i18n/index.ts';
 
 const OFFLINE_TOAST_MS = 5000;
 
@@ -40,13 +41,13 @@ export function setupPwaUpdates(container: HTMLElement): void {
 
   const updateServiceWorker = registerSW({
     onNeedRefresh() {
-      show('A new version of GREY WOLVES is available.', [
-        ['Reload', () => void updateServiceWorker(true)],
-        ['Later', hide],
+      show(t('pwa.updateAvailable'), [
+        [t('common.reload'), () => void updateServiceWorker(true)],
+        [t('pwa.later'), hide],
       ]);
     },
     onOfflineReady() {
-      show('Ready to play offline.', [['OK', hide]]);
+      show(t('pwa.offlineReady'), [[t('pwa.ok'), hide]]);
       hideTimer = window.setTimeout(hide, OFFLINE_TOAST_MS);
     },
     onRegisterError(error: unknown) {

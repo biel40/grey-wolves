@@ -595,29 +595,48 @@ function bowPlaneGuards(detail: number, b: MaterialBuilders): void {
   }
 }
 
-/** Sculpted stockless Kriegsmarine bower anchor seated flush in its recessed starboard hawsepipe bolster. */
+/**
+ * Stockless Kriegsmarine bower anchor stowed in its starboard hawse pocket. The pocket is the
+ * dark recess baked into the hull texture; the collar and the anchor follow the curved, raked
+ * bow plating (station-by-station surface points and the local plan slope) so they sit flush
+ * instead of standing off the narrowing bow as a flat disc.
+ */
 function anchor(b: MaterialBuilders): void {
-  const sign = ANCHOR.side === 'starboard' ? 1 : -1;
-  const x = sign * (surfaceHalfWidth(ANCHOR.side, ANCHOR.z, ANCHOR.y) + 0.015);
-  const z = ANCHOR.z + rakeShift(ANCHOR.z, ANCHOR.y);
-  // Oval steel hawsepipe bolster collar proud of the hull skin.
-  const bolsterPts: Vec3[] = [];
-  for (let i = 0; i <= 16; i++) {
-    const a = (i / 16) * Math.PI * 2;
-    bolsterPts.push(vec3(x + sign * 0.01, ANCHOR.y + Math.sin(a) * 0.37, z + Math.cos(a) * 0.45));
+  const side = ANCHOR.side;
+  const sign = side === 'starboard' ? 1 : -1;
+  const hullX = (stationZ: number, y: number): number => sign * surfaceHalfWidth(side, stationZ, y);
+  const worldZ = (stationZ: number, y: number): number => stationZ + rakeShift(stationZ, y);
+  // Plan slope of the plating at the pocket: yaw that lays parts along the bow surface.
+  const slope = (hullX(ANCHOR.z + 0.1, ANCHOR.y) - hullX(ANCHOR.z - 0.1, ANCHOR.y)) / 0.2;
+  const ry = Math.atan(slope);
+
+  // Slim hawse-pocket rim, flush with the plating all the way round the oval.
+  const rimPts: Vec3[] = [];
+  for (let i = 0; i <= 20; i++) {
+    const a = (i / 20) * Math.PI * 2;
+    const zs = ANCHOR.z + Math.cos(a) * 0.45;
+    const y = ANCHOR.y + Math.sin(a) * 0.37;
+    rimPts.push(vec3(hullX(zs, y) + sign * 0.008, y, worldZ(zs, y)));
   }
-  let first = tube(b.paint, bolsterPts, 0.035, 6);
+  let first = tube(b.paint, rimPts, 0.022, 6);
   b.paint.mapUvs(weathered, first);
 
+  // Parts sit just proud of the pocket floor (dark painted forged steel, light rust only).
+  const seat = (y: number, proud: number): { x: number; z: number } => ({
+    x: hullX(ANCHOR.z, y) + sign * proud,
+    z: worldZ(ANCHOR.z, y),
+  });
   // Heavy forged shank seated upward into the hawsepipe.
   first = box(b.palette, 0.085, 0.56, 0.095, 0.02, 1);
-  b.palette.place({ x: x + sign * 0.03, y: ANCHOR.y + 0.06, z, rx: -0.14 }, first);
-  swatch(b.palette, first, 'rustySteel');
+  const shank = seat(ANCHOR.y + 0.06, 0.03);
+  b.palette.place({ ...shank, y: ANCHOR.y + 0.06, rx: -0.14, ry }, first);
+  swatch(b.palette, first, 'gratingDark');
   // Crown block at base of the stockless anchor.
   first = box(b.palette, 0.13, 0.14, 0.44, 0.035, 2);
-  b.palette.place({ x: x + sign * 0.04, y: ANCHOR.y - 0.22, z }, first);
-  swatch(b.palette, first, 'rustySteel');
-  // Twin swept triangular anchor flukes hugging the bow plating.
+  const crown = seat(ANCHOR.y - 0.22, 0.045);
+  b.palette.place({ ...crown, y: ANCHOR.y - 0.22, ry }, first);
+  swatch(b.palette, first, 'gratingDark');
+  // Twin swept triangular flukes hugging the bow plating.
   for (const dz of [-0.18, 0.18]) {
     first = extrude(
       b.palette,
@@ -630,17 +649,19 @@ function anchor(b: MaterialBuilders): void {
       ],
       0.048,
     );
+    const zs = ANCHOR.z + dz;
+    const y = ANCHOR.y - 0.18;
     b.palette.place(
       {
-        ry: sign * (Math.PI / 2),
+        ry: sign * (Math.PI / 2) + ry,
         rx: dz > 0 ? 0.18 : -0.18,
-        x: x + sign * 0.06,
-        y: ANCHOR.y - 0.18,
-        z: z + dz,
+        x: hullX(zs, y) + sign * 0.035,
+        y,
+        z: worldZ(zs, y),
       },
       first,
     );
-    swatch(b.palette, first, 'rustySteel');
+    swatch(b.palette, first, 'gratingDark');
   }
 }
 

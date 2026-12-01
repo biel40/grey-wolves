@@ -1,5 +1,6 @@
 import { VitePWA } from 'vite-plugin-pwa';
 import { defineConfig } from 'vitest/config';
+import { MENU_CREDITS_THEME, MENU_THEME } from './src/audio/audioConfig.ts';
 
 const THEME_COLOR = '#1b252b';
 const BACKGROUND_COLOR = '#0e1316';
@@ -50,7 +51,13 @@ export default defineConfig({
       },
       workbox: {
         // Versioned precache: every file gets a content revision; outdated caches are purged.
-        globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}', 'assets/audio/**/*.mp3'],
+        globPatterns: [
+          '**/*.{js,css,html,svg,png,webmanifest}',
+          'assets/audio/sfx/**/*.mp3',
+          // Menu music only: the ~75 MB patrol soundtrack streams and is optional offline.
+          ...[MENU_THEME.file, MENU_CREDITS_THEME.file].map((file) => `assets/audio/${file}`),
+          'AUDIO_CREDITS.md',
+        ],
         // Vite hashes bundle names. Public MP3 names stay stable and need content revisions.
         dontCacheBustURLsMatching: /^assets\/(?!audio\/)/,
         cleanupOutdatedCaches: true,
@@ -64,6 +71,7 @@ export default defineConfig({
   test: {
     include: ['tests/**/*.test.ts'],
     environment: 'node',
+    setupFiles: ['tests/helpers/englishLocale.ts'],
     restoreMocks: true,
     coverage: {
       provider: 'v8',

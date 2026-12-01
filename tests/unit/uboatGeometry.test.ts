@@ -18,8 +18,12 @@ import {
 } from '../../src/rendering/uboat/towerGeometry.ts';
 import {
   BOW_TORPEDO_DOORS,
+  deckYAt,
+  HULL_BOW_STATION_Z,
   hullHalfWidth,
+  hullStation,
   KEEL_Y,
+  rakeShift,
   PROPELLERS,
   RUDDERS,
   STERN_PLANES,
@@ -421,6 +425,56 @@ describe('Type VIIC (U 96) model assembly', () => {
       expect(maxZ - minZ).toBeLessThan(1.62);
       expect(maxY - minY).toBeGreaterThan(0.58);
       expect(maxY - minY).toBeLessThan(0.82);
+    }
+  });
+});
+
+describe('Type VIIC bow lines', () => {
+  const stemZ = (y: number): number => HULL_BOW_STATION_Z + rakeShift(HULL_BOW_STATION_Z, y);
+
+  it('rakes the stem forward with a convex nose that rounds into the sheer', () => {
+    const topY = deckYAt(HULL_BOW_STATION_Z);
+    const waterline = stemZ(0);
+    const tip = stemZ(topY);
+    expect(tip).toBeCloseTo(TYPE_VIIC_DIMENSIONS.lengthOverallM / 2, 1);
+    expect(tip - waterline).toBeGreaterThan(0.9);
+    // Convex profile: mid-height stem bulges forward of the straight waterline -> tip chord.
+    expect(stemZ(topY / 2) - (waterline + tip) / 2).toBeGreaterThan(0.08);
+    // The stem leans back as it rounds into the deck (no sharp wedge corner at the top).
+    const slope = (y: number): number => (stemZ(y + 0.05) - stemZ(y - 0.05)) / 0.1;
+    expect(slope(topY - 0.1)).toBeLessThan(slope(0.2) * 0.6);
+  });
+
+  it('gives the forward casing full rounded shoulders instead of a tumblehome wedge', () => {
+    for (const z of [28, 30, 31.5]) {
+      const st = hullStation(z);
+      let maxW = 0;
+      let maxWY = st.keelY;
+      for (let y = st.keelY; y <= st.deckY; y += 0.02) {
+        const w = hullHalfWidth(z, y);
+        if (w > maxW) {
+          maxW = w;
+          maxWY = y;
+        }
+      }
+      // The widest breadth sits high on the bow and the deck edge carries most of it.
+      expect(maxWY).toBeGreaterThan(st.keelY + 0.55 * (st.deckY - st.keelY));
+      expect(st.deckHalfWidth / maxW).toBeGreaterThan(0.72);
+    }
+    // A rounded stem bar, not a knife edge.
+    expect(hullStation(HULL_BOW_STATION_Z).bodyHalfWidth).toBeGreaterThanOrEqual(0.08);
+  });
+
+  it('fairs the forward waterline and sheer monotonically to the stem', () => {
+    let prevW = Infinity;
+    let prevDeck = -Infinity;
+    for (let z = 12; z <= HULL_BOW_STATION_Z; z += 0.25) {
+      const w = hullHalfWidth(z, 0);
+      const deck = deckYAt(z);
+      expect(w).toBeLessThanOrEqual(prevW + 1e-9);
+      expect(deck).toBeGreaterThanOrEqual(prevDeck - 1e-9);
+      prevW = w;
+      prevDeck = deck;
     }
   });
 });

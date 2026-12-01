@@ -399,9 +399,10 @@ function closeEnds(
     const sArr = arcS[end];
     const stationZ = end === 'aft' ? HULL_STERN_STATION_Z : HULL_BOW_STATION_Z;
     const steps = end === 'aft' ? aftSteps : foreSteps;
-    const maxBulge = end === 'aft' ? STERN_NOSE_BULGE_M : 0.015;
+    // Fore: a rounded stem bar (half-round of the ~0.1 m stem breadth), not a knife edge.
+    const maxBulge = end === 'aft' ? STERN_NOSE_BULGE_M : 0.06;
     const signZ = end === 'aft' ? -1 : 1;
-    const bulgeRefW = end === 'aft' ? 0.06 : 0.03;
+    const bulgeRefW = end === 'aft' ? 0.06 : 0.1;
 
     const cols: Vec3[][] = [];
     for (let k = 0; k <= steps; k++) {

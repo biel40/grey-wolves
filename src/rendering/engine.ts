@@ -1,14 +1,18 @@
 import { Engine } from '@babylonjs/core/Engines/engine';
 import type { Disposable } from '../core/lifecycle.ts';
+import { clampRenderScale, DEFAULT_RENDER_SCALE } from '../core/visualSettings.ts';
 
 export interface RenderEngineOptions {
   /** Upper bound for devicePixelRatio (performance budget: "limitar pixel ratio"). */
   readonly maxPixelRatio: number;
+  /** Internal 3D resolution multiplier in [0.5, 1] applied on top of the DPR cap. */
+  readonly renderScale?: number;
   readonly antialias: boolean;
 }
 
 export const DEFAULT_RENDER_ENGINE_OPTIONS: RenderEngineOptions = Object.freeze({
   maxPixelRatio: 1.5,
+  renderScale: DEFAULT_RENDER_SCALE,
   antialias: true,
 });
 
@@ -28,6 +32,7 @@ export class RenderEngine implements Disposable {
   readonly engine: Engine;
   readonly #canvas: HTMLCanvasElement;
   #maxPixelRatio: number;
+  #renderScale: number;
   readonly #resizeObserver: ResizeObserver | null;
   readonly #onWindowResize = (): void => this.resize();
 
@@ -37,6 +42,7 @@ export class RenderEngine implements Disposable {
   ) {
     this.#canvas = canvas;
     this.#maxPixelRatio = options.maxPixelRatio;
+    this.#renderScale = clampRenderScale(options.renderScale);
     try {
       this.engine = new Engine(
         canvas,
@@ -84,10 +90,18 @@ export class RenderEngine implements Disposable {
     this.resize();
   }
 
-  /** Re-applies the capped pixel ratio and resizes the drawing buffer. */
+  /** Updates the internal resolution scale multiplier in [0.5, 1] and resizes. */
+  setRenderScale(renderScale: number): void {
+    const next = clampRenderScale(renderScale);
+    if (this.#renderScale === next) return;
+    this.#renderScale = next;
+    this.resize();
+  }
+
+  /** Re-applies the capped pixel ratio and render scale, then resizes the drawing buffer. */
   resize(): void {
     const dpr = Math.max(1, window.devicePixelRatio || 1);
-    const ratio = Math.min(dpr, this.#maxPixelRatio);
+    const ratio = Math.max(0.5, Math.min(dpr, this.#maxPixelRatio) * this.#renderScale);
     const scaling = 1 / ratio;
     if (this.engine.getHardwareScalingLevel() !== scaling) {
       this.engine.setHardwareScalingLevel(scaling);

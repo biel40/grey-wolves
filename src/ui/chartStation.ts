@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.ts';
 import type { Command, SimulationSnapshot } from '../simulation/types.ts';
 import { mechButton, polar, setDisabled, setPressed, svg } from './components.ts';
 import { setText } from './dom.ts';
@@ -39,7 +40,9 @@ export function gridSpacingM(pxPerM: number, minPx = 70): number {
 }
 
 export function formatRange(m: number): string {
-  return m < NM_M ? `${Math.round(m)} m` : `${(m / NM_M).toFixed(m < 10 * NM_M ? 2 : 1)} nm`;
+  return m < NM_M
+    ? `${Math.round(m)} m`
+    : `${(m / NM_M).toFixed(m < 10 * NM_M ? 2 : 1)} ${t('unit.nm')}`;
 }
 
 /**
@@ -111,15 +114,15 @@ export class ChartStation implements StationPanel {
     this.#issue = issue;
     const root = document.createElement('section');
     root.className = 'station-panel hud-plate chart-panel';
-    root.setAttribute('aria-label', 'Navigation chart');
+    root.setAttribute('aria-label', t('station.chart.label'));
     root.dataset['interactive'] = '';
     const head = document.createElement('header');
     head.className = 'panel-head';
     const h = document.createElement('h2');
-    h.textContent = 'Navigation chart';
+    h.textContent = t('station.chart.label');
     const sub = document.createElement('span');
     sub.className = 'panel-sub';
-    sub.textContent = 'North Atlantic training area · grid in nautical miles';
+    sub.textContent = t('chart.sub');
     const spacer = document.createElement('span');
     spacer.className = 'spacer';
     head.append(
@@ -127,7 +130,12 @@ export class ChartStation implements StationPanel {
       sub,
       spacer,
       mechButton(
-        { label: 'Close', keyHint: 'Esc', tip: 'Return to the command room', onPress: ctx.onClose },
+        {
+          label: t('common.close'),
+          keyHint: 'Esc',
+          tip: t('common.returnToCommand'),
+          onPress: ctx.onClose,
+        },
         ctx.signal,
       ),
     );
@@ -138,7 +146,7 @@ export class ChartStation implements StationPanel {
     const s = svg('svg', {
       class: 'chart-svg',
       role: 'application',
-      'aria-label': 'Chart: drag to pan, wheel to zoom',
+      'aria-label': t('chart.aria'),
     });
     s.dataset['uiControl'] = '';
     this.#svg = s;
@@ -208,37 +216,37 @@ export class ChartStation implements StationPanel {
     const tool = (id: Tool, label: string, tip: string): HTMLButtonElement =>
       mechButton({ label, tip, toggle: true, onPress: () => this.setTool(id) }, ctx.signal);
     this.#tools = {
-      pan: tool('pan', 'Pan', 'Drag to move the chart; drag a waypoint to edit it'),
-      waypoint: tool('waypoint', 'Waypoint', 'Click to plot a waypoint at the end of the route'),
-      ruler: tool('ruler', 'Ruler', 'Drag to measure range and bearing'),
-      note: tool('note', 'Note', 'Click to write a pencil note'),
+      pan: tool('pan', t('chart.pan'), t('chart.panTip')),
+      waypoint: tool('waypoint', t('chart.waypoint'), t('chart.waypointTip')),
+      ruler: tool('ruler', t('chart.ruler'), t('chart.rulerTip')),
+      note: tool('note', t('chart.note'), t('chart.noteTip')),
     };
     this.#steer = mechButton(
       {
-        label: 'Steer to WP',
-        tip: 'Order the helm onto the course to the first (or selected) waypoint',
+        label: t('chart.steer'),
+        tip: t('chart.steerTip'),
         onPress: () => this.#steerToWaypoint(),
       },
       ctx.signal,
     );
     this.#delete = mechButton(
       {
-        label: 'Delete WP',
-        tip: 'Delete the selected waypoint',
+        label: t('chart.delete'),
+        tip: t('chart.deleteTip'),
         onPress: () => this.#deleteSelected(),
       },
       ctx.signal,
     );
     const centre = mechButton(
       {
-        label: 'Centre',
-        tip: 'Centre the chart on the boat and follow it',
+        label: t('chart.centre'),
+        tip: t('chart.centreTip'),
         onPress: () => this.centreOnBoat(),
       },
       ctx.signal,
     );
     const clear = mechButton(
-      { label: 'Clear', tip: 'Erase route and notes', onPress: () => this.#clear() },
+      { label: t('chart.clear'), tip: t('chart.clearTip'), onPress: () => this.#clear() },
       ctx.signal,
     );
     tools.append(
@@ -270,12 +278,12 @@ export class ChartStation implements StationPanel {
     this.#legend = {
       scale,
       scaleText,
-      grid: line('Grid'),
-      pos: line('Own ship'),
-      route: line('Route'),
+      grid: line(t('chart.grid')),
+      pos: line(t('chart.ownShip')),
+      route: line(t('chart.route')),
     };
     const contacts = document.createElement('div');
-    contacts.textContent = 'Contacts: none plotted — detection is not simulated.';
+    contacts.textContent = t('chart.contacts');
     legend.append(contacts);
 
     body.append(s, rose, tools, legend);
@@ -331,7 +339,12 @@ export class ChartStation implements StationPanel {
       this.#drawRoute();
       setText(
         this.#legend.pos,
-        `${formatRange(Math.abs(sub.positionM.z))} ${sub.positionM.z >= 0 ? 'N' : 'S'} · ${formatRange(Math.abs(sub.positionM.x))} ${sub.positionM.x >= 0 ? 'E' : 'W'} of origin`,
+        t('chart.position', {
+          ns: formatRange(Math.abs(sub.positionM.z)),
+          nsDir: t(sub.positionM.z >= 0 ? 'dir.n' : 'dir.s'),
+          ew: formatRange(Math.abs(sub.positionM.x)),
+          ewDir: t(sub.positionM.x >= 0 ? 'dir.e' : 'dir.w'),
+        }),
       );
     }
     setDisabled(this.#steer, this.waypoints.length === 0);
@@ -408,7 +421,7 @@ export class ChartStation implements StationPanel {
   #drawRoute(): void {
     if (this.waypoints.length === 0) {
       this.#route.setAttribute('points', '');
-      setText(this.#legend.route, 'none plotted');
+      setText(this.#legend.route, t('chart.noRoute'));
       return;
     }
     let out = `${this.#sx(this.#boatPos.x).toFixed(1)},${this.#sy(this.#boatPos.z).toFixed(1)} `;
@@ -423,7 +436,11 @@ export class ChartStation implements StationPanel {
     const first = this.waypoints[0]!;
     setText(
       this.#legend.route,
-      `WP1 ${formatHeading(Math.round(bearingDeg(this.#boatPos, first)) % 360)} · ${formatRange(distanceM(this.#boatPos, first))} · total ${formatRange(total)}`,
+      t('chart.routeSummary', {
+        bearing: formatHeading(Math.round(bearingDeg(this.#boatPos, first)) % 360),
+        range: formatRange(distanceM(this.#boatPos, first)),
+        total: formatRange(total),
+      }),
     );
   }
 
@@ -438,11 +455,11 @@ export class ChartStation implements StationPanel {
       g.dataset['index'] = String(i);
       g.dataset['selected'] = String(i === this.#selected);
       svg('circle', { r: 6 }, g);
-      const t = svg('text', { x: 9, y: -7, class: 'chart-label', 'font-size': 11 }, g);
-      t.textContent = `WP${i + 1}`;
+      const label = svg('text', { x: 9, y: -7, class: 'chart-label', 'font-size': 11 }, g);
+      label.textContent = t('chart.waypointMark', { n: i + 1 });
     });
     for (const note of this.notes) {
-      const t = svg(
+      const label = svg(
         'text',
         {
           x: this.#sx(note.x),
@@ -453,7 +470,7 @@ export class ChartStation implements StationPanel {
         },
         this.#marks,
       );
-      t.textContent = note.text;
+      label.textContent = note.text;
     }
     this.#lastBoatKey = '';
   }
@@ -485,7 +502,7 @@ export class ChartStation implements StationPanel {
     const input = document.createElement('input');
     input.className = 'chart-note-input';
     input.maxLength = 60;
-    input.placeholder = 'Pencil note, Enter to plot';
+    input.placeholder = t('chart.notePlaceholder');
     const rect = this.#body.getBoundingClientRect();
     input.style.left = `${clientX - rect.left}px`;
     input.style.top = `${clientY - rect.top}px`;

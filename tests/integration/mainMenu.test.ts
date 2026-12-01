@@ -126,15 +126,20 @@ describe('GameApp title screen (NullEngine)', () => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
     vi.advanceTimersByTime(TITLE_TIMING.revealS * 1000);
     document.querySelector<HTMLButtonElement>('.title-item[data-action="options"]')!.click();
+    document.querySelector<HTMLButtonElement>('[data-category="graphics"]')!.click();
 
-    document.querySelector<HTMLButtonElement>('[data-title="quality"] [data-value="low"]')!.click();
+    document
+      .querySelector<HTMLButtonElement>('[data-setting="quality"] [data-value="low"]')!
+      .click();
+    document.querySelector<HTMLButtonElement>('[data-settings-action="apply"]')!.click();
     expect(app!.menuScene).toBeNull();
     expect(engine.scenes.length).toBe(0);
     expect(app!.mainMenu?.element.dataset['backdrop']).toBe('fallback');
 
     document
-      .querySelector<HTMLButtonElement>('[data-title="quality"] [data-value="high"]')!
+      .querySelector<HTMLButtonElement>('[data-setting="quality"] [data-value="high"]')!
       .click();
+    document.querySelector<HTMLButtonElement>('[data-settings-action="apply"]')!.click();
     expect(app!.menuScene).not.toBeNull();
     expect(engine.scenes.length).toBe(1);
     expect(app!.mainMenu?.element.dataset['backdrop']).toBe('3d');
@@ -152,8 +157,18 @@ describe('GameApp title screen (NullEngine)', () => {
       }
       const pause = document.querySelector<HTMLDialogElement>('.pause-menu')!;
       expect(pause.open).toBe(true);
-      expect(pause.querySelector('[data-menu="main-menu"]')).not.toBeNull();
-      pause.close('menu');
+      const mainMenuBtn = pause.querySelector<HTMLButtonElement>('[data-menu="main-menu"]')!;
+      expect(mainMenuBtn).not.toBeNull();
+      const confirm = document.querySelector<HTMLDialogElement>('.pause-confirm')!;
+      mainMenuBtn.click();
+      expect(confirm.open).toBe(true);
+      confirm.querySelector<HTMLButtonElement>('[data-confirm="cancel"]')!.click();
+      expect(confirm.open).toBe(false);
+      expect(pause.open).toBe(true);
+      expect(app!.session).not.toBeNull();
+
+      mainMenuBtn.click();
+      confirm.querySelector<HTMLButtonElement>('[data-confirm="confirm"]')!.click();
       expect(app!.session).toBeNull();
       expect(app!.menuScene).not.toBeNull();
       // Returning carries a gesture: no gate, straight to the menu.

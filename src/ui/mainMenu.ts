@@ -1,14 +1,13 @@
-import { DisposableBag, type Disposable } from '../core/lifecycle.ts';
-import {
-  GRAPHICS_QUALITIES,
-  LIGHTING_LABELS,
-  LIGHTING_PRESETS,
-  QUALITY_LABELS,
-  type GraphicsQuality,
-  type LightingPreset,
-} from '../core/visualSettings.ts';
 import type { UiSound } from '../audio/uiSounds.ts';
-import { fromTemplate, requireElement, setText } from './dom.ts';
+import { DisposableBag, type Disposable } from '../core/lifecycle.ts';
+import type { GraphicsQuality } from '../core/visualSettings.ts';
+import { fromTemplate, requireElement, translateTree } from './dom.ts';
+import { PeriscopeOpticsView } from './periscopeOptics.ts';
+import {
+  SettingsPanel,
+  type ControlsReferenceRow,
+  type PlayerSettingsAdapter,
+} from './settingsPanel.ts';
 import { hash01, TitleBackdrop } from './titleBackdrop.ts';
 
 export type MainMenuPhase = 'gate' | 'menu' | 'departing' | 'lifting';
@@ -42,6 +41,8 @@ export const TITLE_TIMING = Object.freeze({
   liftS: 1.4,
 });
 
+export type MainMenuSettingsAdapter = PlayerSettingsAdapter;
+
 export interface MainMenuOptions {
   readonly host?: Window;
   /** Skip "press any key" (returning from a patrol already carries a user gesture). */
@@ -49,16 +50,9 @@ export interface MainMenuOptions {
   readonly reducedMotion?: boolean;
   /** True when the 3D Babylon menu scene is rendering behind the UI. */
   readonly use3DBackdrop?: boolean;
-  readonly audio: {
-    readonly volume: number;
-    readonly muted: boolean;
-    readonly onVolumeChange: (volume: number) => void;
-    readonly onMutedChange: (muted: boolean) => void;
-  };
+  readonly getControls?: () => ReadonlyArray<ControlsReferenceRow>;
   readonly quality: GraphicsQuality;
-  readonly lighting: LightingPreset;
-  readonly onQualityChange: (quality: GraphicsQuality) => void;
-  readonly onLightingChange: (lighting: LightingPreset) => void;
+  readonly settings: MainMenuSettingsAdapter;
   /** The player answered the periscope gate: begins the optical transition and theme swell. */
   readonly onEngage: () => void;
   /** Fires at the darkest, completely obscured moment of the iris transition to swap cameras. */
@@ -69,6 +63,8 @@ export interface MainMenuOptions {
   readonly onDepart: () => void;
   /** The screen is black: create the patrol, then call `lift()`. */
   readonly onStart: () => void;
+  /** A side panel opened (`options`, `credits`) or closed (`null`); the credits get their own music. */
+  readonly onPanelChange?: (panel: 'options' | 'credits' | null) => void;
   readonly playSound?: (sound: UiSound) => void;
 }
 
@@ -101,89 +97,7 @@ const TEMPLATE = /* html */ `
   <canvas class="title-backdrop" aria-hidden="true"></canvas>
   <div class="title-scrim" aria-hidden="true"></div>
   <div class="title-grain" aria-hidden="true"></div>
-  <div class="title-iris" aria-hidden="true">
-    <div class="title-iris-lens"></div>
-    <svg class="title-reticle" viewBox="0 0 200 200" focusable="false">
-      <!-- Outer optical housing & machined Zeiss eyepiece ring -->
-      <circle class="title-reticle-bezel" cx="100" cy="100" r="98.2" />
-      <circle class="title-reticle-ring" cx="100" cy="100" r="95.2" />
-
-      <!-- Upper relative-bearing scale arc (Angriffssehrohr azimuth window) -->
-      <path class="title-reticle-arc" d="M 66 15.5 A 91 91 0 0 1 134 15.5" />
-      <polygon class="title-reticle-index" points="100,14.8 98.1,10.6 101.9,10.6" />
-      <line class="title-reticle-tick-fine" x1="72" y1="15.2" x2="73.2" y2="18.6" />
-      <line class="title-reticle-tick-fine" x1="78.8" y1="13.2" x2="79.7" y2="16.4" />
-      <line class="title-reticle-tick-major" x1="85.8" y1="11.6" x2="86.5" y2="16" />
-      <line class="title-reticle-tick-fine" x1="92.9" y1="10.8" x2="93.2" y2="14" />
-      <line class="title-reticle-tick-fine" x1="107.1" y1="10.8" x2="106.8" y2="14" />
-      <line class="title-reticle-tick-major" x1="114.2" y1="11.6" x2="113.5" y2="16" />
-      <line class="title-reticle-tick-fine" x1="121.2" y1="13.2" x2="120.3" y2="16.4" />
-      <line class="title-reticle-tick-fine" x1="128" y1="15.2" x2="126.8" y2="18.6" />
-      <text class="title-reticle-label" x="85.8" y="21.5" text-anchor="middle">350</text>
-      <text class="title-reticle-label" x="100" y="20.4" text-anchor="middle">000</text>
-      <text class="title-reticle-label" x="114.2" y="21.5" text-anchor="middle">010</text>
-
-      <!-- Heavy outer horizon acquisition bars (Type VIIC Zeiss Strichplatte) -->
-      <line class="title-reticle-bar" x1="5" y1="100" x2="34" y2="100" />
-      <line class="title-reticle-bar" x1="166" y1="100" x2="195" y2="100" />
-      <line class="title-reticle-bar" x1="100" y1="24" x2="100" y2="44" />
-
-      <!-- Fine etched center crosshairs with precision center gap -->
-      <line class="title-reticle-hair" x1="34" y1="100" x2="96.5" y2="100" />
-      <line class="title-reticle-hair" x1="103.5" y1="100" x2="166" y2="100" />
-      <line class="title-reticle-hair" x1="100" y1="44" x2="100" y2="96.5" />
-      <line class="title-reticle-hair" x1="100" y1="103.5" x2="100" y2="144" />
-      <circle class="title-reticle-center" cx="100" cy="100" r="0.9" />
-
-      <!-- Horizontal mil/degree graduation ticks (Strich scale) -->
-      <line class="title-reticle-tick-major" x1="40" y1="95.2" x2="40" y2="100" />
-      <line class="title-reticle-tick-fine" x1="46" y1="97.8" x2="46" y2="100" />
-      <line class="title-reticle-tick" x1="52" y1="96.8" x2="52" y2="100" />
-      <line class="title-reticle-tick-fine" x1="58" y1="97.8" x2="58" y2="100" />
-      <line class="title-reticle-tick-major" x1="64" y1="95.2" x2="64" y2="100" />
-      <line class="title-reticle-tick-fine" x1="70" y1="97.8" x2="70" y2="100" />
-      <line class="title-reticle-tick" x1="76" y1="96.8" x2="76" y2="100" />
-      <line class="title-reticle-tick-fine" x1="82" y1="97.8" x2="82" y2="100" />
-      <line class="title-reticle-tick-major" x1="88" y1="95.2" x2="88" y2="100" />
-      <line class="title-reticle-tick-fine" x1="94" y1="97.8" x2="94" y2="100" />
-
-      <line class="title-reticle-tick-fine" x1="106" y1="97.8" x2="106" y2="100" />
-      <line class="title-reticle-tick-major" x1="112" y1="95.2" x2="112" y2="100" />
-      <line class="title-reticle-tick-fine" x1="118" y1="97.8" x2="118" y2="100" />
-      <line class="title-reticle-tick" x1="124" y1="96.8" x2="124" y2="100" />
-      <line class="title-reticle-tick-fine" x1="130" y1="97.8" x2="130" y2="100" />
-      <line class="title-reticle-tick-major" x1="136" y1="95.2" x2="136" y2="100" />
-      <line class="title-reticle-tick-fine" x1="142" y1="97.8" x2="142" y2="100" />
-      <line class="title-reticle-tick" x1="148" y1="96.8" x2="148" y2="100" />
-      <line class="title-reticle-tick-fine" x1="154" y1="97.8" x2="154" y2="100" />
-      <line class="title-reticle-tick-major" x1="160" y1="95.2" x2="160" y2="100" />
-
-      <!-- Etched horizontal scale numerals -->
-      <text class="title-reticle-label" x="40" y="106.2" text-anchor="middle">30</text>
-      <text class="title-reticle-label" x="64" y="106.2" text-anchor="middle">20</text>
-      <text class="title-reticle-label" x="88" y="106.2" text-anchor="middle">10</text>
-      <text class="title-reticle-label" x="112" y="106.2" text-anchor="middle">10</text>
-      <text class="title-reticle-label" x="136" y="106.2" text-anchor="middle">20</text>
-      <text class="title-reticle-label" x="160" y="106.2" text-anchor="middle">30</text>
-
-      <!-- Vertical stadimeter ticks (mast-height rangefinding scale) -->
-      <line class="title-reticle-tick-fine" x1="98" y1="92" x2="102" y2="92" />
-      <line class="title-reticle-tick-major" x1="96.5" y1="84" x2="103.5" y2="84" />
-      <line class="title-reticle-tick-fine" x1="98" y1="76" x2="102" y2="76" />
-      <line class="title-reticle-tick-major" x1="96.5" y1="68" x2="103.5" y2="68" />
-      <line class="title-reticle-tick-fine" x1="98" y1="60" x2="102" y2="60" />
-      <line class="title-reticle-tick-major" x1="96.5" y1="52" x2="103.5" y2="52" />
-      <text class="title-reticle-label" x="106.5" y="85.2" text-anchor="start">10</text>
-      <text class="title-reticle-label" x="106.5" y="69.2" text-anchor="start">20</text>
-      <text class="title-reticle-label" x="106.5" y="53.2" text-anchor="start">30</text>
-
-      <!-- Lower keel/waterline reference ticks -->
-      <line class="title-reticle-tick-fine" x1="98" y1="112" x2="102" y2="112" />
-      <line class="title-reticle-tick" x1="97" y1="124" x2="103" y2="124" />
-      <line class="title-reticle-tick-fine" x1="98" y1="136" x2="102" y2="136" />
-    </svg>
-    <div class="title-iris-shutter"></div>
-  </div>
+  <div class="title-periscope-host" aria-hidden="true"></div>
 
   <div class="title-shell">
     <header class="title-brand">
@@ -193,60 +107,42 @@ const TEMPLATE = /* html */ `
 
     <div class="title-footer">
       <button type="button" class="title-gate" data-title="gate">
-        <span class="title-gate-text">Press any key</span>
+        <span class="title-gate-text" data-i18n="menu.pressAnyKey"></span>
       </button>
 
-      <nav class="title-nav" aria-label="Main menu" data-title="nav">
+      <nav class="title-nav" data-i18n-aria-label="menu.navLabel" data-title="nav">
         <ul class="title-nav-list">
-          <li><button type="button" class="title-item title-item-primary" data-action="start">Begin patrol</button></li>
-          <li><button type="button" class="title-item" data-action="options">Options</button></li>
-          <li><button type="button" class="title-item" data-action="credits">Credits</button></li>
+          <li><button type="button" class="title-item title-item-primary" data-action="start" data-i18n="menu.begin"></button></li>
+          <li><button type="button" class="title-item" data-action="options" data-i18n="menu.options"></button></li>
+          <li><button type="button" class="title-item" data-action="credits" data-i18n="menu.credits"></button></li>
         </ul>
       </nav>
     </div>
   </div>
 
-  <section class="title-panel" data-panel="options" aria-labelledby="title-options-heading" hidden>
-    <h2 id="title-options-heading" class="title-panel-heading">Options</h2>
-    <div class="setting-row">
-      <label class="setting-label" for="title-volume">Master volume</label>
-      <div class="audio-volume">
-        <input id="title-volume" type="range" min="0" max="100" step="1">
-        <span data-title="volume-value" aria-hidden="true"></span>
-      </div>
-      <div class="segmented"><button type="button" class="segmented-button" data-title="mute">Mute audio</button></div>
-    </div>
-    <div class="setting-row">
-      <span class="setting-label" id="title-quality-label">Graphics</span>
-      <div class="segmented" role="group" aria-labelledby="title-quality-label" data-title="quality"></div>
-    </div>
-    <div class="setting-row">
-      <span class="setting-label" id="title-lighting-label">Lighting</span>
-      <div class="segmented" role="group" aria-labelledby="title-lighting-label" data-title="lighting"></div>
-    </div>
-    <button type="button" class="button title-back" data-action="back">Back</button>
-  </section>
-
   <section class="title-panel" data-panel="credits" aria-labelledby="title-credits-heading" hidden>
-    <h2 id="title-credits-heading" class="title-panel-heading">Credits</h2>
+    <h2 id="title-credits-heading" class="title-panel-heading" data-i18n="menu.credits"></h2>
     <dl class="title-credits">
-      <dt>Main theme</dt>
-      <dd>“Legionnaire” by Scott Buckley – released under CC-BY 4.0. www.scottbuckley.com.au</dd>
-      <dt>Game, art &amp; patrol music</dt>
-      <dd>GREY WOLVES project (original, procedural)</dd>
-      <dt>Sound effects</dt>
-      <dd>Wikimedia Commons contributors (public domain / CC BY), see the asset licence list</dd>
-      <dt>Engine</dt>
-      <dd>Babylon.js (Apache-2.0)</dd>
+      <dt data-i18n="credits.soundtrack"></dt>
+      <dd data-i18n="credits.soundtrackValue"></dd>
+      <dt data-i18n="credits.game"></dt>
+      <dd data-i18n="credits.gameValue"></dd>
+      <dt data-i18n="credits.sfx"></dt>
+      <dd>
+        <span data-i18n="credits.sfxValue"></span>
+        <a class="title-audio-credits" href="${import.meta.env.BASE_URL}AUDIO_CREDITS.md" download data-i18n="credits.audioManifest"></a>
+      </dd>
+      <dt data-i18n="credits.engine"></dt>
+      <dd data-i18n="credits.engineValue"></dd>
     </dl>
-    <button type="button" class="button title-back" data-action="back">Back</button>
+    <button type="button" class="settings-btn settings-btn-secondary title-back" data-action="back" data-i18n="common.back"></button>
   </section>
 
   <div class="title-intro-fade" aria-hidden="true"></div>
   <div class="title-blackout" aria-hidden="true"></div>
   <div class="title-orders" data-title="orders" aria-live="polite">
-    <p class="title-orders-alert">Alarm &mdash; Flood all tanks</p>
-    <p class="title-orders-text">Proceed to patrol sector. Good hunting.</p>
+    <p class="title-orders-alert" data-i18n="menu.ordersAlert"></p>
+    <p class="title-orders-text" data-i18n="menu.ordersText"></p>
   </div>
 </section>`;
 
@@ -254,7 +150,7 @@ const TEMPLATE = /* html */ `
  * Main menu overlay: periscope hunt gate with optical iris transition hiding the camera
  * switch to the Type VIIC U-boat reveal, restrained WWII naval typography and vertical
  * navigation over either the live 3D North Atlantic scene or its lightweight 2D fallback,
- * plus Options/Credits panels and an alarm-dive patrol hand-off.
+ * plus the two-column Settings panel, Credits panel and an alarm-dive patrol hand-off.
  */
 export class MainMenu implements Disposable {
   readonly element: HTMLElement;
@@ -264,7 +160,9 @@ export class MainMenu implements Disposable {
   readonly #items: HTMLButtonElement[];
   readonly #nav: HTMLElement;
   readonly #canvas: HTMLCanvasElement;
-  readonly #panels: Record<'options' | 'credits', HTMLElement>;
+  readonly #periscope: PeriscopeOpticsView;
+  readonly #settingsPanel: SettingsPanel;
+  readonly #creditsPanel: HTMLElement;
   readonly #timers = new Set<number>();
   #phase: MainMenuPhase = 'gate';
   #cinematicState: MainMenuCinematicState = 'PERISCOPE_IDLE';
@@ -293,11 +191,44 @@ export class MainMenu implements Disposable {
     this.#nav = requireElement(root, '[data-title="nav"]', HTMLElement);
     this.#nav.inert = true;
     this.#canvas = requireElement(root, '.title-backdrop', HTMLCanvasElement);
-    this.#panels = {
-      options: requireElement(root, '[data-panel="options"]', HTMLElement),
-      credits: requireElement(root, '[data-panel="credits"]', HTMLElement),
-    };
-    this.#buildOptions(root);
+    const periscopeHost = requireElement(root, '.title-periscope-host', HTMLElement);
+    this.#periscope = this.#bag.use(
+      new PeriscopeOpticsView({
+        context: 'cinematic',
+        quality: options.quality,
+        reducedMotion: options.reducedMotion ?? false,
+        host: this.#host,
+      }),
+    );
+    periscopeHost.append(this.#periscope.element);
+    this.#periscope.update({
+      bearingDeg: 0,
+      iris: options.skipGate ? 'hidden' : 'open',
+      shutter: 'open',
+    });
+
+    this.#creditsPanel = requireElement(root, '[data-panel="credits"]', HTMLElement);
+    this.#settingsPanel = this.#bag.use(
+      new SettingsPanel({
+        host: this.#host,
+        ...(options.getControls ? { getControls: options.getControls } : {}),
+        readSettings: options.settings.read,
+        ...(options.settings.onAudioPreview
+          ? { onAudioPreview: options.settings.onAudioPreview }
+          : {}),
+        onApply: (next) => {
+          this.#periscope.setQuality(next.graphics.quality);
+          options.settings.onApply(next);
+          translateTree(this.element);
+          this.#settingsPanel.refreshLanguage();
+        },
+        onClose: () => {
+          if (this.#panel === 'options') this.#finishPanelClose('options');
+        },
+        ...(options.playSound ? { playSound: options.playSound } : {}),
+      }),
+    );
+    root.insertBefore(this.#settingsPanel.element, this.#creditsPanel);
 
     this.#bag.listen(root, 'click', this.#onClick);
     this.#bag.listen(root, 'pointerover', this.#onHover, { passive: true });
@@ -306,6 +237,7 @@ export class MainMenu implements Disposable {
     this.#bag.listen(this.#host, 'gamepadconnected', this.#onGamepadConnected);
 
     container.append(root);
+    this.#periscope.resize();
     this.setBackdropMode(options.use3DBackdrop ?? false);
 
     this.#bag.add(() => {
@@ -336,6 +268,16 @@ export class MainMenu implements Disposable {
 
   get openPanel(): 'options' | 'credits' | null {
     return this.#panel;
+  }
+
+  /** Active SettingsPanel instance (diagnostics & tests). */
+  get settingsPanel(): SettingsPanel {
+    return this.#settingsPanel;
+  }
+
+  /** Shared periscope optical viewport instance (diagnostics & tests). */
+  get periscopeOptics(): PeriscopeOpticsView {
+    return this.#periscope;
   }
 
   /**
@@ -434,6 +376,18 @@ export class MainMenu implements Disposable {
   #setCinematicState(state: MainMenuCinematicState): void {
     this.#cinematicState = state;
     this.element.dataset['cinematic'] = CINEMATIC_DATA_ATTR[state];
+    // The optical layer exists only for the periscope shot and its iris bloom: once the exterior
+    // menu settles it is removed (display: none) so no surround, rim shadow or composited layer
+    // can linger over the submarine.
+    if (this.#options.skipGate || state === 'MAIN_MENU_IDLE') {
+      this.#periscope.update({ iris: 'hidden' });
+    } else if (state === 'PERISCOPE_IDLE') {
+      this.#periscope.update({ iris: 'open' });
+    } else if (state === 'CINEMATIC_TRANSITION') {
+      this.#periscope.update({ iris: 'closing' });
+    } else {
+      this.#periscope.update({ iris: 'expanding' });
+    }
   }
 
   #after(seconds: number, run: () => void): void {
@@ -450,18 +404,34 @@ export class MainMenu implements Disposable {
   #openPanel(panel: 'options' | 'credits'): void {
     this.#closePanel();
     this.#panel = panel;
-    this.#panels[panel].hidden = false;
     this.element.dataset['panel'] = panel;
+    this.#options.onPanelChange?.(panel);
     this.#options.playSound?.('relay');
-    this.#panels[panel].querySelector<HTMLElement>('input, button')?.focus({ preventScroll: true });
+    if (panel === 'options') {
+      this.#nav.inert = true;
+      this.#settingsPanel.open();
+    } else {
+      this.#creditsPanel.hidden = false;
+      this.#creditsPanel.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
+    }
   }
 
   #closePanel(): void {
     if (!this.#panel) return;
     const previous = this.#panel;
-    this.#panels[previous].hidden = true;
+    if (previous === 'options') {
+      this.#settingsPanel.cancelAndClose(false);
+    } else {
+      this.#creditsPanel.hidden = true;
+    }
+    this.#finishPanelClose(previous);
+  }
+
+  #finishPanelClose(previous: 'options' | 'credits'): void {
     this.#panel = null;
     delete this.element.dataset['panel'];
+    this.#options.onPanelChange?.(null);
+    if (this.#ready) this.#nav.inert = false;
     this.element
       .querySelector<HTMLButtonElement>(`.title-item[data-action="${previous}"]`)
       ?.focus({ preventScroll: true });
@@ -567,6 +537,7 @@ export class MainMenu implements Disposable {
     if (this.#phase !== 'menu' || !this.#ready) return;
     if (event.key === 'Escape' && this.#panel) {
       event.preventDefault();
+      this.#options.playSound?.('click');
       this.#closePanel();
       return;
     }
@@ -580,71 +551,4 @@ export class MainMenu implements Disposable {
     this.#items[next]?.focus({ preventScroll: true });
     this.#options.playSound?.('click');
   };
-
-  #buildOptions(root: HTMLElement): void {
-    const audio = this.#options.audio;
-    const volume = requireElement(root, '#title-volume', HTMLInputElement);
-    const readout = requireElement(root, '[data-title="volume-value"]', HTMLElement);
-    const showVolume = (): void => {
-      const percentage = `${volume.value}%`;
-      setText(readout, percentage);
-      volume.setAttribute('aria-valuetext', percentage);
-    };
-    volume.value = String(Math.round(audio.volume * 100));
-    showVolume();
-    this.#bag.listen(volume, 'input', () => {
-      showVolume();
-      audio.onVolumeChange(volume.valueAsNumber / 100);
-    });
-    const mute = requireElement(root, '[data-title="mute"]', HTMLButtonElement);
-    let muted = audio.muted;
-    mute.setAttribute('aria-pressed', String(muted));
-    this.#bag.listen(mute, 'click', () => {
-      muted = !muted;
-      mute.setAttribute('aria-pressed', String(muted));
-      audio.onMutedChange(muted);
-    });
-
-    this.#buildSegmented(
-      requireElement(root, '[data-title="quality"]', HTMLElement),
-      GRAPHICS_QUALITIES,
-      QUALITY_LABELS,
-      this.#options.quality,
-      this.#options.onQualityChange,
-    );
-    this.#buildSegmented(
-      requireElement(root, '[data-title="lighting"]', HTMLElement),
-      LIGHTING_PRESETS,
-      LIGHTING_LABELS,
-      this.#options.lighting,
-      this.#options.onLightingChange,
-    );
-  }
-
-  #buildSegmented<T extends string>(
-    container: HTMLElement,
-    values: readonly T[],
-    labels: Readonly<Record<T, string>>,
-    initial: T,
-    onSelect: (value: T) => void,
-  ): void {
-    const buttons = values.map((value) => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'segmented-button';
-      button.dataset['value'] = value;
-      button.textContent = labels[value];
-      button.setAttribute('aria-pressed', String(value === initial));
-      container.append(button);
-      return button;
-    });
-    this.#bag.listen(container, 'click', (event) => {
-      const button = event.target instanceof Element ? event.target.closest('button') : null;
-      const value = button?.dataset['value'] as T | undefined;
-      if (!value || button?.getAttribute('aria-pressed') === 'true') return;
-      for (const other of buttons) other.setAttribute('aria-pressed', String(other === button));
-      this.#options.playSound?.('rotary');
-      onSelect(value);
-    });
-  }
 }

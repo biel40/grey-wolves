@@ -1,17 +1,23 @@
 export const AUDIO_STORAGE_KEY = 'grey-wolves.audio.v1';
 
-export const DEFAULT_AUDIO_SETTINGS = {
+export interface AudioSettings {
+  readonly volume: number;
+  readonly musicVolume: number;
+  readonly sfxVolume: number;
+  readonly ambienceVolume: number;
+  readonly muted: boolean;
+}
+
+export const DEFAULT_AUDIO_SETTINGS: AudioSettings = Object.freeze({
   volume: 0.7,
+  musicVolume: 1,
+  sfxVolume: 1,
+  ambienceVolume: 1,
   muted: false,
-} as const;
+});
 
 export const AUDIO_MIX = {
-  submergedBelowTrimM: 1,
-  dieselMinSpeedMps: 0.2,
   fadeS: 0.25,
-  /** Camera water blend (0 air, 1 underwater) that swaps the sea bed, with hysteresis. */
-  listenerEnterWaterBlend: 0.6,
-  listenerExitWaterBlend: 0.4,
   /** Low-pass on outside sounds (sea surface, diesel) as the camera goes under. */
   airCutoffHz: 20_000,
   underwaterCutoffHz: 600,
@@ -21,37 +27,200 @@ export const AUDIO_MIX = {
 } as const;
 
 export const AUDIO_CUES = {
-  opening: { file: 'music/the-long-watch.mp3', level: 0.48, loop: false, muffled: false },
-  patrol: { file: 'music/beneath-the-atlantic.mp3', level: 0.48, loop: true, muffled: false },
-  descent: { file: 'music/iron-descent.mp3', level: 0.48, loop: true, muffled: false },
-  surface: { file: 'sfx/atlantic-surface.mp3', level: 0.36, loop: true, muffled: true },
-  submerged: { file: 'sfx/submerged-hull.mp3', level: 0.5, loop: true, muffled: false },
-  diesel: { file: 'sfx/diesel-idle.mp3', level: 0.26, loop: true, muffled: true },
-  alarm: { file: 'sfx/dive-alarm.mp3', level: 0.7, loop: false, muffled: false },
-  creak: { file: 'sfx/hull-creak.mp3', level: 0.66, loop: false, muffled: false },
+  surface: { file: 'sfx/submarine/surface.mp3', level: 0.4, loop: true, muffled: true },
+  submerged: { file: 'sfx/submarine/submerged.mp3', level: 0.27, loop: true, muffled: false },
+  diesel: { file: 'sfx/submarine/diesel.mp3', level: 0.46, loop: true, muffled: false },
+  electric: { file: 'sfx/submarine/electric.mp3', level: 0.42, loop: true, muffled: false },
+  propeller: { file: 'sfx/submarine/propeller.mp3', level: 0.31, loop: true, muffled: false },
+  flood: { file: 'sfx/submarine/ballast-flood.mp3', level: 0.52, loop: true, muffled: false },
+  blow: { file: 'sfx/submarine/ballast-blow.mp3', level: 0.57, loop: true, muffled: false },
+  alarm: { file: 'sfx/submarine/alarm.mp3', level: 0.72, loop: false, muffled: false },
+  hatch: { file: 'sfx/submarine/hatch.mp3', level: 0.56, loop: false, muffled: false },
+  valve: { file: 'sfx/submarine/valve.mp3', level: 0.55, loop: false, muffled: false },
+  motorStart: { file: 'sfx/submarine/motor-start.mp3', level: 0.27, loop: false, muffled: false },
+  creak: { file: 'sfx/submarine/hull-creak.mp3', level: 0.47, loop: false, muffled: false },
+  deform: { file: 'sfx/submarine/hull-deform.mp3', level: 0.63, loop: false, muffled: false },
+  collapse: { file: 'sfx/submarine/hull-collapse.mp3', level: 0.85, loop: false, muffled: false },
 } as const;
 
 export type AudioCue = keyof typeof AUDIO_CUES;
+export const SUBMARINE_LOOPS = [
+  'surface',
+  'submerged',
+  'diesel',
+  'electric',
+  'propeller',
+  'flood',
+  'blow',
+] as const;
+export const SUBMARINE_TRANSIENTS = ['alarm', 'hatch', 'valve', 'motorStart'] as const;
+export type SubmarineLoop = (typeof SUBMARINE_LOOPS)[number];
+export type SubmarineTransient = (typeof SUBMARINE_TRANSIENTS)[number];
+export const SUBMARINE_AUDIO = {
+  minShaftSpeedMps: 0.2,
+  minBallastFlowPerS: 0.002,
+  minGain: 0.003,
+  rateEpsilon: 0.01,
+  fadeTimeS: 0.16,
+  retireAfterS: 0.95,
+  cueReleaseS: 0.18,
+  hatchDelayS: 0.46,
+  dieselCoastShare: 0.5,
+  electricNearSurfaceShare: 0.42,
+  propulsionIdleShare: 0.36,
+  propulsionRate: [0.74, 1.16],
+  cueRateVariation: 0.045,
+  perspective: {
+    aboveWater: {
+      surface: 1,
+      water: 0.78,
+      hull: 0.8,
+      propeller: 0.83,
+      depthShare: 0.75,
+      airHz: 10_000,
+      wetHz: 1350,
+    },
+    underwater: {
+      surface: 1,
+      water: 1,
+      hull: 0.7,
+      propeller: 1,
+      depthShare: 0.75,
+      airHz: 10_000,
+      wetHz: 1350,
+    },
+    interior: {
+      surface: 0.35,
+      water: 0.5,
+      hull: 1,
+      propeller: 0.43,
+      depthShare: 0.92,
+      airHz: 4300,
+      wetHz: 2350,
+    },
+    periscope: {
+      surface: 0.66,
+      water: 0.67,
+      hull: 0.86,
+      propeller: 0.57,
+      depthShare: 0.77,
+      airHz: 6300,
+      wetHz: 2750,
+    },
+  },
+} as const;
 
 /** Title-screen theme, streamed (not decoded) because it is long. Credit in docs/ASSETS.md. */
 export const MENU_THEME = {
   file: 'music/legionnaire-main-theme.mp3',
-  level: 0.8,
+  level: 0.92,
   fadeInS: 4.4,
   /** Fade when the player leaves the menu for a patrol. */
   fadeOutS: 2.6,
 } as const;
 
+/**
+ * Official soundtrack (Scott Buckley, CC BY 4.0; credits in docs/ASSETS.md). Streamed, not
+ * decoded. `level` roughly evens out each track's integrated loudness (measured EBU R128) so
+ * cues sit at a similar level under the effects; quiet ambient pieces stay a little softer.
+ */
+export const SOUNDTRACK = {
+  theGreatSea: { file: 'music/the-great-sea.mp3', level: 0.5 },
+  pathThroughTheMountains: { file: 'music/path-through-the-mountains.mp3', level: 0.55 },
+  aphelion: { file: 'music/aphelion.mp3', level: 0.5 },
+  sanctuary: { file: 'music/sanctuary.mp3', level: 0.54 },
+  hyperion: { file: 'music/hyperion.mp3', level: 0.75 },
+  hunted: { file: 'music/hunted.mp3', level: 0.41 },
+  simulacra: { file: 'music/simulacra.mp3', level: 0.49 },
+  juggernaut: { file: 'music/juggernaut.mp3', level: 0.55 },
+  intoTheWilds: { file: 'music/into-the-wilds.mp3', level: 0.5 },
+  terminus: { file: 'music/terminus.mp3', level: 0.51 },
+  vanguard: { file: 'music/vanguard.mp3', level: 0.51 },
+  uprising: { file: 'music/uprising.mp3', level: 0.5 },
+  songOfTheForge: { file: 'music/song-of-the-forge.mp3', level: 0.5 },
+  escapeVelocity: { file: 'music/escape-velocity.mp3', level: 0.49 },
+  icarus: { file: 'music/icarus.mp3', level: 0.51 },
+  goliath: { file: 'music/goliath.mp3', level: 0.52 },
+  riseAbove: { file: 'music/rise-above.mp3', level: 0.9 },
+} as const;
+
+export type SoundtrackTrack = keyof typeof SOUNDTRACK;
+
+/**
+ * How a mood plays its tracks: `sequence` rotates through the pool track after track, `loop`
+ * repeats one track, `once` plays one track and then leaves silence until the mood changes.
+ */
+export type MusicMode = 'sequence' | 'loop' | 'once';
+
+export interface MusicMoodConfig {
+  readonly tracks: readonly SoundtrackTrack[];
+  readonly mode: MusicMode;
+  readonly fadeInS: number;
+  readonly fadeOutS: number;
+}
+
+/** Patrol music moods, in the order the director ranks them (see `MusicDirector`). */
+export const MUSIC_MOODS = {
+  lost: { tracks: ['riseAbove'], mode: 'once', fadeInS: 4, fadeOutS: 3 },
+  hullDanger: { tracks: ['goliath'], mode: 'loop', fadeInS: 2, fadeOutS: 5 },
+  victory: { tracks: ['icarus'], mode: 'once', fadeInS: 1.5, fadeOutS: 6 },
+  attack: { tracks: ['escapeVelocity'], mode: 'loop', fadeInS: 1.5, fadeOutS: 5 },
+  crashDive: { tracks: ['simulacra'], mode: 'once', fadeInS: 0.6, fadeOutS: 5 },
+  dive: { tracks: ['hunted'], mode: 'once', fadeInS: 1, fadeOutS: 5 },
+  contact: { tracks: ['juggernaut'], mode: 'once', fadeInS: 2, fadeOutS: 5 },
+  tension: {
+    tracks: ['vanguard', 'uprising', 'songOfTheForge'],
+    mode: 'sequence',
+    fadeInS: 3,
+    fadeOutS: 5,
+  },
+  chase: { tracks: ['intoTheWilds', 'terminus'], mode: 'sequence', fadeInS: 3, fadeOutS: 5 },
+  submergedCalm: { tracks: ['sanctuary', 'hyperion'], mode: 'sequence', fadeInS: 6, fadeOutS: 6 },
+  surfaceCalm: {
+    tracks: ['theGreatSea', 'pathThroughTheMountains', 'aphelion'],
+    mode: 'sequence',
+    fadeInS: 6,
+    fadeOutS: 6,
+  },
+} as const satisfies Record<string, MusicMoodConfig>;
+
+export type MusicMood = keyof typeof MUSIC_MOODS;
+
+/** Provisional thresholds that pick the patrol music mood (real seconds, metres, m/s). */
+export const MUSIC_DIRECTOR = {
+  /** How long a one-off cue (stinger) holds before the music settles again. */
+  holdS: { victory: 110, crashDive: 90, dive: 80, contact: 60 },
+  /** How long a situation must be over before its music lets go (avoids flip-flopping). */
+  releaseS: { hullDanger: 12, attack: 10, tension: 15, chase: 20 },
+  /** A live ship seen through the raised periscope within this range is a contact. */
+  contactRangeM: 6000,
+  /** Minimum time between two contact cues. */
+  contactCooldownS: 180,
+  /** Closing on a live ship within this range at this rate is a chase. */
+  chaseRangeM: 8000,
+  chaseMinClosingMps: 2.5,
+  /** Largest frame step counted, so a hidden tab does not expire every cue at once. */
+  maxStepS: 0.25,
+} as const;
+
+/** Menu Credits panel music ("Age of Wonder"), crossfaded with the main theme. */
+export const MENU_CREDITS_THEME = {
+  file: 'music/age-of-wonder.mp3',
+  level: 0.77,
+  fadeInS: 2.5,
+  fadeOutS: 2,
+} as const;
+
 /** Title-screen atmospheric ambience & mechanical transition cues (existing local assets). */
 export const MENU_AUDIO = {
   periscopeAmbience: {
-    file: 'sfx/submerged-hull.mp3',
+    file: AUDIO_CUES.submerged.file,
     level: 0.24,
     fadeInS: 1.8,
     fadeOutS: 0.9,
   },
   surfaceAmbience: {
-    file: 'sfx/atlantic-surface.mp3',
+    file: AUDIO_CUES.surface.file,
     level: 0.24,
     fadeInS: 1.6,
     fadeOutS: 2.2,
@@ -223,7 +392,6 @@ export const NAVAL_SOUNDS = [
   'torpedoDoorOpen',
   'torpedoDoorClose',
   'torpedoLaunch',
-  'hullStressDeform',
   'seabedImpact',
   'hullImplosion',
 ] as const;
@@ -289,9 +457,8 @@ export const NAVAL_AUDIO = {
     torpedoDoorOpen: { level: 0.82, refDistanceM: 34 },
     torpedoDoorClose: { level: 0.86, refDistanceM: 34 },
     torpedoLaunch: { level: 1.0, refDistanceM: 45 },
-    hullStressDeform: { level: 0.92, refDistanceM: 55 },
-    seabedImpact: { level: 1.15, refDistanceM: 60 },
-    hullImplosion: { level: 2.35, refDistanceM: 120 },
+    seabedImpact: { level: 0.76, refDistanceM: 60 },
+    hullImplosion: { level: AUDIO_CUES.collapse.level, refDistanceM: 120 },
   },
   rolloff: 1,
   maxDistanceM: 8000,
@@ -323,6 +490,11 @@ export const NAVAL_AUDIO = {
 
 /** Non-looping randomized cadence (seconds) for escalating pressure-hull structural stress sounds. */
 export const PRESSURE_AUDIO_CONFIG = Object.freeze({
+  escalationDelayS: 0.35,
+  warningGain: 0.48,
+  dangerousGain: 0.65,
+  criticalGain: 0.85,
+  stressGain: 0.28,
   warningIntervalS: [3.0, 5.8] as readonly [number, number],
   dangerousIntervalS: [1.6, 3.4] as readonly [number, number],
   criticalIntervalS: [0.65, 1.45] as readonly [number, number],

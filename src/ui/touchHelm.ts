@@ -1,20 +1,24 @@
 import type { ActionState, InputAction } from '../core/input/actions.ts';
 import { DisposableBag, type Disposable } from '../core/lifecycle.ts';
+import { t } from '../i18n/index.ts';
 
-const BUTTONS: ReadonlyArray<readonly [InputAction, string, string]> = [
-  ['speedDown', '−', 'Speed down'],
-  ['speedUp', '+', 'Speed up'],
-  ['turnPort', '◀', 'Turn to port'],
-  ['turnStarboard', '▶', 'Turn to starboard'],
-  ['depthUp', '▲', 'Shallower'],
-  ['depthDown', '▼', 'Deeper'],
-  ['crashDive', 'ALM', 'Alarm (crash) dive'],
-  ['togglePeriscope', 'PER', 'Raise or lower periscope'],
-  ['toggleTorpedoDoor', 'TUB', 'Open or close torpedo doors'],
-  ['launchTorpedo', 'TOR', 'Launch bow test torpedo'],
-  ['launchSternTorpedo', 'STR', 'Launch stern test torpedo'],
-  ['toggleFreeRoam', 'CAM', 'Toggle Free Roam camera'],
-];
+/** [action, glyph, accessible label], translated when the helm is built. */
+function buttons(): ReadonlyArray<readonly [InputAction, string, string]> {
+  return [
+    ['speedDown', '−', t('touch.speedDown')],
+    ['speedUp', '+', t('touch.speedUp')],
+    ['turnPort', '◀', t('touch.turnPort')],
+    ['turnStarboard', '▶', t('touch.turnStarboard')],
+    ['depthUp', '▲', t('touch.depthUp')],
+    ['depthDown', '▼', t('touch.depthDown')],
+    ['crashDive', t('touch.glyph.crashDive'), t('order.crashDive')],
+    ['togglePeriscope', t('touch.glyph.periscope'), t('touch.periscope')],
+    ['toggleTorpedoDoor', t('touch.glyph.doors'), t('touch.doors')],
+    ['launchTorpedo', t('touch.glyph.launchBow'), t('touch.launchBow')],
+    ['launchSternTorpedo', t('touch.glyph.launchStern'), t('touch.launchStern')],
+    ['toggleFreeRoam', t('touch.glyph.freeRoam'), t('touch.freeRoam')],
+  ];
+}
 
 const TORPEDO_TOUCH_ACTIONS: ReadonlySet<InputAction> = new Set([
   'toggleTorpedoDoor',
@@ -30,9 +34,10 @@ export class TouchHelm implements Disposable {
   readonly element: HTMLElement;
   readonly #bag = new DisposableBag();
   readonly #actions: ActionState;
+  readonly #buttons = new Map<InputAction, HTMLButtonElement>();
   readonly #torpedoButtons: Array<{
     readonly action: InputAction;
-    readonly defaultLabel: string;
+    defaultLabel: string;
     readonly button: HTMLButtonElement;
   }> = [];
   #torpedoLocked = false;
@@ -41,8 +46,8 @@ export class TouchHelm implements Disposable {
     this.#actions = actions;
     const root = document.createElement('nav');
     root.className = 'touch-helm';
-    root.setAttribute('aria-label', 'Helm controls');
-    for (const [action, glyph, label] of BUTTONS) {
+    root.setAttribute('aria-label', t('touch.label'));
+    for (const [action, glyph, label] of buttons()) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'touch-button';
@@ -72,14 +77,28 @@ export class TouchHelm implements Disposable {
       if (TORPEDO_TOUCH_ACTIONS.has(action)) {
         this.#torpedoButtons.push({ action, defaultLabel: label, button });
       }
+      this.#buttons.set(action, button);
       root.append(button);
     }
     container.append(root);
     this.element = root;
     this.#bag.add(() => {
-      for (const [action] of BUTTONS) actions.release(action, `touch:${action}`);
+      for (const action of this.#buttons.keys()) actions.release(action, `touch:${action}`);
       root.remove();
     });
+  }
+
+  /** Re-applies glyphs and accessible labels after a language change. */
+  refreshLanguage(): void {
+    this.element.setAttribute('aria-label', t('touch.label'));
+    for (const [action, glyph, label] of buttons()) {
+      const button = this.#buttons.get(action);
+      if (!button) continue;
+      button.textContent = glyph;
+      button.setAttribute('aria-label', label);
+      const torpedo = this.#torpedoButtons.find((entry) => entry.action === action);
+      if (torpedo) torpedo.defaultLabel = label;
+    }
   }
 
   /** Locks or restores mobile touch torpedo buttons on depth-threshold transitions. */

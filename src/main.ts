@@ -3,14 +3,17 @@
  * (HMR, fatal errors, PWA updates). Game logic lives in the layers under src/.
  */
 import './style.css';
+import './ui/periscopeOptics.css';
 import './ui/naval.css';
+import './ui/settingsPanel.css';
 import './ui/titleScreen.css';
 import { GameApp } from './app/gameApp.ts';
+import { getLocale, readStoredLocale, setLocale, t } from './i18n/index.ts';
 import {
-  DEFAULT_GRAPHICS_QUALITY,
   DEFAULT_LIGHTING_PRESET,
   isGraphicsQuality,
   isLightingPreset,
+  readGraphicsPreferences,
 } from './core/visualSettings.ts';
 import {
   DEFAULT_RENDER_ENGINE_OPTIONS,
@@ -18,6 +21,13 @@ import {
   WebGLUnavailableError,
 } from './rendering/engine.ts';
 import { getQualityProfile } from './rendering/quality.ts';
+import { translateTree } from './ui/dom.ts';
+import { safeLocalStorage } from './ui/uiPreferences.ts';
+
+// Language first, so every screen (including boot and fatal errors) is built translated.
+setLocale(readStoredLocale(safeLocalStorage()));
+document.documentElement.lang = getLocale();
+translateTree(document.body);
 
 function byId<T extends HTMLElement>(id: string, type: abstract new (...args: never[]) => T): T {
   const element = document.getElementById(id);
@@ -31,9 +41,7 @@ function showFatal(error: unknown): void {
   const message = document.getElementById('fatal-message');
   if (!panel || !message) return;
   message.textContent =
-    error instanceof WebGLUnavailableError
-      ? 'GREY WOLVES needs WebGL. Enable hardware acceleration or try another browser.'
-      : 'Something went wrong while running the simulation. Reloading usually fixes it.';
+    error instanceof WebGLUnavailableError ? t('fatal.webgl') : t('fatal.generic');
   document
     .getElementById('fatal-reload')
     ?.addEventListener('click', () => location.reload(), { once: true });
@@ -51,14 +59,17 @@ function start(): () => void {
   const depthTestPanel = import.meta.env.DEV && params.has('depthtest');
   // The title screen opens the game; dev panels and `?skipmenu` go straight to the patrol.
   const mainMenu = !navalSandbox && !depthTestPanel && !params.has('skipmenu');
+  const storedGraphics = readGraphicsPreferences(safeLocalStorage());
   const qualityParam = params.get('quality') ?? '';
   const lightingParam = params.get('lighting') ?? '';
-  const quality = isGraphicsQuality(qualityParam) ? qualityParam : DEFAULT_GRAPHICS_QUALITY;
+  const quality = isGraphicsQuality(qualityParam) ? qualityParam : storedGraphics.quality;
+  const renderScale = storedGraphics.renderScale;
   const lighting = isLightingPreset(lightingParam) ? lightingParam : DEFAULT_LIGHTING_PRESET;
 
   const renderEngine = new RenderEngine(canvas, {
     ...DEFAULT_RENDER_ENGINE_OPTIONS,
     maxPixelRatio: getQualityProfile(quality).maxPixelRatio,
+    renderScale,
   });
   let app: GameApp;
   try {
@@ -67,9 +78,13 @@ function start(): () => void {
       uiRoot,
       focusTarget: canvas,
       quality,
+      renderScale,
       lighting,
       onQualityChange: (nextQuality) => {
         renderEngine.setMaxPixelRatio(getQualityProfile(nextQuality).maxPixelRatio);
+      },
+      onRenderScaleChange: (nextScale) => {
+        renderEngine.setRenderScale(nextScale);
       },
       debugVisible,
       navalSandbox,

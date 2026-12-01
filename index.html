@@ -1,41 +1,55 @@
 <!doctype html>
-<html lang="en">
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#1b252b" />
+    <meta
+      name="description"
+      content="GREY WOLVES: a lightweight WWII naval simulator for the web. Training prototype."
+    />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon-180.png" />
+    <title>GREY WOLVES</title>
+  </head>
 
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="color-scheme" content="dark" />
-  <meta name="theme-color" content="#1b252b" />
-  <meta name="description" content="GREY WOLVES: a lightweight WWII naval simulator for the web. Training prototype." />
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <link rel="apple-touch-icon" href="/icons/apple-touch-icon-180.png" />
-  <title>GREY WOLVES</title>
-</head>
+  <body>
+    <main class="game">
+      <canvas
+        id="scene"
+        class="scene"
+        tabindex="0"
+        aria-label="Vista 3D del submarino en el Atlántico Norte"
+        data-i18n-aria-label="boot.canvasLabel"
+      ></canvas>
+      <div id="ui" class="ui-layer"></div>
 
-<body>
-  <main class="game">
-    <canvas id="scene" class="scene" tabindex="0" aria-label="3D view of the submarine on the North Atlantic"></canvas>
-    <div id="ui" class="ui-layer"></div>
-
-    <div id="boot" class="boot" role="status">
-      <p class="boot-title">GREY WOLVES</p>
-      <p class="boot-text">Loading training scenario&hellip;</p>
-    </div>
-
-    <div id="fatal" class="fatal" role="alert" hidden>
-      <p class="boot-title">GREY WOLVES</p>
-      <p id="fatal-message" class="boot-text"></p>
-      <button type="button" class="button" id="fatal-reload">Reload</button>
-    </div>
-
-    <noscript>
-      <div class="fatal">
+      <div id="boot" class="boot" role="status">
         <p class="boot-title">GREY WOLVES</p>
-        <p class="boot-text">GREY WOLVES needs JavaScript and WebGL.</p>
+        <p class="boot-text" data-i18n="boot.loading">
+          Cargando escenario de entrenamiento&hellip;
+        </p>
       </div>
-    </noscript>
-  </main>
-  <script type="module" src="/src/main.ts"></script>
-</body>
 
+      <div id="fatal" class="fatal" role="alert" hidden>
+        <p class="boot-title">GREY WOLVES</p>
+        <p id="fatal-message" class="boot-text"></p>
+        <button type="button" class="button" id="fatal-reload" data-i18n="common.reload">
+          Recargar
+        </button>
+      </div>
+
+      <noscript>
+        <div class="fatal">
+          <p class="boot-title">GREY WOLVES</p>
+          <p class="boot-text">
+            GREY WOLVES necesita JavaScript y WebGL. · GREY WOLVES needs JavaScript and WebGL. ·
+            GREY WOLVES necessita JavaScript i WebGL.
+          </p>
+        </div>
+      </noscript>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
 </html>

@@ -1,6 +1,8 @@
 import type { AbstractEngine } from '@babylonjs/core/Engines/abstractEngine';
-import type { AudioPerspective } from '../audio/audioConfig.ts';
+import { DEFAULT_AUDIO_SETTINGS, type AudioPerspective } from '../audio/audioConfig.ts';
 import type { GameAudio, SpatialEmitterPose } from '../audio/gameAudio.ts';
+import { MusicDirector } from '../audio/musicDirector.ts';
+import type { PatrolMusic } from '../audio/patrolMusic.ts';
 import type { UiSounds } from '../audio/uiSounds.ts';
 import { GameLoop, type FrameScheduler } from '../core/gameLoop.ts';
 import {
@@ -12,8 +14,13 @@ import {
 import type { InputContext } from '../core/input/inputContext.ts';
 import { DEFAULT_KEY_BINDINGS, type KeyBindings } from '../core/input/keyBindings.ts';
 import { DisposableBag, type Disposable } from '../core/lifecycle.ts';
-import type { GraphicsQuality, LightingPreset } from '../core/visualSettings.ts';
+import {
+  DEFAULT_RENDER_SCALE,
+  type GraphicsQuality,
+  type LightingPreset,
+} from '../core/visualSettings.ts';
 import type { Scenario } from '../gameplay/trainingScenario.ts';
+import { getLocale, setLocale, t } from '../i18n/index.ts';
 import { GameRenderer, type TorpedoTubeAudioEvent } from '../rendering/gameRenderer.ts';
 import type { NavalSoundSink } from '../rendering/naval/navalEffects.ts';
 import { NAVAL_FX_LAYERS, type NavalFxLayer } from '../rendering/naval/navalFxConfig.ts';
@@ -41,6 +48,7 @@ import { HelmController } from '../ui/helmController.ts';
 import { Hud, type HudHost, type HudMode, type HudView } from '../ui/hud.ts';
 import type { NavalSandboxControls, NavalSandboxPanel } from '../ui/navalSandboxPanel.ts';
 import { PauseMenu, type PauseMenuChoice } from '../ui/pauseMenu.ts';
+import type { PlayerSettingsAdapter } from '../ui/settingsPanel.ts';
 import {
   inputContextFor,
   STATION_FOR_ACTION,
@@ -49,7 +57,7 @@ import {
   type StationId,
 } from '../ui/stations.ts';
 import { safeLocalStorage, UiPreferenceStore } from '../ui/uiPreferences.ts';
-import { controlsReference, freeRoamKeyHints, helpReference, keyHints } from './controls.ts';
+import { freeRoamKeyHints, helpReference, keyHints } from './controls.ts';
 
 export interface GameSessionDeps {
   readonly engine: AbstractEngine;
@@ -57,13 +65,18 @@ export interface GameSessionDeps {
   readonly input: ActionSource;
   readonly scenario: Scenario;
   readonly audio?: GameAudio;
+  /** Patrol soundtrack; the session picks the mood every frame. */
+  readonly music?: PatrolMusic;
   readonly scheduler?: FrameScheduler;
+  readonly window?: Window;
   readonly config?: SubmarineConfig;
   readonly fixedDtS?: number;
   readonly bindings?: KeyBindings;
   readonly attachCameraControls?: boolean;
   readonly quality?: GraphicsQuality;
   readonly lighting?: LightingPreset;
+  /** Shared player settings bridge (synchronized with the main menu). */
+  readonly settings?: PlayerSettingsAdapter;
   readonly onQualityChange?: (quality: GraphicsQuality) => void;
   readonly onLightingChange?: (lighting: LightingPreset) => void;
   /** Keyboard layer for the active station (Free Roam, optics or command). */
@@ -120,6 +133,7 @@ export class GameSession implements Disposable {
   readonly #pending: Command[] = [];
   readonly #commandBuffer: Command[] = [];
   readonly #propulsionBuffer: SpatialEmitterPose[] = [];
+  readonly #musicDirector = new MusicDirector();
   #previous: SimulationSnapshot;
   #current: SimulationSnapshot;
   #sandboxPanel: NavalSandboxPanel | null = null;
@@ -135,8 +149,11 @@ export class GameSession implements Disposable {
     freeRoamSpeedMps: 0,
     station: 'command',
     opticBearingDeg: 0,
+    opticPitchDeg: 0,
     magnification: 1,
     binoculars: false,
+    quality: 'medium',
+    stripInsetPx: 0,
     timeScale: 1,
   };
   #station: StationId = 'command';
@@ -190,35 +207,39 @@ export class GameSession implements Disposable {
           host: this.#hudHost,
         }),
       );
+      const settingsAdapter: PlayerSettingsAdapter = deps.settings ?? {
+        read: () => ({
+          locale: getLocale(),
+          audio: audio ? audio.settings : { ...DEFAULT_AUDIO_SETTINGS },
+          graphics: { quality: this.#renderer.quality, renderScale: DEFAULT_RENDER_SCALE },
+          ui: this.#prefs.value,
+        }),
+        onAudioPreview: (nextAudio, uiVolume) => {
+          audio?.setSettings(nextAudio, { persist: false });
+          this.#prefs.update({ uiVolume }, { persist: false });
+        },
+        onApply: (next) => {
+          if (next.locale !== getLocale()) setLocale(next.locale);
+          audio?.setSettings(next.audio, { persist: true });
+          this.#prefs.update(next.ui, { persist: true });
+          if (next.graphics.quality !== this.#renderer.quality) {
+            this.setQuality(next.graphics.quality);
+          }
+        },
+      };
       this.#pauseMenu = this.#bag.use(
         new PauseMenu(deps.uiRoot, {
+          ...(deps.window ? { host: deps.window } : {}),
           scenarioTitle: deps.scenario.title,
-          scenarioSummary: deps.scenario.summary,
-          controls: controlsReference(bindings),
-          quality: this.#renderer.quality,
-          lighting: this.#renderer.lighting,
-          ...(audio
-            ? {
-                audioSettings: {
-                  ...audio.settings,
-                  onVolumeChange: (volume: number) => audio.setVolume(volume),
-                  onMutedChange: (muted: boolean) => audio.setMuted(muted),
-                },
-              }
-            : {}),
-          onQualityChange: (quality) => this.setQuality(quality),
-          onLightingChange: (lighting) => this.setLighting(lighting),
-          interfaceSettings: {
-            illumination: this.#prefs.value.illumination,
-            uiVolume: this.#prefs.value.uiVolume,
-            onIlluminationChange: (illumination) => this.#prefs.update({ illumination }),
-            onUiVolumeChange: (uiVolume) => {
-              this.#prefs.update({ uiVolume });
-              deps.uiSounds?.play('click');
-            },
+          getControls: () => helpReference(bindings),
+          settings: settingsAdapter,
+          scenarioConfig: {
+            readLighting: () => this.#renderer.lighting,
+            onLightingChange: (lighting) => this.setLighting(lighting),
           },
           allowMainMenu: Boolean(deps.mainMenu && deps.onReturnToMenuRequested),
           onClose: this.#onMenuClosed,
+          ...(deps.uiSounds ? { playSound: (sound) => deps.uiSounds?.play(sound) } : {}),
         }),
       );
       this.#gameOver = this.#bag.use(
@@ -243,7 +264,12 @@ export class GameSession implements Disposable {
       this.#bag.listen(document, 'visibilitychange', this.#onVisibilityChange);
       if (audio) {
         this.#bag.add(() => audio.endSession());
-        audio.beginSession(this.#current, config.dive.surfacedDraughtM);
+        audio.beginSession(this.#current, config);
+      }
+      const music = deps.music;
+      if (music) {
+        this.#musicDirector.reset(this.#current);
+        this.#bag.add(() => music.stop());
       }
     } catch (error) {
       this.#bag.dispose();
@@ -369,7 +395,7 @@ export class GameSession implements Disposable {
     if (this.#disposed) return;
     const availability = stationAvailability(id, this.#current);
     if (!availability.available) {
-      this.#hud.report('Control room', `${availability.reason}.`, this.#current.timeS);
+      this.#hud.report(t('source.controlRoom'), `${availability.reason}.`, this.#current.timeS);
       return;
     }
     const camera = STATIONS[id].camera;
@@ -485,6 +511,7 @@ export class GameSession implements Disposable {
     if (this.#disposed) return;
     const input = this.#deps.input;
     this.#updateImplosionSequence(frameDtS);
+    this.#updateMusic(frameDtS);
     if (!this.#implosionActive) {
       this.#handleInput(input);
       this.#syncStation();
@@ -511,7 +538,7 @@ export class GameSession implements Disposable {
     const audio = this.#deps.audio;
     audio?.setListenerWater(this.#renderer.cameraWaterBlend);
     if (audio) {
-      audio.setListenerPerspective(this.#listeningPerspective());
+      audio.setListenerPerspective(this.#listeningPerspective(), this.#station === 'periscope');
       const pose = this.#renderer.listenerPose;
       audio.setListenerPose(pose.x, pose.y, pose.z, pose.forwardX, pose.forwardY, pose.forwardZ);
     }
@@ -558,6 +585,7 @@ export class GameSession implements Disposable {
     setOpticBearing: (deg) => this.#renderer.setOpticBearing(deg),
     focusGame: () => this.#deps.focusTarget?.focus({ preventScroll: true }),
     playUi: (kind) => this.#deps.uiSounds?.play(kind),
+    onStripInsetChange: (insetPx) => this.#renderer.setPeriscopeBottomInset(insetPx),
   };
 
   #handleInput(input: ActionSource): void {
@@ -606,6 +634,7 @@ export class GameSession implements Disposable {
     if (input.consumePresses('timeSlower') > 0) this.stepTimeScale(-1);
     if (input.consumePresses('togglePause') > 0) {
       // Esc: close what is open first (help, panel, optic, free camera), then the menu.
+      if (this.#pauseMenu.isOpen) return;
       if (this.#hud.helpOpen) this.#hud.toggleHelp();
       else if (this.#station !== 'command') this.selectStation('command');
       else if (paused) this.#pauseMenu.open();
@@ -618,12 +647,12 @@ export class GameSession implements Disposable {
     const current = this.#current;
     if (this.#station === 'bridge' && !stationAvailability('bridge', current).available) {
       this.selectStation('command');
-      this.#hud.report('Bridge', 'Bridge cleared — watch below.', current.timeS);
+      this.#hud.report(t('source.bridge'), t('report.bridgeCleared'), current.timeS);
     }
     const hit = current.impacts.some((impact) => impact.timeS === current.timeS);
     if (this.#timeIndex > 0 && (current.submarine.dive.emergency || hit)) {
       this.#setTimeIndex(0);
-      this.#hud.report('Control room', 'Time compression cancelled.', current.timeS, 'alert');
+      this.#hud.report(t('source.controlRoom'), t('report.timeCancelled'), current.timeS, 'alert');
     }
   }
 
@@ -642,8 +671,11 @@ export class GameSession implements Disposable {
     view.freeRoamSpeedMps = renderer.freeRoamSpeedMps;
     view.station = this.#station;
     view.opticBearingDeg = renderer.opticBearingDeg;
+    view.opticPitchDeg = renderer.opticPitchDeg;
     view.magnification = renderer.opticMagnification;
     view.binoculars = renderer.binoculars;
+    view.quality = renderer.quality;
+    view.stripInsetPx = this.#hud.stripInsetPx;
     view.timeScale = this.loop.timeScale;
     const stressLevel = this.#current.submarine.pressure?.stressLevel;
     const emergencyLight =
@@ -665,14 +697,14 @@ export class GameSession implements Disposable {
 
   /** Emits the contextual depth-limit alert and mechanical lock-out sound with anti-spam cooldown. */
   #notifyTorpedoDepthExceeded(): void {
-    const t = this.#current.timeS;
-    if (t - this.#lastTorpedoDepthWarnS < 2.5) return;
-    this.#lastTorpedoDepthWarnS = t;
+    const nowS = this.#current.timeS;
+    if (nowS - this.#lastTorpedoDepthWarnS < 2.5) return;
+    this.#lastTorpedoDepthWarnS = nowS;
     this.#deps.uiSounds?.play('relay');
     this.#hud.report(
-      'Torpedo room',
+      t('source.torpedoRoom'),
       formatTorpedoDepthLimitMessage(this.simulation.config.maxTorpedoOperationalDepth),
-      t,
+      nowS,
       'alert',
     );
   }
@@ -688,6 +720,18 @@ export class GameSession implements Disposable {
     );
   }
 
+  /**
+   * Picks the soundtrack mood in real time. Pausing freezes the score, except the loss
+   * elegy, which keeps playing under the Game Over dossier (the patrol is paused there).
+   */
+  #updateMusic(frameDtS: number): void {
+    const music = this.#deps.music;
+    if (!music) return;
+    const paused = this.#current.paused;
+    if (!paused) music.setMood(this.#musicDirector.update(this.#current, frameDtS));
+    music.setPlaying(!paused || music.mood === 'lost');
+  }
+
   /** Drives the 5-step catastrophic submarine loss -> cinematic -> fade -> Game Over sequence. */
   #updateImplosionSequence(frameDtS: number): void {
     const pressure = this.#current.submarine.pressure;
@@ -698,7 +742,7 @@ export class GameSession implements Disposable {
       this.#implosionElapsedS = 0;
       this.#setTimeIndex(0);
       this.#helm.reset();
-      if (this.#pauseMenu.isOpen) this.#pauseMenu.element.close();
+      if (this.#pauseMenu.isOpen) this.#pauseMenu.close();
       this.#station = 'command';
       this.#hudMode = 'hidden';
       this.#deps.onInputContextChange?.('command');

@@ -87,9 +87,7 @@ export function computeTorpedoEmergencePose(
     out.headingRad = simHeadingRad;
     out.radialScale = 1;
     out.alongMuzzleM =
-      (simX - muzzleX) * muzzleDirX +
-      (simY - muzzleY) * muzzleDirY +
-      (simZ - muzzleZ) * muzzleDirZ;
+      (simX - muzzleX) * muzzleDirX + (simY - muzzleY) * muzzleDirY + (simZ - muzzleZ) * muzzleDirZ;
     out.tailCleared = true;
     out.spinFactor = 1;
     out.wakeStrength = 1;

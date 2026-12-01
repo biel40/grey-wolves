@@ -1,9 +1,12 @@
 import type { Disposable } from '../core/lifecycle.ts';
-import { AUDIO_CUES, MENU_AUDIO, MENU_THEME } from './audioConfig.ts';
+import { AUDIO_CUES, MENU_AUDIO, MENU_CREDITS_THEME, MENU_THEME } from './audioConfig.ts';
 
 interface MenuMusicSettings {
   readonly volume: number;
   readonly muted: boolean;
+  readonly musicVolume?: number;
+  readonly sfxVolume?: number;
+  readonly ambienceVolume?: number;
 }
 
 /** The subset of HTMLAudioElement the menu theme needs (a fake in tests). */
@@ -34,23 +37,33 @@ export function stepFade(current: number, target: number, dtS: number, durationS
   return current < target ? Math.min(target, current + step) : Math.max(target, current - step);
 }
 
-/** Element volume for a channel: master volume × level × fade, silent when muted. */
+type MenuChannelKind = 'music' | 'ambience' | 'sfx';
+
+function channelGain(settings: MenuMusicSettings, kind: MenuChannelKind): number {
+  if (kind === 'music') return settings.musicVolume ?? 1;
+  if (kind === 'ambience') return settings.ambienceVolume ?? 1;
+  return settings.sfxVolume ?? 1;
+}
+
+/** Element volume for a channel: master × channel × level × fade, silent when muted. */
 export function menuChannelVolume(
   settings: MenuMusicSettings,
   level: number,
   fade: number,
+  kind: MenuChannelKind = 'music',
 ): number {
   if (settings.muted) return 0;
-  return Math.min(1, Math.max(0, settings.volume * level * fade));
+  return Math.min(1, Math.max(0, settings.volume * channelGain(settings, kind) * level * fade));
 }
 
-/** Element volume for the theme: master volume × theme level × fade, silent when muted. */
+/** Element volume for the theme: master × music × theme level × fade, silent when muted. */
 export function menuMusicVolume(settings: MenuMusicSettings, fade: number): number {
-  return menuChannelVolume(settings, MENU_THEME.level, fade);
+  return menuChannelVolume(settings, MENU_THEME.level, fade, 'music');
 }
 
 interface LoopingChannel {
   element: MenuAudioElement | null;
+  readonly kind: MenuChannelKind;
   readonly file: string;
   readonly level: number;
   fade: number;
@@ -70,6 +83,7 @@ export class MenuMusic implements Disposable {
   readonly #theme: LoopingChannel;
   readonly #periscope: LoopingChannel;
   readonly #surface: LoopingChannel;
+  readonly #credits: LoopingChannel;
   #alarm: MenuAudioElement | null = null;
   #transitionSfx: MenuAudioElement | null = null;
   #frame = 0;
@@ -80,6 +94,7 @@ export class MenuMusic implements Disposable {
     this.#options = options;
     this.#theme = {
       element: null,
+      kind: 'music',
       file: MENU_THEME.file,
       level: MENU_THEME.level,
       fade: 0,
@@ -89,6 +104,7 @@ export class MenuMusic implements Disposable {
     };
     this.#periscope = {
       element: null,
+      kind: 'ambience',
       file: MENU_AUDIO.periscopeAmbience.file,
       level: MENU_AUDIO.periscopeAmbience.level,
       fade: 0,
@@ -98,11 +114,22 @@ export class MenuMusic implements Disposable {
     };
     this.#surface = {
       element: null,
+      kind: 'ambience',
       file: MENU_AUDIO.surfaceAmbience.file,
       level: MENU_AUDIO.surfaceAmbience.level,
       fade: 0,
       target: 0,
       durationS: MENU_AUDIO.surfaceAmbience.fadeInS,
+      attempt: 0,
+    };
+    this.#credits = {
+      element: null,
+      kind: 'music',
+      file: MENU_CREDITS_THEME.file,
+      level: MENU_CREDITS_THEME.level,
+      fade: 0,
+      target: 0,
+      durationS: MENU_CREDITS_THEME.fadeInS,
       attempt: 0,
     };
   }
@@ -146,7 +173,7 @@ export class MenuMusic implements Disposable {
     this.#transitionSfx?.pause();
     const sfx = this.#create(MENU_AUDIO.periscopeTransition.file);
     sfx.loop = false;
-    sfx.volume = menuChannelVolume(settings, MENU_AUDIO.periscopeTransition.level, 1);
+    sfx.volume = menuChannelVolume(settings, MENU_AUDIO.periscopeTransition.level, 1, 'sfx');
     this.#transitionSfx = sfx;
     void sfx.play().catch(() => {});
   }
@@ -159,9 +186,23 @@ export class MenuMusic implements Disposable {
     this.start();
   }
 
+  /** Crossfades the main theme with the credits music while the Credits panel is open. */
+  showCredits(open: boolean): void {
+    if (this.#disposed) return;
+    if (open) {
+      if (this.#theme.element) this.#fadeChannel(this.#theme, 0, MENU_CREDITS_THEME.fadeOutS);
+      this.#startChannel(this.#credits, MENU_CREDITS_THEME.fadeInS, true);
+      return;
+    }
+    if (!this.#credits.element || this.#credits.target === 0) return;
+    this.#fadeChannel(this.#credits, 0, MENU_CREDITS_THEME.fadeOutS);
+    this.#startChannel(this.#theme, MENU_THEME.fadeInS, false);
+  }
+
   stop(fadeS: number = MENU_THEME.fadeOutS): void {
     if (this.#disposed) return;
     if (this.#theme.element) this.#fadeChannel(this.#theme, 0, fadeS);
+    if (this.#credits.element) this.#fadeChannel(this.#credits, 0, fadeS);
     if (this.#periscope.element) {
       this.#fadeChannel(this.#periscope, 0, Math.min(fadeS, MENU_AUDIO.periscopeAmbience.fadeOutS));
     }
@@ -177,7 +218,7 @@ export class MenuMusic implements Disposable {
     this.#alarm?.pause();
     const alarm = this.#create(AUDIO_CUES.alarm.file);
     alarm.loop = false;
-    alarm.volume = Math.min(1, Math.max(0, settings.volume * AUDIO_CUES.alarm.level));
+    alarm.volume = menuChannelVolume(settings, AUDIO_CUES.alarm.level, 1, 'sfx');
     this.#alarm = alarm;
     void alarm.play().catch(() => {});
   }
@@ -189,7 +230,7 @@ export class MenuMusic implements Disposable {
 
   /** Advances active fades by `dtS` seconds (driven by animation frames). */
   advance(dtS: number): void {
-    for (const ch of [this.#theme, this.#periscope, this.#surface]) {
+    for (const ch of [this.#theme, this.#periscope, this.#surface, this.#credits]) {
       if (!ch.element && ch.fade === 0 && ch.target === 0) continue;
       ch.fade = stepFade(ch.fade, ch.target, dtS, ch.durationS);
       this.#applyChannel(ch);
@@ -207,6 +248,7 @@ export class MenuMusic implements Disposable {
       this.#theme.element,
       this.#periscope.element,
       this.#surface.element,
+      this.#credits.element,
       this.#alarm,
       this.#transitionSfx,
     ]) {
@@ -218,6 +260,7 @@ export class MenuMusic implements Disposable {
     this.#theme.element = null;
     this.#periscope.element = null;
     this.#surface.element = null;
+    this.#credits.element = null;
     this.#alarm = null;
     this.#transitionSfx = null;
   }
@@ -267,7 +310,7 @@ export class MenuMusic implements Disposable {
 
   #applyChannel(ch: LoopingChannel): void {
     if (ch.element) {
-      ch.element.volume = menuChannelVolume(this.#options.settings(), ch.level, ch.fade);
+      ch.element.volume = menuChannelVolume(this.#options.settings(), ch.level, ch.fade, ch.kind);
     }
   }
 
@@ -275,13 +318,15 @@ export class MenuMusic implements Disposable {
     this.#applyChannel(this.#theme);
     this.#applyChannel(this.#periscope);
     this.#applyChannel(this.#surface);
+    this.#applyChannel(this.#credits);
   }
 
   #anyFading(): boolean {
     return (
       this.#theme.fade !== this.#theme.target ||
       this.#periscope.fade !== this.#periscope.target ||
-      this.#surface.fade !== this.#surface.target
+      this.#surface.fade !== this.#surface.target ||
+      this.#credits.fade !== this.#credits.target
     );
   }
 

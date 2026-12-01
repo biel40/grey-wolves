@@ -14,6 +14,7 @@ import {
   NAVAL_SYNTH_SECONDS,
   synthesizeNaval,
 } from '../../src/audio/navalSynth.ts';
+import { DEFAULT_SUBMARINE_CONFIG } from '../../src/simulation/config.ts';
 import type { SimulationSnapshot } from '../../src/simulation/types.ts';
 
 class FakeNode {
@@ -137,8 +138,9 @@ class SilentRequest extends EventTarget {
 
 const surfaced = {
   diveState: 'surfaced',
-  submarine: { depthM: 4.74, speedMps: 0 },
+  submarine: { depthM: 4.74, speedMps: 0, targetSpeedMps: 0, dive: { ballast: 0 } },
   paused: false,
+  timeS: 0,
 } as SimulationSnapshot;
 
 const settle = async (): Promise<void> => {
@@ -160,7 +162,7 @@ describe('GameAudio naval cues', () => {
     );
     vi.stubGlobal('XMLHttpRequest', SilentRequest);
     audio = new GameAudio(window);
-    audio.beginSession(surfaced, 4.74);
+    audio.beginSession(surfaced, DEFAULT_SUBMARINE_CONFIG);
     window.dispatchEvent(new Event('pointerup'));
     await settle();
   });

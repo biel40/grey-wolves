@@ -1,266 +1,364 @@
+import type { UiSound } from '../audio/uiSounds.ts';
 import { DisposableBag, type Disposable } from '../core/lifecycle.ts';
+import { t, type MessageKey } from '../i18n/index.ts';
+import { fromTemplate, requireElement, setText, translateTree } from './dom.ts';
+import { ScenarioConfigPanel, type ScenarioConfigAdapter } from './scenarioConfigPanel.ts';
 import {
-  DEFAULT_GRAPHICS_QUALITY,
-  DEFAULT_LIGHTING_PRESET,
-  GRAPHICS_QUALITIES,
-  LIGHTING_LABELS,
-  LIGHTING_PRESETS,
-  QUALITY_LABELS,
-  type GraphicsQuality,
-  type LightingPreset,
-} from '../core/visualSettings.ts';
-import { fromTemplate, requireElement, setText } from './dom.ts';
-import type { PanelIllumination } from './uiPreferences.ts';
+  SettingsPanel,
+  type ControlsReferenceRow,
+  type PlayerSettingsAdapter,
+  type SettingsCategory,
+} from './settingsPanel.ts';
 
 export type PauseMenuChoice = 'resume' | 'restart' | 'menu';
 
-interface PauseMenuAudioSettings {
-  readonly volume: number;
-  readonly muted: boolean;
-  readonly onVolumeChange: (volume: number) => void;
-  readonly onMutedChange: (muted: boolean) => void;
-}
-
-interface PauseMenuInterfaceSettings {
-  readonly illumination: PanelIllumination;
-  readonly uiVolume: number;
-  readonly onIlluminationChange: (illumination: PanelIllumination) => void;
-  readonly onUiVolumeChange: (volume: number) => void;
-}
-
 export interface PauseMenuOptions {
+  readonly host?: Window;
   readonly scenarioTitle: string;
-  readonly scenarioSummary: string;
-  /** Rows of [keys, description] for the controls reference. */
-  readonly controls: ReadonlyArray<readonly [string, string]>;
-  readonly quality?: GraphicsQuality;
-  readonly lighting?: LightingPreset;
-  readonly onQualityChange?: (quality: GraphicsQuality) => void;
-  readonly onLightingChange?: (lighting: LightingPreset) => void;
-  readonly audioSettings?: PauseMenuAudioSettings;
-  readonly interfaceSettings?: PauseMenuInterfaceSettings;
+  /** Supplies grouped localized control bindings [group, keys, description]. */
+  readonly getControls?: () => ReadonlyArray<ControlsReferenceRow>;
+  /** Unified player settings bridge shared with the main menu. */
+  readonly settings?: PlayerSettingsAdapter;
+  /** Scenario-specific configuration (environmental lighting, etc.), when supported. */
+  readonly scenarioConfig?: ScenarioConfigAdapter;
   /** Offer "Return to main menu" (only when a title screen exists). */
   readonly allowMainMenu?: boolean;
   readonly onClose: (choice: PauseMenuChoice) => void;
+  readonly playSound?: (sound: UiSound) => void;
 }
 
+type ConfirmKind = 'restart' | 'menu';
+type SubpanelKind = 'settings' | 'scenario';
+
+const SUBPANEL_RETURN_VALUE = '__subpanel__';
+const SILENT_CLOSE_RETURN_VALUE = '__silent__';
+
 const TEMPLATE = /* html */ `
-<dialog class="pause-menu" aria-labelledby="pause-title">
-  <form method="dialog" class="pause-form">
-    <h2 id="pause-title">Paused</h2>
-    <p class="pause-scenario paper"><strong data-menu="title"></strong> <span data-menu="summary"></span></p>
-    <div class="pause-actions">
-      <button type="submit" value="resume" class="button button-primary">Resume</button>
-      <button type="submit" value="restart" class="button">Restart scenario</button>
-      <button type="submit" value="menu" class="button" data-menu="main-menu">Return to main menu</button>
-    </div>
-    <section class="pause-settings" aria-labelledby="display-title">
-      <h3 id="display-title">Display</h3>
-      <div class="setting-row">
-        <span class="setting-label" id="quality-label">Graphics</span>
-        <div class="segmented" role="group" aria-labelledby="quality-label" data-menu="quality"></div>
-      </div>
-      <div class="setting-row">
-        <span class="setting-label" id="lighting-label">Lighting</span>
-        <div class="segmented" role="group" aria-labelledby="lighting-label" data-menu="lighting"></div>
-      </div>
-    </section>
-    <section class="pause-settings" aria-labelledby="audio-title" data-menu="audio">
-      <h3 id="audio-title">Audio</h3>
-      <div class="setting-row">
-        <label class="setting-label" for="master-volume">Master volume</label>
-        <div class="audio-volume">
-          <input id="master-volume" type="range" min="0" max="100" step="1">
-          <span data-menu="volume-value" aria-hidden="true"></span>
-        </div>
-        <div class="segmented">
-          <button type="button" class="segmented-button" data-menu="mute">Mute audio</button>
-        </div>
-      </div>
-    </section>
-    <section class="pause-settings" aria-labelledby="interface-title" data-menu="interface">
-      <h3 id="interface-title">Interface</h3>
-      <div class="setting-row">
-        <span class="setting-label" id="illumination-label">Panel lights</span>
-        <div class="segmented" role="group" aria-labelledby="illumination-label" data-menu="illumination"></div>
-      </div>
-      <div class="setting-row">
-        <label class="setting-label" for="ui-volume">UI sounds</label>
-        <div class="audio-volume">
-          <input id="ui-volume" type="range" min="0" max="100" step="1">
-          <span data-menu="ui-volume-value" aria-hidden="true"></span>
-        </div>
-      </div>
-    </section>
-    <section class="pause-settings" aria-labelledby="controls-title">
-      <h3 id="controls-title">Controls</h3>
-      <dl class="controls" data-menu="controls"></dl>
-      <p class="pause-note">
-        External camera: drag to orbit, wheel / pinch to zoom. Free Roam: click canvas for pointer-lock look (or drag), wheel adjusts speed.
-      </p>
-    </section>
-  </form>
+<dialog class="pause-menu" aria-labelledby="pause-title" aria-describedby="pause-subtitle">
+  <div class="pause-shell">
+    <header class="pause-header">
+      <span class="settings-eyebrow" aria-hidden="true">GREY WOLVES</span>
+      <h2 id="pause-title" class="pause-title" data-i18n="pause.title"></h2>
+      <p id="pause-subtitle" class="pause-subtitle" data-menu="title"></p>
+    </header>
+
+    <nav class="pause-nav" data-i18n-aria-label="pause.navLabel">
+      <button type="button" class="pause-item pause-item-primary" data-pause-action="resume" data-i18n="pause.resume"></button>
+      <button type="button" class="pause-item" data-pause-action="settings" data-i18n="pause.settings"></button>
+      <button type="button" class="pause-item" data-pause-action="controls" data-i18n="pause.controls"></button>
+      <button type="button" class="pause-item" data-pause-action="scenario" data-i18n="pause.scenarioConfig"></button>
+      <hr class="pause-divider" aria-hidden="true" />
+      <button type="button" class="pause-item pause-item-secondary" data-pause-action="restart" data-i18n="pause.restart"></button>
+      <button type="button" class="pause-item pause-item-danger" data-pause-action="main-menu" data-menu="main-menu" data-i18n="pause.mainMenu"></button>
+    </nav>
+  </div>
 </dialog>`;
 
+const CONFIRM_TEMPLATE = /* html */ `
+<dialog class="pause-confirm" role="alertdialog" aria-labelledby="pause-confirm-title" aria-describedby="pause-confirm-message">
+  <div class="pause-confirm-body">
+    <h2 id="pause-confirm-title" class="pause-confirm-title" data-confirm="title"></h2>
+    <p id="pause-confirm-message" class="pause-confirm-message" data-confirm="message"></p>
+    <div class="pause-confirm-actions">
+      <button type="button" class="settings-btn settings-btn-secondary" data-confirm="cancel" data-i18n="common.cancel"></button>
+      <button type="button" class="settings-btn settings-btn-danger" data-confirm="confirm"></button>
+    </div>
+  </div>
+</dialog>`;
+
+const CONFIRM_COPY: Readonly<
+  Record<ConfirmKind, { title: MessageKey; message: MessageKey; action: MessageKey }>
+> = Object.freeze({
+  restart: {
+    title: 'pause.confirmRestartTitle',
+    message: 'pause.confirmRestartMessage',
+    action: 'pause.confirmRestartAction',
+  },
+  menu: {
+    title: 'pause.confirmTitle',
+    message: 'pause.confirmMessage',
+    action: 'pause.confirmLeave',
+  },
+});
+
 /**
- * Modal pause menu built on <dialog>: native focus trapping, Esc to close and
- * correct accessibility semantics. Esc or "Resume" resume the game.
+ * Compact modal pause navigation menu built on <dialog>. Coordinates the shared
+ * SettingsPanel, dedicated ScenarioConfigPanel and destructive-action confirmation
+ * dialogs while keeping the simulation paused across subpanel navigation.
  */
 export class PauseMenu implements Disposable {
   readonly element: HTMLDialogElement;
+  readonly #options: PauseMenuOptions;
   readonly #bag = new DisposableBag();
+  readonly #nav: HTMLElement;
+  readonly #resumeBtn: HTMLButtonElement;
+  readonly #confirmDialog: HTMLDialogElement;
+  readonly #confirmTitle: HTMLElement;
+  readonly #confirmMessage: HTMLElement;
+  readonly #confirmCancelBtn: HTMLButtonElement;
+  readonly #confirmActionBtn: HTMLButtonElement;
+  readonly #settingsPanel: SettingsPanel | null;
+  readonly #scenarioPanel: ScenarioConfigPanel | null;
+
+  #activeSubpanel: SubpanelKind | null = null;
+  #pendingConfirm: ConfirmKind | null = null;
+  #returnFocusTarget: HTMLButtonElement | null = null;
 
   constructor(container: HTMLElement, options: PauseMenuOptions) {
+    this.#options = options;
     const dialog = fromTemplate<HTMLDialogElement>(TEMPLATE);
     this.element = dialog;
+    this.#nav = requireElement(dialog, '.pause-nav', HTMLElement);
+    this.#resumeBtn = requireElement(dialog, '[data-pause-action="resume"]', HTMLButtonElement);
     setText(requireElement(dialog, '[data-menu="title"]', HTMLElement), options.scenarioTitle);
-    setText(requireElement(dialog, '[data-menu="summary"]', HTMLElement), options.scenarioSummary);
 
-    this.#buildSegmented(
-      requireElement(dialog, '[data-menu="quality"]', HTMLElement),
-      GRAPHICS_QUALITIES,
-      QUALITY_LABELS,
-      options.quality ?? DEFAULT_GRAPHICS_QUALITY,
-      (value) => options.onQualityChange?.(value),
+    const settingsBtn = requireElement(dialog, '[data-pause-action="settings"]', HTMLButtonElement);
+    const controlsBtn = requireElement(dialog, '[data-pause-action="controls"]', HTMLButtonElement);
+    const scenarioBtn = requireElement(dialog, '[data-pause-action="scenario"]', HTMLButtonElement);
+    const mainMenuBtn = requireElement(
+      dialog,
+      '[data-pause-action="main-menu"]',
+      HTMLButtonElement,
     );
-    this.#buildSegmented(
-      requireElement(dialog, '[data-menu="lighting"]', HTMLElement),
-      LIGHTING_PRESETS,
-      LIGHTING_LABELS,
-      options.lighting ?? DEFAULT_LIGHTING_PRESET,
-      (value) => options.onLightingChange?.(value),
-    );
-    if (!options.allowMainMenu)
-      requireElement(dialog, '[data-menu="main-menu"]', HTMLElement).remove();
-    this.#buildAudio(dialog, options.audioSettings);
-    this.#buildInterface(dialog, options.interfaceSettings);
 
-    const list = requireElement(dialog, '[data-menu="controls"]', HTMLElement);
-    for (const [keys, description] of options.controls) {
-      const term = document.createElement('dt');
-      for (const key of keys.split(' ')) {
-        const kbd = document.createElement('kbd');
-        kbd.textContent = key;
-        term.append(kbd);
-      }
-      const detail = document.createElement('dd');
-      detail.textContent = description;
-      list.append(term, detail);
+    if (options.settings) {
+      const settingsAdapter = options.settings;
+      this.#settingsPanel = this.#bag.use(
+        new SettingsPanel({
+          ...(options.host ? { host: options.host } : {}),
+          ...(options.getControls ? { getControls: options.getControls } : {}),
+          readSettings: settingsAdapter.read,
+          ...(settingsAdapter.onAudioPreview
+            ? { onAudioPreview: settingsAdapter.onAudioPreview }
+            : {}),
+          onApply: (next) => {
+            settingsAdapter.onApply(next);
+            this.refreshLanguage();
+          },
+          onClose: () => this.#returnFromSubpanel('settings'),
+          ...(options.playSound ? { playSound: options.playSound } : {}),
+        }),
+      );
+      container.append(this.#settingsPanel.element);
+    } else {
+      this.#settingsPanel = null;
+      settingsBtn.remove();
+      controlsBtn.remove();
     }
 
+    if (options.scenarioConfig) {
+      this.#scenarioPanel = this.#bag.use(
+        new ScenarioConfigPanel({
+          ...(options.host ? { host: options.host } : {}),
+          scenarioTitle: options.scenarioTitle,
+          config: options.scenarioConfig,
+          onClose: () => this.#returnFromSubpanel('scenario'),
+          ...(options.playSound ? { playSound: options.playSound } : {}),
+        }),
+      );
+      container.append(this.#scenarioPanel.element);
+    } else {
+      this.#scenarioPanel = null;
+      scenarioBtn.remove();
+    }
+
+    if (!options.allowMainMenu) {
+      mainMenuBtn.remove();
+    }
+
+    // Shared confirmation dialog for destructive actions (restart / return to main menu).
+    const confirmDialog = fromTemplate<HTMLDialogElement>(CONFIRM_TEMPLATE);
+    this.#confirmDialog = confirmDialog;
+    this.#confirmTitle = requireElement(confirmDialog, '[data-confirm="title"]', HTMLElement);
+    this.#confirmMessage = requireElement(confirmDialog, '[data-confirm="message"]', HTMLElement);
+    this.#confirmCancelBtn = requireElement(
+      confirmDialog,
+      '[data-confirm="cancel"]',
+      HTMLButtonElement,
+    );
+    this.#confirmActionBtn = requireElement(
+      confirmDialog,
+      '[data-confirm="confirm"]',
+      HTMLButtonElement,
+    );
+
+    this.#bag.listen(this.#confirmCancelBtn, 'click', () => {
+      this.#options.playSound?.('click');
+      confirmDialog.close('cancel');
+    });
+    this.#bag.listen(this.#confirmActionBtn, 'click', () => {
+      this.#options.playSound?.('relay');
+      confirmDialog.close('confirm');
+    });
+    this.#bag.listen(confirmDialog, 'close', () => {
+      const value = confirmDialog.returnValue;
+      const kind = this.#pendingConfirm;
+      confirmDialog.returnValue = '';
+      this.#pendingConfirm = null;
+      if (value === 'confirm' && kind) {
+        if (dialog.open) dialog.close(kind);
+      } else if (dialog.open) {
+        this.#returnFocusTarget?.focus({ preventScroll: true });
+      }
+    });
+
+    this.#bag.listen(dialog, 'click', this.#onClick);
+    this.#bag.listen(dialog, 'keydown', this.#onKeyDown);
     this.#bag.listen(dialog, 'close', () => {
       const value = dialog.returnValue;
+      dialog.returnValue = '';
+      if (value === SUBPANEL_RETURN_VALUE || value === SILENT_CLOSE_RETURN_VALUE) return;
+      if (this.#confirmDialog.open) this.#confirmDialog.close('cancel');
+      this.#activeSubpanel = null;
       const choice: PauseMenuChoice =
         value === 'restart' || (value === 'menu' && options.allowMainMenu) ? value : 'resume';
-      dialog.returnValue = '';
       options.onClose(choice);
     });
 
-    container.append(dialog);
+    container.append(dialog, confirmDialog);
     this.#bag.add(() => {
-      if (dialog.open) dialog.close();
+      this.close();
+      confirmDialog.remove();
       dialog.remove();
     });
   }
 
   get isOpen(): boolean {
-    return this.element.open;
+    return this.element.open || this.#activeSubpanel !== null || this.#confirmDialog.open;
+  }
+
+  /** Shared SettingsPanel instance when wired (diagnostics & tests). */
+  get settingsPanel(): SettingsPanel | null {
+    return this.#settingsPanel;
+  }
+
+  /** Dedicated ScenarioConfigPanel instance when supported (diagnostics & tests). */
+  get scenarioConfigPanel(): ScenarioConfigPanel | null {
+    return this.#scenarioPanel;
   }
 
   open(): void {
-    if (this.element.open) return;
+    if (this.isOpen) return;
+    this.#activeSubpanel = null;
+    this.#pendingConfirm = null;
+    this.#returnFocusTarget = null;
     this.element.returnValue = '';
     this.element.showModal();
+    this.#resumeBtn.focus({ preventScroll: true });
+  }
+
+  /** Closes the pause menu and any active child panel silently without resuming or invoking onClose. */
+  close(): void {
+    this.#activeSubpanel = null;
+    this.#pendingConfirm = null;
+    this.#settingsPanel?.cancelAndClose(false);
+    this.#scenarioPanel?.close(false);
+    if (this.#confirmDialog.open) this.#confirmDialog.close('cancel');
+    if (this.element.open) this.element.close(SILENT_CLOSE_RETURN_VALUE);
+  }
+
+  /** Re-translates the pause menu, confirmation dialog and child panels in place. */
+  refreshLanguage(): void {
+    translateTree(this.element);
+    translateTree(this.#confirmDialog);
+    if (this.#pendingConfirm) this.#syncConfirmCopy(this.#pendingConfirm);
+    this.#scenarioPanel?.refreshLanguage();
+    this.#settingsPanel?.refreshLanguage();
   }
 
   dispose(): void {
     this.#bag.dispose();
   }
 
-  #buildAudio(dialog: HTMLDialogElement, settings: PauseMenuAudioSettings | undefined): void {
-    const section = requireElement(dialog, '[data-menu="audio"]', HTMLElement);
-    if (!settings) {
-      section.remove();
+  #openSettings(category: SettingsCategory, trigger: HTMLButtonElement): void {
+    if (!this.#settingsPanel) return;
+    this.#options.playSound?.('relay');
+    this.#activeSubpanel = 'settings';
+    this.#returnFocusTarget = trigger;
+    if (this.element.open) this.element.close(SUBPANEL_RETURN_VALUE);
+    this.#settingsPanel.open(category);
+  }
+
+  #openScenarioConfig(trigger: HTMLButtonElement): void {
+    if (!this.#scenarioPanel) return;
+    this.#options.playSound?.('relay');
+    this.#activeSubpanel = 'scenario';
+    this.#returnFocusTarget = trigger;
+    if (this.element.open) this.element.close(SUBPANEL_RETURN_VALUE);
+    this.#scenarioPanel.open();
+  }
+
+  #returnFromSubpanel(kind: SubpanelKind): void {
+    if (this.#activeSubpanel !== kind || this.#bag.disposed) return;
+    this.#activeSubpanel = null;
+    this.element.returnValue = '';
+    if (!this.element.open) this.element.showModal();
+    (this.#returnFocusTarget ?? this.#resumeBtn).focus({ preventScroll: true });
+  }
+
+  #openConfirm(kind: ConfirmKind, trigger: HTMLButtonElement): void {
+    if (this.#confirmDialog.open) return;
+    this.#options.playSound?.('click');
+    this.#pendingConfirm = kind;
+    this.#returnFocusTarget = trigger;
+    this.#syncConfirmCopy(kind);
+    this.#confirmDialog.returnValue = '';
+    this.#confirmDialog.showModal();
+    this.#confirmCancelBtn.focus({ preventScroll: true });
+  }
+
+  #syncConfirmCopy(kind: ConfirmKind): void {
+    const copy = CONFIRM_COPY[kind];
+    setText(this.#confirmTitle, t(copy.title));
+    setText(this.#confirmMessage, t(copy.message));
+    setText(this.#confirmActionBtn, t(copy.action));
+  }
+
+  readonly #onClick = (event: MouseEvent): void => {
+    const btn =
+      event.target instanceof Element
+        ? event.target.closest<HTMLButtonElement>('[data-pause-action]')
+        : null;
+    if (!btn) return;
+    const action = btn.dataset['pauseAction'];
+    if (action === 'resume') {
+      this.#options.playSound?.('click');
+      if (this.element.open) this.element.close('resume');
+    } else if (action === 'settings') {
+      this.#openSettings('general', btn);
+    } else if (action === 'controls') {
+      this.#openSettings('controls', btn);
+    } else if (action === 'scenario') {
+      this.#openScenarioConfig(btn);
+    } else if (action === 'restart') {
+      this.#openConfirm('restart', btn);
+    } else if (action === 'main-menu' && this.#options.allowMainMenu) {
+      this.#openConfirm('menu', btn);
+    }
+  };
+
+  readonly #onKeyDown = (event: KeyboardEvent): void => {
+    if (!this.element.open || this.#confirmDialog.open) return;
+    if (
+      event.key !== 'ArrowDown' &&
+      event.key !== 'ArrowUp' &&
+      event.key !== 'Home' &&
+      event.key !== 'End'
+    ) {
       return;
     }
-
-    const volume = requireElement(section, '#master-volume', HTMLInputElement);
-    const readout = requireElement(section, '[data-menu="volume-value"]', HTMLElement);
-    const updateReadout = (): void => {
-      const percentage = `${volume.value}%`;
-      setText(readout, percentage);
-      volume.setAttribute('aria-valuetext', percentage);
-    };
-    volume.value = String(Math.round(settings.volume * 100));
-    updateReadout();
-    this.#bag.listen(volume, 'input', () => {
-      updateReadout();
-      settings.onVolumeChange(volume.valueAsNumber / 100);
-    });
-
-    const mute = requireElement(section, '[data-menu="mute"]', HTMLButtonElement);
-    let muted = settings.muted;
-    mute.setAttribute('aria-pressed', String(muted));
-    this.#bag.listen(mute, 'click', () => {
-      muted = !muted;
-      mute.setAttribute('aria-pressed', String(muted));
-      settings.onMutedChange(muted);
-    });
-  }
-
-  #buildInterface(
-    dialog: HTMLDialogElement,
-    settings: PauseMenuInterfaceSettings | undefined,
-  ): void {
-    const section = requireElement(dialog, '[data-menu="interface"]', HTMLElement);
-    if (!settings) {
-      section.remove();
-      return;
+    const items = [...this.#nav.querySelectorAll<HTMLButtonElement>('.pause-item:not(:disabled)')];
+    if (items.length === 0) return;
+    event.preventDefault();
+    const current = items.indexOf(this.element.ownerDocument.activeElement as HTMLButtonElement);
+    let next = 0;
+    if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = items.length - 1;
+    else {
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      next = current < 0 ? 0 : (current + step + items.length) % items.length;
     }
-    this.#buildSegmented(
-      requireElement(section, '[data-menu="illumination"]', HTMLElement),
-      ['standard', 'night'] as const,
-      { standard: 'Standard', night: 'Night red' },
-      settings.illumination,
-      (value) => settings.onIlluminationChange(value),
-    );
-    const volume = requireElement(section, '#ui-volume', HTMLInputElement);
-    const readout = requireElement(section, '[data-menu="ui-volume-value"]', HTMLElement);
-    volume.value = String(Math.round(settings.uiVolume * 100));
-    setText(readout, `${volume.value}%`);
-    this.#bag.listen(volume, 'change', () => {
-      setText(readout, `${volume.value}%`);
-      settings.onUiVolumeChange(volume.valueAsNumber / 100);
-    });
-    this.#bag.listen(volume, 'input', () => setText(readout, `${volume.value}%`));
-  }
-
-  #buildSegmented<T extends string>(
-    container: HTMLElement,
-    values: readonly T[],
-    labels: Readonly<Record<T, string>>,
-    initial: T,
-    onSelect: (value: T) => void,
-  ): void {
-    let active: T = initial;
-    const buttons: Array<readonly [T, HTMLButtonElement]> = [];
-    for (const value of values) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'segmented-button';
-      btn.dataset['value'] = value;
-      btn.textContent = labels[value];
-      btn.setAttribute('aria-pressed', String(value === active));
-      this.#bag.listen(btn, 'click', () => {
-        if (active === value) return;
-        active = value;
-        for (const [v, b] of buttons) {
-          b.setAttribute('aria-pressed', String(v === active));
-        }
-        onSelect(value);
-      });
-      buttons.push([value, btn]);
-      container.append(btn);
-    }
-  }
+    items[next]?.focus({ preventScroll: true });
+    this.#options.playSound?.('click');
+  };
 }

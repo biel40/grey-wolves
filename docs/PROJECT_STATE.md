@@ -74,10 +74,15 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   bow foam and wake (plus matching 2D fallback on `low` quality), restrained left-aligned
   navigation (Begin patrol, Options, Credits), clean blackout hand-off into the patrol with full
   menu-scene disposal, return from pause menu or Game Over; main theme "Legionnaire" (Scott
-  Buckley, CC BY 4.0) with periscope/surface ocean ambience crossfade. See
+  Buckley, CC BY 4.0) with periscope/surface ocean ambience crossfade, "Age of Wonder" in Credits. See
   [title screen](GAME_SYSTEMS.md#title-screen).
-- Music and submarine effects with persistent master volume and mute in the pause menu.
-  See [audio](GAME_SYSTEMS.md#audio).
+- Recorded submarine machinery, ballast, environment and pressure effects with persistent volume
+  controls and mute. See [audio](GAME_SYSTEMS.md#audio).
+- Adaptive patrol soundtrack (17 Scott Buckley tracks, CC BY 4.0) chosen by situation: calm
+  surface/submerged, dive, alarm dive, contact, chase, tube doors open, torpedo running, kill, hull
+  danger and loss. Streams online only (not precached). See [audio](AUDIO.md).
+- Interface in Spanish (default), English and Catalan, chosen in the title-screen Options and
+  remembered; every player-facing text comes from typed catalogs. See [translations](I18N.md).
 
 ## Limitations and open items
 
@@ -90,8 +95,9 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
 - Browsers refuse audio before the first gesture on a fresh visit, so the theme may only start
   with the gate's key press; where autoplay is allowed it plays from the first frame.
 - Time compression ×1–×8 runs more fixed ticks per frame; it drops to ×1 on alarm dives and hits.
-- No licensed recorded valve, compressed-air or electric-motor sounds yet; dive audio uses the
-  project's synthesized library (owner to source recordings; register via add-asset).
+- The submarine mix uses archival effects and field recordings. The hull stress and tank bubble
+  edits use licensed public previews while their original masters require a Freesound account.
+  See [audio credits](../public/AUDIO_CREDITS.md).
 - Waves move the boat only in rendering (heave/pitch/roll layer that fades with depth); the
   simulation itself does not see waves.
 - Only the merchant model exists; the other six ship profiles are presentation-only (sandbox).
@@ -102,4 +108,7 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
 - PWA installability not verified (needs a real HTTPS deployment).
 - Real-device performance not measured in a visible browser yet; see [PERFORMANCE](PERFORMANCE.md).
 - Not a Git repository yet (owner decision pending).
+- Language can only be changed from the title screen (not the pause menu); decimals keep a dot in
+  every language; dev panels (`?navalfx`, `?depthtest`, `?debug`) are English only. Catalan and
+  Spanish naval terminology still needs the owner's review.
 - Lint is oxlint, not ESLint, until `typescript-eslint` supports TS 7.

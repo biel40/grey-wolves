@@ -51,7 +51,14 @@ hinge placement and travel are approximations fitted to the procedural hull.
 - The medium vents above the drainage area use the U 93/U 94 pattern (T16/B10, paired); U 96 is
   not listed.
 - The D/F loop sits to starboard. This comes from general VIIC references, not a U 96 photo.
-- The anchor is on the starboard side, as in the owner's reference image.
+- Bow form, compared against U 995 photographs (a VIIC/41, used only for the bow lines, not
+  its late-war fittings): convex raked stem that rounds back into the sheer (`BOW_STEM_CURVE`,
+  LOA unchanged), rounded ~0.1 m stem bar, widest bow breadth carried high with full rounded
+  casing shoulders instead of a tumblehome wedge. Proportions are estimated, not from a lines plan.
+- Turm 0 front rakes back ~0.5 m from casing to rim with slight tumblehome and a base flare
+  (estimated from U 96 photographs).
+- The anchor is on the starboard side, as in the owner's reference image, stowed in a dark
+  hawse pocket and laid flush along the curved bow plating.
 - Propeller diameter and pitch.
 - The extra mid-height railing bar (ordered 3 Feb 1941) is assumed fitted.
 

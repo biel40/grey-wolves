@@ -97,7 +97,7 @@ void main(void) {
   float v0 = sqrt(2.0 * g * apex);
 
   // Irregular asymmetric crown & fluted ridges so no two impacts or angles look symmetrical.
-  float flute = plumeNoise(vec3(dir * 2.4 + seed * 1.9, seed * 0.7, v * 2.6));
+  float flute = plumeNoise(vec3(dir * 2.4 + seed * 1.9, v * 2.6 + seed * 0.7));
   float launch = mix(0.74, 1.24, flute);
   float ringPow = mix(0.68, 0.82, isJet);
   float ringSpeed = v0 * (0.14 + 0.86 * pow(v, ringPow)) * (1.0 - isCurtain * 0.1) * mix(1.0, launch, v);
@@ -118,16 +118,16 @@ void main(void) {
   float baseFlare = pow(1.0 - v, 2.2);
   float domeArc = sin(clamp(v, 0.0, 1.0) * 3.14159265);
 
-  float rCore = baseR * (0.78 + 0.68 * baseFlare + 0.34 * crown) * (1.0 + 0.22 * spread);
-  rCore += crown * baseR * (0.38 + 0.52 * spread);
-  rCore += falling * baseR * (0.62 + 1.15 * v);
+  float rCore = baseR * (0.78 + 0.5 * baseFlare + 0.22 * crown) * (1.0 + 0.1 * spread);
+  rCore += crown * baseR * (0.2 + 0.16 * spread);
+  rCore += falling * baseR * (0.28 + 0.45 * v);
 
   float rDome = baseR * (0.72 + 1.05 * domeArc) * (0.9 + 0.42 * min(age, 2.5));
   float rJet = baseR * (1.25 - 0.45 * v + 0.45 * falling * v) * (1.0 + 0.18 * spread);
 
   float r = mix(rCore, rDome, isDome);
   r = mix(r, rJet, isJet);
-  r *= 1.0 + isCurtain * (0.36 + 0.48 * v + 0.3 * falling);
+  r *= 1.0 + isCurtain * (0.16 + 0.22 * v + 0.14 * falling);
 
   // Multi-scale cauliflower & vertical-streak volumetric displacement.
   float n1 = plumeNoise(vec3(dir * 2.5 + seed, v * 8.5 - age * 1.1 + seed));

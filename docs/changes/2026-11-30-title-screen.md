@@ -9,7 +9,7 @@
 - Where: `src/ui/{mainMenu,titleBackdrop}.ts`, `src/ui/titleScreen.css`, `src/audio/menuMusic.ts`,
   `MENU_THEME` in `src/audio/audioConfig.ts`, `GameAudio.unlock()`, `GameApp` (`mainMenu`,
   `reducedMotion`), `PauseMenu` (`allowMainMenu`), `GameSession` (`mainMenu`), `src/main.ts`
-  (`?skipmenu`); asset row in [ASSETS](../ASSETS.md#main-menu-theme).
+  (`?skipmenu`); asset row in [ASSETS](../ASSETS.md#soundtrack).
 - Verified: typecheck, lint, `npm run test:full` (38 files, 320 tests passed), `npm run build`
   (theme in the precache). Browser: gate, reveal, menu and dive hand-off checked in the dev
   preview at 800×600 and 1280×720. Not verified: audible output (whether autoplay is granted

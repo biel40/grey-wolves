@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AUDIO_MIX } from '../../src/audio/audioConfig.ts';
 import { GameAudio, listenerCutoffHz } from '../../src/audio/gameAudio.ts';
+import { DEFAULT_SUBMARINE_CONFIG } from '../../src/simulation/config.ts';
 import type { DiveState, SimulationSnapshot } from '../../src/simulation/types.ts';
 
 const storageKey = 'grey-wolves.audio.v1';
@@ -32,32 +33,47 @@ class LocalRequest extends EventTarget {
 class Voice extends EventTarget {
   buffer: string | null = null;
   loop = false;
-  connect = vi.fn<() => void>();
+  readonly playbackRate = { value: 1, setTargetAtTime: vi.fn<(value: number) => void>() };
+  connect = vi.fn<(target: FakeContext['gains'][number]) => void>();
   disconnect = vi.fn<() => void>();
   start = vi.fn<() => void>();
   stop = vi.fn<() => void>();
 }
 
-class FakeContext {
-  readonly destination = {};
-  readonly currentTime = 10;
-  state = 'suspended';
-  readonly voices: Voice[] = [];
-  readonly gain = {
-    value: 1,
-    setValueAtTime: vi.fn<() => void>(),
-    setTargetAtTime: vi.fn<() => void>(),
-  };
-  readonly gains: { connect: ReturnType<typeof vi.fn<(target: unknown) => void>> }[] = [];
-  readonly filter = {
+function makeFilter() {
+  return {
     type: '',
     frequency: { value: 0, setTargetAtTime: vi.fn<(value: number) => void>() },
     connect: vi.fn<() => void>(),
     disconnect: vi.fn<() => void>(),
   };
+}
+
+class FakeContext {
+  readonly destination = {};
+  currentTime = 10;
+  state = 'suspended';
+  readonly voices: Voice[] = [];
+  readonly gains: {
+    gain: {
+      value: number;
+      setValueAtTime: ReturnType<typeof vi.fn<() => void>>;
+      setTargetAtTime: ReturnType<typeof vi.fn<(value: number) => void>>;
+    };
+    connect: ReturnType<typeof vi.fn<(target: unknown) => void>>;
+    disconnect: ReturnType<typeof vi.fn<() => void>>;
+  }[] = [];
+  readonly filters: ReturnType<typeof makeFilter>[] = [];
+  get gain() {
+    return this.gains[0]!.gain;
+  }
   createGain() {
     const node = {
-      gain: this.gain,
+      gain: {
+        value: 1,
+        setValueAtTime: vi.fn<() => void>(),
+        setTargetAtTime: vi.fn<(value: number) => void>(),
+      },
       connect: vi.fn<(target: unknown) => void>(),
       disconnect: vi.fn<() => void>(),
     };
@@ -65,7 +81,9 @@ class FakeContext {
     return node;
   }
   createBiquadFilter() {
-    return this.filter;
+    const filter = makeFilter();
+    this.filters.push(filter);
+    return filter;
   }
   createBufferSource(): Voice {
     const voice = new Voice();
@@ -91,8 +109,22 @@ function snapshot(
   depthM = surfacedDraughtM,
   speedMps = 0,
   paused = false,
+  ballast = 0,
+  timeS = 0,
+  stressLevel: 'none' | 'warning' | 'dangerous' | 'critical' = 'none',
 ): SimulationSnapshot {
-  return { diveState, submarine: { depthM, speedMps }, paused } as SimulationSnapshot;
+  return {
+    diveState,
+    submarine: {
+      depthM,
+      speedMps,
+      targetSpeedMps: speedMps,
+      dive: { ballast },
+      pressure: { stressLevel, structuralStress: 0.6 },
+    },
+    paused,
+    timeS,
+  } as SimulationSnapshot;
 }
 
 const settle = async (): Promise<void> => {
@@ -103,6 +135,10 @@ describe('GameAudio', () => {
   let context: FakeContext;
   let createContext: ReturnType<typeof vi.fn<() => FakeContext>>;
   let audio: GameAudio;
+  const voiceFor = (file: string): Voice | undefined =>
+    context.voices.find((source) => source.buffer?.endsWith(`/${file}.mp3`));
+  const targetGain = (source: Voice | undefined): number | undefined =>
+    source?.connect.mock.calls[0]?.[0].gain.setTargetAtTime.mock.lastCall?.[0];
 
   beforeEach(() => {
     window.localStorage.clear();
@@ -121,60 +157,58 @@ describe('GameAudio', () => {
     vi.unstubAllGlobals();
   });
 
-  it('waits for a gesture and follows opening, patrol and dive cues using local assets', async () => {
-    audio.beginSession(snapshot('surfaced'), surfacedDraughtM);
+  it('waits for a gesture and follows dive cues using local assets, leaving music to the score', async () => {
+    audio.beginSession(snapshot('surfaced'), DEFAULT_SUBMARINE_CONFIG);
     expect(createContext).not.toHaveBeenCalled();
     expect(requests).toEqual([]);
 
     window.dispatchEvent(new Event('pointerup'));
     await settle();
     expect(createContext).toHaveBeenCalledTimes(1);
-    expect(requests).toEqual(
-      expect.arrayContaining([
-        '/assets/audio/music/the-long-watch.mp3',
-        '/assets/audio/sfx/atlantic-surface.mp3',
-      ]),
-    );
-    const opening = context.voices.find((voice) => voice.buffer?.endsWith('the-long-watch.mp3'));
-    expect(opening?.start).toHaveBeenCalledTimes(1);
-    expect(opening?.loop).toBe(false);
-    opening?.dispatchEvent(new Event('ended'));
-    await settle();
-    expect(
-      context.voices.find((voice) => voice.buffer?.endsWith('beneath-the-atlantic.mp3'))?.loop,
-    ).toBe(true);
+    expect(requests).toContain('/assets/audio/sfx/submarine/surface.mp3');
+    // The soundtrack streams through PatrolMusic; this graph never loads music.
+    expect(requests.some((url) => url.includes('/music/'))).toBe(false);
 
+    const requestsAfterPreload = requests.filter((url) => url.includes('/submarine/'));
     audio.update(snapshot('surfaced', surfacedDraughtM, 2));
     audio.update(snapshot('preparingDive', surfacedDraughtM, 2));
-    audio.update(snapshot('diving', surfacedDraughtM + 2, 2));
-    audio.setListenerWater(1);
-    audio.update(snapshot('diving', surfacedDraughtM + 3, 2));
+    audio.update(snapshot('diving', surfacedDraughtM + 2, 2, false, 0.04, 1));
     await settle();
-    expect(requests).toEqual(
-      expect.arrayContaining([
-        '/assets/audio/music/iron-descent.mp3',
-        '/assets/audio/sfx/diesel-idle.mp3',
-        '/assets/audio/sfx/dive-alarm.mp3',
-        '/assets/audio/sfx/submerged-hull.mp3',
-        '/assets/audio/sfx/hull-creak.mp3',
-      ]),
-    );
-    expect(context.voices.filter((voice) => voice.buffer?.endsWith('dive-alarm.mp3'))).toHaveLength(
-      1,
-    );
-    expect(
-      context.voices.find((voice) => voice.buffer?.endsWith('diesel-idle.mp3')),
-    ).toBeUndefined();
+    expect(requests.some((url) => url.includes('/music/'))).toBe(false);
+    expect(requests.filter((url) => url.includes('/submarine/'))).toEqual(requestsAfterPreload);
+    for (const file of [
+      'alarm',
+      'hatch',
+      'valve',
+      'diesel',
+      'electric',
+      'propeller',
+      'ballast-flood',
+    ]) {
+      expect(voiceFor(file)?.start).toHaveBeenCalledTimes(1);
+    }
+    expect(voiceFor('hull-creak')).toBeUndefined();
   });
 
   it('keeps saved preferences, pauses promptly and releases voices on restart', async () => {
     audio.setVolume(0.34);
+    audio.setMusicVolume(0.6);
+    audio.setSfxVolume(0.8);
+    audio.setAmbienceVolume(0.5);
     audio.setMuted(true);
-    expect(window.localStorage.getItem(storageKey)).toBe('{"volume":0.34,"muted":true}');
+    expect(window.localStorage.getItem(storageKey)).toBe(
+      '{"volume":0.34,"musicVolume":0.6,"sfxVolume":0.8,"ambienceVolume":0.5,"muted":true}',
+    );
     audio.dispose();
     audio = new GameAudio(window);
-    expect(audio.settings).toEqual({ volume: 0.34, muted: true });
-    audio.beginSession(snapshot('surfaced'), surfacedDraughtM);
+    expect(audio.settings).toEqual({
+      volume: 0.34,
+      musicVolume: 0.6,
+      sfxVolume: 0.8,
+      ambienceVolume: 0.5,
+      muted: true,
+    });
+    audio.beginSession(snapshot('surfaced'), DEFAULT_SUBMARINE_CONFIG);
     window.dispatchEvent(new Event('click'));
     await settle();
     expect(requests).toEqual([]);
@@ -183,89 +217,161 @@ describe('GameAudio', () => {
     window.dispatchEvent(new Event('click'));
     await settle();
     expect(context.gain.value).toBe(0.34);
-    expect(context.voices).toHaveLength(2);
+    // Dedicated sfx and ambience sub-buses follow channel volumes (music streams elsewhere).
+    expect(context.gains[1]?.gain.value).toBe(0.8);
+    expect(context.gains[2]?.gain.value).toBe(0.5);
+    expect(context.voices).toHaveLength(1);
+
+    // Non-persisted preview updates live gains without overwriting stored settings.
+    const persistedBefore = window.localStorage.getItem(storageKey);
+    audio.setSettings({ sfxVolume: 0.25 }, { persist: false });
+    expect(context.gains[1]?.gain.value).toBe(0.25);
+    expect(window.localStorage.getItem(storageKey)).toBe(persistedBefore);
 
     audio.pause();
     expect(context.suspend).toHaveBeenCalledTimes(1);
     audio.update(snapshot('surfaced', surfacedDraughtM, 0, true));
     audio.update(snapshot('surfaced'));
     expect(context.state).toBe('running');
-    expect(context.voices).toHaveLength(2);
+    expect(context.voices).toHaveLength(1);
 
     const retired = [...context.voices];
+    const subLoads = requests.filter((url) => url.includes('/submarine/'));
     audio.endSession();
     expect(retired.every((voice) => voice.stop.mock.calls.length === 1)).toBe(true);
-    audio.beginSession(snapshot('surfaced'), surfacedDraughtM);
+    audio.beginSession(snapshot('surfaced'), DEFAULT_SUBMARINE_CONFIG);
     await settle();
-    expect(context.voices).toHaveLength(4);
+    expect(context.voices).toHaveLength(2);
+    expect(requests.filter((url) => url.includes('/submarine/'))).toEqual(subLoads);
     expect(createContext).toHaveBeenCalledTimes(1);
     audio.dispose();
     expect(context.close).toHaveBeenCalledTimes(1);
   });
 
-  it('follows the camera across the waterline with hysteresis and a smooth low-pass', async () => {
-    audio.beginSession(snapshot('surfaced', surfacedDraughtM, 2), surfacedDraughtM);
-    audio.setListenerWater(0);
-    window.dispatchEvent(new Event('pointerup'));
+  it('crossfades the water beds continuously and distinguishes periscope from interior', async () => {
+    audio.beginSession(snapshot('surfaced'), DEFAULT_SUBMARINE_CONFIG);
+    audio.unlock();
     await settle();
-    expect(context.filter.type).toBe('lowpass');
-    expect(context.filter.frequency.value).toBe(AUDIO_MIX.airCutoffHz);
-    const bed = (): string | null | undefined =>
-      context.voices
-        .filter((voice) => /atlantic-surface|submerged-hull/.test(voice.buffer ?? ''))
-        .at(-1)?.buffer;
-    expect(bed()).toContain('atlantic-surface.mp3');
-    const muffledGain = context.gains.find((node) =>
-      node.connect.mock.calls.some(([target]) => target === context.filter),
-    );
-    expect(muffledGain).toBeDefined();
+    const outside = context.filters[1]!;
+    expect(outside.type).toBe('lowpass');
+    expect(outside.frequency.value).toBe(AUDIO_MIX.airCutoffHz);
+    const surface = voiceFor('surface');
+    const airGain = targetGain(surface)!;
 
-    // Bobbing around the band's middle never flips the bed.
-    for (const blend of [0.3, 0.55, 0.45, 0.58]) audio.setListenerWater(blend);
-    await settle();
-    expect(bed()).toContain('atlantic-surface.mp3');
-    audio.setListenerWater(0.7);
-    await settle();
-    expect(bed()).toContain('submerged-hull.mp3');
-    for (const blend of [0.5, 0.42]) audio.setListenerWater(blend);
-    await settle();
-    expect(bed()).toContain('submerged-hull.mp3');
-    audio.setListenerWater(0.3);
-    await settle();
-    expect(bed()).toContain('atlantic-surface.mp3');
-
-    // Cutoff falls monotonically and is only retargeted on meaningful changes.
-    const targets = context.filter.frequency.setTargetAtTime.mock.calls.map(([hz]) => hz);
-    expect(targets[0]).toBeCloseTo(listenerCutoffHz(0.3));
-    context.filter.frequency.setTargetAtTime.mockClear();
-    audio.setListenerWater(0.3);
-    audio.setListenerWater(0.305);
-    expect(context.filter.frequency.setTargetAtTime).not.toHaveBeenCalled();
+    audio.setListenerWater(0.35);
+    const partialGain = targetGain(surface)!;
+    expect(partialGain).toBeLessThan(airGain);
+    expect(partialGain).toBeGreaterThan(0);
+    expect(targetGain(voiceFor('submerged'))).toBeGreaterThan(0);
     audio.setListenerWater(1);
-    expect(context.filter.frequency.setTargetAtTime).toHaveBeenLastCalledWith(
+    expect(targetGain(surface)).toBe(0);
+    expect(outside.frequency.setTargetAtTime).toHaveBeenLastCalledWith(
       AUDIO_MIX.underwaterCutoffHz,
       10,
       AUDIO_MIX.cutoffTimeS,
     );
-    let previous = Infinity;
-    for (let blend = 0; blend <= 1; blend += 0.05) {
-      const hz = listenerCutoffHz(blend);
-      expect(hz).toBeLessThan(previous);
-      previous = hz;
-    }
-    expect(listenerCutoffHz(Number.NaN)).toBeNaN();
+    audio.setListenerWater(0.35);
+    expect(targetGain(surface)).toBeCloseTo(partialGain);
+    expect(surface?.stop).not.toHaveBeenCalled();
+
+    audio.setListenerWater(0);
+    audio.update(snapshot('submerged', 12, 2, false, 1, 1));
+    audio.setListenerPerspective('interior');
+    const interiorGain = targetGain(surface);
+    audio.setListenerPerspective('interior', true);
+    expect(targetGain(surface)).toBeGreaterThan(interiorGain!);
+    expect(listenerCutoffHz(0.75)).toBeLessThan(listenerCutoffHz(0.25));
+  });
+
+  it('follows signed ballast movement, including a reversed dive and delayed blow', async () => {
+    audio.beginSession(snapshot('surfaced', surfacedDraughtM, 2), DEFAULT_SUBMARINE_CONFIG);
+    audio.unlock();
+    await settle();
+    audio.update(snapshot('preparingDive', surfacedDraughtM, 2, false, 0, 1));
+    expect(voiceFor('ballast-flood')).toBeUndefined();
+    audio.update(snapshot('diving', 8, 2, false, 0.4, 11));
+    const flood = voiceFor('ballast-flood');
+    expect(targetGain(flood)).toBeGreaterThan(0);
+    audio.update(snapshot('surfacing', 8, 2, false, 0.35, 13));
+    const blow = voiceFor('ballast-blow');
+    expect(targetGain(flood)).toBe(0);
+    expect(targetGain(blow)).toBeGreaterThan(0);
+    audio.update(snapshot('diving', 8, 2, false, 0.39, 14));
+    expect(targetGain(blow)).toBe(0);
+    expect(targetGain(flood)).toBeGreaterThan(0);
+    expect(
+      context.voices.filter((source) => source.buffer?.endsWith('/ballast-flood.mp3')),
+    ).toHaveLength(1);
+    expect(context.voices.filter((source) => source.buffer?.endsWith('/alarm.mp3'))).toHaveLength(
+      1,
+    );
+
+    audio.update(snapshot('submerged', 30, 2, false, 1, 35));
+    audio.update(snapshot('surfacing', 25, 2, false, 1, 36));
+    expect(targetGain(blow)).toBe(0);
+    audio.update(snapshot('surfacing', 12, 2, false, 0.95, 38));
+    expect(targetGain(blow)).toBeGreaterThan(0);
+    audio.update(snapshot('surfaced', surfacedDraughtM, 2, false, 0, 80));
+    expect(targetGain(blow)).toBe(0);
+    expect(targetGain(voiceFor('diesel'))).toBeGreaterThan(0);
+    expect(targetGain(voiceFor('electric'))).toBe(0);
+    context.currentTime += 2;
+    audio.update(snapshot('surfaced', surfacedDraughtM, 2, false, 0, 81));
+    expect(blow?.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('follows shaft speed and pressure bands without stacking recorded creaks', async () => {
+    audio.beginSession(snapshot('submerged', 45, 1, false, 1), DEFAULT_SUBMARINE_CONFIG);
+    audio.unlock();
+    await settle();
+    const propeller = voiceFor('propeller');
+    const slowRate = propeller?.playbackRate.value;
+    audio.update(snapshot('submerged', 70, 3, false, 1, 2));
+    expect(propeller?.playbackRate.setTargetAtTime.mock.lastCall?.[0]).toBeGreaterThan(slowRate!);
+    expect(voiceFor('hull-creak')).toBeUndefined();
+    audio.update(snapshot('submerged', 135, 3, false, 1, 3, 'warning'));
+    audio.update(snapshot('submerged', 135, 3, false, 1, 4, 'warning'));
+    const creak = voiceFor('hull-creak');
+    expect(creak?.start).toHaveBeenCalledTimes(1);
+    audio.update(snapshot('submerged', 200, 3, false, 1, 12, 'critical'));
+    expect(voiceFor('hull-deform')).toBeUndefined();
+    creak?.dispatchEvent(new Event('ended'));
+    audio.update(snapshot('submerged', 200, 3, false, 1, 13, 'critical'));
+    expect(voiceFor('hull-deform')?.start).toHaveBeenCalledTimes(1);
+    audio.update(snapshot('submerged', 70, 3, false, 1, 14));
+    expect(voiceFor('hull-deform')?.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('discards the alarm and hatch when the dive is canceled before audio unlock', async () => {
+    audio.beginSession(snapshot('surfaced'), DEFAULT_SUBMARINE_CONFIG);
+    audio.update(snapshot('preparingDive', surfacedDraughtM, 0, false, 0, 1));
+    audio.update(snapshot('surfaced', surfacedDraughtM, 0, false, 0, 2));
+    audio.unlock();
+    await settle();
+    expect(voiceFor('alarm')).toBeUndefined();
+    expect(voiceFor('hatch')).toBeUndefined();
   });
 
   it('plays the dive alarm if the first held touch starts a dive before release', async () => {
-    audio.beginSession(snapshot('surfaced'), surfacedDraughtM);
+    audio.beginSession(snapshot('surfaced'), DEFAULT_SUBMARINE_CONFIG);
     audio.update(snapshot('preparingDive'));
     expect(requests).toEqual([]);
 
     window.dispatchEvent(new Event('pointerup'));
     await settle();
-    expect(context.voices.filter((voice) => voice.buffer?.endsWith('dive-alarm.mp3'))).toHaveLength(
-      1,
-    );
-    expect(context.voices.some((voice) => voice.buffer?.endsWith('iron-descent.mp3'))).toBe(true);
+    expect(context.voices.filter((voice) => voice.buffer?.endsWith('/alarm.mp3'))).toHaveLength(1);
+  });
+
+  it('upgrades legacy {volume, muted} storage by defaulting separate audio channels to 1', () => {
+    audio.dispose();
+    window.localStorage.setItem(storageKey, '{"volume":0.42,"muted":false}');
+    audio = new GameAudio(window);
+    expect(audio.settings).toEqual({
+      volume: 0.42,
+      musicVolume: 1,
+      sfxVolume: 1,
+      ambienceVolume: 1,
+      muted: false,
+    });
   });
 });

@@ -1,21 +1,34 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { GraphicsQuality, LightingPreset } from '../../src/core/visualSettings.ts';
+import { DEFAULT_AUDIO_SETTINGS, type AudioSettings } from '../../src/audio/audioConfig.ts';
+import { DEFAULT_GRAPHICS_PREFERENCES } from '../../src/core/visualSettings.ts';
+import { setLocale } from '../../src/i18n/index.ts';
 import { MainMenu, TITLE_TIMING, type MainMenuOptions } from '../../src/ui/mainMenu.ts';
+import type { PlayerSettingsSnapshot } from '../../src/ui/settingsPanel.ts';
 import { hash01, swell } from '../../src/ui/titleBackdrop.ts';
+import { DEFAULT_UI_PREFERENCES } from '../../src/ui/uiPreferences.ts';
 
 function options(overrides: Partial<MainMenuOptions> = {}) {
+  let state: PlayerSettingsSnapshot = {
+    locale: 'en',
+    audio: { ...DEFAULT_AUDIO_SETTINGS, volume: 0.6 },
+    graphics: { ...DEFAULT_GRAPHICS_PREFERENCES, quality: 'medium' },
+    ui: { ...DEFAULT_UI_PREFERENCES },
+  };
+
+  const onAudioPreview = vi.fn<(audio: AudioSettings, uiVolume: number) => void>();
+  const onApply = vi.fn<(next: PlayerSettingsSnapshot) => void>((next) => {
+    state = next;
+    setLocale(next.locale);
+  });
+
   return {
-    audio: {
-      volume: 0.6,
-      muted: false,
-      onVolumeChange: vi.fn<(volume: number) => void>(),
-      onMutedChange: vi.fn<(muted: boolean) => void>(),
-    },
     quality: 'medium',
-    lighting: 'day',
-    onQualityChange: vi.fn<(quality: GraphicsQuality) => void>(),
-    onLightingChange: vi.fn<(lighting: LightingPreset) => void>(),
+    settings: {
+      read: () => state,
+      onAudioPreview,
+      onApply,
+    },
     onEngage: vi.fn<() => void>(),
     onCameraSwitch: vi.fn<() => void>(),
     onRevealComplete: vi.fn<() => void>(),
@@ -36,11 +49,13 @@ describe('main menu', () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
+    setLocale('en');
   });
 
   afterEach(() => {
     menu?.dispose();
     menu = undefined;
+    setLocale('en');
     vi.useRealTimers();
   });
 
@@ -50,8 +65,12 @@ describe('main menu', () => {
     expect(menu.phase).toBe('gate');
     expect(menu.cinematicState).toBe('PERISCOPE_IDLE');
     expect(menu.element.dataset['cinematic']).toBe('periscope');
-    expect(menu.element.querySelector('.title-iris .title-reticle')).not.toBeNull();
-    expect(menu.element.querySelector('.title-iris .title-iris-shutter')).not.toBeNull();
+    expect(
+      menu.element.querySelector('.title-periscope-host [data-periscope-optics]'),
+    ).not.toBeNull();
+    expect(menu.element.querySelector('.periscope-reticle')).not.toBeNull();
+    expect(menu.element.querySelector('.periscope-shutter')).not.toBeNull();
+    expect(menu.periscopeOptics.irisState).toBe('open');
     expect(menu.element.querySelector('.title-intro-fade')).not.toBeNull();
     expect(menu.element.style.getPropertyValue('--title-intro-fade')).toBe(
       `${TITLE_TIMING.introFadeInS}s`,
@@ -71,6 +90,7 @@ describe('main menu', () => {
     expect(menu.cinematicState).toBe('CINEMATIC_TRANSITION');
     expect(menu.element.dataset['phase']).toBe('menu');
     expect(menu.element.dataset['cinematic']).toBe('transition');
+    expect(menu.periscopeOptics.irisState).toBe('closing');
     expect(opts.onCameraSwitch).not.toHaveBeenCalled();
 
     // Camera switch fires during the completely obscured iris peak.
@@ -85,6 +105,7 @@ describe('main menu', () => {
     vi.advanceTimersByTime(transitionMs - switchMs);
     expect(menu.cinematicState).toBe('SUBMARINE_REVEAL');
     expect(menu.element.dataset['cinematic']).toBe('reveal');
+    expect(menu.periscopeOptics.irisState).toBe('expanding');
 
     // The menu ignores clicks until the reveal completes.
     button(menu, '[data-action="start"]').click();
@@ -92,6 +113,8 @@ describe('main menu', () => {
     vi.advanceTimersByTime(revealMs - transitionMs);
     expect(menu.cinematicState).toBe('MAIN_MENU_IDLE');
     expect(menu.element.dataset['cinematic']).toBe('idle');
+    // No periscope optical layer may survive into the settled exterior menu.
+    expect(menu.periscopeOptics.irisState).toBe('hidden');
     expect(opts.onRevealComplete).toHaveBeenCalledOnce();
     expect(menu.element.hasAttribute('data-ready')).toBe(true);
     expect(document.activeElement).toBe(button(menu, '[data-action="start"]'));
@@ -109,6 +132,7 @@ describe('main menu', () => {
 
     vi.advanceTimersByTime(60);
     expect(menu.cinematicState).toBe('MAIN_MENU_IDLE');
+    expect(menu.periscopeOptics.irisState).toBe('hidden');
     expect(menu.element.hasAttribute('data-ready')).toBe(true);
   });
 
@@ -173,25 +197,42 @@ describe('main menu', () => {
     expect(document.body.contains(menu.element)).toBe(false);
   });
 
-  it('opens options and credits, sends setting changes and closes with Escape', () => {
+  it('opens the two-column Settings panel and Credits, applies changes and closes with Escape', () => {
     const opts = options({ skipGate: true });
     menu = new MainMenu(document.body, opts);
     vi.advanceTimersByTime(TITLE_TIMING.revealS * 1000);
 
     button(menu, '[data-action="options"]').click();
     expect(menu.openPanel).toBe('options');
-    const volume = menu.element.querySelector<HTMLInputElement>('#title-volume')!;
+    expect(menu.settingsPanel.isOpen).toBe(true);
+
+    // Switch to Audio, adjust volume and mute, switch to Graphics and choose high, then Apply.
+    button(menu, '[data-category="audio"]').click();
+    const volume = menu.element.querySelector<HTMLInputElement>('#settings-master-volume')!;
     expect(volume.value).toBe('60');
     volume.value = '25';
     volume.dispatchEvent(new Event('input'));
-    expect(opts.audio.onVolumeChange).toHaveBeenCalledWith(0.25);
-    button(menu, '[data-title="mute"]').click();
-    expect(opts.audio.onMutedChange).toHaveBeenCalledWith(true);
-    button(menu, '[data-title="quality"] [data-value="high"]').click();
-    expect(opts.onQualityChange).toHaveBeenCalledWith('high');
+    button(menu, '#settings-mute').click();
+
+    button(menu, '[data-category="graphics"]').click();
+    button(menu, '[data-setting="quality"] [data-value="high"]').click();
+
+    button(menu, '[data-settings-action="apply"]').click();
+    expect(opts.settings.onApply).toHaveBeenCalledOnce();
+    const applied = opts.settings.read();
+    expect(applied.audio.volume).toBeCloseTo(0.25);
+    expect(applied.audio.muted).toBe(true);
+    expect(applied.graphics.quality).toBe('high');
+
+    // Switch language to Spanish and verify live title screen translation.
+    button(menu, '[data-category="general"]').click();
+    button(menu, '[data-setting="language"] [data-value="es"]').click();
+    button(menu, '[data-settings-action="apply"]').click();
+    expect(button(menu, '[data-action="start"]').textContent).toBe('Iniciar patrulla');
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     expect(menu.openPanel).toBeNull();
+    expect(menu.settingsPanel.isOpen).toBe(false);
 
     button(menu, '[data-action="credits"]').click();
     const credits = menu.element.querySelector('[data-panel="credits"]')!.textContent ?? '';

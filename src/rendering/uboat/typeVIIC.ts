@@ -67,6 +67,14 @@ export const HULL_STERN_STATION_Z = -33.365;
 /** Forward rake of the stem (dz per metre of height) and subtle aft rake of the stern. */
 const BOW_RAKE = 0.36;
 const STERN_RAKE = 0.11;
+/**
+ * Convex stem bulge (m per m² of height). Zero at the waterline and at the deck tip, so
+ * LOA is unchanged: the stem leans further forward at mid-height and rounds back into
+ * the sheer at the top, the U 995 / Type VIIC bow profile instead of a straight wedge.
+ */
+const BOW_STEM_CURVE = 0.085;
+/** Stem height (deck at the bow station) where the convex bulge returns to zero. */
+const BOW_STEM_TOP_Y = 2.75;
 /** Rounded aft protrusion of the bluff cruiser sternpost nose at the stern station. */
 export const STERN_NOSE_BULGE_M = 0.08;
 
@@ -117,12 +125,12 @@ const DECK_HALF_WIDTH_TABLE: Table = [
   [-6, 1.55],
   [0, 1.65],
   [6, 1.62],
-  [12, 1.45],
-  [18, 1.15],
-  [24, 0.8],
-  [28.5, 0.48],
-  [31, 0.25],
-  [32.56, 0.03],
+  [12, 1.48],
+  [18, 1.3],
+  [24, 1.2],
+  [28.5, 0.86],
+  [31, 0.5],
+  [32.56, 0.07],
 ];
 
 const BODY_HALF_WIDTH_TABLE: Table = [
@@ -138,12 +146,12 @@ const BODY_HALF_WIDTH_TABLE: Table = [
   [-8, 2.35],
   [6, 2.35],
   [12, 2.25],
-  [18, 1.95],
-  [23, 1.55],
-  [27, 1.1],
-  [30, 0.65],
-  [31.8, 0.3],
-  [32.56, 0.05],
+  [18, 1.98],
+  [23, 1.68],
+  [27, 1.25],
+  [30, 0.8],
+  [31.8, 0.42],
+  [32.56, 0.1],
 ];
 
 const BODY_MAX_Y_TABLE: Table = [
@@ -156,9 +164,11 @@ const BODY_MAX_Y_TABLE: Table = [
   [-21, -1.92],
   [-14, -2.0],
   [14, -2.0],
-  [24, -1.7],
-  [30, -1.0],
-  [32.56, -0.2],
+  [20, -1.75],
+  [24, -1.25],
+  [27, -0.5],
+  [30, 0.35],
+  [32.56, 0.95],
 ];
 
 /** Fullness of the lower section (superellipse exponent): broad cruiser stern, round amidships, V bow. */
@@ -168,8 +178,8 @@ const LOWER_FULLNESS_TABLE: Table = [
   [-27.5, 2.15],
   [-18, 2.3],
   [16, 2.3],
-  [27, 1.75],
-  [32.56, 1.45],
+  [27, 1.9],
+  [32.56, 1.6],
 ];
 
 const UPPER_FULLNESS_TABLE: Table = [
@@ -177,7 +187,8 @@ const UPPER_FULLNESS_TABLE: Table = [
   [-26, 2.15],
   [-18, 2.1],
   [18, 2.1],
-  [32.56, 1.5],
+  [27, 2.2],
+  [32.56, 2.0],
 ];
 
 export const SADDLE_TANK = Object.freeze({
@@ -256,7 +267,11 @@ function saddleFactor(z: number): number {
 
 /** Longitudinal shift applied to a hull point at station z and height y (stem/stern rake). */
 export function rakeShift(z: number, y: number): number {
-  if (z > 24) return y * BOW_RAKE * smoothstep(24, HULL_BOW_STATION_Z, z);
+  if (z > 24) {
+    // The bulge fades out below the waterline so the forefoot keeps its keel-table curve.
+    const bulge = BOW_STEM_CURVE * y * Math.max(0, BOW_STEM_TOP_Y - y) * smoothstep(-1.6, 0.2, y);
+    return (y * BOW_RAKE + bulge) * smoothstep(24, HULL_BOW_STATION_Z, z);
+  }
   if (z < -26) return -y * STERN_RAKE * smoothstep(-26, HULL_STERN_STATION_Z, z);
   return 0;
 }

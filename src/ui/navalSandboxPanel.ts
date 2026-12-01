@@ -1,9 +1,6 @@
 import { DisposableBag, type Disposable } from '../core/lifecycle.ts';
-import {
-  GRAPHICS_QUALITIES,
-  QUALITY_LABELS,
-  type GraphicsQuality,
-} from '../core/visualSettings.ts';
+import { GRAPHICS_QUALITIES, type GraphicsQuality } from '../core/visualSettings.ts';
+import { t } from '../i18n/index.ts';
 import { fromTemplate, requireElement, setText } from './dom.ts';
 import './navalSandboxPanel.css';
 
@@ -78,7 +75,7 @@ export class NavalSandboxPanel implements Disposable {
       .map((v) => `<option value="${v}">${VARIANT_LABELS[v] ?? v}</option>`)
       .join('');
     const qualities = GRAPHICS_QUALITIES.map(
-      (q) => `<option value="${q}">${QUALITY_LABELS[q]}</option>`,
+      (q) => `<option value="${q}">${t(`quality.${q}`)}</option>`,
     ).join('');
     const scales = TIME_SCALES.map((s) => `<option value="${s}">×${s}</option>`).join('');
     const layerToggles = controls.layers

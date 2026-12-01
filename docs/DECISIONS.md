@@ -60,6 +60,11 @@ superseded context in [changes](changes/), not here.
 - **Naval sounds synthesized at runtime.** Deterministic, project-owned synthesis
   (`src/audio/navalSynth.ts`) instead of downloading recordings with unverified licences; the
   cue table can switch to licensed recordings once the owner supplies them (CC0 preferred).
+- **Patrol soundtrack streamed, not precached (2026-12-01).** The owner's 17 patrol tracks are
+  ≈73 MB at 128 kbps; precaching them would make the PWA install heavy and two exceed Workbox's
+  6 MB limit. Music is optional, so offline the patrol plays on with effects only; the menu
+  theme and Credits music stay precached. Moods are picked by a pure `MusicDirector` so the
+  rules are unit-tested without audio.
 - **Dev sandbox compiled out.** Development panels load through a dynamic import inside an
   `import.meta.env.DEV` branch, so production bundles, CSS and the offline precache never contain them.
 - **Known `npm audit` advisories accepted.** Moderate `glob`/`minimatch` advisories come through
@@ -67,6 +72,10 @@ superseded context in [changes](changes/), not here.
 - **Agent-first docs.** `AGENTS.md` routes each area to one doc, one entry point and its tests;
   `CODEMAP.md` is generated and queried, never read whole; tests run by impact. Goal: an agent
   can review or extend the project while reading as little as possible. Pattern taken from ZEROED.
+- **Game in Spanish, English and Catalan (owner, 2026-12-01).** Spanish is the default whatever
+  the browser language; the player picks another in Options. Own typed catalogs (`src/i18n/`) instead
+  of an i18n library: no new dependency, missing keys fail `typecheck`. Languages switch on the title
+  screen only, because a patrol is rebuilt on start anyway. Dev panels stay in English.
 - **Docs and code in English (owner).** Matches the codebase and costs fewer tokens; the brief PDF
   stays in Spanish.
 - **No Git yet.** The folder is not a repository; creating one or any remote is the owner's call.

@@ -20,6 +20,7 @@ import { NavalEffects, type NavalAmbience, type NavalSoundSink } from './naval/n
 import { NavalSandbox } from './naval/navalSandbox.ts';
 import type { SinkingPhase } from './naval/sinkingController.ts';
 import { Ocean } from './ocean.ts';
+import { PeriscopeOpticsPass } from './periscopeOpticsPass.ts';
 import { getQualityProfile } from './quality.ts';
 import { SeabedRenderer } from './seabed.ts';
 import { NavalFleetRenderer } from './ships/fleetRenderer.ts';
@@ -112,6 +113,7 @@ export class GameRenderer implements Disposable {
   readonly #torpedoes: TorpedoRenderer;
   readonly #tubes: TorpedoTubeController;
   readonly #cameraRig: CameraRig;
+  readonly #periscopeOptics: PeriscopeOpticsPass;
   readonly #pose = createPose();
   readonly #listener: ListenerPose = { x: 0, y: 0, z: 0, forwardX: 0, forwardY: 0, forwardZ: 1 };
   readonly #forward = new Vector3();
@@ -180,12 +182,16 @@ export class GameRenderer implements Disposable {
     this.#cameraRig = new CameraRig(scene, this.#submarine.mesh, {
       attachControls: options.attachCameraControls,
     });
+    this.#periscopeOptics = new PeriscopeOpticsPass(this.#cameraRig.station.camera, {
+      quality: this.#quality,
+    });
     this.#environment = new Environment(scene, this.#cameraRig.camera.maxZ * 0.8, lighting);
   }
 
   /** Switches to an external cinematic orbit framing around the submarine (e.g. implosion). */
   frameImplosionCinematic(): void {
     this.#cameraRig.frameExternalCinematic();
+    this.#periscopeOptics.setActive(false);
   }
 
   /** Active procedural seabed chunks (diagnostics and tests). */
@@ -303,26 +309,47 @@ export class GameRenderer implements Disposable {
   }
 
   toggleFreeRoam(): CameraMode {
-    return this.#cameraRig.toggleFreeRoam();
+    const mode = this.#cameraRig.toggleFreeRoam();
+    this.#periscopeOptics.setActive(mode === 'periscope');
+    return mode;
   }
 
   cycleCamera(): CameraMode {
-    return this.#cameraRig.cycleMode();
+    const mode = this.#cameraRig.cycleMode();
+    this.#periscopeOptics.setActive(mode === 'periscope');
+    return mode;
   }
 
   /** Selects a camera (follow modes, Free Roam, bridge or periscope view). */
   setCameraMode(mode: CameraMode): void {
     this.#cameraRig.setMode(mode);
+    this.#periscopeOptics.setActive(this.#cameraRig.mode === 'periscope');
   }
 
   /** Leaves Free Roam or a station view for the last external follow camera. */
   returnToFollowCamera(): void {
     this.#cameraRig.returnToFollow();
+    this.#periscopeOptics.setActive(false);
+  }
+
+  /** Shared WebGL periscope optical post-process pass (active strictly in periscope mode). */
+  get periscopeOptics(): PeriscopeOpticsPass {
+    return this.#periscopeOptics;
+  }
+
+  /** Keeps the GPU periscope optical aperture aligned above the bottom HUD command strip. */
+  setPeriscopeBottomInset(insetPx: number): void {
+    this.#periscopeOptics.setBottomInsetPx(insetPx);
   }
 
   /** Bridge/periscope line of sight relative to the bow, degrees. */
   get opticBearingDeg(): number {
     return this.#cameraRig.station.relativeBearingDeg;
+  }
+
+  /** Bridge/periscope vertical elevation angle, degrees. */
+  get opticPitchDeg(): number {
+    return this.#cameraRig.station.pitchDeg;
   }
 
   /** Current bridge/periscope magnification (1 when no optic is in use). */
@@ -352,6 +379,7 @@ export class GameRenderer implements Disposable {
     if (this.#disposed || this.#quality === quality) return;
     this.#quality = quality;
     const profile = getQualityProfile(quality);
+    this.#periscopeOptics.setQuality(quality);
     this.#submarine.setQuality(profile, this.#isHeadless);
     this.#ocean.setQuality(profile);
     this.#seabed.setQuality(profile);
@@ -453,6 +481,7 @@ export class GameRenderer implements Disposable {
     this.#cameraRig.setStressVibration(stressVib);
 
     // 3. Update active camera (Free Roam or Orbit/Chase) before ocean/underwater checks.
+    this.#periscopeOptics.setActive(this.#cameraRig.mode === 'periscope');
     this.#cameraRig.update(
       pose.headingRad,
       frameDtS,
@@ -585,6 +614,7 @@ export class GameRenderer implements Disposable {
     this.#seabed.dispose();
     this.#submarine.dispose();
     this.#environment.dispose();
+    this.#periscopeOptics.dispose();
     this.#cameraRig.dispose();
     this.scene.dispose();
   }

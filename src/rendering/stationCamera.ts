@@ -112,6 +112,11 @@ export class StationCamera {
     return ((deg % 360) + 360) % 360;
   }
 
+  /** Line of sight vertical elevation angle, degrees (+ = up, - = down). */
+  get pitchDeg(): number {
+    return (this.#pitchRad * 180) / Math.PI;
+  }
+
   get magnification(): number {
     if (this.#view === 'bridge' && this.#binoculars) return this.#config.binocularZoom;
     const zooms = this.#zooms;

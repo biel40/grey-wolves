@@ -52,7 +52,9 @@ describe('naval command interface (NullEngine)', () => {
     for (const gauge of ['speed', 'heading', 'depth']) {
       expect(document.querySelector(`[data-gauge="${gauge}"] .dial`)).not.toBeNull();
     }
-    expect(document.querySelector('[data-hud="dive-state"]')!.textContent).toBe('Surfaced');
+    expect(document.querySelector('[data-hud="dive-state"]')).toBeNull();
+    expect(document.querySelector('[data-hud="camera"]')).toBeNull();
+    expect(document.querySelector('[data-hud="pause-button"]')).not.toBeNull();
   });
 
   it('switches stations with F-keys; Esc closes the station before opening the menu', () => {
@@ -67,8 +69,20 @@ describe('naval command interface (NullEngine)', () => {
     expect(session().station).toBe('periscope');
     expect(session().cameraMode).toBe('periscope');
     expect(session().scene.activeCamera?.name).toBe('stationCamera');
+    // Shared periscope optical system is mounted and active in periscope station.
+    const periscopeEl = document.querySelector<HTMLElement>('[data-periscope-optics]');
+    expect(periscopeEl).not.toBeNull();
+    expect(periscopeEl?.dataset['context']).toBe('gameplay');
+    expect(periscopeEl?.dataset['iris']).toBe('open');
+    // Switching to bridge hides the shared periscope view with zero optical leakage.
+    tap('F4');
+    expect(session().station).toBe('bridge');
+    expect(document.querySelector<HTMLElement>('[data-periscope-optics]')?.dataset['iris']).toBe(
+      'hidden',
+    );
     tap('F2');
     expect(session().cameraMode).toBe('orbit');
+    expect(document.querySelector('[data-periscope-optics]')).toBeNull();
     tap('Escape');
     expect(session().snapshot.paused).toBe(true);
     expect(document.querySelector('dialog')!.open).toBe(true);
@@ -150,5 +164,37 @@ describe('naval command interface (NullEngine)', () => {
     sector.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     scheduler.frames(2, FRAME_MS);
     expect(session().snapshot.submarine.targetSpeedMps).toBeCloseTo(9.1, 6);
+  });
+
+  it('separates Free Roam camera toolbar, station nav and hints, and supports cinematic exit', () => {
+    const camBar = document.querySelector<HTMLElement>('[data-hud="camera-controls"]')!;
+    const ctxRow = document.querySelector<HTMLElement>('[data-hud="context"]')!;
+    const hudRoot = document.querySelector<HTMLElement>('[data-testid="hud"]')!;
+    expect(camBar.hidden).toBe(true);
+    expect(ctxRow.hidden).toBe(false);
+
+    // Click External station button -> activates Free Roam and reveals camera toolbar only.
+    document.querySelector<HTMLButtonElement>('[data-station="external"]')!.click();
+    scheduler.frames(2, FRAME_MS);
+    expect(session().cameraMode).toBe('freeRoam');
+    expect(camBar.hidden).toBe(false);
+    expect(ctxRow.hidden).toBe(true);
+    expect(hudRoot.dataset['mode']).toBe('minimal');
+
+    // Click Cinematic button -> hides non-essential HUD while preserving exit button.
+    camBar.querySelector<HTMLButtonElement>('[data-camera-action="cinematic"]')!.click();
+    scheduler.frames(2, FRAME_MS);
+    expect(hudRoot.dataset['mode']).toBe('hidden');
+    const restoreBtn = document.querySelector<HTMLButtonElement>('[data-hud="cinematic-exit"]')!;
+    restoreBtn.click();
+    scheduler.frames(2, FRAME_MS);
+    expect(hudRoot.dataset['mode']).toBe('minimal');
+
+    // Click Exit camera button -> returns to command room and hides camera toolbar.
+    camBar.querySelector<HTMLButtonElement>('[data-camera-action="exit"]')!.click();
+    scheduler.frames(2, FRAME_MS);
+    expect(session().station).toBe('command');
+    expect(camBar.hidden).toBe(true);
+    expect(ctxRow.hidden).toBe(false);
   });
 });

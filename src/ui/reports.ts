@@ -1,3 +1,4 @@
+import { t as tr, type MessageKey } from '../i18n/index.ts';
 import type { SubmarineConfig } from '../simulation/config.ts';
 import { isSubmergedPhase } from '../simulation/diving.ts';
 import type { StructuralStressLevel } from '../simulation/pressure.ts';
@@ -35,13 +36,15 @@ export const DEFAULT_REPORT_SETTINGS: ReportSettings = Object.freeze({
 
 type Sink = (report: Report) => void;
 
-const PHASE_REPORTS: Partial<Record<DiveState, readonly [string, string, ReportCategory]>> = {
-  preparingDive: ['Bridge', 'Clear the bridge! Diesels declutched, preparing to dive.', 'report'],
-  diving: ['Chief', 'Flooding main ballast. Planes to dive.', 'report'],
-  crashDiving: ['Chief', 'ALARM! Crash dive — all hands forward!', 'alert'],
-  surfacing: ['Chief', 'Blowing main ballast. Surfacing.', 'report'],
-  ascending: ['Chief', 'Planes to rise.', 'report'],
-};
+/** [source key, message key, category]; text is translated when the report is emitted. */
+const PHASE_REPORTS: Partial<Record<DiveState, readonly [MessageKey, MessageKey, ReportCategory]>> =
+  {
+    preparingDive: ['source.bridge', 'report.preparingDive', 'report'],
+    diving: ['source.chief', 'report.diving', 'report'],
+    crashDiving: ['source.chief', 'report.crashDiving', 'alert'],
+    surfacing: ['source.chief', 'report.surfacing', 'report'],
+    ascending: ['source.chief', 'report.ascending', 'report'],
+  };
 
 interface Pending {
   value: number;
@@ -90,8 +93,8 @@ export class ReportGenerator {
       this.#headingSteady = false;
       sink({
         timeS: t,
-        source: 'Helm',
-        message: `Come to ${formatHeading(Math.round(v) % 360)}, aye.`,
+        source: tr('source.helm'),
+        message: tr('report.comeTo', { heading: formatHeading(Math.round(v) % 360) }),
         category: 'order',
       });
     });
@@ -101,27 +104,30 @@ export class ReportGenerator {
       this.#headingSteady = true;
       sink({
         timeS: t,
-        source: 'Helm',
-        message: `Steady on ${formatHeading(Math.round(sub.targetHeadingDeg) % 360)}.`,
+        source: tr('source.helm'),
+        message: tr('report.steadyOn', {
+          heading: formatHeading(Math.round(sub.targetHeadingDeg) % 360),
+        }),
         category: 'report',
       });
     }
 
     if (snapshot.diveState !== prev.diveState) {
       const entry = PHASE_REPORTS[snapshot.diveState];
-      if (entry) sink({ timeS: t, source: entry[0], message: entry[1], category: entry[2] });
+      if (entry)
+        sink({ timeS: t, source: tr(entry[0]), message: tr(entry[1]), category: entry[2] });
       if (snapshot.diveState === 'surfaced') {
         sink({
           timeS: t,
-          source: 'Engine room',
-          message: 'Boat surfaced. Diesels engaged.',
+          source: tr('source.engineRoom'),
+          message: tr('report.surfaced'),
           category: 'report',
         });
       } else if (snapshot.diveState === 'submerged' && prev.diveState !== 'submerged') {
         sink({
           timeS: t,
-          source: 'Chief',
-          message: `Boat trimmed. Holding ${Math.round(sub.depthM)} m.`,
+          source: tr('source.chief'),
+          message: tr('report.trimmed', { depth: Math.round(sub.depthM) }),
           category: 'report',
         });
       }
@@ -131,8 +137,8 @@ export class ReportGenerator {
       ) {
         sink({
           timeS: t,
-          source: 'Engine room',
-          message: 'Switching to electric motors.',
+          source: tr('source.engineRoom'),
+          message: tr('report.electric'),
           category: 'report',
         });
       }
@@ -141,8 +147,8 @@ export class ReportGenerator {
     if (sub.periscopeRaised !== p.periscopeRaised) {
       sink({
         timeS: t,
-        source: 'Control room',
-        message: sub.periscopeRaised ? 'Up periscope.' : 'Down periscope.',
+        source: tr('source.controlRoom'),
+        message: tr(sub.periscopeRaised ? 'report.upScope' : 'report.downScope'),
         category: 'order',
       });
     }
@@ -150,22 +156,22 @@ export class ReportGenerator {
       if (sub.torpedoDoorState === 'OPEN')
         sink({
           timeS: t,
-          source: 'Torpedo room',
-          message: 'Outer doors open.',
+          source: tr('source.torpedoRoom'),
+          message: tr('report.doorsOpen'),
           category: 'report',
         });
       else if (sub.torpedoDoorState === 'CLOSED')
         sink({
           timeS: t,
-          source: 'Torpedo room',
-          message: 'Outer doors shut.',
+          source: tr('source.torpedoRoom'),
+          message: tr('report.doorsShut'),
           category: 'report',
         });
       else if (sub.torpedoDoorState === 'OPENING')
         sink({
           timeS: t,
-          source: 'Torpedo room',
-          message: 'Opening outer doors.',
+          source: tr('source.torpedoRoom'),
+          message: tr('report.doorsOpening'),
           category: 'order',
         });
       else if (
@@ -175,31 +181,31 @@ export class ReportGenerator {
       )
         sink({
           timeS: t,
-          source: 'Torpedo room',
+          source: tr('source.torpedoRoom'),
           message: formatTorpedoDepthLimitMessage(this.#config.maxTorpedoOperationalDepth),
           category: 'alert',
         });
       else
         sink({
           timeS: t,
-          source: 'Torpedo room',
-          message: 'Closing outer doors.',
+          source: tr('source.torpedoRoom'),
+          message: tr('report.doorsClosing'),
           category: 'order',
         });
     }
     if (sub.torpedoesRemaining < p.torpedoesRemaining) {
       sink({
         timeS: t,
-        source: 'Torpedo room',
-        message: `Bow tube fired! ${sub.torpedoesRemaining} remaining.`,
+        source: tr('source.torpedoRoom'),
+        message: tr('report.bowFired', { remaining: sub.torpedoesRemaining }),
         category: 'event',
       });
     }
     if (sub.sternTorpedoesRemaining < p.sternTorpedoesRemaining) {
       sink({
         timeS: t,
-        source: 'Torpedo room',
-        message: `Stern tube V fired! ${sub.sternTorpedoesRemaining} remaining.`,
+        source: tr('source.torpedoRoom'),
+        message: tr('report.sternFired', { remaining: sub.sternTorpedoesRemaining }),
         category: 'event',
       });
     }
@@ -208,8 +214,8 @@ export class ReportGenerator {
       this.#seenImpacts.add(impact.id);
       sink({
         timeS: t,
-        source: 'Sound room',
-        message: 'Detonation — torpedo hit!',
+        source: tr('source.soundRoom'),
+        message: tr('report.hit'),
         category: 'event',
       });
     }
@@ -219,15 +225,15 @@ export class ReportGenerator {
       if (ship.damageState === 'heavilyDamaged') {
         sink({
           timeS: t,
-          source: 'Sound room',
-          message: 'Breaking-up noises. Target is sinking.',
+          source: tr('source.soundRoom'),
+          message: tr('report.breakingUp'),
           category: 'event',
         });
       } else if (ship.damageState === 'sunk') {
         sink({
           timeS: t,
-          source: 'Sound room',
-          message: 'Target has gone down.',
+          source: tr('source.soundRoom'),
+          message: tr('report.sunk'),
           category: 'event',
         });
       }
@@ -242,36 +248,36 @@ export class ReportGenerator {
         if (level === 'warning' && prevLevel === 'none') {
           sink({
             timeS: t,
-            source: 'Chief',
-            message: 'Exceeding normal operating depth — pressure hull creaking.',
+            source: tr('source.chief'),
+            message: tr('report.stressWarning'),
             category: 'alert',
           });
         } else if (level === 'dangerous' && (prevLevel === 'none' || prevLevel === 'warning')) {
           sink({
             timeS: t,
-            source: 'Chief',
-            message: 'Dangerous depth! Hull straining — water ingress reported!',
+            source: tr('source.chief'),
+            message: tr('report.stressDangerous'),
             category: 'alert',
           });
         } else if (level === 'critical' && prevLevel !== 'imploded') {
           sink({
             timeS: t,
-            source: 'Chief',
-            message: 'CRITICAL PRESSURE! Hull buckling — surface immediately!',
+            source: tr('source.chief'),
+            message: tr('report.stressCritical'),
             category: 'alert',
           });
         } else if (level === 'imploded') {
           sink({
             timeS: t,
-            source: 'Control room',
-            message: 'Pressure hull failure!',
+            source: tr('source.controlRoom'),
+            message: tr('report.imploded'),
             category: 'alert',
           });
         } else if (level === 'none' && prevLevel !== 'imploded') {
           sink({
             timeS: t,
-            source: 'Chief',
-            message: 'Back within safe operating depth. Hull strain easing.',
+            source: tr('source.chief'),
+            message: tr('report.stressEased'),
             category: 'report',
           });
         }
@@ -282,8 +288,8 @@ export class ReportGenerator {
         this.#depthWarned = true;
         sink({
           timeS: t,
-          source: 'Chief',
-          message: 'Approaching test depth! Hull under strain.',
+          source: tr('source.chief'),
+          message: tr('report.testDepth'),
           category: 'alert',
         });
       } else if (this.#depthWarned && sub.depthM < warnAt - 5) {
@@ -296,18 +302,16 @@ export class ReportGenerator {
       if (seabed.grounded && !this.#wasGrounded) {
         sink({
           timeS: t,
-          source: 'Chief',
+          source: tr('source.chief'),
           message:
-            seabed.impactIntensity > 0.12
-              ? 'Bottom impact! Keel struck the seabed — check hull integrity!'
-              : 'Keel resting gently on the seabed.',
+            seabed.impactIntensity > 0.12 ? tr('report.bottomImpact') : tr('report.bottomRest'),
           category: seabed.impactIntensity > 0.12 ? 'alert' : 'report',
         });
       } else if (!seabed.grounded && this.#wasGrounded) {
         sink({
           timeS: t,
-          source: 'Chief',
-          message: 'Clear of the seabed.',
+          source: tr('source.chief'),
+          message: tr('report.clearSeabed'),
           category: 'report',
         });
       }
@@ -333,17 +337,19 @@ export class ReportGenerator {
     );
     const knots = mpsToKnots(speedMps).toFixed(1);
     const message = order
-      ? `${order.label}${order.fraction === 0 ? '' : ` — ${knots} kn`}, aye.`
-      : `Make revolutions for ${knots} kn, aye.`;
-    return { timeS: t, source: 'Engine room', message, category: 'order' };
+      ? order.fraction === 0
+        ? tr('report.engineStop', { order: order.label })
+        : tr('report.engineOrder', { order: order.label, knots })
+      : tr('report.revolutions', { knots });
+    return { timeS: t, source: tr('source.engineRoom'), message, category: 'order' };
   }
 
   #depthReport(depthM: number, t: number): Report {
     let message: string;
-    if (depthM === 0) message = 'Surface, aye.';
+    if (depthM === 0) message = tr('report.surfaceAye');
     else if (depthM === this.#config.dive.minSubmergedDepthM)
-      message = `Periscope depth, aye — ${depthM} m.`;
-    else message = `Make depth ${Math.round(depthM)} m, aye.`;
-    return { timeS: t, source: 'Chief', message, category: 'order' };
+      message = tr('report.periscopeAye', { depth: depthM });
+    else message = tr('report.depthAye', { depth: Math.round(depthM) });
+    return { timeS: t, source: tr('source.chief'), message, category: 'order' };
   }
 }

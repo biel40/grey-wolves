@@ -16,7 +16,7 @@ export const NAVAL_FX_CONFIG = Object.freeze({
     mist: 1200,
     smoke: 1250,
     oilSmoke: 720,
-    fire: 1250,
+    fire: 2000,
     bubbles: 1500,
     debris: 520,
   }),
@@ -37,15 +37,15 @@ export const NAVAL_FX_CONFIG = Object.freeze({
   smokeDelayS: 0.28,
   smokeS: 12.5,
   /** Water column apex for a merchant hit, metres, and its base radius. */
-  plumeHeightM: 68,
-  plumeRadiusM: 10.0,
+  plumeHeightM: 60,
+  plumeRadiusM: 6.0,
   /** Explosion slot lifetime (plume, falling water, scheduled splashes, audio cues), seconds. */
   explosionLifeS: 17,
   /** Particle counts per explosion at scale 1, high quality (massive water + intense fireball & debris). */
-  sprayCount: 620,
-  mistCount: 295,
+  sprayCount: 360,
+  mistCount: 170,
   smokeCount: 120,
-  fireCount: 185,
+  fireCount: 340,
   bubbleCount: 340,
   /** Secondary splashes scheduled from falling water curtains and debris landing on the waves. */
   maxSplashes: 130,
@@ -61,7 +61,7 @@ export const NAVAL_FX_CONFIG = Object.freeze({
   /** Peak vertical ocean surface displacement of the initial blast dome/swell, metres. */
   surfaceDisplaceM: 4.2,
   /** Flash point-light peak intensity and range, metres. */
-  flashIntensity: 34,
+  flashIntensity: 42,
   flashRangeM: 320,
 });
 

@@ -441,6 +441,13 @@ function paintHullBand(c: Canvas, side: Side, region: AtlasRegion, seed: number)
         Math.max(0, 1 - Math.abs(y - 0.015) / 0.038) * 0.25 +
         Math.max(0, 1 - Math.abs(y - 0.2) / 0.024) * 0.09;
       c.mix(i, [0.24, 0.22, 0.18], scum * (0.6 + nMid * 0.8));
+      // Wave wash keeps the lowest strake damp: slightly darker and glossier, fading upward
+      // (irregular edge from the low-frequency field so it never reads as a painted stripe).
+      if (!below && y < 0.6) {
+        const damp = Math.pow(1 - y / 0.6, 2) * (0.7 + 0.6 * nLow);
+        c.scale(i, 1 - 0.09 * damp);
+        c.rough[i] = c.rough[i]! - 0.16 * damp;
+      }
       // Below the waterline: anti-fouling mottling, mineral wash and subtle stern overhang rust.
       if (below) {
         c.mix(i, [0.16, 0.19, 0.17], Math.max(0, 1 - (split - y) / 0.65) * 0.2 * nLow);
@@ -456,16 +463,19 @@ function paintHullBand(c: Canvas, side: Side, region: AtlasRegion, seed: number)
         c.metal[i] = Math.min(0.45, (nMid - 0.72) * 1.4);
       }
 
-      // Steel plate oil-canning ("starving-horse" slight hull rippling between 60 cm internal frames),
-      // slightly crisper on the bow plating where water pressure and flood holes reveal frame ribs.
+      // Steel plate oil-canning ("starving-horse" slight hull rippling between 60 cm internal
+      // frames). sin² keeps the ripple smooth across each frame line: |sin| creased every frame
+      // into a regular light/dark corrugation that read as a stripe pattern along the hull.
       const framePos = (((zc / TYPE_VIIC_DIMENSIONS.frameSpacingM) % 1) + 1) % 1;
-      const bowRibBoost = zc > 24.5 ? 1.35 : 1.0;
-      const oilCan =
-        Math.sin(framePos * Math.PI) *
-        (0.09 + 0.07 * nLow) *
-        (pVar > 0.5 ? 1 : 0.7) *
-        bowRibBoost;
-      let h = (nFine - 0.5) * 0.18 + oilCan;
+      const frameRipple = Math.sin(framePos * Math.PI);
+      const oilCan = frameRipple * frameRipple * (0.05 + 0.05 * nLow) * (pVar > 0.5 ? 1 : 0.7);
+      // Painted-steel unevenness, sampled isotropically in metres (girth from the row, so it
+      // does not change scale with texture size) from the smooth `mid` field. The `fine` field's
+      // per-cell top octave, bilinearly interpolated and amplified by the normal strength, read
+      // as diagonal brushed hatching across the hull.
+      const girthM = ((py - y0 + 0.5) / rows) * HULL_GIRTH_M;
+      const unevenness = sample(mid, NOISE_N, zc * 11, girthM * 11) - 0.5;
+      let h = unevenness * 0.06 + oilCan;
 
       // Plate seams (welded beads): horizontal strakes, stern chine seam and staggered butts.
       for (const sy of PLATE_SEAMS_Y) {
@@ -498,7 +508,7 @@ function paintHullBand(c: Canvas, side: Side, region: AtlasRegion, seed: number)
         if (nearFrame < 0.04) {
           const rivetPulse = Math.pow(Math.max(0, Math.sin(y * 56)), 10);
           if (rivetPulse > 0.35) {
-            h += 0.42 * rivetPulse;
+            h += 0.16 * rivetPulse;
             c.ao[i] = Math.min(c.ao[i]!, 0.9);
           }
         }
@@ -543,7 +553,9 @@ function paintHullBand(c: Canvas, side: Side, region: AtlasRegion, seed: number)
         const qz = dz - (door.halfLen - door.cornerR);
         const qy = dy - (door.halfH - door.cornerR);
         const sdf =
-          Math.hypot(Math.max(0, qz), Math.max(0, qy)) + Math.min(0, Math.max(qz, qy)) - door.cornerR;
+          Math.hypot(Math.max(0, qz), Math.max(0, qy)) +
+          Math.min(0, Math.max(qz, qy)) -
+          door.cornerR;
 
         if (sdf >= -0.022 && sdf <= 0.02) {
           // Deep dark watertight gap around the outer shutter door.
@@ -697,7 +709,8 @@ function paintTower(c: Canvas, seed: number): void {
         c.mix(i, SALT, (nLow - 0.55) * 0.18);
       }
       c.rough[i] = 0.62 + (nMid - 0.5) * 0.12;
-      let h = (nFine - 0.5) * 0.16;
+      // Smooth `mid` unevenness (see paintHullBand: the `fine` field hatches in the normal map).
+      let h = (sample(mid, NOISE_N, nx * 2, ny * 2) - 0.5) * 0.07;
       // Rust along the deck-to-tower weld flange where seawater pools.
       const deckY = deckYAt(1.5);
       if (y < deckY + 0.32) {
@@ -782,7 +795,8 @@ function paintGeneric(
         c.mix(i, RUST, 0.48);
         c.rough[i] = 0.86;
       }
-      let h = (nFine - 0.5) * 0.22;
+      // Smooth `mid` unevenness (see paintHullBand: the `fine` field hatches in the normal map).
+      let h = (sample(mid, NOISE_N, nx * 1.5, ny * 1.5) - 0.5) * 0.08;
       const fracV = (lv * 4) % 1;
       const fracU = (lu * 3 + row * 0.35) % 1;
       if (fracV < 0.018 || fracV > 0.982 || fracU < 0.016 || fracU > 0.984) {
@@ -951,7 +965,9 @@ function buildPalette(size: number): TextureSet {
 
 /** Babylon detail map: R albedo, G normal Y, B roughness, A normal X (0.5 = neutral). */
 function buildDetail(size: number): { size: number; data: Uint8Array } {
-  const field = generateTileableHeightField(size, 777, 3, 32);
+  // Two octaves only: a 2-texel top octave survives anisotropic filtering at grazing angles
+  // and, tiled 32x, reads as diagonal moire hatching across the hull.
+  const field = generateTileableHeightField(size, 777, 2, 32);
   const pits = generateTileableHeightField(size, 778, 2, 64);
   const data = new Uint8Array(size * size * 4);
   const h = (x: number, y: number): number => {
@@ -961,8 +977,8 @@ function buildDetail(size: number): { size: number; data: Uint8Array } {
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const i = (y * size + x) * 4;
-      const dx = (h(x + 1, y) - h(x - 1, y)) * 2.5;
-      const dy = (h(x, y + 1) - h(x, y - 1)) * 2.5;
+      const dx = (h(x + 1, y) - h(x - 1, y)) * 1.6;
+      const dy = (h(x, y + 1) - h(x, y - 1)) * 1.6;
       data[i] = byte(0.5 + (field[y * size + x]! - 0.5) * 0.25);
       data[i + 1] = byte(0.5 - dy * 0.5);
       data[i + 2] = byte(0.5 + (field[y * size + x]! - 0.5) * 0.3);
