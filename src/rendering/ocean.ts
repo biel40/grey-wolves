@@ -10,7 +10,7 @@ import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import type { Scene } from '@babylonjs/core/scene';
-import type { LightingConfig } from './lighting.ts';
+import { underwaterRefractionBackgroundToRef, type LightingConfig } from './lighting.ts';
 import { NAVAL_FX_CONFIG } from './naval/navalFxConfig.ts';
 import {
   getOceanOpticalQualityFlags,
@@ -809,14 +809,8 @@ export class Ocean {
         this.#rttClearColor.set(h.r, h.g, h.b, 1);
         this.optics.setWaterClipMode(-1);
       } else {
-        const d = this.#lighting.seaDeep;
-        const u = this.#lighting.underwaterFog;
-        this.#rttClearColor.set(
-          d.r * 0.65 + u.r * 0.35,
-          d.g * 0.65 + u.g * 0.35,
-          d.b * 0.65 + u.b * 0.35,
-          1,
-        );
+        underwaterRefractionBackgroundToRef(this.#lighting, this.#rttClearColor);
+        this.#rttClearColor.a = 1;
         this.optics.setWaterClipMode(1);
       }
     });

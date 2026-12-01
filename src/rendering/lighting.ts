@@ -133,3 +133,20 @@ export const LIGHTING_CONFIGS: Readonly<Record<LightingPreset, LightingConfig>> 
 export function getLightingConfig(preset: LightingPreset): LightingConfig {
   return LIGHTING_CONFIGS[preset];
 }
+
+/**
+ * Colour of open, bottomless water seen from above through the ocean refraction pass. The ocean
+ * clears its refraction target with it and the seabed fades into it with distance, so deep seabed
+ * chunks never show as a darker patch against the surrounding water.
+ */
+export function underwaterRefractionBackgroundToRef<T extends { r: number; g: number; b: number }>(
+  lighting: LightingConfig,
+  out: T,
+): T {
+  const d = lighting.seaDeep;
+  const u = lighting.underwaterFog;
+  out.r = d.r * 0.65 + u.r * 0.35;
+  out.g = d.g * 0.65 + u.g * 0.35;
+  out.b = d.b * 0.65 + u.b * 0.35;
+  return out;
+}

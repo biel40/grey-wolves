@@ -7,7 +7,10 @@ import {
   LIGHTING_PRESETS,
 } from '../../src/core/visualSettings.ts';
 import { createPose, depthToWorldY, interpolatePose } from '../../src/rendering/coordinates.ts';
-import { getLightingConfig } from '../../src/rendering/lighting.ts';
+import {
+  getLightingConfig,
+  underwaterRefractionBackgroundToRef,
+} from '../../src/rendering/lighting.ts';
 import {
   createRng,
   generateTileableHeightField,
@@ -161,6 +164,20 @@ describe('quality profiles and lighting presets', () => {
     }
     expect(getLightingConfig('day').navLightIntensity).toBe(0);
     expect(getLightingConfig('night').navLightIntensity).toBeGreaterThan(0.5);
+  });
+
+  it('derives one open-water refraction background per preset, between deep sea and underwater fog', () => {
+    for (const preset of LIGHTING_PRESETS) {
+      const cfg = getLightingConfig(preset);
+      const out = { r: -1, g: -1, b: -1 };
+      expect(underwaterRefractionBackgroundToRef(cfg, out)).toBe(out);
+      for (const ch of ['r', 'g', 'b'] as const) {
+        const lo = Math.min(cfg.seaDeep[ch], cfg.underwaterFog[ch]);
+        const hi = Math.max(cfg.seaDeep[ch], cfg.underwaterFog[ch]);
+        expect(out[ch]).toBeGreaterThanOrEqual(lo - 1e-9);
+        expect(out[ch]).toBeLessThanOrEqual(hi + 1e-9);
+      }
+    }
   });
 });
 
