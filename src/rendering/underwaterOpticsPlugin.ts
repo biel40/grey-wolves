@@ -8,7 +8,7 @@ import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Vector3, Vector4 } from '@babylonjs/core/Maths/math.vector';
 import type { SubMesh } from '@babylonjs/core/Meshes/subMesh';
 import type { Scene } from '@babylonjs/core/scene';
-import type { LightingConfig } from './lighting.ts';
+import { underwaterRefractionBackgroundToRef, type LightingConfig } from './lighting.ts';
 import {
   computeExtinctionRGB,
   DEFAULT_OCEAN_OPTICAL_CONFIG,
@@ -34,7 +34,10 @@ export class OceanOpticsUniforms {
   readonly paramsB = new Vector4();
   readonly paramsC = new Vector4();
   readonly surfaceY = new Vector4();
+  /** Colour a bottomless water ray resolves to in the current pass (see `setFarField`). */
+  readonly farField = new Color3();
 
+  readonly #openWater = new Color3();
   readonly #extScratch = { r: 0, g: 0, b: 0 };
   #config: OceanOpticalConfig;
   #lighting: LightingConfig;
@@ -98,6 +101,23 @@ export class OceanOpticsUniforms {
     this.airFogColor.copyFrom(lighting.horizonHaze);
     this.paramsB.w = lighting.fogDensityAir;
     this.paramsC.z = lighting.sunIntensity;
+    underwaterRefractionBackgroundToRef(lighting, this.#openWater);
+    this.farField.copyFrom(this.#openWater);
+  }
+
+  /**
+   * Sets the far-field water colour from the camera's underwater blend: the open-water refraction
+   * background above the surface, the scene's underwater clear colour once submerged. Distant or
+   * deep geometry fades into it, so it never shows as a silhouette darker than empty water.
+   */
+  setFarField(underwaterBlend: number, underwaterClear: { r: number; g: number; b: number }): void {
+    const w = Math.min(1, Math.max(0, underwaterBlend));
+    const o = this.#openWater;
+    this.farField.set(
+      o.r + (underwaterClear.r - o.r) * w,
+      o.g + (underwaterClear.g - o.g) * w,
+      o.b + (underwaterClear.b - o.b) * w,
+    );
   }
 
   /** Updates per-frame camera position, time and wave height at camera. Allocation-free. */
@@ -126,6 +146,7 @@ export class OceanOpticsUniforms {
     effect.setVector4('uOpticsParamsB', this.paramsB);
     effect.setVector4('uOpticsParamsC', this.paramsC);
     effect.setVector4('uOpticsSurfaceY', this.surfaceY);
+    effect.setColor3('uOpticsFarField', this.farField);
   }
 }
 
@@ -160,7 +181,7 @@ if (uOpticsParamsC.w > 0.5) {
     vec3 opticsT = exp(-uOpticsExtinction * opticsPaths.y);
     float opticsEffDepth = mix(max(0.0, opticsPaths.z), max(0.0, opticsPaths.w), 0.42);
     vec3 opticsScatter = opticsInScatterColor(opticsEffDepth, opticsRayDir);
-    finalColor.rgb = finalColor.rgb * opticsT + opticsScatter * (1.0 - opticsT);
+    finalColor.rgb = opticsCompositeWater(finalColor.rgb, opticsT, opticsScatter);
   }
 } else if (uOpticsParamsC.w < -0.5) {
   // Above-water Snell window RTT: apply air haze only (ocean underside applies underwater path).
@@ -205,7 +226,7 @@ if (opticsClip > 0.5) {
     vec3 opticsT = exp(-uOpticsExtinction * opticsPaths.y);
     float opticsEffDepth = mix(max(0.0, opticsPaths.z), max(0.0, opticsPaths.w), 0.42);
     vec3 opticsScatter = opticsInScatterColor(opticsEffDepth, opticsRayDir);
-    color.rgb = color.rgb * opticsT + opticsScatter * (1.0 - opticsT);
+    color.rgb = opticsCompositeWater(color.rgb, opticsT, opticsScatter);
   }
 } else if (opticsClip < -0.5) {
   vec4 opticsPaths = opticsPathDecomposition(uOpticsCameraPos, vPositionW, opticsWaveY);

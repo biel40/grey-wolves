@@ -572,6 +572,8 @@ export class GameRenderer implements Disposable {
       cameraDepthM,
       opticsCfg,
     );
+    // Distant/deep geometry fades into exactly what empty water shows behind it.
+    this.#ocean.optics.setFarField(blend.water, this.scene.clearColor);
     this.#ocean.setUnderwater(this.#cameraRig.isUnderwater(surfaceAtCam));
 
     // 5. Re-centre ocean & procedural seabed chunks on the camera in Free Roam, or on the boat in follow mode.

@@ -3,7 +3,6 @@ import { Effect } from '@babylonjs/core/Materials/effect';
 import { ShaderMaterial } from '@babylonjs/core/Materials/shaderMaterial';
 import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture';
 import { Texture } from '@babylonjs/core/Materials/Textures/texture';
-import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
@@ -16,7 +15,7 @@ import {
   type BathymetryConfig,
 } from '../simulation/bathymetry.ts';
 import { clamp } from '../simulation/math.ts';
-import { underwaterRefractionBackgroundToRef, type LightingConfig } from './lighting.ts';
+import type { LightingConfig } from './lighting.ts';
 import { OCEAN_OPTICS_GLSL, OCEAN_OPTICS_UNIFORM_NAMES } from './oceanOpticsGlsl.ts';
 import { generateTileableHeightField, heightFieldToNormalMap } from './proceduralTextures.ts';
 import type { QualityProfile } from './quality.ts';
@@ -235,7 +234,6 @@ uniform float uSunIntensity;
 uniform float uHasOptics;
 uniform vec3 uFallbackFogColor;
 uniform float uFallbackFogDensity;
-uniform vec3 uRefractionBackground;
 
 ${OCEAN_OPTICS_GLSL}
 
@@ -286,12 +284,13 @@ void main(void) {
     lit *= pow(max(depthAtten, vec3(0.0001)), vec3(0.4545));
     lit += albedo * opticsShallowCaustics(vWorldPos, N, depthM, dist) * 1.4;
     if (uOpticsParamsC.w > 0.5) {
-      // Above-water refraction RTT pass: underwater path only (ocean applies air haze). The medium
-      // converges to the pass's open-water clear colour, so a seabed too deep to see vanishes
-      // instead of drawing a dark patch where the chunk grid ends.
+      // Underwater refraction RTT pass: apply underwater path only (ocean applies air haze).
+      vec3 rayDir = (vWorldPos - uOpticsCameraPos) / max(dist, 0.0001);
       vec4 paths = opticsPathDecomposition(uOpticsCameraPos, vWorldPos, waveY);
       vec3 trans = exp(-uOpticsExtinction * paths.y);
-      color = lit * trans + uRefractionBackground * (1.0 - trans);
+      float effDepth = mix(max(0.0, paths.z), max(0.0, paths.w), 0.42);
+      vec3 scatter = opticsInScatterColor(effDepth, rayDir);
+      color = opticsCompositeWater(lit, trans, scatter);
     } else {
       color = opticsApplyMedium(lit, vWorldPos, waveY);
     }
@@ -339,7 +338,6 @@ export class SeabedRenderer implements Disposable {
   readonly #material: ShaderMaterial;
   readonly #detailTex: RawTexture;
   readonly #cameraPos = new Vector3();
-  readonly #refractionBackground = new Color3();
   readonly #active = new Map<string, PooledChunk>();
   readonly #pools: [PooledChunk[], PooledChunk[], PooledChunk[]] = [[], [], []];
   readonly #pendingKeys: Array<{ cx: number; cz: number; lod: 0 | 1 | 2; mask: number }> = [];
@@ -402,7 +400,6 @@ export class SeabedRenderer implements Disposable {
           'uHasOptics',
           'uFallbackFogColor',
           'uFallbackFogDensity',
-          'uRefractionBackground',
           ...OCEAN_OPTICS_UNIFORM_NAMES,
         ],
         samplers: ['uDetailNormal'],
@@ -475,10 +472,6 @@ export class SeabedRenderer implements Disposable {
     mat.setFloat('uSunIntensity', lighting.sunIntensity);
     mat.setColor3('uFallbackFogColor', this.#scene.fogColor);
     mat.setFloat('uFallbackFogDensity', this.#scene.fogDensity);
-    mat.setColor3(
-      'uRefractionBackground',
-      underwaterRefractionBackgroundToRef(lighting, this.#refractionBackground),
-    );
   }
 
   /** Updates shader uniforms and streams/recycles chunks around `(focusX, focusZ)`. */

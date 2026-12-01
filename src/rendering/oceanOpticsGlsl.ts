@@ -21,6 +21,7 @@ export const OCEAN_OPTICS_UNIFORM_NAMES: readonly string[] = Object.freeze([
   'uOpticsParamsB', // (minAmbientFloor, waterlineFeatherM, ambientIntensity, airFogDensity)
   'uOpticsParamsC', // (timeS, causticsIntensity, sunIntensity, waterClipMode)
   'uOpticsSurfaceY', // (camSurfaceY, approxWavePhase, waveAmpScale, focusWaveY)
+  'uOpticsFarField', // colour of a bottomless water ray: what the pass shows where nothing is drawn
 ]);
 
 /**
@@ -40,6 +41,7 @@ uniform vec4 uOpticsParamsA; // (turbidity, ambientDecayM, chromaticShiftM, surf
 uniform vec4 uOpticsParamsB; // (minAmbientFloor, waterlineFeatherM, ambientIntensity, airFogDensity)
 uniform vec4 uOpticsParamsC; // (timeS, causticsIntensity, sunIntensity, waterClipMode)
 uniform vec4 uOpticsSurfaceY; // (camSurfaceY, timeS_unused, maxWaveHeight, unused)
+uniform vec3 uOpticsFarField;
 
 // Fast 3-swell analytical ocean height matching the dominant swells of DEFAULT_WAVE_COMPONENTS.
 // Keeps per-fragment waterline classification, refraction clipping and hull immersion coherent
@@ -183,6 +185,14 @@ vec3 opticsInScatterColor(float effDepth, vec3 rayDir) {
   return clamp(col, 0.0, 1.0);
 }
 
+// Composites a surface seen through water. The in-scattered medium converges to the far-field
+// colour as the path becomes opaque, so geometry too far or too deep to see dissolves into the
+// background (scene clear colour / refraction clear colour) instead of drawing a dark silhouette.
+vec3 opticsCompositeWater(vec3 colorRGB, vec3 transmittance, vec3 scatter) {
+  vec3 medium = mix(uOpticsFarField, scatter, transmittance);
+  return colorRGB * transmittance + medium * (1.0 - transmittance);
+}
+
 // Applies Beer-Lambert underwater transmittance + in-scattering + air haze to a shaded sRGB colour.
 vec3 opticsApplyMedium(vec3 colorRGB, vec3 worldPos, float surfaceY) {
   vec3 toFrag = worldPos - uOpticsCameraPos;
@@ -199,7 +209,7 @@ vec3 opticsApplyMedium(vec3 colorRGB, vec3 worldPos, float surfaceY) {
     vec3 transmittance = exp(-uOpticsExtinction * waterPath);
     float effDepth = mix(max(0.0, camDepth), max(0.0, objDepth), 0.42);
     vec3 scatter = opticsInScatterColor(effDepth, rayDir);
-    col = col * transmittance + scatter * (1.0 - transmittance);
+    col = opticsCompositeWater(col, transmittance, scatter);
   }
   if (airPath > 0.001) {
     float fogArg = airPath * uOpticsParamsB.w;
