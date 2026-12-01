@@ -307,11 +307,11 @@ export function stepTorpedoes(
     if (bestHit !== null && bestShipIndex >= 0) {
       const struck = currentShips[bestShipIndex];
       if (struck) {
-        const updatedShip = applyShipHit(struck, bestHit.localX);
-        if (currentShips === ships) currentShips = [...ships];
-        (currentShips as NavalShipState[])[bestShipIndex] = updatedShip;
         const impactPower =
           config.torpedoMinPowerFraction + (1 - config.torpedoMinPowerFraction) * powerFraction;
+        const updatedShip = applyShipHit(struck, bestHit.localX, undefined, impactPower, timeS);
+        if (currentShips === ships) currentShips = [...ships];
+        (currentShips as NavalShipState[])[bestShipIndex] = updatedShip;
         retainedImpacts.push({
           id: impactId++,
           timeS,

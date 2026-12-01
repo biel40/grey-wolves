@@ -1,5 +1,7 @@
+import type { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import type { Scene } from '@babylonjs/core/scene';
-import type { ImpactEvent, NavalShipState } from '../../simulation/types.ts';
+import { normalizeHeadingDeg, shortestHeadingDeltaDeg } from '../../simulation/math.ts';
+import type { ImpactEvent, NavalShipState, ShipClass } from '../../simulation/types.ts';
 import type { LightingConfig } from '../lighting.ts';
 import type { ExplosionOptions, NavalEffects } from '../naval/navalEffects.ts';
 import {
@@ -11,7 +13,13 @@ import {
 import { hashSeed, type SinkingPhase } from '../naval/sinkingController.ts';
 import type { Ocean } from '../ocean.ts';
 import type { QualityProfile } from '../quality.ts';
-import { MerchantMaterialSet, MerchantShip, type PreviewDamage } from './merchantShip.ts';
+import { DestroyerMaterialSet, DestroyerShip } from './destroyerShip.ts';
+import {
+  MerchantMaterialSet,
+  MerchantShip,
+  type NavalEntityView,
+  type PreviewDamage,
+} from './merchantShip.ts';
 import { ShipDebrisPool } from './shipDebris.ts';
 
 /** Dev sandbox overrides applied to the test vessel (the first ship). */
@@ -21,18 +29,50 @@ export interface NavalPreviewSettings {
   readonly variant: SinkingVariant | undefined;
 }
 
+interface ViewRecord {
+  readonly view: NavalEntityView;
+  readonly shipClass: ShipClass;
+  readonly generation: number;
+}
+
 /**
  * Reusable naval entity renderer: synchronizes Babylon ship views against
- * `SimulationSnapshot.ships`, sharing geometry and PBR materials per ship class, and turns
- * torpedo impacts into explosions (via `NavalEffects`) and hull damage on the struck view.
+ * `SimulationSnapshot.ships`, sharing geometry and PBR materials per ship class,
+ * smoothly interpolating moving hulls across fixed ticks, and turning torpedo
+ * impacts into explosions (via `NavalEffects`) and hull damage on the struck view.
  */
 export class NavalFleetRenderer {
   readonly #scene: Scene;
   readonly #naval: NavalEffects;
+  readonly #ocean: Ocean;
+  readonly #isHeadless: boolean;
   readonly #merchantMaterials: MerchantMaterialSet;
   readonly #debris: ShipDebrisPool;
-  readonly #views = new Map<string, MerchantShip>();
+  readonly #views = new Map<string, ViewRecord>();
   readonly #seenIds = new Set<string>();
+  readonly #prevById = new Map<string, NavalShipState>();
+  /** Reused mutable state object for allocation-free snapshot interpolation. */
+  readonly #interpPos = { x: 0, z: 0 };
+  readonly #interpShip: {
+    -readonly [K in keyof NavalShipState]: NavalShipState[K];
+  } = {
+    id: '',
+    name: '',
+    shipClass: 'merchantCargo',
+    positionM: { x: 0, z: 0 },
+    headingDeg: 0,
+    speedMps: 0,
+    hull: { halfBeamM: 1, halfLengthM: 1, draughtM: 1, freeboardM: 1 },
+    hitCount: 0,
+    maxHits: 1,
+    damageState: 'intact',
+    damageListDeg: 0,
+    damageSinkM: 0,
+    founderS: 60,
+    founderingS: 0,
+  };
+  #destroyerMaterials: DestroyerMaterialSet | null = null;
+  #quality: QualityProfile;
   #lighting: LightingConfig;
   #preview: NavalPreviewSettings | null = null;
   #lastDevExplosion: (ExplosionOptions & { localX: number; localZ: number }) | null = null;
@@ -49,6 +89,9 @@ export class NavalFleetRenderer {
   ) {
     this.#scene = scene;
     this.#naval = naval;
+    this.#ocean = ocean;
+    this.#isHeadless = isHeadless;
+    this.#quality = profile;
     this.#lighting = lighting;
     this.#merchantMaterials = new MerchantMaterialSet(scene, profile, isHeadless, ocean);
     this.#debris = new ShipDebrisPool(scene, this.#merchantMaterials, naval);
@@ -65,26 +108,33 @@ export class NavalFleetRenderer {
 
   /** Sinking presentation phase of a ship (null if unknown). */
   phaseOf(id: string): SinkingPhase | null {
-    return this.#views.get(id)?.phase ?? null;
+    return this.#views.get(id)?.view.phase ?? null;
+  }
+
+  /** Returns the rendered view for an entity id (diagnostics, tests). */
+  viewOf(id: string): NavalEntityView | null {
+    return this.#views.get(id)?.view ?? null;
   }
 
   setQuality(profile: QualityProfile): void {
     if (this.#disposed) return;
+    this.#quality = profile;
     this.#merchantMaterials.setQuality(profile);
+    this.#destroyerMaterials?.setQuality(profile);
     this.#debris.setQuality(profile);
-    for (const view of this.#views.values()) view.setQuality(profile);
+    for (const rec of this.#views.values()) rec.view.setQuality(profile);
   }
 
   applyLighting(lighting: LightingConfig): void {
     if (this.#disposed) return;
     this.#lighting = lighting;
-    for (const view of this.#views.values()) view.applyLighting(lighting);
+    for (const rec of this.#views.values()) rec.view.applyLighting(lighting);
   }
 
   /** Torpedo hit: explosion at the hull side, scar, fire source and a shudder of the hull. */
   notifyImpact(impact: ImpactEvent): void {
     if (this.#disposed) return;
-    const view = this.#views.get(impact.targetId);
+    const view = this.#views.get(impact.targetId)?.view;
     if (!view) return;
     const power = impact.powerFraction ?? 1;
     view.registerImpact(impact.localX, impact.localZ, impact.depthM, power);
@@ -101,39 +151,88 @@ export class NavalFleetRenderer {
     );
   }
 
-  /** Updates all naval vessels from the latest snapshot. Allocation-free in steady state. */
-  update(ships: readonly NavalShipState[], timeS: number, dtS: number): void {
+  /**
+   * Updates all naval vessels from the latest snapshot (with optional snapshot interpolation
+   * for smooth motion at high refresh rates). Allocation-free in steady state.
+   */
+  update(
+    ships: readonly NavalShipState[],
+    timeS: number,
+    dtS: number,
+    previousShips?: readonly NavalShipState[],
+    alpha = 1,
+    cameraPos?: Vector3,
+  ): void {
     if (this.#disposed) return;
     this.#seenIds.clear();
+    this.#prevById.clear();
+    if (previousShips && alpha < 0.999) {
+      for (let i = 0; i < previousShips.length; i++) {
+        const p = previousShips[i];
+        if (p) this.#prevById.set(p.id, p);
+      }
+    }
 
     for (let i = 0; i < ships.length; i++) {
       const ship = ships[i];
       if (!ship) continue;
       this.#seenIds.add(ship.id);
-      let view = this.#views.get(ship.id);
-      if (!view) {
-        const meshName = this.#views.size === 0 ? 'merchantShip' : `merchantShip_${ship.id}`;
-        view = new MerchantShip(
-          this.#scene,
-          ship,
-          this.#merchantMaterials,
-          this.#lighting,
-          this.#naval,
-          profileForShipClass(ship.shipClass),
-          meshName,
-          undefined,
-          this.#debris,
-        );
-        this.#views.set(ship.id, view);
+      const gen = ship.spawnGeneration ?? 0;
+      let rec = this.#views.get(ship.id);
+      if (!rec || rec.shipClass !== ship.shipClass || rec.generation !== gen) {
+        if (rec) rec.view.dispose();
+        const view = this.#createView(ship);
+        rec = { view, shipClass: ship.shipClass, generation: gen };
+        this.#views.set(ship.id, rec);
       }
-      view.update(ship, timeS, dtS);
+
+      const prev = this.#prevById.get(ship.id);
+      if (
+        prev &&
+        prev !== ship &&
+        (prev.spawnGeneration ?? 0) === gen &&
+        (prev.positionM.x !== ship.positionM.x ||
+          prev.positionM.z !== ship.positionM.z ||
+          prev.headingDeg !== ship.headingDeg)
+      ) {
+        this.#interpPos.x = prev.positionM.x + (ship.positionM.x - prev.positionM.x) * alpha;
+        this.#interpPos.z = prev.positionM.z + (ship.positionM.z - prev.positionM.z) * alpha;
+        const headingDeg = normalizeHeadingDeg(
+          prev.headingDeg + shortestHeadingDeltaDeg(prev.headingDeg, ship.headingDeg) * alpha,
+        );
+        const speedMps = prev.speedMps + (ship.speedMps - prev.speedMps) * alpha;
+        const rudderAngle =
+          (prev.rudderAngle ?? 0) + ((ship.rudderAngle ?? 0) - (prev.rudderAngle ?? 0)) * alpha;
+        const turnHeelDeg =
+          (prev.turnHeelDeg ?? 0) + ((ship.turnHeelDeg ?? 0) - (prev.turnHeelDeg ?? 0)) * alpha;
+        const interp = this.#interpShip;
+        interp.id = ship.id;
+        interp.name = ship.name;
+        interp.shipClass = ship.shipClass;
+        interp.positionM = this.#interpPos;
+        interp.headingDeg = headingDeg;
+        interp.speedMps = speedMps;
+        interp.hull = ship.hull;
+        interp.hitCount = ship.hitCount;
+        interp.maxHits = ship.maxHits;
+        interp.damageState = ship.damageState;
+        interp.damageListDeg = ship.damageListDeg;
+        interp.damageSinkM = ship.damageSinkM;
+        interp.founderS = ship.founderS;
+        interp.founderingS = ship.founderingS;
+        interp.rudderAngle = rudderAngle;
+        interp.turnHeelDeg = turnHeelDeg;
+        rec.view.update(interp, timeS, dtS, cameraPos);
+      } else {
+        rec.view.update(ship, timeS, dtS, cameraPos);
+      }
     }
     this.#debris.update(timeS, dtS);
 
     // Dispose views for any ships removed from the simulation.
-    for (const [id, view] of this.#views) {
+    for (const [id, rec] of this.#views) {
       if (!this.#seenIds.has(id)) {
-        view.dispose();
+        rec.view.dispose();
         this.#views.delete(id);
       }
     }
@@ -142,8 +241,8 @@ export class NavalFleetRenderer {
   // --- dev sandbox (cosmetic only: gameplay state is never touched) ------------------------
 
   /** Test vessel: the first ship (null before the first update). */
-  get testVessel(): MerchantShip | null {
-    return this.#views.values().next().value ?? null;
+  get testVessel(): NavalEntityView | null {
+    return this.#views.values().next().value?.view ?? null;
   }
 
   /** Applies a presentation profile and sinking variant to the test vessel and resets it. */
@@ -233,14 +332,54 @@ export class NavalFleetRenderer {
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
-    for (const view of this.#views.values()) view.dispose();
+    for (const rec of this.#views.values()) rec.view.dispose();
     this.#views.clear();
+    this.#prevById.clear();
     this.#debris.dispose();
     this.#merchantMaterials.dispose();
+    this.#destroyerMaterials?.dispose();
+    this.#destroyerMaterials = null;
+  }
+
+  #createView(ship: NavalShipState): NavalEntityView {
+    const profile = profileForShipClass(ship.shipClass);
+    if (ship.shipClass === 'gClassDestroyer') {
+      this.#destroyerMaterials ??= new DestroyerMaterialSet(
+        this.#scene,
+        this.#quality,
+        this.#isHeadless,
+        this.#ocean,
+      );
+      const meshName = this.#views.size === 0 ? 'destroyerShip' : `destroyerShip_${ship.id}`;
+      return new DestroyerShip(
+        this.#scene,
+        ship,
+        this.#destroyerMaterials,
+        this.#quality,
+        this.#lighting,
+        this.#naval,
+        profile,
+        meshName,
+        undefined,
+        this.#debris,
+      );
+    }
+    const meshName = this.#views.size === 0 ? 'merchantShip' : `merchantShip_${ship.id}`;
+    return new MerchantShip(
+      this.#scene,
+      ship,
+      this.#merchantMaterials,
+      this.#lighting,
+      this.#naval,
+      profile,
+      meshName,
+      undefined,
+      this.#debris,
+    );
   }
 
   #explosionAt(
-    view: MerchantShip,
+    view: NavalEntityView,
     x: number,
     z: number,
     localX: number,

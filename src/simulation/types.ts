@@ -1,6 +1,19 @@
 import type { BathymetryConfig } from './bathymetry.ts';
+import type { NavalGroupState } from './navalGroups.ts';
 import type { SubmarinePressureState } from './pressure.ts';
 import type { SeabedContactState } from './seabedCollision.ts';
+import type {
+  VesselAiState,
+  VesselAiStateData,
+  VesselIntelEvent,
+  VesselWaypoint,
+} from './vesselAi.ts';
+import type { VesselAffiliation, VesselFaction, VesselRole } from './vesselClasses.ts';
+import type {
+  PerceptionDifficultyId,
+  VesselPerceptionConfig,
+  VesselPerceptionState,
+} from './vesselPerception.ts';
 
 /**
  * Simulation contracts (brief section 04).
@@ -86,8 +99,8 @@ export interface DiveDynamics {
   readonly planeAngle: number;
 }
 
-/** Reusable ship archetypes for static targets and future naval traffic. */
-export type ShipClass = 'merchantCargo';
+/** Reusable ship archetypes for merchant traffic and hostile naval warships. */
+export type ShipClass = 'merchantCargo' | 'gClassDestroyer';
 
 /**
  * Gameplay damage states for surface vessels. `heavilyDamaged` is mortal: the ship founders
@@ -127,8 +140,45 @@ export interface NavalShipState {
   readonly founderS: number;
   /** Seconds since mortal damage (0 before; reaches `founderS` when sunk). */
   readonly founderingS: number;
-  /** Gross register tonnage (GRT) used for patrol summary and Game Over reporting. */
+  /** Gross register tonnage (GRT) or standard displacement used for reporting. */
   readonly tonnageGrt?: number;
+  /** Historical service faction (data-driven from vessel class or scenario override). */
+  readonly faction?: VesselFaction;
+  /** Tactical affiliation relative to the player submarine. */
+  readonly affiliation?: VesselAffiliation;
+  /** Operational naval role (merchant, destroyer, corvette, frigate, etc.). */
+  readonly role?: VesselRole;
+  /** Normalized structural hull integrity in [0, 1] (1 = intact, 0 = mortally damaged/sunk). */
+  readonly integrity?: number;
+  /** Current ordered compass heading for manoeuvring surface vessels, deg [0, 360). */
+  readonly targetHeadingDeg?: number;
+  /** Current ordered ahead speed for manoeuvring surface vessels, m/s. */
+  readonly targetSpeedMps?: number;
+  /** Smoothed rudder deflection in [-1, 1] (positive = turning starboard) for visual animation. */
+  readonly rudderAngle?: number;
+  /** Smoothed outward roll angle from turning, degrees (positive = starboard down). */
+  readonly turnHeelDeg?: number;
+  /** Autonomous AI state machine & patrol route (present on AI-controlled vessels). */
+  readonly ai?: VesselAiStateData;
+  /** Abstract game-balanced perception state & uncertain contact estimate (when sensors enabled). */
+  readonly perception?: VesselPerceptionState;
+  /** Monotonic lifecycle generation incremented on respawn so renderers dispose & rebuild cleanly. */
+  readonly spawnGeneration?: number;
+  /** Naval group (convoy / escort group) this vessel currently sails with, if any. */
+  readonly groupId?: string;
+  /** Seconds since the vessel became `sunk`; it is removed after `wreckRetentionS`. */
+  readonly wreckAgeS?: number;
+}
+
+/** Sunk vessel removed from `SimulationSnapshot.ships`, kept for tallies and reports. */
+export interface WreckRecord {
+  readonly id: string;
+  readonly name: string;
+  readonly shipClass: ShipClass;
+  readonly tonnageGrt: number;
+  readonly hitCount: number;
+  /** Simulated time at which the wreck was removed, s. */
+  readonly removedAtS: number;
 }
 
 /** Historical WWII German 533 mm torpedo propulsion variants (visual wake differentiation). */
@@ -180,7 +230,40 @@ export type Command =
   | { readonly type: 'toggleTorpedoDoor' }
   | { readonly type: 'launchTorpedo' }
   | { readonly type: 'launchSternTorpedo' }
-  | { readonly type: 'pause'; readonly paused: boolean };
+  | { readonly type: 'pause'; readonly paused: boolean }
+  | {
+      readonly type: 'debugSetVessel';
+      readonly shipId: string;
+      readonly targetSpeedMps?: number;
+      readonly targetHeadingDeg?: number;
+      readonly integrity?: number;
+      readonly aiState?: VesselAiState;
+      readonly waypoints?: readonly VesselWaypoint[];
+      readonly loop?: boolean;
+    }
+  | {
+      readonly type: 'debugDamageVessel';
+      readonly shipId: string;
+      readonly localX?: number;
+      readonly localZ?: number;
+      readonly depthM?: number;
+      readonly powerFraction?: number;
+    }
+  | { readonly type: 'debugRespawnVessel'; readonly ship: NavalShipState }
+  | { readonly type: 'debugRemoveVessel'; readonly shipId: string }
+  | {
+      /** Delivers a non-omniscient gameplay intelligence event to a specific naval vessel. */
+      readonly type: 'injectVesselEvent';
+      readonly shipId: string;
+      readonly event: VesselIntelEvent;
+    }
+  | {
+      /** Updates runtime perception difficulty, visibility or enabled flag deterministically. */
+      readonly type: 'setPerceptionConfig';
+      readonly enabled?: boolean;
+      readonly difficulty?: PerceptionDifficultyId;
+      readonly visibilityFactor?: number;
+    };
 
 export type CommandType = Command['type'];
 
@@ -209,4 +292,10 @@ export interface SimulationSnapshot {
   readonly bathymetry?: BathymetryConfig;
   /** Cumulative patrol statistics (max depth, distance travelled). */
   readonly patrol?: PatrolStats;
+  /** Active abstract enemy perception configuration (difficulty, visibility, enabled). */
+  readonly perception?: VesselPerceptionConfig;
+  /** Convoys and escort groups, including dissolved (inert) ones. */
+  readonly groups?: readonly NavalGroupState[];
+  /** Sunk vessels already removed from `ships`. */
+  readonly wrecks?: readonly WreckRecord[];
 }

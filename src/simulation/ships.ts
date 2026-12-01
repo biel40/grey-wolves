@@ -1,14 +1,44 @@
-import { DEFAULT_SHIP_DAMAGE_CONFIG, type ShipDamageConfig } from './config.ts';
+import {
+  DEFAULT_SHIP_DAMAGE_CONFIG,
+  type NavalGroupConfig,
+  type ShipDamageConfig,
+} from './config.ts';
+import {
+  applyAvoidance,
+  computeAvoidance,
+  keepsStation,
+  stationKeepingOrders,
+  type FormationGuidance,
+} from './formationSteering.ts';
 import { DEG_TO_RAD, clamp, normalizeHeadingDeg } from './math.ts';
-import type { NavalShipState, ShipCollisionHull, ShipDamageState, Vec2 } from './types.ts';
+import type { NavalShipState, ShipClass, ShipDamageState, Vec2, WreckRecord } from './types.ts';
+import {
+  createVesselAiState,
+  recordDirectAiTransition,
+  resolveDamageAiState,
+  sanitizeWaypoints,
+  stepVesselAi,
+  type VesselAiController,
+  type VesselAiState,
+  type VesselIntelEvent,
+  type VesselWaypoint,
+} from './vesselAi.ts';
+import {
+  affiliationForFaction,
+  G_CLASS_DESTROYER_HULL,
+  getVesselClassConfig,
+  MERCHANT_CARGO_HULL,
+  type VesselFaction,
+} from './vesselClasses.ts';
+import {
+  applyIntelEventToKnowledge,
+  EMPTY_VESSEL_KNOWLEDGE,
+  type VesselTransitionReason,
+} from './vesselEvents.ts';
+import { ZERO_VESSEL_COOLDOWNS, type VesselFsmCallbacks } from './vesselFsm.ts';
+import { stepVesselNavigation } from './vesselNavigation.ts';
 
-/** Standard WWII ~5,500 GRT Atlantic merchant freighter collision envelope. */
-export const MERCHANT_CARGO_HULL: ShipCollisionHull = Object.freeze({
-  halfBeamM: 8.4,
-  halfLengthM: 59.0,
-  draughtM: 7.2,
-  freeboardM: 4.8,
-});
+export { G_CLASS_DESTROYER_HULL, MERCHANT_CARGO_HULL };
 
 export interface MerchantShipInit {
   readonly id?: string;
@@ -21,27 +51,196 @@ export interface MerchantShipInit {
   readonly founderS?: number;
   /** Gross register tonnage (GRT), default 5,500 GRT for a WWII Atlantic freighter. */
   readonly tonnageGrt?: number;
+  /** Optional autonomous patrol waypoints (omitted = static/constant-course merchant). */
+  readonly waypoints?: readonly VesselWaypoint[];
+  readonly loopPatrol?: boolean;
 }
 
-/** Creates a reusable static (or moving) WWII merchant cargo ship entity. */
+export interface NavalVesselInit {
+  readonly id?: string;
+  readonly name?: string;
+  readonly shipClass: ShipClass;
+  readonly faction?: VesselFaction;
+  readonly positionM: Vec2;
+  readonly headingDeg?: number;
+  readonly speedMps?: number;
+  readonly maxHits?: number;
+  readonly founderS?: number;
+  readonly tonnageGrt?: number;
+  readonly initialIntegrity?: number;
+  readonly initialAiState?: VesselAiState;
+  readonly waypoints?: readonly VesselWaypoint[];
+  readonly loopPatrol?: boolean;
+  /** Enable autonomous AI/navigation controller (default true for warships, false for static merchants). */
+  readonly autonomous?: boolean;
+  readonly spawnGeneration?: number;
+}
+
+export interface DestroyerInit {
+  readonly id?: string;
+  readonly name?: string;
+  readonly positionM: Vec2;
+  readonly headingDeg?: number;
+  readonly speedMps?: number;
+  readonly maxHits?: number;
+  readonly founderS?: number;
+  readonly initialIntegrity?: number;
+  readonly initialAiState?: VesselAiState;
+  readonly waypoints?: readonly VesselWaypoint[];
+  readonly loopPatrol?: boolean;
+  readonly spawnGeneration?: number;
+}
+
+export interface ShipDebugPatch {
+  readonly targetSpeedMps?: number;
+  readonly targetHeadingDeg?: number;
+  readonly integrity?: number;
+  readonly aiState?: VesselAiState;
+  readonly waypoints?: readonly VesselWaypoint[];
+  readonly loop?: boolean;
+}
+
+export interface StepShipsOptions {
+  readonly timeS?: number;
+  readonly eventsByShipId?: ReadonlyMap<string, readonly VesselIntelEvent[]>;
+  readonly aiController?: VesselAiController;
+  readonly callbacks?: VesselFsmCallbacks;
+  /** Per-member station orders from the naval group layer (keyed by ship id). */
+  readonly formation?: ReadonlyMap<string, FormationGuidance>;
+  /** Enables station keeping and collision avoidance between autonomous vessels. */
+  readonly groupConfig?: NavalGroupConfig;
+}
+
+/** Generic data-driven factory for any surface naval vessel registered in `VESSEL_CLASS_REGISTRY`. */
+export function createNavalVessel(init: NavalVesselInit): NavalShipState {
+  const cls = getVesselClassConfig(init.shipClass);
+  const faction = init.faction ?? cls.faction;
+  const affiliation = affiliationForFaction(faction);
+  const maxHits = Math.max(1, Math.round(init.maxHits ?? cls.damage.maxHits));
+  const headingDeg = normalizeHeadingDeg(init.headingDeg ?? 0);
+  const waypoints = sanitizeWaypoints(init.waypoints);
+  const autonomous = init.autonomous ?? (cls.role !== 'merchant' || waypoints.length > 0);
+  const defaultSpeed =
+    autonomous && (init.initialAiState ?? (waypoints.length > 0 ? 'PATROL' : 'IDLE')) === 'PATROL'
+      ? cls.navigation.cruiseSpeedMps
+      : 0;
+  const speedMps = clamp(init.speedMps ?? defaultSpeed, 0, cls.navigation.maxSpeedMps);
+  const integrity = clamp(init.initialIntegrity ?? 1, 0, 1);
+  const founderS = validFounderS(
+    init.founderS,
+    DEFAULT_SHIP_DAMAGE_CONFIG.founderS[init.shipClass],
+  );
+  const damageState: ShipDamageState =
+    integrity <= 0 ? 'heavilyDamaged' : integrity < 1 ? 'damaged' : 'intact';
+
+  const ai = autonomous
+    ? createVesselAiState({
+        ...(init.initialAiState ? { initialState: init.initialAiState } : {}),
+        headingDeg,
+        speedMps,
+        waypoints,
+        loop: init.loopPatrol ?? true,
+      })
+    : undefined;
+
+  const resolvedAi = ai
+    ? Object.freeze({
+        ...ai,
+        state: resolveDamageAiState(
+          damageState,
+          integrity,
+          cls.damage.disabledIntegrityThreshold,
+          ai.state,
+        ),
+      })
+    : undefined;
+
+  return Object.freeze({
+    id: init.id ?? `${cls.role}-1`,
+    name: init.name ?? cls.defaultName,
+    shipClass: init.shipClass,
+    faction,
+    affiliation,
+    role: cls.role,
+    positionM: Object.freeze({ x: init.positionM.x, z: init.positionM.z }),
+    headingDeg,
+    speedMps,
+    hull: cls.hull,
+    hitCount: damageState === 'heavilyDamaged' ? maxHits : damageState === 'damaged' ? 1 : 0,
+    maxHits,
+    integrity,
+    damageState,
+    damageListDeg: 0,
+    damageSinkM: 0,
+    founderS,
+    founderingS: 0,
+    tonnageGrt: Math.max(0, Math.round(init.tonnageGrt ?? cls.tonnageGrt)),
+    targetHeadingDeg: headingDeg,
+    targetSpeedMps: speedMps,
+    rudderAngle: 0,
+    turnHeelDeg: 0,
+    ...(resolvedAi ? { ai: resolvedAi } : {}),
+    ...(init.spawnGeneration !== undefined ? { spawnGeneration: init.spawnGeneration } : {}),
+  });
+}
+
+/** Creates a reusable static (or optionally autonomous) WWII merchant cargo ship entity. */
 export function createMerchantShip(init: MerchantShipInit): NavalShipState {
   const maxHits = Math.max(1, Math.round(init.maxHits ?? 2));
+  const headingDeg = normalizeHeadingDeg(init.headingDeg ?? 15);
+  const speedMps = Math.max(0, init.speedMps ?? 0);
+  const waypoints = sanitizeWaypoints(init.waypoints);
+  const ai =
+    waypoints.length > 0
+      ? createVesselAiState({
+          headingDeg,
+          speedMps:
+            init.speedMps ?? getVesselClassConfig('merchantCargo').navigation.cruiseSpeedMps,
+          waypoints,
+          loop: init.loopPatrol ?? true,
+        })
+      : undefined;
   return Object.freeze({
     id: init.id ?? 'merchant-1',
     name: init.name ?? 'SS Northwood',
     shipClass: 'merchantCargo',
+    faction: 'alliedMerchant',
+    affiliation: 'hostile',
+    role: 'merchant',
     positionM: Object.freeze({ x: init.positionM.x, z: init.positionM.z }),
-    headingDeg: normalizeHeadingDeg(init.headingDeg ?? 15),
-    speedMps: Math.max(0, init.speedMps ?? 0),
+    headingDeg,
+    speedMps,
     hull: MERCHANT_CARGO_HULL,
     hitCount: 0,
     maxHits,
+    integrity: 1,
     damageState: 'intact',
     damageListDeg: 0,
     damageSinkM: 0,
     founderS: validFounderS(init.founderS, DEFAULT_SHIP_DAMAGE_CONFIG.founderS.merchantCargo),
     founderingS: 0,
     tonnageGrt: Math.max(0, Math.round(init.tonnageGrt ?? 5500)),
+    ...(ai ? { ai, targetHeadingDeg: headingDeg, targetSpeedMps: ai.targetSpeedMps } : {}),
+  });
+}
+
+/** Creates a Royal Navy G-class destroyer entity (e.g. HMS Griffin H31). */
+export function createGClassDestroyer(init: DestroyerInit): NavalShipState {
+  return createNavalVessel({
+    id: init.id ?? 'destroyer-1',
+    name: init.name ?? 'HMS Griffin (H31)',
+    shipClass: 'gClassDestroyer',
+    positionM: init.positionM,
+    headingDeg: init.headingDeg ?? 0,
+    ...(init.speedMps !== undefined ? { speedMps: init.speedMps } : {}),
+    ...(init.maxHits !== undefined ? { maxHits: init.maxHits } : {}),
+    ...(init.founderS !== undefined ? { founderS: init.founderS } : {}),
+    ...(init.initialIntegrity !== undefined ? { initialIntegrity: init.initialIntegrity } : {}),
+    ...(init.initialAiState !== undefined ? { initialAiState: init.initialAiState } : {}),
+    ...(init.waypoints !== undefined ? { waypoints: init.waypoints } : {}),
+    ...(init.loopPatrol !== undefined ? { loopPatrol: init.loopPatrol } : {}),
+    ...(init.spawnGeneration !== undefined ? { spawnGeneration: init.spawnGeneration } : {}),
+    autonomous: true,
   });
 }
 
@@ -50,34 +249,99 @@ function validFounderS(value: number | undefined, fallback: number): number {
 }
 
 export function sanitizeShip(ship: NavalShipState): NavalShipState {
+  const cls = getVesselClassConfig(ship.shipClass);
   const maxHits = Math.max(1, Math.round(ship.maxHits));
   const hitCount = clamp(Math.round(ship.hitCount), 0, maxHits);
   const founderS = validFounderS(
     ship.founderS,
     DEFAULT_SHIP_DAMAGE_CONFIG.founderS[ship.shipClass],
   );
-  const classified = classifyDamageState(hitCount, maxHits);
   const sunk = ship.damageState === 'sunk';
+  const defaultIntegrity = sunk ? 0 : clamp(1 - hitCount / maxHits, 0, 1);
+  const integrity =
+    ship.integrity !== undefined && Number.isFinite(ship.integrity)
+      ? sunk
+        ? 0
+        : clamp(ship.integrity, 0, 1)
+      : defaultIntegrity;
+  const classified: ShipDamageState =
+    integrity <= 0
+      ? 'heavilyDamaged'
+      : ship.integrity !== undefined && integrity < 1
+        ? 'damaged'
+        : classifyDamageState(hitCount, maxHits);
   const founderingS =
     classified === 'heavilyDamaged' || sunk
       ? sunk
         ? founderS
         : clamp(Number.isFinite(ship.founderingS) ? ship.founderingS : 0, 0, founderS)
       : 0;
+  const damageState: ShipDamageState = sunk || founderingS >= founderS ? 'sunk' : classified;
+  const headingDeg = normalizeHeadingDeg(Number.isFinite(ship.headingDeg) ? ship.headingDeg : 0);
+  const speedMps =
+    damageState === 'sunk' ? 0 : Number.isFinite(ship.speedMps) ? Math.max(0, ship.speedMps) : 0;
+
+  const faction = ship.faction ?? cls.faction;
+  const affiliation = ship.affiliation ?? affiliationForFaction(faction);
+  const role = ship.role ?? cls.role;
+
+  let ai = ship.ai;
+  if (ai) {
+    const waypoints = sanitizeWaypoints(ai.patrol?.waypoints);
+    const patrol =
+      waypoints.length > 0
+        ? {
+            waypoints,
+            loop: ai.patrol?.loop ?? true,
+            currentIndex: clamp(Math.floor(ai.patrol?.currentIndex ?? 0), 0, waypoints.length - 1),
+          }
+        : undefined;
+    const state = resolveDamageAiState(
+      damageState,
+      integrity,
+      cls.damage.disabledIntegrityThreshold,
+      ai.state,
+    );
+    ai = {
+      state,
+      stateTimeS: Number.isFinite(ai.stateTimeS) ? Math.max(0, ai.stateTimeS) : 0,
+      ...(patrol ? { patrol } : {}),
+      targetHeadingDeg: normalizeHeadingDeg(
+        Number.isFinite(ai.targetHeadingDeg) ? ai.targetHeadingDeg : headingDeg,
+      ),
+      targetSpeedMps: Number.isFinite(ai.targetSpeedMps)
+        ? clamp(ai.targetSpeedMps, 0, cls.navigation.maxSpeedMps)
+        : speedMps,
+      knowledge: ai.knowledge ?? EMPTY_VESSEL_KNOWLEDGE,
+      cooldowns: ai.cooldowns ?? ZERO_VESSEL_COOLDOWNS,
+      ...(ai.search ? { search: ai.search } : {}),
+      transitionHistory: ai.transitionHistory ?? [],
+      nextTransitionId:
+        Number.isFinite(ai.nextTransitionId) && ai.nextTransitionId >= 1
+          ? Math.floor(ai.nextTransitionId)
+          : 1,
+      lastLifecycleEvents: ai.lastLifecycleEvents ?? [],
+    };
+  }
+
   return {
     id: ship.id,
     name: ship.name,
     shipClass: ship.shipClass,
+    faction,
+    affiliation,
+    role,
     positionM: {
       x: Number.isFinite(ship.positionM.x) ? ship.positionM.x : 0,
       z: Number.isFinite(ship.positionM.z) ? ship.positionM.z : 0,
     },
-    headingDeg: normalizeHeadingDeg(Number.isFinite(ship.headingDeg) ? ship.headingDeg : 0),
-    speedMps: sunk ? 0 : Number.isFinite(ship.speedMps) ? Math.max(0, ship.speedMps) : 0,
+    headingDeg,
+    speedMps,
     hull: ship.hull,
     hitCount,
     maxHits,
-    damageState: sunk || founderingS >= founderS ? 'sunk' : classified,
+    integrity,
+    damageState,
     damageListDeg: Number.isFinite(ship.damageListDeg) ? ship.damageListDeg : 0,
     damageSinkM: Number.isFinite(ship.damageSinkM) ? Math.max(0, ship.damageSinkM) : 0,
     founderS,
@@ -85,7 +349,40 @@ export function sanitizeShip(ship: NavalShipState): NavalShipState {
     tonnageGrt:
       ship.tonnageGrt !== undefined && Number.isFinite(ship.tonnageGrt)
         ? Math.max(0, Math.round(ship.tonnageGrt))
-        : 5500,
+        : cls.tonnageGrt,
+    ...(ship.targetHeadingDeg !== undefined && Number.isFinite(ship.targetHeadingDeg)
+      ? { targetHeadingDeg: normalizeHeadingDeg(ship.targetHeadingDeg) }
+      : ai
+        ? { targetHeadingDeg: ai.targetHeadingDeg }
+        : {}),
+    ...(ship.targetSpeedMps !== undefined && Number.isFinite(ship.targetSpeedMps)
+      ? { targetSpeedMps: clamp(ship.targetSpeedMps, 0, cls.navigation.maxSpeedMps) }
+      : ai
+        ? { targetSpeedMps: ai.targetSpeedMps }
+        : {}),
+    ...(ship.rudderAngle !== undefined && Number.isFinite(ship.rudderAngle)
+      ? { rudderAngle: clamp(ship.rudderAngle, -1, 1) }
+      : ai
+        ? { rudderAngle: 0 }
+        : {}),
+    ...(ship.turnHeelDeg !== undefined && Number.isFinite(ship.turnHeelDeg)
+      ? {
+          turnHeelDeg: clamp(
+            ship.turnHeelDeg,
+            -cls.navigation.maxHeelDeg,
+            cls.navigation.maxHeelDeg,
+          ),
+        }
+      : ai
+        ? { turnHeelDeg: 0 }
+        : {}),
+    ...(ai ? { ai } : {}),
+    ...(ship.perception ? { perception: ship.perception } : {}),
+    ...(ship.spawnGeneration !== undefined ? { spawnGeneration: ship.spawnGeneration } : {}),
+    ...(ship.groupId !== undefined ? { groupId: ship.groupId } : {}),
+    ...(sunk && ship.wreckAgeS !== undefined && Number.isFinite(ship.wreckAgeS)
+      ? { wreckAgeS: Math.max(0, ship.wreckAgeS) }
+      : {}),
   };
 }
 
@@ -96,58 +393,445 @@ export function classifyDamageState(hitCount: number, maxHits: number): ShipDama
 }
 
 /**
- * Applies a torpedo hit to a naval entity, updating its damage state, list and sinkage.
- * A hit on a foundering ship cuts its remaining afloat time; a sunk ship is unaffected.
+ * Applies a torpedo hit to a naval entity, updating its integrity, damage state, AI state,
+ * transition history, list and sinkage. A hit on a foundering ship cuts its remaining afloat
+ * time; a sunk ship is unaffected.
  */
 export function applyShipHit(
   ship: NavalShipState,
   localImpactX: number,
   config: ShipDamageConfig = DEFAULT_SHIP_DAMAGE_CONFIG,
+  powerFraction = 1,
+  timeS = 0,
 ): NavalShipState {
   if (ship.damageState === 'sunk') return ship;
+  const cls = getVesselClassConfig(ship.shipClass);
+  const cut =
+    ship.shipClass === 'merchantCargo' ? config.extraHitFounderCut : cls.damage.extraHitFounderCut;
+
   if (ship.damageState === 'heavilyDamaged') {
     const remaining = Math.max(0, ship.founderS - ship.founderingS);
+    const nextAi = ship.ai
+      ? recordDirectAiTransition(
+          ship.ai,
+          'SINKING',
+          timeS,
+          'damageSinking',
+          cls.fsm.maxTransitionHistory,
+          'damageImpact',
+        )
+      : undefined;
     return {
       ...ship,
       hitCount: ship.hitCount + 1,
-      founderingS: ship.founderingS + remaining * clamp(config.extraHitFounderCut, 0, 1),
+      integrity: 0,
+      founderingS: ship.founderingS + remaining * clamp(cut, 0, 1),
+      ...(nextAi ? { ai: nextAi, targetSpeedMps: 0 } : {}),
     };
   }
+
   const hitCount = ship.hitCount + 1;
-  const damageState = classifyDamageState(hitCount, ship.maxHits);
+  const currentIntegrity =
+    ship.integrity !== undefined ? ship.integrity : clamp(1 - ship.hitCount / ship.maxHits, 0, 1);
+  const power = clamp(Number.isFinite(powerFraction) ? powerFraction : 1, 0.2, 1.5);
+  const hitDamage =
+    ship.shipClass === 'merchantCargo' ? 1 / ship.maxHits : cls.damage.torpedoHitDamage * power;
+  const integrity = hitCount >= ship.maxHits ? 0 : clamp(currentIntegrity - hitDamage, 0, 1);
+  const damageState: ShipDamageState =
+    integrity <= 0 ? 'heavilyDamaged' : classifyDamageState(hitCount, ship.maxHits);
+
   const sideSign = localImpactX >= 0 ? 1 : -1;
-  const severity = clamp(hitCount / ship.maxHits, 0, 1.5);
-  const damageListDeg = sideSign * clamp(5.5 + severity * 7.5, 0, 16);
-  const damageSinkM = clamp(0.9 + severity * 1.6, 0, 3.2);
+  const severity = clamp(Math.max(hitCount / ship.maxHits, 1 - integrity), 0, 1.5);
+  const damageListDeg = sideSign * clamp(5.5 + severity * 7.5, 0, cls.damage.maxDamageListDeg);
+  const damageSinkM = clamp(0.9 + severity * 1.6, 0, cls.damage.maxDamageSinkM);
+
+  let nextAi = ship.ai;
+  if (nextAi) {
+    const nextState = resolveDamageAiState(
+      damageState,
+      integrity,
+      cls.damage.disabledIntegrityThreshold,
+      nextAi.state,
+    );
+    if (nextState !== nextAi.state) {
+      const reason: VesselTransitionReason =
+        nextState === 'DESTROYED'
+          ? 'vesselDestroyed'
+          : nextState === 'SINKING'
+            ? 'damageSinking'
+            : 'damageDisabled';
+      nextAi = recordDirectAiTransition(
+        nextAi,
+        nextState,
+        timeS,
+        reason,
+        cls.fsm.maxTransitionHistory,
+        'damageImpact',
+      );
+    } else if (nextState !== 'DISABLED' && nextState !== 'SINKING' && nextState !== 'DESTROYED') {
+      // Non-disabling impact alerts the crew toward the struck side (zero omniscient player lookup).
+      const struckBearingDeg = normalizeHeadingDeg(ship.headingDeg + (sideSign > 0 ? 90 : -90));
+      const nextKnowledge = applyIntelEventToKnowledge(
+        nextAi.knowledge ?? EMPTY_VESSEL_KNOWLEDGE,
+        {
+          kind: 'damageImpact',
+          bearingDeg: struckBearingDeg,
+          estimatedRangeM: cls.fsm.defaultBearingRangeM,
+          source: 'hullDamage',
+        },
+        ship.positionM,
+        timeS,
+        cls.fsm.defaultBearingRangeM,
+      );
+      nextAi = { ...nextAi, knowledge: nextKnowledge };
+      if (
+        nextAi.state === 'IDLE' ||
+        nextAi.state === 'PATROL' ||
+        nextAi.state === 'RETURN_TO_PATROL'
+      ) {
+        nextAi = recordDirectAiTransition(
+          nextAi,
+          'ALERT',
+          timeS,
+          'intelAlert',
+          cls.fsm.maxTransitionHistory,
+          'damageImpact',
+        );
+      }
+    }
+  }
+
   return {
     ...ship,
     hitCount,
+    integrity,
     damageState,
     damageListDeg,
     damageSinkM,
+    ...(nextAi ? { ai: nextAi, targetSpeedMps: nextAi.targetSpeedMps } : {}),
   };
 }
 
 /**
- * Advances surface ships: moving ships keep their course and speed; mortally damaged ships
- * founder and become `sunk` (stopped, no longer a target) once `founderS` has elapsed.
+ * Applies development-only debug mutations (speed, heading, integrity, AI state, waypoints)
+ * while keeping damage state, foundering and AI FSM invariants consistent.
+ */
+export function applyShipDebugPatch(
+  ship: NavalShipState,
+  patch: ShipDebugPatch,
+  timeS = 0,
+): NavalShipState {
+  const cls = getVesselClassConfig(ship.shipClass);
+  let integrity =
+    patch.integrity !== undefined && Number.isFinite(patch.integrity)
+      ? clamp(patch.integrity, 0, 1)
+      : (ship.integrity ?? clamp(1 - ship.hitCount / ship.maxHits, 0, 1));
+  let damageState = ship.damageState;
+  let founderingS = ship.founderingS;
+  let hitCount = ship.hitCount;
+  let damageListDeg = ship.damageListDeg;
+  let damageSinkM = ship.damageSinkM;
+  let speedMps = ship.speedMps;
+
+  // Apply explicit AI state override first when it implies a lifecycle state.
+  let requestedAiState = patch.aiState;
+  if (requestedAiState === 'DESTROYED') {
+    integrity = 0;
+    damageState = 'sunk';
+    founderingS = ship.founderS;
+    hitCount = Math.max(hitCount, ship.maxHits);
+    speedMps = 0;
+    if (damageListDeg === 0) damageListDeg = 12;
+    if (damageSinkM === 0) damageSinkM = 2.0;
+  } else if (requestedAiState === 'SINKING') {
+    integrity = 0;
+    damageState = 'heavilyDamaged';
+    if (founderingS >= ship.founderS) founderingS = 0;
+    hitCount = Math.max(hitCount, ship.maxHits);
+    if (damageListDeg === 0) damageListDeg = 11;
+    if (damageSinkM === 0) damageSinkM = 1.9;
+  } else if (requestedAiState === 'DISABLED') {
+    const cap =
+      cls.damage.disabledIntegrityThreshold > 0
+        ? Math.max(0.05, cls.damage.disabledIntegrityThreshold * 0.7)
+        : 0.25;
+    integrity = Math.min(integrity, cap);
+    damageState = 'damaged';
+    founderingS = 0;
+    hitCount = Math.max(1, Math.min(ship.maxHits - 1, hitCount));
+    if (damageListDeg === 0) damageListDeg = 7.5;
+    if (damageSinkM === 0) damageSinkM = 1.1;
+  } else if (requestedAiState !== undefined) {
+    // Operational state override repairs hull integrity above disabled threshold when needed.
+    const minOperational = Math.max(0.5, cls.damage.disabledIntegrityThreshold + 0.25);
+    if (
+      patch.integrity === undefined &&
+      (damageState === 'heavilyDamaged' ||
+        damageState === 'sunk' ||
+        integrity <= cls.damage.disabledIntegrityThreshold)
+    ) {
+      integrity = Math.max(integrity, minOperational);
+    }
+    if (integrity > 0 && (damageState === 'heavilyDamaged' || damageState === 'sunk')) {
+      damageState = integrity >= 0.999 ? 'intact' : 'damaged';
+      founderingS = 0;
+      hitCount = integrity >= 0.999 ? 0 : 1;
+    }
+  }
+
+  // Reconcile explicit integrity slider changes with damage state and AI state.
+  if (patch.integrity !== undefined && Number.isFinite(patch.integrity)) {
+    if (integrity <= 0) {
+      if (damageState !== 'sunk') {
+        damageState = 'heavilyDamaged';
+        hitCount = Math.max(hitCount, ship.maxHits);
+        if (damageListDeg === 0) damageListDeg = 11;
+        if (damageSinkM === 0) damageSinkM = 1.9;
+      }
+      requestedAiState = damageState === 'sunk' ? 'DESTROYED' : 'SINKING';
+    } else if (integrity < 0.999) {
+      damageState = 'damaged';
+      founderingS = 0;
+      hitCount = Math.max(1, Math.min(ship.maxHits - 1, Math.ceil((1 - integrity) * ship.maxHits)));
+      const side = damageListDeg < 0 ? -1 : 1;
+      damageListDeg = side * clamp(4 + (1 - integrity) * 10, 0, cls.damage.maxDamageListDeg);
+      damageSinkM = clamp(0.4 + (1 - integrity) * 1.8, 0, cls.damage.maxDamageSinkM);
+      if (
+        cls.damage.disabledIntegrityThreshold > 0 &&
+        integrity <= cls.damage.disabledIntegrityThreshold
+      ) {
+        requestedAiState = 'DISABLED';
+      } else if (
+        ship.ai &&
+        (ship.ai.state === 'DISABLED' ||
+          ship.ai.state === 'SINKING' ||
+          ship.ai.state === 'DESTROYED')
+      ) {
+        requestedAiState =
+          ship.ai.patrol && ship.ai.patrol.waypoints.length > 0 ? 'PATROL' : 'IDLE';
+      }
+    } else {
+      damageState = 'intact';
+      founderingS = 0;
+      hitCount = 0;
+      damageListDeg = 0;
+      damageSinkM = 0;
+      if (
+        ship.ai &&
+        (ship.ai.state === 'DISABLED' ||
+          ship.ai.state === 'SINKING' ||
+          ship.ai.state === 'DESTROYED')
+      ) {
+        requestedAiState =
+          ship.ai.patrol && ship.ai.patrol.waypoints.length > 0 ? 'PATROL' : 'IDLE';
+      }
+    }
+  }
+
+  const baseAi =
+    ship.ai ??
+    createVesselAiState({
+      headingDeg: ship.headingDeg,
+      speedMps: ship.speedMps,
+    });
+
+  let patrol = baseAi.patrol;
+  if (patch.waypoints !== undefined) {
+    const clean = sanitizeWaypoints(patch.waypoints);
+    patrol =
+      clean.length > 0
+        ? {
+            waypoints: clean,
+            loop: patch.loop ?? patrol?.loop ?? true,
+            currentIndex: 0,
+          }
+        : undefined;
+  } else if (patch.loop !== undefined && patrol) {
+    patrol = { ...patrol, loop: patch.loop };
+  }
+
+  let nextAiState: VesselAiState = requestedAiState ?? baseAi.state;
+  if (
+    (nextAiState === 'PATROL' || nextAiState === 'RETURN_TO_PATROL') &&
+    (!patrol || patrol.waypoints.length === 0)
+  ) {
+    nextAiState = 'IDLE';
+  }
+  nextAiState = resolveDamageAiState(
+    damageState,
+    integrity,
+    cls.damage.disabledIntegrityThreshold,
+    nextAiState,
+  );
+
+  const targetHeadingDeg =
+    patch.targetHeadingDeg !== undefined && Number.isFinite(patch.targetHeadingDeg)
+      ? normalizeHeadingDeg(patch.targetHeadingDeg)
+      : baseAi.targetHeadingDeg;
+  const targetSpeedMps =
+    patch.targetSpeedMps !== undefined && Number.isFinite(patch.targetSpeedMps)
+      ? clamp(patch.targetSpeedMps, 0, cls.navigation.maxSpeedMps)
+      : nextAiState === 'IDLE' && patch.aiState === 'IDLE' && patch.targetSpeedMps === undefined
+        ? 0
+        : baseAi.targetSpeedMps;
+
+  if (
+    patch.targetSpeedMps !== undefined &&
+    Number.isFinite(patch.targetSpeedMps) &&
+    patrol &&
+    nextAiState === 'PATROL'
+  ) {
+    const clampedSpeed = clamp(patch.targetSpeedMps, 0, cls.navigation.maxSpeedMps);
+    patrol = {
+      ...patrol,
+      waypoints: patrol.waypoints.map((wp) =>
+        Object.freeze({ x: wp.x, z: wp.z, speedMps: clampedSpeed }),
+      ),
+    };
+  }
+
+  let updatedAi =
+    nextAiState !== baseAi.state
+      ? recordDirectAiTransition(
+          baseAi,
+          nextAiState,
+          timeS,
+          'debugOverride',
+          cls.fsm.maxTransitionHistory,
+        )
+      : baseAi;
+
+  const stopped =
+    nextAiState === 'DISABLED' || nextAiState === 'SINKING' || nextAiState === 'DESTROYED';
+  updatedAi = {
+    ...updatedAi,
+    ...(patrol ? { patrol } : { patrol: undefined }),
+    targetHeadingDeg,
+    targetSpeedMps: stopped ? 0 : targetSpeedMps,
+  };
+
+  return {
+    ...ship,
+    integrity,
+    damageState,
+    founderingS,
+    hitCount,
+    damageListDeg,
+    damageSinkM,
+    speedMps,
+    targetHeadingDeg: updatedAi.targetHeadingDeg,
+    targetSpeedMps: updatedAi.targetSpeedMps,
+    ai: updatedAi,
+  };
+}
+
+/**
+ * Advances surface ships: AI vessels evaluate their non-omniscient FSM and smooth surface
+ * navigation; non-AI ships keep constant course/speed (zero allocation when stationary and intact);
+ * mortally damaged ships founder and become `sunk` (`DESTROYED`, stopped, no longer targetable).
  */
 export function stepShips(
   ships: readonly NavalShipState[],
   dtS: number,
+  options?: StepShipsOptions,
 ): readonly NavalShipState[] {
   let anyChange = false;
   for (let i = 0; i < ships.length; i++) {
     const ship = ships[i];
-    if (ship && (ship.speedMps !== 0 || ship.damageState === 'heavilyDamaged')) {
+    if (
+      ship &&
+      (ship.ai !== undefined ||
+        ship.speedMps !== 0 ||
+        ship.damageState === 'heavilyDamaged' ||
+        ship.damageState === 'sunk')
+    ) {
       anyChange = true;
       break;
     }
   }
   if (!anyChange) return ships;
+
+  const timeS = options?.timeS ?? 0;
+  const eventsByShipId = options?.eventsByShipId;
+  const aiController = options?.aiController;
+  const callbacks = options?.callbacks;
+  const formation = options?.formation;
+  const groupConfig = options?.groupConfig;
+
   return ships.map((ship) => {
     let next = ship;
-    if (ship.speedMps !== 0) {
+
+    if (ship.ai !== undefined) {
+      const cls = getVesselClassConfig(ship.shipClass);
+      const integrity =
+        ship.integrity !== undefined
+          ? ship.integrity
+          : clamp(1 - ship.hitCount / ship.maxHits, 0, 1);
+      const events = eventsByShipId?.get(ship.id);
+      const aiStep = stepVesselAi(
+        {
+          positionM: ship.positionM,
+          headingDeg: ship.headingDeg,
+          speedMps: ship.speedMps,
+          damageState: ship.damageState,
+          integrity,
+          ai: ship.ai,
+          classConfig: cls,
+          timeS,
+          dtS,
+          ...(events ? { events } : {}),
+          ...(callbacks ? { callbacks } : {}),
+        },
+        aiController,
+      );
+      // Group members keep station while their own FSM allows it; everyone avoids collisions.
+      let orders = aiStep.orders;
+      const guidance = formation?.get(ship.id);
+      if (guidance && groupConfig && keepsStation(guidance.role, aiStep.ai.state)) {
+        const damagedFactor = ship.damageState === 'damaged' ? groupConfig.damagedSpeedFactor : 1;
+        orders = stationKeepingOrders(
+          ship.positionM,
+          guidance,
+          cls.navigation,
+          groupConfig.steering,
+          cls.navigation.maxSpeedMps * damagedFactor,
+          aiStep.ai.state === 'RETURN_TO_PATROL',
+        );
+      }
+      if (groupConfig) {
+        orders = applyAvoidance(orders, computeAvoidance(ship, ships, groupConfig.avoidance));
+      }
+      const kin = stepVesselNavigation(
+        {
+          positionM: ship.positionM,
+          headingDeg: ship.headingDeg,
+          speedMps: ship.speedMps,
+          rudderAngle: ship.rudderAngle ?? 0,
+          turnHeelDeg: ship.turnHeelDeg ?? 0,
+        },
+        orders,
+        cls.navigation,
+        dtS,
+      );
+      next = {
+        ...ship,
+        positionM: kin.positionM,
+        headingDeg: kin.headingDeg,
+        speedMps: kin.speedMps,
+        rudderAngle: kin.rudderAngle,
+        turnHeelDeg: kin.turnHeelDeg,
+        targetHeadingDeg: orders.targetHeadingDeg,
+        targetSpeedMps: orders.targetSpeedMps,
+        ai:
+          orders === aiStep.orders
+            ? aiStep.ai
+            : {
+                ...aiStep.ai,
+                targetHeadingDeg: orders.targetHeadingDeg,
+                targetSpeedMps: orders.targetSpeedMps,
+              },
+      };
+    } else if (ship.speedMps !== 0) {
       const rad = ship.headingDeg * DEG_TO_RAD;
       const dist = ship.speedMps * dtS;
       next = {
@@ -158,17 +842,103 @@ export function stepShips(
         },
       };
     }
-    if (ship.damageState === 'heavilyDamaged') {
-      const founderingS = Math.min(ship.founderS, ship.founderingS + dtS);
-      const sunk = founderingS >= ship.founderS;
-      next = {
-        ...next,
-        founderingS,
-        ...(sunk ? { damageState: 'sunk' as const, speedMps: 0 } : {}),
-      };
+
+    if (next.damageState === 'heavilyDamaged') {
+      const founderingS = Math.min(next.founderS, next.founderingS + dtS);
+      const sunk = founderingS >= next.founderS;
+      if (sunk) {
+        const cls = getVesselClassConfig(next.shipClass);
+        const destroyedAi = next.ai
+          ? recordDirectAiTransition(
+              next.ai,
+              'DESTROYED',
+              timeS,
+              'vesselDestroyed',
+              cls.fsm.maxTransitionHistory,
+            )
+          : undefined;
+        if (destroyedAi && callbacks) {
+          for (const ev of destroyedAi.lastLifecycleEvents) {
+            if (ev.phase === 'exit') callbacks.onExit?.(ev);
+            else callbacks.onEnter?.(ev);
+          }
+          const lastTr = destroyedAi.transitionHistory[destroyedAi.transitionHistory.length - 1];
+          if (lastTr) callbacks.onTransition?.(lastTr);
+        }
+        next = {
+          ...next,
+          founderingS,
+          damageState: 'sunk',
+          integrity: 0,
+          speedMps: 0,
+          rudderAngle: 0,
+          turnHeelDeg: 0,
+          ...(destroyedAi ? { ai: destroyedAi, targetSpeedMps: 0 } : {}),
+        };
+      } else {
+        next = { ...next, founderingS };
+      }
+    } else if (ship.damageState === 'sunk') {
+      next = { ...next, wreckAgeS: (ship.wreckAgeS ?? 0) + dtS };
     }
     return next;
   });
+}
+
+/**
+ * Splits off wrecks that have been sunk for at least `retentionS` (their sinking presentation
+ * is over). Returns the input arrays unchanged when nothing is due.
+ */
+export function removeExpiredWrecks(
+  ships: readonly NavalShipState[],
+  wrecks: readonly WreckRecord[],
+  timeS: number,
+  retentionS: number,
+): { readonly ships: readonly NavalShipState[]; readonly wrecks: readonly WreckRecord[] } {
+  const due = (s: NavalShipState): boolean =>
+    s.damageState === 'sunk' && (s.wreckAgeS ?? 0) >= retentionS;
+  if (!ships.some(due)) return { ships, wrecks };
+  const kept: NavalShipState[] = [];
+  const removed: WreckRecord[] = [...wrecks];
+  for (const ship of ships) {
+    if (!due(ship)) {
+      kept.push(ship);
+      continue;
+    }
+    removed.push(
+      Object.freeze({
+        id: ship.id,
+        name: ship.name,
+        shipClass: ship.shipClass,
+        tonnageGrt: ship.tonnageGrt ?? 0,
+        hitCount: ship.hitCount,
+        removedAtS: timeS,
+      }),
+    );
+  }
+  return { ships: kept, wrecks: removed };
+}
+
+/** Sinking tally over afloat, sunk and already removed vessels (HUD and Game Over reports). */
+export function tallySinkings(
+  ships: readonly NavalShipState[],
+  wrecks: readonly WreckRecord[] = [],
+): { readonly sunk: number; readonly tonnageGrt: number; readonly hits: number } {
+  let sunk = wrecks.length;
+  let tonnageGrt = 0;
+  let hits = 0;
+  for (const w of wrecks) {
+    tonnageGrt += w.tonnageGrt;
+    hits += w.hitCount;
+  }
+  for (const s of ships) {
+    hits += s.hitCount;
+    if (s.damageState === 'sunk') {
+      sunk++;
+      tonnageGrt += s.tonnageGrt ?? 0;
+    }
+  }
+  return { sunk, tonnageGrt, hits };
 }
 
 export interface ShipHitResult {
@@ -193,8 +963,8 @@ export function testSegmentShipCollision(
   radiusM: number,
   ship: NavalShipState,
 ): ShipHitResult | null {
-  // A sunk ship has gone down: torpedoes run over the wreck.
-  if (ship.damageState === 'sunk') return null;
+  // A sunk / destroyed ship has gone down: torpedoes run over the wreck with no floating collision box.
+  if (ship.damageState === 'sunk' || ship.ai?.state === 'DESTROYED') return null;
   const maxHullDepth = ship.hull.draughtM + ship.damageSinkM + radiusM + 0.6;
   const minHullDepth = -ship.hull.freeboardM + ship.damageSinkM - radiusM;
   if (depthM > maxHullDepth || depthM < minHullDepth) return null;

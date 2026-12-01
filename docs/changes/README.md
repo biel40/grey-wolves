@@ -45,3 +45,7 @@ Template:
 - [2026-12-01 Translations: Spanish, English and Catalan](2026-12-01-translations-es-en-ca.md)
 - [2026-12-01 Recorded submarine audio](2026-12-01-recorded-submarine-audio.md)
 - [2026-12-01 Official soundtrack](2026-12-01-official-soundtrack.md)
+- [2026-12-01 Enemy naval system foundation — G-class destroyer (Phase 1)](2026-12-01-enemy-naval-foundation.md)
+- [2026-12-01 Modular deterministic enemy naval FSM (Phase 2)](2026-12-01-enemy-naval-fsm.md)
+- [2026-12-01 Abstract enemy perception system (Phase 3)](2026-12-01-enemy-perception-system.md)
+- [2026-12-01 Modular convoy and escort system (Phase 4)](2026-12-01-convoy-escort-system.md)

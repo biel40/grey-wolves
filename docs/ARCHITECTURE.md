@@ -68,8 +68,12 @@ Simulation.step(dtSeconds, commands) -> SimulationSnapshot  // { tick, timeS, pa
   `NavalEffects` (pooled particles, instanced water columns, ocean foam table, flash light).
   Impacts reach it through `NavalFleetRenderer.notifyImpact`; nothing is written back.
 - Gameplay owns when a ship sinks: `heavilyDamaged` → `sunk` after `founderS` (`founderingS`
-  counts up in `stepShips`); sunk ships stay in the snapshot (the wreck view needs them) but are
-  skipped by torpedo collision. The presentation receives `founderS - founderingS` as a deadline.
+  counts up in `stepShips`); sunk ships stay in the snapshot for `wreckRetentionS` so sinking
+  presentation finishes (skipped by torpedo & avoidance checks), then `removeExpiredWrecks` moves
+  them to `SimulationSnapshot.wrecks` (`tallySinkings` aggregates both for HUD/Game Over).
+- Naval groups (`navalGroups.ts`, `formationSteering.ts`) coordinate shared routes, moving
+  formation slots, pairwise CPA collision avoidance and abstract non-omniscient group alerts
+  without overriding individual vessels' lifecycles, visual views or AI FSMs.
 - Naval sound cues leave rendering as plain world-space events (`drainNavalSounds`, ambience
   levels); `GameSession` forwards them with the camera pose to `GameAudio` (no layer imports).
 - Particles and water columns draw in rendering group 1 with the depth of group 0 kept, so they
@@ -112,9 +116,13 @@ Simulation.step(dtSeconds, commands) -> SimulationSnapshot  // { tick, timeS, pa
 - **New scenario:** a `Scenario` data object (see `src/gameplay/trainingScenario.ts`) passed to
   `GameApp` via its `scenario` option; `GameSession` runs it.
 - **New tunable:** add it to the relevant config object with a doc comment and units; never inline it.
-- **New ship presentation:** add a profile to `SHIP_CLASS_PROFILES` and map the gameplay
-  `ShipClass` in `shipProfiles.ts`; a new hull model implements `NavalEntityView`
-  (`src/rendering/ships/merchantShip.ts`) and reuses `SinkingController` and `NavalEffects`.
+- **New naval vessel class:** add the `ShipClass` id to `src/simulation/types.ts`, register its hull,
+  manoeuvring, damage and `VesselFsmConfig` in `VESSEL_CLASS_REGISTRY` (`vesselClasses.ts`), map
+  its presentation profile in `shipProfiles.ts`, implement `NavalEntityView` (reusing
+  `SinkingController`, `NavalEffects`, `SurfaceWake`) and wire it in `NavalFleetRenderer`. Enemy AI
+  decisions (`vesselFsm.ts`, `vesselAi.ts`) never read player state directly; abstract perception
+  (`vesselPerception.ts`) or dev injectors deliver uncertain `VesselIntelEvent`s (`vesselEvents.ts`)
+  into the FSM pipeline.
 - **New player-facing text:** a key in `src/i18n/locales/es.ts`, `en.ts` and `ca.ts`, read with
   `t()` (or `data-i18n` in templates); tables of labels use getters. See [I18N](I18N.md).
 - **Dev-only UI:** import it dynamically inside an `import.meta.env.DEV` branch (as the naval

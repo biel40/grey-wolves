@@ -1,9 +1,11 @@
 import { t } from '../i18n/index.ts';
 import { DEFAULT_BATHYMETRY_CONFIG, type BathymetryConfig } from '../simulation/bathymetry.ts';
-import { DEFAULT_SUBMARINE_CONFIG } from '../simulation/config.ts';
+import { DEFAULT_SUBMARINE_CONFIG, type NavalGroupConfig } from '../simulation/config.ts';
 import { createDiveDynamics } from '../simulation/diving.ts';
+import type { NavalGroupState } from '../simulation/navalGroups.ts';
 import { createMerchantShip } from '../simulation/ships.ts';
 import type { NavalShipState, SubmarineState } from '../simulation/types.ts';
+import type { VesselPerceptionConfig } from '../simulation/vesselPerception.ts';
 
 /** Data describing a playable scenario. Missions/AI arrive in later milestones. */
 export interface Scenario {
@@ -16,6 +18,14 @@ export interface Scenario {
   readonly bathymetry?: BathymetryConfig;
   /** Optional vessel hull-resistance seed (default: deterministic per-session seed). */
   readonly vesselSeed?: number;
+  /** Optional abstract enemy perception configuration for scenarios with active escorts. */
+  readonly perception?: Partial<VesselPerceptionConfig>;
+  /** Optional convoy / escort groups whose members are listed in `initialShips`. */
+  readonly initialGroups?: readonly NavalGroupState[];
+  /** Optional group formation / collision-avoidance / alert tuning. */
+  readonly groupConfig?: NavalGroupConfig;
+  /** Optional seconds a sunk vessel stays in `ships` before moving to `wrecks`. */
+  readonly wreckRetentionS?: number;
 }
 
 /**

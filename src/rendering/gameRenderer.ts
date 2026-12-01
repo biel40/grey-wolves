@@ -519,7 +519,7 @@ export class GameRenderer implements Disposable {
     );
 
     // 6. Update naval surface entities, active torpedoes, underwater launch FX and impact VFX.
-    this.#fleet.update(current.ships, timeS, simDt);
+    this.#fleet.update(current.ships, timeS, simDt, previous.ships, alpha, camPos);
     this.#torpedoes.update(
       previous.torpedoes,
       current.torpedoes,
@@ -612,6 +612,7 @@ export class GameRenderer implements Disposable {
     this.#fleet.dispose();
     this.#naval.dispose();
     this.#seabed.dispose();
+    this.#wake.dispose();
     this.#submarine.dispose();
     this.#environment.dispose();
     this.#periscopeOptics.dispose();

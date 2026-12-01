@@ -15,13 +15,45 @@ import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight, type WaveComponent } from '.
 
 const FOAM_TEX_SIZE = 128;
 const WAKE_NODES = 34;
-const WAKE_NODE_SPACING_M = 4.6;
-const STERN_WAKE_OFFSET_M = -30.5;
 const BOW_SEGMENTS = 14;
-const BOW_START_Z = 33.4;
-const BOW_END_Z = 4.0;
-const MIN_SPEED_MPS = 0.2;
-const FULL_EFFECT_SPEED_MPS = 6.5;
+
+/** Vessel-specific dimensions for dynamic bow foam and curved stern wake ribbons. */
+export interface SurfaceWakeConfig {
+  readonly namePrefix: string;
+  readonly sternWakeOffsetM: number;
+  readonly wakeNodeSpacingM: number;
+  readonly bowStartZ: number;
+  readonly bowEndZ: number;
+  readonly bowHalfBeamM: number;
+  readonly bowBandWidthM: number;
+  readonly sternStartHalfW: number;
+  readonly sternEndHalfW: number;
+  readonly minSpeedMps: number;
+  readonly fullEffectSpeedMps: number;
+  readonly wakeDecayPerS: number;
+}
+
+export const DEFAULT_UBOAT_WAKE_CONFIG: SurfaceWakeConfig = Object.freeze({
+  namePrefix: '',
+  sternWakeOffsetM: -30.5,
+  wakeNodeSpacingM: 4.6,
+  bowStartZ: 33.4,
+  bowEndZ: 4.0,
+  bowHalfBeamM: 2.7,
+  bowBandWidthM: 2.4,
+  sternStartHalfW: 1.9,
+  sternEndHalfW: 8.5,
+  minSpeedMps: 0.2,
+  fullEffectSpeedMps: 6.5,
+  wakeDecayPerS: 0.045,
+});
+
+export interface WakePose {
+  readonly x: number;
+  readonly z: number;
+  readonly headingRad: number;
+  readonly speedMps: number;
+}
 
 interface TrailNode {
   x: number;
@@ -42,6 +74,7 @@ export class SurfaceWake {
   readonly sternMesh: Mesh;
 
   readonly #waves: readonly WaveComponent[];
+  readonly #cfg: SurfaceWakeConfig;
   readonly #material: StandardMaterial;
   readonly #foamTex: RawTexture;
   readonly #bowPositions: Float32Array;
@@ -58,18 +91,22 @@ export class SurfaceWake {
   #lastRecordX = 0;
   #lastRecordZ = 0;
   #uvScroll = 0;
+  #disposed = false;
 
   constructor(
     scene: Scene,
     profile: QualityProfile,
     lighting: LightingConfig,
     waves: readonly WaveComponent[] = DEFAULT_WAVE_COMPONENTS,
+    config: SurfaceWakeConfig = DEFAULT_UBOAT_WAKE_CONFIG,
   ) {
     this.#waves = waves;
+    this.#cfg = config;
     this.#enabled = profile.wakeAndFoam;
+    const prefix = config.namePrefix ? `${config.namePrefix}_` : '';
 
-    this.#foamTex = createFoamTexture(scene);
-    const mat = new StandardMaterial('wakeFoamMaterial', scene);
+    this.#foamTex = createFoamTexture(scene, `${prefix}wakeFoamTexture`);
+    const mat = new StandardMaterial(`${prefix}wakeFoamMaterial`, scene);
     mat.disableLighting = true;
     mat.diffuseColor = Color3.Black();
     mat.specularColor = Color3.Black();
@@ -88,7 +125,7 @@ export class SurfaceWake {
     this.#bowUvs = new Float32Array(bowVerts * 2);
     this.#bowColors = new Float32Array(bowVerts * 4);
     this.bowMesh = createRibbonMesh(
-      'bowFoam',
+      `${prefix}bowFoam`,
       scene,
       mat,
       this.#bowPositions,
@@ -103,7 +140,7 @@ export class SurfaceWake {
     this.#sternUvs = new Float32Array(sternVerts * 2);
     this.#sternColors = new Float32Array(sternVerts * 4);
     this.sternMesh = createRibbonMesh(
-      'sternWake',
+      `${prefix}sternWake`,
       scene,
       mat,
       this.#sternPositions,
@@ -126,6 +163,7 @@ export class SurfaceWake {
   }
 
   setQuality(profile: QualityProfile): void {
+    if (this.#disposed) return;
     this.#enabled = profile.wakeAndFoam;
     if (!this.#enabled) {
       this.bowMesh.setEnabled(false);
@@ -134,28 +172,56 @@ export class SurfaceWake {
   }
 
   applyLighting(lighting: LightingConfig): void {
+    if (this.#disposed) return;
     this.#material.emissiveColor.copyFrom(lighting.foamColor);
   }
 
-  /** Updates bow foam and stern wake geometry on the wave surface. Allocation-free. */
-  update(pose: InterpolatedPose, surfaceFactor: number, timeS: number, frameDtS: number): void {
-    if (!this.#enabled) return;
+  /** Clears trail history (used when teleporting or respawning a vessel). */
+  reset(): void {
+    this.#initialized = false;
+    this.#headIndex = 0;
+    for (let i = 0; i < WAKE_NODES; i++) {
+      const node = this.#trail[i];
+      if (node) node.strength = 0;
+    }
+    this.bowMesh.setEnabled(false);
+    this.sternMesh.setEnabled(false);
+  }
 
+  dispose(): void {
+    if (this.#disposed) return;
+    this.#disposed = true;
+    this.bowMesh.dispose(false, false);
+    this.sternMesh.dispose(false, false);
+    this.#material.dispose(false, false);
+    this.#foamTex.dispose();
+  }
+
+  /** Updates bow foam and stern wake geometry on the wave surface. Allocation-free. */
+  update(
+    pose: InterpolatedPose | WakePose,
+    surfaceFactor: number,
+    timeS: number,
+    frameDtS: number,
+  ): void {
+    if (this.#disposed || !this.#enabled) return;
+
+    const cfg = this.#cfg;
     const dt = Math.max(0, frameDtS);
     const speed = Math.abs(pose.speedMps);
     const speedFactor = clamp(
-      (speed - MIN_SPEED_MPS) / (FULL_EFFECT_SPEED_MPS - MIN_SPEED_MPS),
+      (speed - cfg.minSpeedMps) / Math.max(0.1, cfg.fullEffectSpeedMps - cfg.minSpeedMps),
       0,
       1,
     );
-    const intensity = surfaceFactor * speedFactor;
+    const intensity = clamp(surfaceFactor, 0, 1) * speedFactor;
 
     const sinH = Math.sin(pose.headingRad);
     const cosH = Math.cos(pose.headingRad);
     const rightX = cosH;
     const rightZ = -sinH;
-    const sternX = pose.x + sinH * STERN_WAKE_OFFSET_M;
-    const sternZ = pose.z + cosH * STERN_WAKE_OFFSET_M;
+    const sternX = pose.x + sinH * cfg.sternWakeOffsetM;
+    const sternZ = pose.z + cosH * cfg.sternWakeOffsetM;
 
     if (!this.#initialized) {
       this.#initialized = true;
@@ -181,12 +247,12 @@ export class SurfaceWake {
       const node = this.#trail[i];
       if (!node) continue;
       node.ageS += dt;
-      node.strength = Math.max(0, node.strength - dt * 0.045);
+      node.strength = Math.max(0, node.strength - dt * cfg.wakeDecayPerS);
       if (node.strength > 0.01) anyWakeVisible = true;
     }
 
     const moved = Math.hypot(sternX - this.#lastRecordX, sternZ - this.#lastRecordZ);
-    if (moved >= WAKE_NODE_SPACING_M) {
+    if (moved >= cfg.wakeNodeSpacingM) {
       this.#headIndex = (this.#headIndex + WAKE_NODES - 1) % WAKE_NODES;
       this.#lastRecordX = sternX;
       this.#lastRecordZ = sternZ;
@@ -226,6 +292,7 @@ export class SurfaceWake {
     intensity: number,
     timeS: number,
   ): void {
+    const cfg = this.#cfg;
     const pos = this.#bowPositions;
     const uvs = this.#bowUvs;
     const cols = this.#bowColors;
@@ -236,10 +303,10 @@ export class SurfaceWake {
       const baseVert = sideIdx * rows * 2;
       for (let i = 0; i < rows; i++) {
         const t = i / BOW_SEGMENTS;
-        const localZ = BOW_START_Z + (BOW_END_Z - BOW_START_Z) * t;
-        // Approximate waterline half-beam expanding from the fine bow to the saddle tanks.
-        const hullHalfW = 0.06 + Math.pow(t, 0.72) * 2.7;
-        const bandWidth = (0.35 + t * 2.4) * (0.45 + 0.55 * intensity);
+        const localZ = cfg.bowStartZ + (cfg.bowEndZ - cfg.bowStartZ) * t;
+        // Approximate waterline half-beam expanding from the fine bow aft.
+        const hullHalfW = 0.06 + Math.pow(t, 0.72) * cfg.bowHalfBeamM;
+        const bandWidth = (0.35 + t * cfg.bowBandWidthM) * (0.45 + 0.55 * intensity);
         const innerX = side * (hullHalfW - 0.08);
         const outerX = side * (hullHalfW + bandWidth);
 
@@ -278,6 +345,7 @@ export class SurfaceWake {
   }
 
   #updateSternWake(timeS: number): void {
+    const cfg = this.#cfg;
     const pos = this.#sternPositions;
     const uvs = this.#sternUvs;
     const cols = this.#sternColors;
@@ -286,7 +354,7 @@ export class SurfaceWake {
       const node = this.#trail[(this.#headIndex + i) % WAKE_NODES];
       if (!node) continue;
       const t = i / (WAKE_NODES - 1);
-      const halfW = 1.9 + t * 8.5;
+      const halfW = cfg.sternStartHalfW + t * cfg.sternEndHalfW;
       const fadeAlong = Math.sin(Math.min(1, t * 8) * (Math.PI / 2)) * Math.pow(1 - t, 1.35);
       const alpha = clamp(node.strength * fadeAlong * 0.72, 0, 1);
 
@@ -385,7 +453,7 @@ function buildBowIndices(rowsPerSide: number): Uint32Array {
 }
 
 /** Procedural bubbly foam alpha/emissive texture with soft lateral edges. */
-function createFoamTexture(scene: Scene): RawTexture {
+function createFoamTexture(scene: Scene, name = 'wakeFoamTexture'): RawTexture {
   const size = FOAM_TEX_SIZE;
   const coarse = generateTileableHeightField(size, 4201, 3, 6);
   const fine = generateTileableHeightField(size, 4202, 3, 18);
@@ -416,7 +484,7 @@ function createFoamTexture(scene: Scene): RawTexture {
     false,
     Texture.TRILINEAR_SAMPLINGMODE,
   );
-  tex.name = 'wakeFoamTexture';
+  tex.name = name;
   tex.hasAlpha = true;
   tex.wrapU = Texture.CLAMP_ADDRESSMODE;
   tex.wrapV = Texture.WRAP_ADDRESSMODE;

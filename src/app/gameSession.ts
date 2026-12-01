@@ -32,16 +32,20 @@ import {
   isSinkingVariant,
 } from '../rendering/naval/shipProfiles.ts';
 import type { SinkingPhase } from '../rendering/naval/sinkingController.ts';
+import type { PerceptionDebugVisualizer } from '../rendering/ships/perceptionDebugViz.ts';
 import {
   DEFAULT_FIXED_DT_S,
   DEFAULT_SUBMARINE_CONFIG,
   TIME_COMPRESSION_RATES,
   type SubmarineConfig,
 } from '../simulation/config.ts';
+import { tallySinkings } from '../simulation/ships.ts';
 import { Simulation } from '../simulation/simulation.ts';
 import { isTorpedoDepthExceeded } from '../simulation/torpedoes.ts';
 import type { Command, SimulationSnapshot } from '../simulation/types.ts';
+import { visibilityForLightingPreset } from '../simulation/vesselPerception.ts';
 import { DebugOverlay } from '../ui/debugOverlay.ts';
+import type { DestroyerSandboxPanel } from '../ui/destroyerSandboxPanel.ts';
 import { formatTorpedoDepthLimitMessage } from '../ui/format.ts';
 import { GameOverOverlay, type GameOverChoice, type GameOverStats } from '../ui/gameOverOverlay.ts';
 import { HelmController } from '../ui/helmController.ts';
@@ -98,6 +102,8 @@ export interface GameSessionDeps {
   readonly startInMenu?: boolean;
   /** Development builds only: show the depth/pressure testing scenario panel (`?depthtest`). */
   readonly depthTestPanel?: boolean;
+  /** Development builds only: show the G-class destroyer sandbox controls & entity overlay (`?destroyer`). */
+  readonly destroyerSandbox?: boolean;
   /** Callback invoked when the dev depth-test panel applies a fresh scenario configuration. */
   readonly onScenarioOverride?: (scenario: Scenario) => void;
   /** Called only when torpedo controls cross the operational depth lock threshold (for TouchHelm). */
@@ -137,6 +143,8 @@ export class GameSession implements Disposable {
   #previous: SimulationSnapshot;
   #current: SimulationSnapshot;
   #sandboxPanel: NavalSandboxPanel | null = null;
+  #destroyerPanel: DestroyerSandboxPanel | null = null;
+  #perceptionViz: PerceptionDebugVisualizer | null = null;
   #disposed = false;
   #implosionActive = false;
   #implosionElapsedS = 0;
@@ -171,11 +179,26 @@ export class GameSession implements Disposable {
 
     const bathymetry = deps.scenario.bathymetry ?? config.bathymetry;
     const vesselSeed = deps.scenario.vesselSeed ?? deps.vesselSeed ?? 96;
+    const perception = deps.scenario.perception
+      ? {
+          visibilityFactor: deps.lighting ? visibilityForLightingPreset(deps.lighting) : undefined,
+          ...deps.scenario.perception,
+        }
+      : undefined;
     this.simulation = new Simulation(
       deps.scenario.initialSubmarine,
       config,
       deps.scenario.initialShips,
-      { bathymetry, vesselSeed },
+      {
+        bathymetry,
+        vesselSeed,
+        ...(perception ? { perception } : {}),
+        ...(deps.scenario.initialGroups ? { groups: deps.scenario.initialGroups } : {}),
+        ...(deps.scenario.groupConfig ? { groupConfig: deps.scenario.groupConfig } : {}),
+        ...(deps.scenario.wreckRetentionS !== undefined
+          ? { wreckRetentionS: deps.scenario.wreckRetentionS }
+          : {}),
+      },
     );
     this.#previous = this.simulation.snapshot;
     this.#current = this.simulation.snapshot;
@@ -300,6 +323,39 @@ export class GameSession implements Disposable {
         );
       });
     }
+    if (import.meta.env.DEV && deps.destroyerSandbox) {
+      void Promise.all([
+        import('../ui/destroyerSandboxPanel.ts'),
+        import('../rendering/ships/perceptionDebugViz.ts'),
+      ]).then(([{ DestroyerSandboxPanel }, { PerceptionDebugVisualizer }]) => {
+        if (this.#disposed) return;
+        const viz = this.#bag.use(new PerceptionDebugVisualizer(this.#renderer.scene, true));
+        this.#perceptionViz = viz;
+        viz.update(this.#current.ships);
+        const panel = this.#bag.use(
+          new DestroyerSandboxPanel(
+            this.#deps.uiRoot,
+            {
+              issue: (command) => this.issue(command),
+              getShipPhase: (shipId) => this.#renderer.shipPhase(shipId),
+              toggleFreeRoam: () =>
+                this.selectStation(this.#station === 'external' ? 'command' : 'external'),
+              resetScenario: () => this.#deps.onRestartRequested(),
+              ...(this.#deps.onScenarioOverride
+                ? { loadScenario: this.#deps.onScenarioOverride }
+                : {}),
+              setPerceptionVizVisible: (visible) => this.#perceptionViz?.setVisible(visible),
+              isPerceptionVizVisible: () => this.#perceptionViz?.visible ?? false,
+            },
+            this.#current.ships.find((s) => s.role !== 'merchant') ?? this.#current.ships[0],
+            this.#current.perception,
+            () => this.#deps.focusTarget?.focus({ preventScroll: true }),
+          ),
+        );
+        this.#destroyerPanel = panel;
+        panel.update(this.#current, 1);
+      });
+    }
 
     this.#hud.setTimeScaleLimits(false, TIME_COMPRESSION_RATES.length > 1);
     this.#syncTorpedoDepthLock();
@@ -354,6 +410,12 @@ export class GameSession implements Disposable {
   setLighting(lighting: LightingPreset): void {
     if (this.#disposed) return;
     this.#renderer.setLighting(lighting);
+    if (this.#current.perception?.enabled) {
+      this.#pending.push({
+        type: 'setPerceptionConfig',
+        visibilityFactor: visibilityForLightingPreset(lighting),
+      });
+    }
     this.#deps.onLightingChange?.(lighting);
   }
 
@@ -566,7 +628,9 @@ export class GameSession implements Disposable {
         a.bubblesZ,
       );
     }
+    this.#perceptionViz?.update(this.#current.ships);
     this.#sandboxPanel?.update(frameDtS);
+    this.#destroyerPanel?.update(this.#current, frameDtS);
     this.#updateHud();
     this.#debug.update(frameDtS, () => this.#renderer.getStats(), this.loop.droppedSteps);
   };
@@ -777,16 +841,15 @@ export class GameSession implements Disposable {
   #collectGameOverStats(): GameOverStats {
     const snap = this.#current;
     const implosion = snap.submarine.pressure?.implosion;
-    const sunkShips = snap.ships.filter((s) => s.damageState === 'sunk');
-    const tonnageSunkGrt = sunkShips.reduce((acc, s) => acc + (s.tonnageGrt ?? 0), 0);
+    const totals = tallySinkings(snap.ships, snap.wrecks);
     return {
       cause: implosion?.cause ?? 'pressureHullFailure',
       maxDepthReachedM: snap.patrol?.maxDepthReachedM ?? snap.submarine.depthM,
       collapseDepthM: implosion?.depthM ?? snap.submarine.depthM,
       patrolDurationS: implosion?.timeS ?? snap.timeS,
       distanceTravelledM: snap.patrol?.distanceTravelledM ?? 0,
-      shipsSunk: sunkShips.length,
-      tonnageSunkGrt,
+      shipsSunk: totals.sunk,
+      tonnageSunkGrt: totals.tonnageGrt,
     };
   }
 

@@ -1,7 +1,21 @@
 import type { BathymetryConfig } from './bathymetry.ts';
-import { DEFAULT_SUBMARINE_CONFIG, type SubmarineConfig } from './config.ts';
+import {
+  DEFAULT_NAVAL_GROUP_CONFIG,
+  DEFAULT_SHIP_DAMAGE_CONFIG,
+  DEFAULT_SUBMARINE_CONFIG,
+  type NavalGroupConfig,
+  type SubmarineConfig,
+} from './config.ts';
+import { DEG_TO_RAD } from './math.ts';
 import { applyHelmCommand, getDiveState, sanitizeState, stepSubmarine } from './navigation.ts';
-import { sanitizeShip, stepShips } from './ships.ts';
+import { planNavalGroups, resolveNavalGroups, type NavalGroupState } from './navalGroups.ts';
+import {
+  applyShipDebugPatch,
+  applyShipHit,
+  removeExpiredWrecks,
+  sanitizeShip,
+  stepShips,
+} from './ships.ts';
 import {
   canLaunchSternTorpedo,
   canLaunchTorpedo,
@@ -10,11 +24,19 @@ import {
 } from './torpedoes.ts';
 import type {
   Command,
+  ImpactEvent,
   NavalShipState,
   SimulationSnapshot,
   SubmarineState,
   TorpedoState,
 } from './types.ts';
+import type { VesselIntelEvent } from './vesselEvents.ts';
+import type { VesselFsmCallbacks } from './vesselFsm.ts';
+import {
+  createPerceptionConfig,
+  stepVesselPerception,
+  type VesselPerceptionConfig,
+} from './vesselPerception.ts';
 
 const MAX_DT_S = 1;
 
@@ -23,6 +45,16 @@ export interface SimulationOptions {
   readonly bathymetry?: BathymetryConfig;
   /** Deterministic seed for the per-vessel manufacturing hull-resistance modifier. */
   readonly vesselSeed?: number;
+  /** Optional synchronous FSM exit/enter lifecycle hooks for naval entities. */
+  readonly vesselFsmCallbacks?: VesselFsmCallbacks;
+  /** Optional abstract enemy perception configuration (disabled unless `enabled: true`). */
+  readonly perception?: Partial<VesselPerceptionConfig>;
+  /** Convoys / escort groups whose members are part of `initialShips` (see `spawnNavalGroup`). */
+  readonly groups?: readonly NavalGroupState[];
+  /** Formation, alert and collision-avoidance tuning for naval groups. */
+  readonly groupConfig?: NavalGroupConfig;
+  /** Seconds a sunk vessel stays in `ships` before it is moved to `wrecks`. */
+  readonly wreckRetentionS?: number;
 }
 
 /**
@@ -37,6 +69,10 @@ export class Simulation {
   readonly config: SubmarineConfig;
   readonly bathymetry: BathymetryConfig;
   readonly vesselSeed: number;
+  readonly #vesselFsmCallbacks: VesselFsmCallbacks | undefined;
+  readonly #groupConfig: NavalGroupConfig;
+  readonly #wreckRetentionS: number;
+  #perceptionConfig: VesselPerceptionConfig;
   #snapshot: SimulationSnapshot;
   #nextTorpedoId = 1;
   #nextImpactId = 1;
@@ -50,6 +86,10 @@ export class Simulation {
     this.config = config;
     this.bathymetry = options?.bathymetry ?? config.bathymetry;
     this.vesselSeed = options?.vesselSeed ?? 96;
+    this.#vesselFsmCallbacks = options?.vesselFsmCallbacks;
+    this.#perceptionConfig = createPerceptionConfig(options?.perception);
+    this.#groupConfig = options?.groupConfig ?? DEFAULT_NAVAL_GROUP_CONFIG;
+    this.#wreckRetentionS = options?.wreckRetentionS ?? DEFAULT_SHIP_DAMAGE_CONFIG.wreckRetentionS;
     const submarine = sanitizeState(initialState, config, this.bathymetry, this.vesselSeed);
     const ships = initialShips.map(sanitizeShip);
     this.#snapshot = {
@@ -66,6 +106,9 @@ export class Simulation {
         maxDepthReachedM: submarine.depthM,
         distanceTravelledM: 0,
       },
+      perception: this.#perceptionConfig,
+      groups: options?.groups ?? [],
+      wrecks: [],
     };
   }
 
@@ -84,10 +127,88 @@ export class Simulation {
     let torpedoes: readonly TorpedoState[] = previous.torpedoes;
     let mutableTorpedoes: TorpedoState[] | null = null;
     let impacts = previous.impacts;
+    let mutableImpacts: ImpactEvent[] | null = null;
+    let vesselEventsByShipId: Map<string, VesselIntelEvent[]> | null = null;
+    let groups = previous.groups ?? [];
+    let wrecks = previous.wrecks ?? [];
 
     for (const command of commands) {
       if (command.type === 'pause') {
         paused = command.paused;
+      } else if (command.type === 'setPerceptionConfig') {
+        this.#perceptionConfig = createPerceptionConfig({
+          ...this.#perceptionConfig,
+          ...(command.enabled !== undefined ? { enabled: command.enabled } : {}),
+          ...(command.difficulty !== undefined ? { difficulty: command.difficulty } : {}),
+          ...(command.visibilityFactor !== undefined && Number.isFinite(command.visibilityFactor)
+            ? { visibilityFactor: command.visibilityFactor }
+            : {}),
+        });
+      } else if (command.type === 'injectVesselEvent') {
+        if (!paused) {
+          vesselEventsByShipId ??= new Map();
+          let list = vesselEventsByShipId.get(command.shipId);
+          if (!list) {
+            list = [];
+            vesselEventsByShipId.set(command.shipId, list);
+          }
+          list.push(command.event);
+        }
+      } else if (command.type === 'debugSetVessel') {
+        const eventTimeS = paused ? previous.timeS : previous.timeS + dtS;
+        ships = ships.map((ship) =>
+          ship.id === command.shipId ? applyShipDebugPatch(ship, command, eventTimeS) : ship,
+        );
+      } else if (command.type === 'debugDamageVessel') {
+        const idx = ships.findIndex((s) => s.id === command.shipId);
+        const struck = idx >= 0 ? ships[idx] : undefined;
+        if (struck && struck.damageState !== 'sunk') {
+          const localX = command.localX ?? struck.hull.halfBeamM;
+          const localZ = command.localZ ?? 0;
+          const depthM = command.depthM ?? this.config.torpedoRunDepthM;
+          const power = command.powerFraction ?? 1;
+          const eventTimeS = paused ? previous.timeS : previous.timeS + dtS;
+          const rad = struck.headingDeg * DEG_TO_RAD;
+          const sinH = Math.sin(rad);
+          const cosH = Math.cos(rad);
+          const worldX = struck.positionM.x + localX * cosH + localZ * sinH;
+          const worldZ = struck.positionM.z - localX * sinH + localZ * cosH;
+          const updated = applyShipHit(struck, localX, undefined, power, eventTimeS);
+          const nextShips = [...ships];
+          nextShips[idx] = updated;
+          ships = nextShips;
+          if (!mutableImpacts) {
+            mutableImpacts = [...impacts];
+            impacts = mutableImpacts;
+          }
+          mutableImpacts.push({
+            id: this.#nextImpactId++,
+            timeS: eventTimeS,
+            torpedoId: 0,
+            targetId: struck.id,
+            positionM: { x: worldX, z: worldZ },
+            depthM,
+            localX,
+            localZ,
+            powerFraction: power,
+          });
+        }
+      } else if (command.type === 'debugRespawnVessel') {
+        const clean = sanitizeShip(command.ship);
+        const idx = ships.findIndex((s) => s.id === clean.id);
+        if (idx >= 0) {
+          const prevGen = ships[idx]?.spawnGeneration ?? 0;
+          const nextShips = [...ships];
+          nextShips[idx] = {
+            ...clean,
+            spawnGeneration: Math.max(clean.spawnGeneration ?? 0, prevGen + 1),
+          };
+          ships = nextShips;
+        } else {
+          ships = [...ships, { ...clean, spawnGeneration: (clean.spawnGeneration ?? 0) + 1 }];
+        }
+      } else if (command.type === 'debugRemoveVessel') {
+        ships = ships.filter((s) => s.id !== command.shipId);
       } else if (submarine.pressure?.imploded) {
         // Controls are permanently disabled once the pressure hull collapses.
         continue;
@@ -131,7 +252,47 @@ export class Simulation {
         maxDepthReachedM: Math.max(prevPatrol.maxDepthReachedM, submarine.depthM),
         distanceTravelledM: prevPatrol.distanceTravelledM + stepDistM,
       };
-      ships = stepShips(ships, dtS);
+      if (this.#perceptionConfig.enabled) {
+        const perc = stepVesselPerception(
+          ships,
+          submarine,
+          torpedoes,
+          nextTimeS,
+          dtS,
+          this.#perceptionConfig,
+        );
+        ships = perc.ships;
+        if (perc.eventsByShipId.size > 0) {
+          vesselEventsByShipId ??= new Map();
+          for (const [shipId, evs] of perc.eventsByShipId) {
+            let list = vesselEventsByShipId.get(shipId);
+            if (!list) {
+              list = [];
+              vesselEventsByShipId.set(shipId, list);
+            }
+            list.push(...evs);
+          }
+        }
+      }
+      const plan = planNavalGroups(groups, ships, nextTimeS, dtS, this.#groupConfig);
+      groups = plan.groups;
+      ships = plan.ships;
+      for (const [shipId, evs] of plan.intel) {
+        vesselEventsByShipId ??= new Map();
+        let list = vesselEventsByShipId.get(shipId);
+        if (!list) {
+          list = [];
+          vesselEventsByShipId.set(shipId, list);
+        }
+        list.push(...evs);
+      }
+      ships = stepShips(ships, dtS, {
+        timeS: nextTimeS,
+        ...(vesselEventsByShipId ? { eventsByShipId: vesselEventsByShipId } : {}),
+        ...(this.#vesselFsmCallbacks ? { callbacks: this.#vesselFsmCallbacks } : {}),
+        formation: plan.guidance,
+        groupConfig: this.#groupConfig,
+      });
       const torpedoResult = stepTorpedoes(
         torpedoes,
         ships,
@@ -145,6 +306,11 @@ export class Simulation {
       ships = torpedoResult.ships;
       impacts = torpedoResult.impacts;
       this.#nextImpactId = torpedoResult.nextImpactId;
+      const resolved = resolveNavalGroups(groups, ships, nextTimeS, this.#groupConfig);
+      groups = resolved.groups;
+      const pruned = removeExpiredWrecks(resolved.ships, wrecks, nextTimeS, this.#wreckRetentionS);
+      ships = pruned.ships;
+      wrecks = pruned.wrecks;
     }
 
     this.#snapshot = {
@@ -158,6 +324,9 @@ export class Simulation {
       impacts,
       bathymetry: this.bathymetry,
       patrol,
+      perception: this.#perceptionConfig,
+      groups,
+      wrecks,
     };
     return this.#snapshot;
   }

@@ -69,17 +69,22 @@ const PREVIEW_DAMAGE: Readonly<Record<ShipDamageState, readonly [number, number]
 /** Presentation damage a developer can force on a vessel (null = follow gameplay). */
 export type PreviewDamage = ShipDamageState | null;
 
-/** Shared contract for any renderable naval surface vessel (reusable for future traffic). */
+/** Shared contract for any renderable naval surface vessel (reusable for merchant & warship classes). */
 export interface NavalEntityView {
   readonly id: string;
   readonly root: Mesh;
   readonly profile: ShipClassProfile;
   readonly phase: SinkingPhase;
-  update(state: NavalShipState, timeS: number, dtS: number): void;
+  readonly presentation: SinkingController;
+  update(state: NavalShipState, timeS: number, dtS: number, cameraPos?: Vector3): void;
   /** Hull hit: jagged breach, fire/smoke source, 3D debris and shudder. Never resets sinking. */
   registerImpact(localX: number, localZ: number, depthM: number, power?: number): void;
   applyLighting(lighting: LightingConfig): void;
   setQuality(profile: QualityProfile): void;
+  setPresentation(profile: ShipClassProfile, variant: SinkingVariant | undefined): void;
+  setPreviewDamage(damage: PreviewDamage): void;
+  setTimeScale(scale: number): void;
+  resetPresentation(): void;
   dispose(): void;
 }
 

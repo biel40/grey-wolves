@@ -1,0 +1,202 @@
+import type { ShipClass, ShipCollisionHull } from './types.ts';
+import { DEFAULT_VESSEL_FSM_CONFIG, type VesselFsmConfig } from './vesselFsm.ts';
+
+/**
+ * Data-driven naval vessel identity, faction and class registry (pure TypeScript).
+ * Separates hull dimensions, manoeuvring kinematics and damage rules from entity logic
+ * so future destroyers, corvettes, frigates and escorts require configuration only.
+ */
+
+export type VesselFaction = 'neutral' | 'alliedMerchant' | 'royalNavy' | 'kriegsmarine';
+
+export type VesselAffiliation = 'friendly' | 'neutral' | 'hostile';
+
+export type VesselRole = 'merchant' | 'destroyer' | 'corvette' | 'frigate' | 'patrol';
+
+/** Configurable manoeuvring & propulsion characteristics (SI units: m, s, deg). */
+export interface VesselNavigationConfig {
+  /** Top ahead speed, m/s. */
+  readonly maxSpeedMps: number;
+  /** Default autonomous patrol cruise speed, m/s. */
+  readonly cruiseSpeedMps: number;
+  /** Longitudinal acceleration rate, m/s^2. */
+  readonly accelerationMps2: number;
+  /** Longitudinal deceleration / water-drag braking rate, m/s^2. */
+  readonly decelerationMps2: number;
+  /** Maximum steady turn rate at or above `fullRudderSpeedMps`, deg/s. */
+  readonly maxTurnRateDegPerS: number;
+  /** Forward speed at which full rudder authority is available, m/s. */
+  readonly fullRudderSpeedMps: number;
+  /** Minimum fraction of rudder authority at very low speed (prevents stalls). */
+  readonly minTurnFactor: number;
+  /** Proportional heading gain for smooth course settling, 1/s. */
+  readonly headingGainPerS: number;
+  /** Minimum turn rate while a course error remains, deg/s. */
+  readonly minTurnRateDegPerS: number;
+  /** Distance threshold at which a patrol waypoint counts as reached, m. */
+  readonly waypointArrivalRadiusM: number;
+  /** Heading error above which patrol navigation trims speed into the turn, deg. */
+  readonly turnSlowdownThresholdDeg: number;
+  /** Speed multiplier while executing a sharp turn, (0, 1]. */
+  readonly turnSpeedFactor: number;
+  /** Outward heel angle per deg/s of turn rate (visual/kinematic roll feedback), deg. */
+  readonly heelPerTurnRateDeg: number;
+  /** Maximum steady outward turn heel, deg. */
+  readonly maxHeelDeg: number;
+  /** Smoothing time constant for rudder and turn-heel response, s. */
+  readonly steeringResponseS: number;
+}
+
+/** Configurable structural integrity and foundering thresholds per vessel class. */
+export interface VesselDamageClassConfig {
+  /** Nominal torpedo hits required to sink the vessel at full warhead charge. */
+  readonly maxHits: number;
+  /** Normalized integrity damage caused by one full-charge torpedo hit in (0, 1]. */
+  readonly torpedoHitDamage: number;
+  /** Integrity at or below which propulsion & steering fail (`DISABLED` state). */
+  readonly disabledIntegrityThreshold: number;
+  /** Seconds a mortally damaged vessel stays afloat before becoming `sunk`. */
+  readonly founderS: number;
+  /** Fraction of remaining afloat time removed by each additional hit while sinking. */
+  readonly extraHitFounderCut: number;
+  /** Peak list angle caused by non-fatal/mortal hull damage, deg. */
+  readonly maxDamageListDeg: number;
+  /** Peak pre-sinking flooding sinkage, m. */
+  readonly maxDamageSinkM: number;
+}
+
+/** Complete data-driven definition for a surface naval vessel archetype. */
+export interface VesselClassConfig {
+  readonly id: ShipClass;
+  readonly displayName: string;
+  readonly defaultName: string;
+  readonly faction: VesselFaction;
+  readonly affiliation: VesselAffiliation;
+  readonly role: VesselRole;
+  /** Standard displacement / GRT used for reporting and telemetry. */
+  readonly tonnageGrt: number;
+  readonly hull: ShipCollisionHull;
+  readonly navigation: VesselNavigationConfig;
+  readonly damage: VesselDamageClassConfig;
+  /** Configurable FSM transition thresholds, dwell hysteresis, cooldowns & search geometry. */
+  readonly fsm: VesselFsmConfig;
+}
+
+/** Standard WWII ~5,500 GRT Atlantic merchant freighter collision envelope. */
+export const MERCHANT_CARGO_HULL: ShipCollisionHull = Object.freeze({
+  halfBeamM: 8.4,
+  halfLengthM: 59.0,
+  draughtM: 7.2,
+  freeboardM: 4.8,
+});
+
+/**
+ * Historical Royal Navy G-class fleet destroyer hull envelope (1935 design, e.g. HMS Griffin H31):
+ * 98.5 m LOA (323 ft), 10.1 m beam (33 ft), 3.8 m deep draught (12.5 ft).
+ */
+export const G_CLASS_DESTROYER_HULL: ShipCollisionHull = Object.freeze({
+  halfBeamM: 5.05,
+  halfLengthM: 49.25,
+  draughtM: 3.8,
+  freeboardM: 3.6,
+});
+
+export const VESSEL_CLASS_REGISTRY: Readonly<Record<ShipClass, VesselClassConfig>> = Object.freeze({
+  merchantCargo: Object.freeze<VesselClassConfig>({
+    id: 'merchantCargo',
+    displayName: 'Merchant Cargo Freighter',
+    defaultName: 'SS Northwood',
+    faction: 'alliedMerchant',
+    affiliation: 'hostile',
+    role: 'merchant',
+    tonnageGrt: 5500,
+    hull: MERCHANT_CARGO_HULL,
+    navigation: Object.freeze({
+      maxSpeedMps: 6.2, // ~12 kn
+      cruiseSpeedMps: 4.6, // ~9 kn
+      accelerationMps2: 0.08,
+      decelerationMps2: 0.14,
+      maxTurnRateDegPerS: 1.8,
+      fullRudderSpeedMps: 4.0,
+      minTurnFactor: 0.15,
+      headingGainPerS: 0.4,
+      minTurnRateDegPerS: 0.15,
+      waypointArrivalRadiusM: 60,
+      turnSlowdownThresholdDeg: 45,
+      turnSpeedFactor: 0.78,
+      heelPerTurnRateDeg: 0.6,
+      maxHeelDeg: 2.5,
+      steeringResponseS: 3.2,
+    }),
+    damage: Object.freeze({
+      maxHits: 2,
+      torpedoHitDamage: 0.5,
+      disabledIntegrityThreshold: 0,
+      founderS: 130,
+      extraHitFounderCut: 0.3,
+      maxDamageListDeg: 16,
+      maxDamageSinkM: 3.2,
+    }),
+    fsm: Object.freeze<VesselFsmConfig>({
+      ...DEFAULT_VESSEL_FSM_CONFIG,
+      alertSpeedFactor: 1.05,
+      encounterSpeedFactor: 1.15,
+      searchDurationS: 25,
+      searchLegLengthM: 140,
+      searchMaxLegs: 4,
+    }),
+  }),
+  gClassDestroyer: Object.freeze<VesselClassConfig>({
+    id: 'gClassDestroyer',
+    displayName: 'Royal Navy G-Class Destroyer',
+    defaultName: 'HMS Griffin (H31)',
+    faction: 'royalNavy',
+    affiliation: 'hostile',
+    role: 'destroyer',
+    tonnageGrt: 1350,
+    hull: G_CLASS_DESTROYER_HULL,
+    navigation: Object.freeze({
+      maxSpeedMps: 18.26, // 35.5 kn historical full speed
+      cruiseSpeedMps: 7.72, // 15 kn patrol cruise
+      accelerationMps2: 0.42,
+      decelerationMps2: 0.55,
+      maxTurnRateDegPerS: 4.5,
+      fullRudderSpeedMps: 6.5,
+      minTurnFactor: 0.18,
+      headingGainPerS: 0.55,
+      minTurnRateDegPerS: 0.25,
+      waypointArrivalRadiusM: 42,
+      turnSlowdownThresholdDeg: 38,
+      turnSpeedFactor: 0.72,
+      heelPerTurnRateDeg: 1.45,
+      maxHeelDeg: 7.5,
+      steeringResponseS: 1.6,
+    }),
+    damage: Object.freeze({
+      maxHits: 2,
+      torpedoHitDamage: 0.68, // 1st full hit drops to ~32% -> DISABLED; 2nd -> 0% SINKING
+      disabledIntegrityThreshold: 0.35,
+      founderS: 68,
+      extraHitFounderCut: 0.35,
+      maxDamageListDeg: 18,
+      maxDamageSinkM: 2.4,
+    }),
+    fsm: DEFAULT_VESSEL_FSM_CONFIG,
+  }),
+});
+
+export function getVesselClassConfig(shipClass: ShipClass): VesselClassConfig {
+  return VESSEL_CLASS_REGISTRY[shipClass];
+}
+
+export function affiliationForFaction(faction: VesselFaction): VesselAffiliation {
+  switch (faction) {
+    case 'kriegsmarine':
+      return 'friendly';
+    case 'neutral':
+      return 'neutral';
+    case 'alliedMerchant':
+    case 'royalNavy':
+      return 'hostile';
+  }
+}

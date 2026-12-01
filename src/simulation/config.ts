@@ -307,11 +307,106 @@ export interface ShipDamageConfig {
   readonly founderS: Readonly<Record<ShipClass, number>>;
   /** Share of the remaining afloat time each further hit removes while the ship founders. */
   readonly extraHitFounderCut: number;
+  /**
+   * Seconds a `sunk` vessel stays in the snapshot (lets the sinking presentation finish)
+   * before the simulation removes it and records it in `SimulationSnapshot.wrecks`.
+   */
+  readonly wreckRetentionS: number;
 }
 
 export const DEFAULT_SHIP_DAMAGE_CONFIG: ShipDamageConfig = Object.freeze({
-  founderS: Object.freeze({ merchantCargo: 130 }),
+  founderS: Object.freeze({ merchantCargo: 130, gClassDestroyer: 68 }),
   extraHitFounderCut: 0.3,
+  wreckRetentionS: 90,
+});
+
+/** Station keeping for vessels that sail in a naval group (convoy or escort group). */
+export interface FormationSteeringConfig {
+  /** Distance ahead of its station a member steers toward (smooths heading), m. */
+  readonly stationLookaheadM: number;
+  /** Extra speed per metre of along-track station error, 1/s. */
+  readonly stationSpeedGainPerS: number;
+  /** Cap on the catch-up / drop-back speed correction, m/s. */
+  readonly maxStationCorrectionMps: number;
+  /** Beyond this distance from its station a member steams at full speed to rejoin, m. */
+  readonly rejoinDistanceM: number;
+}
+
+/** Game-oriented collision avoidance between surface vessels (not a seamanship model). */
+export interface VesselAvoidanceConfig {
+  /** Prediction horizon for the closest point of approach, s. */
+  readonly lookaheadS: number;
+  /** Required separation as a multiple of the two hulls' half-lengths. */
+  readonly clearanceFactor: number;
+  /** Largest heading offset avoidance may add to the ordered course, deg. */
+  readonly maxTurnDeg: number;
+  /** Lowest speed fraction avoidance may order when a vessel is close ahead. */
+  readonly minSpeedFactor: number;
+}
+
+/** Shared group behaviour: formation motion, alerts and lifecycle. */
+export interface NavalGroupConfig {
+  readonly steering: FormationSteeringConfig;
+  readonly avoidance: VesselAvoidanceConfig;
+  /** Fraction of the slowest member's top speed the formation may order. */
+  readonly speedMarginFraction: number;
+  /** Formation speed fraction while the group is still forming up. */
+  readonly formingSpeedFactor: number;
+  /** All members within this distance of their stations completes forming, m. */
+  readonly formingToleranceM: number;
+  /** Forming ends after this time even if stragglers remain, s. */
+  readonly formingTimeoutS: number;
+  /** Turn rate of the formation reference (wing stations must keep up), deg/s. */
+  readonly referenceTurnRateDegPerS: number;
+  /** Distance at which the formation reaches an objective waypoint, m. */
+  readonly objectiveArrivalRadiusM: number;
+  /** Seconds an alert lasts after its last trigger. */
+  readonly alertDurationS: number;
+  /** Formation speed multiplier while alerted (still capped by the margin). */
+  readonly alertSpeedFactor: number;
+  /** Number of escorts sent to investigate an alert datum. */
+  readonly respondersPerAlert: number;
+  /** Confidence of the shared report escorts receive. */
+  readonly sharedIntelConfidence: number;
+  /** Speed factor applied to a damaged member's top speed. */
+  readonly damagedSpeedFactor: number;
+  /** Maximum group events kept in `NavalGroupState.events`. */
+  readonly maxEventLog: number;
+  /** Default merchant spacing between columns and rows, m. */
+  readonly columnSpacingM: number;
+  readonly rowSpacingM: number;
+  /** Default distance between the merchant block and the escort screen, m. */
+  readonly screenDistanceM: number;
+}
+
+export const DEFAULT_NAVAL_GROUP_CONFIG: NavalGroupConfig = Object.freeze({
+  steering: Object.freeze({
+    stationLookaheadM: 260,
+    stationSpeedGainPerS: 0.012,
+    maxStationCorrectionMps: 2.2,
+    rejoinDistanceM: 900,
+  }),
+  avoidance: Object.freeze({
+    lookaheadS: 45,
+    clearanceFactor: 1.25,
+    maxTurnDeg: 55,
+    minSpeedFactor: 0.35,
+  }),
+  speedMarginFraction: 0.82,
+  formingSpeedFactor: 0.55,
+  formingToleranceM: 140,
+  formingTimeoutS: 240,
+  referenceTurnRateDegPerS: 0.3,
+  objectiveArrivalRadiusM: 260,
+  alertDurationS: 150,
+  alertSpeedFactor: 1.15,
+  respondersPerAlert: 1,
+  sharedIntelConfidence: 0.7,
+  damagedSpeedFactor: 0.72,
+  maxEventLog: 32,
+  columnSpacingM: 550,
+  rowSpacingM: 450,
+  screenDistanceM: 700,
 });
 
 /** Suggested fixed simulation tick (brief section 04). */

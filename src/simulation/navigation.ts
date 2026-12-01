@@ -160,6 +160,12 @@ export function applyHelmCommand(
     case 'launchTorpedo':
     case 'launchSternTorpedo':
     case 'pause':
+    case 'debugSetVessel':
+    case 'debugDamageVessel':
+    case 'debugRespawnVessel':
+    case 'debugRemoveVessel':
+    case 'injectVesselEvent':
+    case 'setPerceptionConfig':
       return state;
   }
 }

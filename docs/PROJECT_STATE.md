@@ -27,6 +27,27 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   oriented-box collision hull, jagged 3D torpedo breaches, progressive structural breakup
   (hull fracture in two, collapsing funnel/masts, blown hatches, floating lifeboats and 3D flotsam)
   and procedural sinking presentation.
+- Enemy naval system & Royal Navy G-class destroyer (`HMS Griffin H31`): data-driven vessel class
+  registry (`vesselClasses.ts`), autonomous waypoint navigation (`vesselNavigation.ts`), modular
+  deterministic FSM (`IDLE`, `PATROL`, `ALERT`, `ENCOUNTER`, `SEARCH`, `RETURN_TO_PATROL`,
+  `DISABLED`, `SINKING`, `DESTROYED` in `vesselFsm.ts`/`vesselAi.ts`) with configurable dwell
+  hysteresis, cooldowns, exit/enter lifecycle events and non-omniscient gameplay intel contract
+  (`vesselEvents.ts`), abstract game-balanced perception (`vesselPerception.ts`: fictional visual
+  and acoustic cues, configurable `forgiving`/`standard`/`intense` difficulty, gradual awareness
+  buildup/decay across `UNAWARE`/`SUSPICIOUS`/`ALERTED`/`TRACKING`, bounded uncertain datums, and
+  lighting-linked visibility), 3-LOD procedural G-class hull (98.5 m × 10.1 m × 3.8 m, Admiralty
+  bridge, twin raked funnels, 4 × 4.7-in guns, 2 × quad torpedo mounts, stern depth-charge chutes,
+  spinning propellers, rudder, wave-conforming wake), torpedo damage/sinking integration, and
+  dev-only sandbox (`?destroyer` / `?enemysandbox`) with 3D perception debug rings, deterministic
+  perception scenarios (`perceptionScenarios.ts`), FSM inspection, transition history and synthetic
+  event injection.
+- Modular convoy & escort system (`navalGroups.ts`, `formationSteering.ts`): configurable
+  data-driven naval groups (`spawnNavalGroup`), moving formation station-keeping through turns,
+  pairwise CPA collision avoidance, persistent vessel damage with damaged-ship convoy speed pacing,
+  abstract non-omniscient group alert relay (`memberDamaged`/`memberLost`/`contactShared`),
+  automatic post-sinking wreck removal into `SimulationSnapshot.wrecks` (preserving HUD & Game Over
+  tallies via `tallySinkings`), clean group dissolution, and dev-only 3-merchant + 2-destroyer
+  convoy sandbox (`?convoy`) with multi-vessel inspection and group telemetry overlay.
 - Gameplay foundering: mortally damaged ships sink after a configurable time and stop taking
   hits; further hits hurry them. See [naval effects](GAME_SYSTEMS.md#naval-effects).
 - Naval explosions and sinking: 5-phase overlapping torpedo impact lifecycle with hybrid 3D
@@ -100,7 +121,9 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   See [audio credits](../public/AUDIO_CREDITS.md).
 - Waves move the boat only in rendering (heave/pitch/roll layer that fades with depth); the
   simulation itself does not see waves.
-- Only the merchant model exists; the other six ship profiles are presentation-only (sandbox).
+- Only the merchant freighter and Royal Navy G-class destroyer models exist; the remaining five ship
+  profiles are presentation-only (sandbox). The G-class destroyer visual silhouette and ocean wake
+  still need the owner's inspection in a visible browser (`?destroyer`).
   Remaining naval ambient loops (fire, bubbles, steam, plunge) use synthesized fallbacks while
   torpedo launch and impact cues use licensed Wikimedia Commons recordings.
 - Naval VFX were reviewed in a hidden browser pane (~1 FPS); the look and feel at 60 FPS, the

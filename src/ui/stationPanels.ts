@@ -3,6 +3,7 @@ import { formatInteger, t, type MessageKey } from '../i18n/index.ts';
 import type { GraphicsQuality } from '../core/visualSettings.ts';
 import { DEFAULT_SUBMARINE_CONFIG, type SubmarineConfig } from '../simulation/config.ts';
 import { isSubmergedPhase } from '../simulation/diving.ts';
+import { tallySinkings } from '../simulation/ships.ts';
 import {
   canLaunchSternTorpedo,
   canLaunchTorpedo,
@@ -1272,16 +1273,15 @@ export class LogPanel implements StationPanel {
       const s = this.#summary;
       const distM = snapshot.patrol?.distanceTravelledM ?? this.#distanceM;
       const maxDepthM = snapshot.patrol?.maxDepthReachedM ?? sub.depthM;
-      const sunkShips = snapshot.ships.filter((ship) => ship.damageState === 'sunk');
-      const sunkTonnage = sunkShips.reduce((acc, ship) => acc + (ship.tonnageGrt ?? 0), 0);
+      const tally = tallySinkings(snapshot.ships, snapshot.wrecks);
       setText(s['time']!, formatClock(snapshot.timeS));
       setText(s['distance']!, `${(distM / 1852).toFixed(2)} ${t('unit.nm')}`);
       setText(s['maxDepth']!, `${Math.round(maxDepthM)} m`);
       setText(s['bow']!, String(this.#ctx.initialBow - sub.torpedoesRemaining));
       setText(s['stern']!, String(this.#ctx.initialStern - sub.sternTorpedoesRemaining));
-      setText(s['hits']!, String(snapshot.ships.reduce((n, ship) => n + ship.hitCount, 0)));
-      setText(s['sunk']!, String(sunkShips.length));
-      setText(s['tonnage']!, `${formatInteger(sunkTonnage)} ${t('unit.grt')}`);
+      setText(s['hits']!, String(tally.hits));
+      setText(s['sunk']!, String(tally.sunk));
+      setText(s['tonnage']!, `${formatInteger(tally.tonnageGrt)} ${t('unit.grt')}`);
     }
   }
 }

@@ -157,7 +157,7 @@ describe('source guards', () => {
   });
 
   // New player-facing text must go through t(); dev-only panels stay in English.
-  const DEV_ONLY = /(navalSandboxPanel|depthTestPanel|debugOverlay)\.ts$/;
+  const DEV_ONLY = /(navalSandboxPanel|depthTestPanel|destroyerSandboxPanel|debugOverlay)\.ts$/;
   const HARD_CODED = [
     /\.textContent = ['`][A-Za-z]{3}/,
     /\.placeholder = ['`][A-Za-z]/,

@@ -1,0 +1,531 @@
+import { RAD_TO_DEG, clamp, normalizeHeadingDeg, shortestHeadingDeltaDeg } from './math.ts';
+import type { ShipDamageState, Vec2 } from './types.ts';
+import type { VesselClassConfig } from './vesselClasses.ts';
+import {
+  EMPTY_VESSEL_KNOWLEDGE,
+  isVesselAiState,
+  VESSEL_AI_STATES,
+  type VesselAiState,
+  type VesselFsmLifecycleEvent,
+  type VesselIntelEvent,
+  type VesselKnowledge,
+  type VesselStateTransitionEvent,
+  type VesselTransitionReason,
+} from './vesselEvents.ts';
+import {
+  buildSearchPattern,
+  createInitialFsmSnapshot,
+  resolveDamageOverrideState,
+  stepVesselFsm,
+  ZERO_VESSEL_COOLDOWNS,
+  type VesselFsmCallbacks,
+  type VesselFsmCooldowns,
+  type VesselSearchPattern,
+} from './vesselFsm.ts';
+
+export { isVesselAiState, VESSEL_AI_STATES };
+export type {
+  VesselAiState,
+  VesselFsmLifecycleEvent,
+  VesselIntelEvent,
+  VesselKnowledge,
+  VesselStateTransitionEvent,
+  VesselTransitionReason,
+};
+
+/**
+ * Autonomous naval AI controller facade (Phase 2).
+ *
+ * Strictly separates:
+ * - Decision-making (`vesselFsm.ts` + non-omniscient `vesselEvents.ts`)
+ * - High-level tactical course/speed generation (this module)
+ * - Surface vessel kinematics (`vesselNavigation.ts`)
+ *
+ * The AI never reads global player state; it reacts exclusively to `VesselIntelEvent`s
+ * supplied through dedicated gameplay interfaces. No combat or weapons are implemented here.
+ */
+
+/** Single navigational waypoint in world XZ metres, with optional leg speed override. */
+export interface VesselWaypoint {
+  readonly x: number;
+  readonly z: number;
+  readonly speedMps?: number;
+}
+
+/** Ordered patrol route followed while in the `PATROL` state. */
+export interface VesselPatrolRoute {
+  readonly waypoints: readonly VesselWaypoint[];
+  /** When true, wraps back to waypoint 0 after the last waypoint; otherwise enters `IDLE`. */
+  readonly loop: boolean;
+  readonly currentIndex: number;
+}
+
+/** Persistent per-vessel AI + FSM state carried inside `NavalShipState`. */
+export interface VesselAiStateData {
+  readonly state: VesselAiState;
+  /** Seconds spent in the current AI state. */
+  readonly stateTimeS: number;
+  readonly patrol?: VesselPatrolRoute;
+  /** Desired compass heading issued to the navigation layer, deg [0, 360). */
+  readonly targetHeadingDeg: number;
+  /** Desired forward speed issued to the navigation layer, m/s. */
+  readonly targetSpeedMps: number;
+  /** Bounded non-omniscient memory populated only from supplied `VesselIntelEvent`s. */
+  readonly knowledge: VesselKnowledge;
+  /** Active anti-oscillation transition cooldowns, s. */
+  readonly cooldowns: VesselFsmCooldowns;
+  /** Active deterministic expanding-box search sweep (present only while in `SEARCH`). */
+  readonly search?: VesselSearchPattern;
+  /** Bounded chronological history of FSM state transitions. */
+  readonly transitionHistory: readonly VesselStateTransitionEvent[];
+  /** Next monotonic transition id for this vessel. */
+  readonly nextTransitionId: number;
+  /** State-exit / state-entry events fired during the most recent simulation tick. */
+  readonly lastLifecycleEvents: readonly VesselFsmLifecycleEvent[];
+}
+
+/** Input context provided to an AI controller on each fixed simulation tick. */
+export interface VesselAiContext {
+  readonly positionM: Vec2;
+  readonly headingDeg: number;
+  readonly speedMps: number;
+  readonly damageState: ShipDamageState;
+  readonly integrity: number;
+  readonly ai: VesselAiStateData;
+  readonly classConfig: VesselClassConfig;
+  readonly timeS: number;
+  readonly dtS: number;
+  /** Non-omniscient gameplay intel events delivered to this vessel during this tick. */
+  readonly events?: readonly VesselIntelEvent[];
+  /** Optional synchronous state-exit / state-entry hooks for diagnostics or future audio/comms. */
+  readonly callbacks?: VesselFsmCallbacks;
+}
+
+/** Output orders emitted by the AI controller to the surface navigation layer. */
+export interface VesselNavigationOrders {
+  readonly targetHeadingDeg: number;
+  readonly targetSpeedMps: number;
+  /** False when propulsion/steering is knocked out (`DISABLED`, `SINKING`, `DESTROYED`). */
+  readonly steeringEnabled: boolean;
+}
+
+export interface VesselAiStepResult {
+  readonly ai: VesselAiStateData;
+  readonly orders: VesselNavigationOrders;
+}
+
+/** Extensible controller contract (future perception/combat controllers implement this). */
+export interface VesselAiController {
+  step(context: VesselAiContext): VesselAiStepResult;
+}
+
+/** Creates an initial AI + FSM state block from an optional patrol route and heading/speed. */
+export function createVesselAiState(options: {
+  readonly initialState?: VesselAiState;
+  readonly headingDeg: number;
+  readonly speedMps: number;
+  readonly waypoints?: readonly VesselWaypoint[];
+  readonly loop?: boolean;
+}): VesselAiStateData {
+  const waypoints = sanitizeWaypoints(options.waypoints);
+  const patrol: VesselPatrolRoute | undefined =
+    waypoints.length > 0
+      ? Object.freeze({
+          waypoints,
+          loop: options.loop ?? true,
+          currentIndex: 0,
+        })
+      : undefined;
+  const state: VesselAiState = options.initialState ?? (patrol !== undefined ? 'PATROL' : 'IDLE');
+  const fsm = createInitialFsmSnapshot(state);
+  return Object.freeze({
+    state: fsm.state,
+    stateTimeS: fsm.stateTimeS,
+    ...(patrol ? { patrol } : {}),
+    targetHeadingDeg: normalizeHeadingDeg(options.headingDeg),
+    targetSpeedMps: Math.max(0, options.speedMps),
+    knowledge: fsm.knowledge,
+    cooldowns: fsm.cooldowns,
+    transitionHistory: fsm.transitionHistory,
+    nextTransitionId: fsm.nextTransitionId,
+    lastLifecycleEvents: Object.freeze([]),
+  });
+}
+
+export function sanitizeWaypoints(
+  waypoints: readonly VesselWaypoint[] | undefined,
+): readonly VesselWaypoint[] {
+  if (!waypoints || waypoints.length === 0) return [];
+  const out: VesselWaypoint[] = [];
+  for (let i = 0; i < waypoints.length; i++) {
+    const wp = waypoints[i];
+    if (!wp || !Number.isFinite(wp.x) || !Number.isFinite(wp.z)) continue;
+    out.push(
+      Object.freeze({
+        x: wp.x,
+        z: wp.z,
+        ...(wp.speedMps !== undefined && Number.isFinite(wp.speedMps) && wp.speedMps >= 0
+          ? { speedMps: wp.speedMps }
+          : {}),
+      }),
+    );
+  }
+  return Object.freeze(out);
+}
+
+/** Resolves authoritative lifecycle/damage overrides for the AI state machine. */
+export function resolveDamageAiState(
+  damageState: ShipDamageState,
+  integrity: number,
+  disabledThreshold: number,
+  currentState: VesselAiState,
+): VesselAiState {
+  const override = resolveDamageOverrideState(
+    damageState,
+    integrity,
+    disabledThreshold,
+    currentState,
+  );
+  return override ? override.state : currentState;
+}
+
+/** Records a direct state transition (e.g. from immediate hit or debug override) onto AI state. */
+export function recordDirectAiTransition(
+  ai: VesselAiStateData,
+  to: VesselAiState,
+  timeS: number,
+  reason: VesselTransitionReason,
+  maxHistory = 24,
+  triggerKind?: VesselIntelEvent['kind'],
+): VesselAiStateData {
+  if (ai.state === to) return ai;
+  const exitEv: VesselFsmLifecycleEvent = Object.freeze({
+    phase: 'exit',
+    state: ai.state,
+    otherState: to,
+    timeS,
+    reason,
+    ...(triggerKind ? { triggerKind } : {}),
+  });
+  const enterEv: VesselFsmLifecycleEvent = Object.freeze({
+    phase: 'enter',
+    state: to,
+    otherState: ai.state,
+    timeS,
+    reason,
+    ...(triggerKind ? { triggerKind } : {}),
+  });
+  const tr: VesselStateTransitionEvent = Object.freeze({
+    id: ai.nextTransitionId,
+    timeS,
+    from: ai.state,
+    to,
+    reason,
+    ...(triggerKind ? { triggerKind } : {}),
+  });
+  const limit = Math.max(1, maxHistory);
+  const history =
+    ai.transitionHistory.length >= limit
+      ? [...ai.transitionHistory.slice(ai.transitionHistory.length - limit + 1), tr]
+      : [...ai.transitionHistory, tr];
+
+  const stopped = to === 'DISABLED' || to === 'SINKING' || to === 'DESTROYED';
+  return Object.freeze({
+    ...ai,
+    state: to,
+    stateTimeS: 0,
+    ...(stopped ? { targetSpeedMps: 0 } : {}),
+    ...(to === 'SEARCH'
+      ? {
+          search:
+            ai.search ?? buildSearchPattern(ai.knowledge.datumPositionM ?? { x: 0, z: 0 }, 180, 6),
+        }
+      : { search: undefined }),
+    transitionHistory: Object.freeze(history),
+    nextTransitionId: ai.nextTransitionId + 1,
+    lastLifecycleEvents: Object.freeze([exitEv, enterEv]),
+  });
+}
+
+/** Compass bearing in degrees [0, 360) from `from` to `to` (+Z = 0 deg, +X = 90 deg). */
+export function bearingToWaypointDeg(from: Vec2, to: Vec2): number {
+  const dx = to.x - from.x;
+  const dz = to.z - from.z;
+  if (dx === 0 && dz === 0) return 0;
+  return normalizeHeadingDeg(Math.atan2(dx, dz) * RAD_TO_DEG);
+}
+
+/** Selects the patrol waypoint index closest to `positionM` for smooth patrol resumption. */
+function findNearestWaypointIndex(positionM: Vec2, waypoints: readonly VesselWaypoint[]): number {
+  let bestIdx = 0;
+  let bestDist = Infinity;
+  for (let i = 0; i < waypoints.length; i++) {
+    const wp = waypoints[i];
+    if (!wp) continue;
+    const d = Math.hypot(wp.x - positionM.x, wp.z - positionM.z);
+    if (d < bestDist) {
+      bestDist = d;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
+/** Default Phase 2 modular deterministic AI controller (FSM + non-combat tactical helm orders). */
+export const DEFAULT_VESSEL_AI_CONTROLLER: VesselAiController = Object.freeze({
+  step(ctx: VesselAiContext): VesselAiStepResult {
+    const { ai, classConfig, dtS, timeS } = ctx;
+    const nav = classConfig.navigation;
+    const dmg = classConfig.damage;
+    const fsmCfg = classConfig.fsm;
+
+    let patrol = ai.patrol;
+    const hasPatrolRoute = Boolean(patrol && patrol.waypoints.length > 0);
+
+    // Pre-check geometric completion flags for patrol, search, and return-to-patrol.
+    let patrolCompleted = false;
+    if (ai.state === 'PATROL' && patrol && patrol.waypoints.length > 0) {
+      const count = patrol.waypoints.length;
+      let idx = clamp(Math.floor(patrol.currentIndex), 0, count - 1);
+      let wp = patrol.waypoints[idx]!;
+      let dist = Math.hypot(wp.x - ctx.positionM.x, wp.z - ctx.positionM.z);
+      let advanced = 0;
+      while (dist <= nav.waypointArrivalRadiusM && advanced < count) {
+        const nextIdx = idx + 1;
+        if (nextIdx >= count) {
+          if (!patrol.loop) {
+            patrolCompleted = true;
+            break;
+          }
+          idx = 0;
+        } else {
+          idx = nextIdx;
+        }
+        wp = patrol.waypoints[idx]!;
+        dist = Math.hypot(wp.x - ctx.positionM.x, wp.z - ctx.positionM.z);
+        advanced++;
+      }
+      if (idx !== patrol.currentIndex) {
+        patrol = { ...patrol, currentIndex: idx };
+      }
+    } else if (ai.state === 'PATROL' && !hasPatrolRoute) {
+      patrolCompleted = true;
+    }
+
+    let search = ai.search;
+    let searchCompleted = false;
+    if (ai.state === 'SEARCH' && search && search.waypoints.length > 0) {
+      let legIdx = clamp(Math.floor(search.legIndex), 0, search.waypoints.length - 1);
+      let swp = search.waypoints[legIdx]!;
+      let sDist = Math.hypot(swp.x - ctx.positionM.x, swp.z - ctx.positionM.z);
+      while (sDist <= nav.waypointArrivalRadiusM) {
+        if (legIdx + 1 >= search.waypoints.length) {
+          searchCompleted = true;
+          break;
+        }
+        legIdx++;
+        swp = search.waypoints[legIdx]!;
+        sDist = Math.hypot(swp.x - ctx.positionM.x, swp.z - ctx.positionM.z);
+      }
+      if (legIdx !== search.legIndex) {
+        search = Object.freeze({ ...search, legIndex: legIdx });
+      }
+    }
+
+    let returnPointReached = false;
+    if (ai.state === 'RETURN_TO_PATROL' && patrol && patrol.waypoints.length > 0) {
+      const idx = clamp(Math.floor(patrol.currentIndex), 0, patrol.waypoints.length - 1);
+      const wp = patrol.waypoints[idx]!;
+      const dist = Math.hypot(wp.x - ctx.positionM.x, wp.z - ctx.positionM.z);
+      returnPointReached = dist <= fsmCfg.returnArrivalRadiusM;
+    }
+
+    // 1. Run pure deterministic FSM evaluation.
+    const fsmResult = stepVesselFsm({
+      current: {
+        state: ai.state,
+        stateTimeS: ai.stateTimeS,
+        knowledge: ai.knowledge ?? EMPTY_VESSEL_KNOWLEDGE,
+        cooldowns: ai.cooldowns ?? ZERO_VESSEL_COOLDOWNS,
+        ...(search ? { search } : {}),
+        transitionHistory: ai.transitionHistory ?? [],
+        nextTransitionId: ai.nextTransitionId ?? 1,
+      },
+      positionM: ctx.positionM,
+      damageState: ctx.damageState,
+      integrity: ctx.integrity,
+      disabledIntegrityThreshold: dmg.disabledIntegrityThreshold,
+      hasPatrolRoute,
+      patrolCompleted,
+      searchCompleted,
+      returnPointReached,
+      timeS,
+      dtS,
+      events: ctx.events ?? [],
+      config: fsmCfg,
+      ...(ctx.callbacks ? { callbacks: ctx.callbacks } : {}),
+    });
+
+    const nextFsm = fsmResult.next;
+    if (fsmResult.selectNearestPatrolWaypoint && patrol && patrol.waypoints.length > 0) {
+      const nearest = findNearestWaypointIndex(ctx.positionM, patrol.waypoints);
+      patrol = { ...patrol, currentIndex: nearest };
+    }
+
+    // 2. Translate active FSM state into pure high-level navigation orders (no combat).
+    const damageSpeedScale = ctx.damageState === 'damaged' ? 0.72 : 1;
+    let targetHeadingDeg = ctx.headingDeg;
+    let targetSpeedMps = 0;
+    let steeringEnabled = true;
+
+    const steerTowardPoint = (point: Vec2, baseSpeedMps: number): void => {
+      targetHeadingDeg = bearingToWaypointDeg(ctx.positionM, point);
+      const err = Math.abs(shortestHeadingDeltaDeg(ctx.headingDeg, targetHeadingDeg));
+      const turnScale = err >= nav.turnSlowdownThresholdDeg ? nav.turnSpeedFactor : 1;
+      targetSpeedMps = clamp(baseSpeedMps, 0, nav.maxSpeedMps) * turnScale * damageSpeedScale;
+    };
+
+    switch (nextFsm.state) {
+      case 'DISABLED':
+      case 'SINKING':
+      case 'DESTROYED': {
+        steeringEnabled = false;
+        targetHeadingDeg = ctx.headingDeg;
+        targetSpeedMps = 0;
+        break;
+      }
+
+      case 'IDLE': {
+        steeringEnabled = true;
+        targetHeadingDeg =
+          fsmResult.transitioned && nextFsm.state === 'IDLE'
+            ? ctx.headingDeg
+            : normalizeHeadingDeg(ai.targetHeadingDeg);
+        targetSpeedMps =
+          fsmResult.transitioned && nextFsm.state === 'IDLE'
+            ? 0
+            : clamp(ai.targetSpeedMps, 0, nav.maxSpeedMps);
+        break;
+      }
+
+      case 'PATROL': {
+        if (patrol && patrol.waypoints.length > 0) {
+          const idx = clamp(Math.floor(patrol.currentIndex), 0, patrol.waypoints.length - 1);
+          const wp = patrol.waypoints[idx]!;
+          steerTowardPoint(wp, wp.speedMps ?? nav.cruiseSpeedMps);
+        }
+        break;
+      }
+
+      case 'ALERT': {
+        const alertSpeed = Math.min(nav.maxSpeedMps, nav.cruiseSpeedMps * fsmCfg.alertSpeedFactor);
+        if (nextFsm.knowledge.datumPositionM) {
+          steerTowardPoint(nextFsm.knowledge.datumPositionM, alertSpeed);
+        } else if (nextFsm.knowledge.lastKnownBearingDeg !== null) {
+          targetHeadingDeg = nextFsm.knowledge.lastKnownBearingDeg;
+          targetSpeedMps = alertSpeed * damageSpeedScale;
+        } else {
+          targetHeadingDeg = ctx.headingDeg;
+          targetSpeedMps = nav.cruiseSpeedMps * 0.75 * damageSpeedScale;
+        }
+        break;
+      }
+
+      case 'ENCOUNTER': {
+        // Non-combat tactical investigation: close to standoff range, then orbit/shadow datum.
+        const encounterSpeed = Math.min(
+          nav.maxSpeedMps,
+          nav.cruiseSpeedMps * fsmCfg.encounterSpeedFactor,
+        );
+        const datum = nextFsm.knowledge.datumPositionM;
+        if (datum) {
+          const dist = Math.hypot(datum.x - ctx.positionM.x, datum.z - ctx.positionM.z);
+          const bearingToDatum = bearingToWaypointDeg(ctx.positionM, datum);
+          if (dist > fsmCfg.encounterStandoffM * 1.15) {
+            steerTowardPoint(datum, encounterSpeed);
+          } else {
+            // Smooth clockwise shadowing circle around standoff perimeter.
+            const radialBias = clamp(
+              (fsmCfg.encounterStandoffM - dist) / Math.max(20, fsmCfg.encounterStandoffM),
+              -0.45,
+              0.45,
+            );
+            targetHeadingDeg = normalizeHeadingDeg(bearingToDatum + 85 + radialBias * 40);
+            targetSpeedMps = encounterSpeed * 0.85 * damageSpeedScale;
+          }
+        } else {
+          targetHeadingDeg = nextFsm.knowledge.lastKnownBearingDeg ?? ctx.headingDeg;
+          targetSpeedMps = encounterSpeed * 0.8 * damageSpeedScale;
+        }
+        break;
+      }
+
+      case 'SEARCH': {
+        const searchSpeed = Math.min(
+          nav.maxSpeedMps,
+          nav.cruiseSpeedMps * fsmCfg.searchSpeedFactor,
+        );
+        const activeSearch = nextFsm.search;
+        if (activeSearch && activeSearch.waypoints.length > 0) {
+          const leg = clamp(
+            Math.floor(activeSearch.legIndex),
+            0,
+            activeSearch.waypoints.length - 1,
+          );
+          const targetWp = activeSearch.waypoints[leg]!;
+          steerTowardPoint(targetWp, searchSpeed);
+        } else {
+          targetHeadingDeg = ctx.headingDeg;
+          targetSpeedMps = searchSpeed * damageSpeedScale;
+        }
+        break;
+      }
+
+      case 'RETURN_TO_PATROL': {
+        const returnSpeed = Math.min(
+          nav.maxSpeedMps,
+          nav.cruiseSpeedMps * fsmCfg.returnSpeedFactor,
+        );
+        if (patrol && patrol.waypoints.length > 0) {
+          const idx = clamp(Math.floor(patrol.currentIndex), 0, patrol.waypoints.length - 1);
+          const wp = patrol.waypoints[idx]!;
+          steerTowardPoint(wp, returnSpeed);
+        } else {
+          targetHeadingDeg = ctx.headingDeg;
+          targetSpeedMps = 0;
+        }
+        break;
+      }
+    }
+
+    const nextAi: VesselAiStateData = Object.freeze({
+      state: nextFsm.state,
+      stateTimeS: nextFsm.stateTimeS,
+      ...(patrol ? { patrol } : {}),
+      targetHeadingDeg,
+      targetSpeedMps,
+      knowledge: nextFsm.knowledge,
+      cooldowns: nextFsm.cooldowns,
+      ...(nextFsm.search ? { search: nextFsm.search } : {}),
+      transitionHistory: nextFsm.transitionHistory,
+      nextTransitionId: nextFsm.nextTransitionId,
+      lastLifecycleEvents: fsmResult.lifecycleEvents,
+    });
+
+    return {
+      ai: nextAi,
+      orders: {
+        targetHeadingDeg,
+        targetSpeedMps,
+        steeringEnabled,
+      },
+    };
+  },
+});
+
+export function stepVesselAi(
+  context: VesselAiContext,
+  controller: VesselAiController = DEFAULT_VESSEL_AI_CONTROLLER,
+): VesselAiStepResult {
+  return controller.step(context);
+}

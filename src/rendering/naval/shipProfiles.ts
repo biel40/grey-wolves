@@ -226,7 +226,7 @@ export const SHIP_CLASS_PROFILES: Readonly<Record<ShipProfileId, ShipClassProfil
     destroyer: Object.freeze<ShipClassProfile>({
       id: 'destroyer',
       label: 'Destroyer',
-      hull: { lengthM: 106, beamM: 10.7, draughtM: 3.8, airDraftM: 22, deckM: 4 },
+      hull: { lengthM: 98.5, beamM: 10.1, draughtM: 3.8, airDraftM: 22.8, deckM: 3.2 },
       sinking: {
         unstableS: [6, 12],
         durationS: [40, 75],
@@ -318,6 +318,7 @@ export const SHIP_CLASS_PROFILES: Readonly<Record<ShipProfileId, ShipClassProfil
 
 const CLASS_PROFILES: Readonly<Record<ShipClass, ShipProfileId>> = Object.freeze({
   merchantCargo: 'merchantFreighter',
+  gClassDestroyer: 'destroyer',
 });
 
 /** Presentation profile for a gameplay ship class. */

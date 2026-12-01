@@ -54,11 +54,14 @@ function start(): () => void {
   const uiRoot = byId('ui', HTMLElement);
   const params = new URLSearchParams(location.search);
   const debugVisible = params.has('debug');
-  // Dev builds: `?navalfx` and `?depthtest` show dev testing panels (compiled out of production).
+  // Dev builds: `?navalfx`, `?depthtest`, `?destroyer` and `?convoy` show dev panels (compiled out of production).
   const navalSandbox = import.meta.env.DEV && params.has('navalfx');
   const depthTestPanel = import.meta.env.DEV && params.has('depthtest');
+  const convoySandbox = import.meta.env.DEV && params.has('convoy');
+  const destroyerSandbox =
+    import.meta.env.DEV && (params.has('destroyer') || params.has('enemysandbox') || convoySandbox);
   // The title screen opens the game; dev panels and `?skipmenu` go straight to the patrol.
-  const mainMenu = !navalSandbox && !depthTestPanel && !params.has('skipmenu');
+  const mainMenu = !navalSandbox && !depthTestPanel && !destroyerSandbox && !params.has('skipmenu');
   const storedGraphics = readGraphicsPreferences(safeLocalStorage());
   const qualityParam = params.get('quality') ?? '';
   const lightingParam = params.get('lighting') ?? '';
@@ -89,6 +92,7 @@ function start(): () => void {
       debugVisible,
       navalSandbox,
       depthTestPanel,
+      destroyerSandbox,
       mainMenu,
       reducedMotion: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false,
       webGLVersion: renderEngine.webGLVersion,
@@ -105,6 +109,18 @@ function start(): () => void {
 
   document.getElementById('boot')?.remove();
   canvas.focus({ preventScroll: true });
+
+  if (import.meta.env.DEV && convoySandbox) {
+    void import('./gameplay/convoySandboxScenario.ts').then(({ createConvoySandboxScenario }) => {
+      app.loadScenario(createConvoySandboxScenario());
+    });
+  } else if (import.meta.env.DEV && destroyerSandbox) {
+    void import('./gameplay/destroyerSandboxScenario.ts').then(
+      ({ createDestroyerSandboxScenario }) => {
+        app.loadScenario(createDestroyerSandboxScenario());
+      },
+    );
+  }
 
   return () => {
     app.dispose();
