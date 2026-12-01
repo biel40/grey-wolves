@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { getLightingConfig } from '../../src/rendering/lighting.ts';
+import {
+  getLightingConfig,
+  underwaterRefractionBackgroundToRef,
+} from '../../src/rendering/lighting.ts';
 import {
   computeDepthLighting,
   computeExtinctionRGB,
@@ -13,6 +16,8 @@ import {
   refractedSunCosine,
   resolveOceanOpticalConfig,
 } from '../../src/rendering/oceanOptics.ts';
+import { OCEAN_OPTICS_UNIFORM_NAMES } from '../../src/rendering/oceanOpticsGlsl.ts';
+import { OceanOpticsUniforms } from '../../src/rendering/underwaterOpticsPlugin.ts';
 
 describe('oceanOptics — Beer-Lambert transmittance and optical path decomposition', () => {
   it('computes Beer-Lambert spectral transmittance where red attenuates faster than green/blue', () => {
@@ -164,5 +169,35 @@ describe('oceanOptics — depth-dependent lighting and North Atlantic in-scatter
     expect(high.sunRayIntensity).toBeGreaterThan(med.sunRayIntensity);
     expect(low.causticsIntensity).toBe(0);
     expect(high.causticsIntensity).toBeGreaterThan(med.causticsIntensity);
+  });
+});
+
+describe('OceanOpticsUniforms — far-field water colour', () => {
+  it('starts at the open-water refraction background and blends to the underwater clear colour', () => {
+    const lighting = getLightingConfig('day');
+    const optics = new OceanOpticsUniforms(lighting);
+    const open = underwaterRefractionBackgroundToRef(lighting, { r: 0, g: 0, b: 0 });
+    expect(OCEAN_OPTICS_UNIFORM_NAMES).toContain('uOpticsFarField');
+    expect(optics.farField.r).toBeCloseTo(open.r, 6);
+    expect(optics.farField.g).toBeCloseTo(open.g, 6);
+    expect(optics.farField.b).toBeCloseTo(open.b, 6);
+
+    const underwaterClear = { r: 0.02, g: 0.2, b: 0.3 };
+    optics.setFarField(1, underwaterClear);
+    expect(optics.farField.r).toBeCloseTo(0.02, 6);
+    expect(optics.farField.g).toBeCloseTo(0.2, 6);
+    expect(optics.farField.b).toBeCloseTo(0.3, 6);
+
+    optics.setFarField(0.5, underwaterClear);
+    expect(optics.farField.g).toBeCloseTo((open.g + 0.2) / 2, 6);
+
+    // A lighting preset change resets the open-water reference used above the surface.
+    const night = getLightingConfig('night');
+    optics.setLighting(night);
+    optics.setFarField(0, underwaterClear);
+    expect(optics.farField.b).toBeCloseTo(
+      underwaterRefractionBackgroundToRef(night, { r: 0, g: 0, b: 0 }).b,
+      6,
+    );
   });
 });
