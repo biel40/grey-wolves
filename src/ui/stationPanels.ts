@@ -1181,6 +1181,10 @@ export class LogPanel implements StationPanel {
     this.setTab('orders');
   }
 
+  get tab(): 'orders' | 'journal' | 'summary' | 'radio' {
+    return this.#tab;
+  }
+
   setTab(tab: 'orders' | 'journal' | 'summary' | 'radio'): void {
     this.#tab = tab;
     for (const [id, button] of Object.entries(this.#tabs)) setPressed(button, id === tab);

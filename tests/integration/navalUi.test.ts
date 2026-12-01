@@ -88,6 +88,70 @@ describe('naval command interface (NullEngine)', () => {
     expect(document.querySelector('dialog')!.open).toBe(true);
   });
 
+  it('toggles station menus and views closed when pressing their shortcut key a second time', () => {
+    // Hydrophone (H)
+    tap('KeyH');
+    expect(session().station).toBe('hydrophone');
+    expect(document.querySelector('.panel-hydrophone')).not.toBeNull();
+    tap('KeyH');
+    expect(session().station).toBe('command');
+    expect(document.querySelector('.panel-hydrophone')).toBeNull();
+
+    // Chart (M / F5), Weapons (F6), Crew (F7)
+    tap('KeyM');
+    expect(session().station).toBe('chart');
+    tap('KeyM');
+    expect(session().station).toBe('command');
+
+    tap('F6');
+    expect(session().station).toBe('weapons');
+    tap('F6');
+    expect(session().station).toBe('command');
+
+    tap('F7');
+    expect(session().station).toBe('crew');
+    tap('F7');
+    expect(session().station).toBe('command');
+
+    // Log tabs: F8 (orders) and K (journal) switch between tabs and close on repeat press
+    tap('F8');
+    expect(session().station).toBe('log');
+    tap('KeyK');
+    expect(session().station).toBe('log');
+    tap('KeyK');
+    expect(session().station).toBe('command');
+
+    tap('F8');
+    expect(session().station).toBe('log');
+    tap('F8');
+    expect(session().station).toBe('command');
+
+    // Optics views: Periscope (F3) and Bridge (F4)
+    tap('F3');
+    expect(session().station).toBe('periscope');
+    tap('F3');
+    expect(session().station).toBe('command');
+
+    tap('F4');
+    expect(session().station).toBe('bridge');
+    tap('F4');
+    expect(session().station).toBe('command');
+
+    // Help (F1) toggles, and pressing a station key while Help is open closes Help to show that station
+    tap('F1');
+    expect(document.querySelector('.panel-help')).not.toBeNull();
+    tap('F1');
+    expect(document.querySelector('.panel-help')).toBeNull();
+
+    tap('F1');
+    expect(document.querySelector('.panel-help')).not.toBeNull();
+    tap('KeyH');
+    expect(document.querySelector('.panel-help')).toBeNull();
+    expect(session().station).toBe('hydrophone');
+    tap('KeyH');
+    expect(session().station).toBe('command');
+  });
+
   it('C keeps toggling the free camera; WASD then moves the camera, not the boat', () => {
     tap('KeyC');
     expect(session().station).toBe('external');

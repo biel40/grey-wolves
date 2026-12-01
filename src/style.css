@@ -27,7 +27,7 @@
   --sea-chart: #8d9ea3;
   --sea-chart-deep: #6f8288;
 
-  /* Shared naval-slate UI tokens (Settings, Station Navigation, Camera HUD) */
+  /* Shared naval-slate UI tokens (Settings, Station Navigation, Camera & Operational HUD) */
   --gw-bg: #11191e;
   --gw-bg-deep: #0d1418;
   --gw-surface: #1c292f;
@@ -42,6 +42,14 @@
   --gw-text-muted: #9da9ac;
   --gw-text-disabled: #657377;
   --gw-ink-on-accent: #11191e;
+  --gw-status-ok: #7e9b76;
+  --gw-status-ok-bg: rgb(126 155 118 / 0.14);
+  --gw-status-warn: #cfa04e;
+  --gw-status-warn-bg: rgb(207 160 78 / 0.16);
+  --gw-status-alert: #cf5a48;
+  --gw-status-alert-bg: rgb(207 90 72 / 0.18);
+  --gw-status-electric: #7ba7b8;
+  --gw-status-electric-bg: rgb(123 167 184 / 0.14);
   --gw-font-body: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 
   /* Semantic roles (re-mapped by the illumination modes in naval.css) */
@@ -100,6 +108,18 @@ body {
 
 [hidden] {
   display: none !important;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
 kbd {

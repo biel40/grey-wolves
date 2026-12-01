@@ -158,6 +158,19 @@ export const PICTOGRAMS: Readonly<Record<string, string>> = {
     '<rect x="3" y="5" width="18" height="14" rx="1.5"/><path d="M7.5 5v14M16.5 5v14M3 9.5h4.5M3 14.5h4.5M16.5 9.5H21M16.5 14.5H21"/>',
   exitCamera:
     '<path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4"/><path d="M15 8l4 4-4 4"/><path d="M9 12h10"/>',
+  diesel:
+    '<rect x="6" y="8" width="12" height="10" rx="1.5"/><path d="M9 8V5h6v3M12 5V3M4 11h2M4 15h2M18 11h2M18 15h2M9.5 13h5"/>',
+  electric: '<path d="M13 2.5L5.5 13.5h5.5l-1 8 8.5-11.5H13z"/>',
+  stopped: '<circle cx="12" cy="12" r="7.5"/><path d="M8.5 12h7"/>',
+  offline: '<circle cx="12" cy="12" r="7.5"/><path d="M7.5 16.5l9-9"/>',
+  torpedoDoors:
+    '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M12 5v14M8 9.5v5M16 9.5v5"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/><circle cx="12" cy="15.5" r="1"/>',
+  warn: '<path d="M12 3.5L2.8 19.5h18.4z"/><path d="M12 10v4.2"/><circle cx="12" cy="16.9" r="0.6"/>',
+  pauseCircle: '<circle cx="12" cy="12" r="8.5"/><path d="M9.5 8.5v7M14.5 8.5v7"/>',
+  playCircle: '<circle cx="12" cy="12" r="8.5"/><path d="M10 8.5l6 3.5-6 3.5z"/>',
+  trimSub:
+    '<path d="M3 13.5h14.5c2 0 3.5-.7 3.5-1.5s-1.5-1.5-3.5-1.5H13l-1-3H9.5l-.8 3H4.5L3 11.5z"/>',
 };
 
 export function pictogram(name: string): SVGSVGElement {

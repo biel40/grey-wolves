@@ -601,8 +601,19 @@ export class GameSession implements Disposable {
       }
       const target = STATION_FOR_ACTION[action];
       if (!target) continue;
-      if (action === 'stationOrders') this.#hud.openLogTab('orders');
-      if (action === 'stationLog') this.#hud.openLogTab('journal');
+      const requestedLogTab =
+        action === 'stationOrders' ? 'orders' : action === 'stationLog' ? 'journal' : null;
+      const alreadyOpen =
+        target !== 'command' &&
+        !this.#hud.helpOpen &&
+        this.#station === target &&
+        (requestedLogTab === null || this.#hud.logTab === requestedLogTab);
+      if (alreadyOpen) {
+        this.selectStation('command');
+        continue;
+      }
+      if (this.#hud.helpOpen) this.#hud.toggleHelp();
+      if (requestedLogTab !== null) this.#hud.openLogTab(requestedLogTab);
       this.selectStation(target);
     }
     if (input.consumePresses('binoculars') > 0) {
