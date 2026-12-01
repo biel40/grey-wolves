@@ -100,6 +100,8 @@ export const en: Messages = {
   'menu.credits': 'Credits',
   'menu.ordersAlert': 'Alarm — Flood all tanks',
   'menu.ordersText': 'Proceed to patrol sector. Good hunting.',
+  'credits.creator': 'Creator & lead developer',
+  'credits.creatorValue': 'Gabriel Borrás Serra',
   'credits.soundtrack': 'Soundtrack',
   'credits.soundtrackValue':
     'Music by Scott Buckley – released under CC-BY 4.0. www.scottbuckley.com.au · “Legionnaire”, “The Great Sea”, “Path Through The Mountains”, “Aphelion”, “Sanctuary”, “Hyperion”, “Hunted”, “Simulacra”, “Juggernaut”, “Into The Wilds”, “Terminus”, “Vanguard”, “Uprising”, “Song Of The Forge”, “Escape Velocity”, “Icarus”, “Goliath”, “Rise Above”, “Age of Wonder”',

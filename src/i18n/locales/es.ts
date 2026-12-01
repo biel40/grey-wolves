@@ -108,6 +108,8 @@ export const es = {
   'menu.credits': 'Créditos',
   'menu.ordersAlert': '¡ALARMA!',
   'menu.ordersText': 'Buena caza.',
+  'credits.creator': 'Creador y desarrollador principal',
+  'credits.creatorValue': 'Gabriel Borrás Serra',
   'credits.soundtrack': 'Banda sonora',
   'credits.soundtrackValue':
     'Música de Scott Buckley – publicada bajo CC-BY 4.0. www.scottbuckley.com.au · «Legionnaire», «The Great Sea», «Path Through The Mountains», «Aphelion», «Sanctuary», «Hyperion», «Hunted», «Simulacra», «Juggernaut», «Into The Wilds», «Terminus», «Vanguard», «Uprising», «Song Of The Forge», «Escape Velocity», «Icarus», «Goliath», «Rise Above», «Age of Wonder»',

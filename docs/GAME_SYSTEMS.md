@@ -33,7 +33,10 @@ Observable behaviour per system. Numbers live in code: simulation limits and rat
 - Each of the five torpedo tubes (bow I–IV, stern V) runs an independent deterministic visual
   state machine (`CLOSED → OPENING → OPEN → FIRING → EMPTY_OPEN → CLOSING`, `TorpedoTubeController`)
   driven by `G`, the HUD chip or touch `TUB` with configurable open/close durations and subtle
-  hydraulic stagger. Compact flush bow shutters (`Außenklappen`) unseat slightly and retract aft
+  hydraulic stagger. Open or opening shutters close automatically when initiating a dive from the
+  surface (normal or crash dive, or reversing a surfacing) and when exceeding
+  `maxTorpedoOperationalDepth`. Compact flush bow shutters
+  (`Außenklappen`) unseat slightly and retract aft
   along hull-hugging guide tracks (minimal lateral silhouette), while top-hinged circular inner
   muzzle doors (`Mündungsklappen`) pivot upward inside the recessed bay at LOD0 to expose
   multi-ring steel bores, bronze guide rails and seated warhead noses (hidden once fired).

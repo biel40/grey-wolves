@@ -301,14 +301,21 @@ export function stepSubmarine(
     config.seabedCollision,
   );
 
-  // Step torpedo shutter kinematics & operational depth auto-close using the boat's actual depth.
+  // Step torpedo shutter kinematics, dive-start auto-close & operational depth auto-close.
+  const prevPhase = state.dive.phase;
+  const nextPhase = seabed.dive.phase;
+  const diveInitiated =
+    (prevPhase === 'surfaced' || prevPhase === 'surfacing') &&
+    nextPhase !== 'surfaced' &&
+    nextPhase !== 'surfacing';
+
   const torpedo = imploded
     ? {
         torpedoDoorState: state.torpedoDoorState,
         torpedoDoorProgress: state.torpedoDoorProgress,
         torpedoCooldownS: state.torpedoCooldownS,
       }
-    : stepTorpedoSystems(state, config, dtS, seabed.depthM);
+    : stepTorpedoSystems(state, config, dtS, seabed.depthM, diveInitiated);
 
   // Advance hydrostatic pressure, nonlinear damage, temporary stress and single-trigger implosion.
   const pressure = stepPressure(

@@ -123,6 +123,8 @@ const TEMPLATE = /* html */ `
   <section class="title-panel" data-panel="credits" aria-labelledby="title-credits-heading" hidden>
     <h2 id="title-credits-heading" class="title-panel-heading" data-i18n="menu.credits"></h2>
     <dl class="title-credits">
+      <dt data-i18n="credits.creator"></dt>
+      <dd data-i18n="credits.creatorValue"></dd>
       <dt data-i18n="credits.soundtrack"></dt>
       <dd data-i18n="credits.soundtrackValue"></dd>
       <dt data-i18n="credits.game"></dt>

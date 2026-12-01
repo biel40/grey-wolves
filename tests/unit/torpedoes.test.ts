@@ -113,6 +113,54 @@ describe('torpedo door state machine', () => {
     expect(sim.snapshot.submarine.torpedoDoorState).toBe('CLOSING');
     expect(sim.snapshot.torpedoes.length).toBe(1);
   });
+
+  it('auto-closes OPEN and OPENING torpedo doors when initiating a dive from the surface', () => {
+    // 1. Normal dive from surface while doors are fully OPEN.
+    const simOpen = new Simulation(
+      baseSub({ torpedoDoorState: 'OPEN', torpedoDoorProgress: 1 }),
+      CFG,
+    );
+    const firstDiveTick = simOpen.step(DT, [{ type: 'setDepth', depthM: 13 }]);
+    expect(firstDiveTick.diveState).toBe('preparingDive');
+    expect(firstDiveTick.submarine.torpedoDoorState).toBe('CLOSING');
+    expect(firstDiveTick.submarine.torpedoDoorProgress).toBeLessThan(1);
+
+    // Doors finish closing cleanly and stay CLOSED once settled at periscope depth.
+    for (let i = 0; i < 120; i++) simOpen.step(DT);
+    expect(simOpen.snapshot.submarine.torpedoDoorState).toBe('CLOSED');
+    expect(simOpen.snapshot.submarine.torpedoDoorProgress).toBe(0);
+
+    // Once submerged above 20 m, the player can still open the doors manually.
+    const manualOpen = simOpen.step(DT, [{ type: 'toggleTorpedoDoor' }]);
+    expect(manualOpen.submarine.torpedoDoorState).toBe('OPENING');
+
+    // 2. Crash dive from surface while doors are mid-OPENING reverses smoothly into CLOSING.
+    const simOpening = new Simulation(
+      baseSub({ torpedoDoorState: 'OPENING', torpedoDoorProgress: 0.45 }),
+      CFG,
+    );
+    const crashTick = simOpening.step(DT, [{ type: 'setDepth', depthM: 25, emergency: true }]);
+    expect(crashTick.diveState).toBe('crashDiving');
+    expect(crashTick.submarine.torpedoDoorState).toBe('CLOSING');
+    expect(crashTick.submarine.torpedoDoorProgress).toBeLessThan(0.45);
+  });
+
+  it('auto-closes OPEN torpedo doors when reversing a surfacing back into a dive', () => {
+    const simSurfacing = new Simulation(
+      baseSub({
+        depthM: 10,
+        targetDepthM: 0,
+        speedMps: 3,
+        targetSpeedMps: 3,
+        torpedoDoorState: 'OPEN',
+        torpedoDoorProgress: 1,
+        dive: { ...createDiveDynamics(10, CFG.dive), phase: 'surfacing' },
+      }),
+      CFG,
+    );
+    const reverseTick = simSurfacing.step(DT, [{ type: 'setDepth', depthM: 15 }]);
+    expect(reverseTick.submarine.torpedoDoorState).toBe('CLOSING');
+  });
 });
 
 describe('torpedo movement, collision, ship damage and expiration', () => {

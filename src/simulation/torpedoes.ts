@@ -42,8 +42,9 @@ export function toggleTorpedoDoorState(
 
 /**
  * Advances the torpedo shutter animation and launch cooldown by one step.
- * If the actual simulated depth reaches or exceeds `maxTorpedoOperationalDepth` while doors
- * are OPEN or OPENING, automatically initiates CLOSING from the current progress.
+ * If `forceClose` is true (e.g. a dive was just initiated) or the actual simulated depth reaches
+ * or exceeds `maxTorpedoOperationalDepth` while doors are OPEN or OPENING, automatically initiates
+ * CLOSING from the current progress.
  * Doors are never automatically reopened when ascending back above the threshold.
  */
 export function stepTorpedoSystems(
@@ -51,6 +52,7 @@ export function stepTorpedoSystems(
   config: SubmarineConfig,
   dtS: number,
   currentDepthM = state.depthM,
+  forceClose = false,
 ): {
   readonly torpedoDoorState: TorpedoDoorState;
   readonly torpedoDoorProgress: number;
@@ -68,7 +70,7 @@ export function stepTorpedoSystems(
       : config.torpedoDoorRatePerS;
 
   if (
-    isTorpedoDepthExceeded(currentDepthM, config) &&
+    (forceClose || isTorpedoDepthExceeded(currentDepthM, config)) &&
     (doorState === 'OPEN' || doorState === 'OPENING')
   ) {
     doorState = 'CLOSING';

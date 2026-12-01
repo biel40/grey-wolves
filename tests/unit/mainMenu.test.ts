@@ -236,6 +236,7 @@ describe('main menu', () => {
 
     button(menu, '[data-action="credits"]').click();
     const credits = menu.element.querySelector('[data-panel="credits"]')!.textContent ?? '';
+    expect(credits).toContain('Gabriel Borrás Serra');
     expect(credits).toContain('Legionnaire');
     expect(credits).toContain('Scott Buckley');
     expect(credits).toContain('CC-BY 4.0');
