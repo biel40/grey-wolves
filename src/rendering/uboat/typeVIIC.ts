@@ -43,16 +43,31 @@ export const STERN_TIP_Z = -Z_TIP;
 export const KEEL_Y = -TYPE_VIIC_DIMENSIONS.draughtM;
 export const BRIDGE_TOP_Y = TYPE_VIIC_DIMENSIONS.heightM - TYPE_VIIC_DIMENSIONS.draughtM;
 
-/** Paint references (sRGB 0-255, nearest RAL); converted to linear where used. */
+/**
+ * Kriegsmarine paint references (sRGB 0-255) calibrated for linear PBR lighting: plain
+ * Dunkelgrau 51 upper works (no camouflage on U 96 in 1941) over Schiffsbodenfarbe III
+ * Grau, Teerfirnis deck wood.
+ */
 export const PAINT = Object.freeze({
-  dunkelgrau51: [120, 131, 137] as const, // RAL 7000 (naval-encyclopedia RGB)
-  schiffsboden3Grau: [54, 61, 65] as const, // RAL 7016
-  blackPreservative: [28, 26, 24] as const, // Teerfirnis-treated deck, weathered charcoal
-  hatchBlack: [36, 37, 38] as const,
-  rust: [104, 58, 34] as const,
-  rustLight: [150, 96, 58] as const,
-  salt: [214, 214, 206] as const,
-  soot: [30, 29, 28] as const,
+  /** Upper hull and tower: plain Dunkelgrau 51 (AMP colours, U 96 1941). */
+  dunkelgrau51: [142, 151, 157] as const,
+  /** U 96 laughing sawfish emblem; green as on the owner's reference (colour is disputed). */
+  sawfishGreen: [52, 120, 72] as const,
+  sawfishInk: [24, 28, 26] as const,
+  sawfishWhite: [206, 208, 200] as const,
+  /** Chipped shipyard zinc-lead primer exposed along high-wear edges and lips. */
+  primerGrey: [168, 170, 164] as const,
+  /** Lower anti-fouling hull below design waterline (Schiffsbodenfarbe III Grau). */
+  schiffsboden3Grau: [76, 84, 90] as const,
+  /** Teerfirnis-treated wooden deck planks, salt-bleached and foot-worn on patrol. */
+  blackPreservative: [68, 66, 61] as const,
+  /** Dark painted steel hatches, steel bow/stern deck plates and coamings. */
+  hatchBlack: [70, 74, 78] as const,
+  rust: [116, 58, 30] as const,
+  rustDark: [68, 36, 20] as const,
+  rustLight: [158, 96, 52] as const,
+  salt: [220, 222, 218] as const,
+  soot: [40, 40, 39] as const,
 });
 
 // ---------------------------------------------------------------------------
@@ -64,17 +79,8 @@ export const PAINT = Object.freeze({
 
 export const HULL_BOW_STATION_Z = 32.56;
 export const HULL_STERN_STATION_Z = -33.365;
-/** Forward rake of the stem (dz per metre of height) and subtle aft rake of the stern. */
-const BOW_RAKE = 0.36;
+/** Subtle aft rake of the stern (dz per metre of height). */
 const STERN_RAKE = 0.11;
-/**
- * Convex stem bulge (m per m² of height). Zero at the waterline and at the deck tip, so
- * LOA is unchanged: the stem leans further forward at mid-height and rounds back into
- * the sheer at the top, the U 995 / Type VIIC bow profile instead of a straight wedge.
- */
-const BOW_STEM_CURVE = 0.085;
-/** Stem height (deck at the bow station) where the convex bulge returns to zero. */
-const BOW_STEM_TOP_Y = 2.75;
 /** Rounded aft protrusion of the bluff cruiser sternpost nose at the stern station. */
 export const STERN_NOSE_BULGE_M = 0.08;
 
@@ -83,15 +89,15 @@ type Table = readonly (readonly [number, number])[];
 const KEEL_TABLE: Table = [
   [-33.365, -0.68],
   [-33.0, -1.08],
-  [-32.45, -1.42],
-  [-31.8, -1.6],
-  [-30.8, -1.82],
-  [-29.9, -2.02],
-  [-28.8, -2.56],
-  [-27.2, -3.32],
-  [-25.0, -3.98],
-  [-22.0, -4.45],
-  [-17.0, -4.7],
+  [-32.45, -1.4],
+  [-31.8, -1.56],
+  [-30.8, -1.74],
+  [-29.9, -1.9],
+  [-28.8, -2.22],
+  [-27.2, -2.95],
+  [-25.0, -3.72],
+  [-22.0, -4.32],
+  [-17.0, -4.68],
   [-12.0, -4.74],
   [20, -4.74],
   [24, -4.66],
@@ -133,51 +139,59 @@ const DECK_HALF_WIDTH_TABLE: Table = [
   [32.56, 0.07],
 ];
 
+/** Body half-breadths; aft of the saddle tanks from the US Navy schematic plan view. */
 const BODY_HALF_WIDTH_TABLE: Table = [
-  [-33.365, 0.23],
-  [-32.85, 0.72],
-  [-32.1, 1.12],
-  [-31.0, 1.36],
-  [-29.5, 1.56],
-  [-26.5, 1.82],
-  [-23.5, 2.02],
-  [-20, 2.16],
-  [-14, 2.32],
+  [-33.365, 0.24],
+  [-32.85, 0.62],
+  [-32.1, 0.9],
+  [-31.0, 1.06],
+  [-29.5, 1.16],
+  [-27.5, 1.24],
+  [-24.5, 1.45],
+  [-21, 1.72],
+  [-18, 1.94],
+  [-15, 2.16],
+  [-12, 2.3],
   [-8, 2.35],
   [6, 2.35],
-  [12, 2.25],
-  [18, 1.98],
-  [23, 1.68],
-  [27, 1.25],
-  [30, 0.8],
+  [12, 2.27],
+  [15, 2.13],
+  [18, 1.94],
+  [20.5, 1.77],
+  [23, 1.63],
+  [25.5, 1.46],
+  [27, 1.28],
+  [28.5, 1.05],
+  [30, 0.78],
   [31.8, 0.42],
   [32.56, 0.1],
 ];
 
+/** Height of the widest body line: the pressure hull centre (-2.2 m) amidships. */
 const BODY_MAX_Y_TABLE: Table = [
   [-33.365, -0.38],
   [-32.6, -0.56],
-  [-31.5, -0.78],
-  [-29.8, -1.06],
-  [-27.5, -1.48],
-  [-24.5, -1.8],
-  [-21, -1.92],
-  [-14, -2.0],
-  [14, -2.0],
-  [20, -1.75],
-  [24, -1.25],
+  [-31.5, -0.8],
+  [-29.8, -1.12],
+  [-27.5, -1.5],
+  [-24.5, -1.9],
+  [-21, -2.1],
+  [-16, -2.2],
+  [14, -2.2],
+  [20, -1.88],
+  [24, -1.3],
   [27, -0.5],
   [30, 0.35],
   [32.56, 0.95],
 ];
 
-/** Fullness of the lower section (superellipse exponent): broad cruiser stern, round amidships, V bow. */
+/** Fullness of the lower section (superellipse exponent): broad cruiser stern, round pressure hull, V bow. */
 const LOWER_FULLNESS_TABLE: Table = [
   [-33.365, 2.1],
-  [-31.5, 2.35],
-  [-27.5, 2.15],
-  [-18, 2.3],
-  [16, 2.3],
+  [-31.5, 2.3],
+  [-27.5, 2.1],
+  [-18, 2.02],
+  [16, 2.02],
   [27, 1.9],
   [32.56, 1.6],
 ];
@@ -191,15 +205,43 @@ const UPPER_FULLNESS_TABLE: Table = [
   [32.56, 2.0],
 ];
 
+/**
+ * Saddle tanks: bean-shaped blisters riding high on the pressure hull, from its crown down
+ * to about its centreline (frame sections of the US Navy schematic), with long tapered ends.
+ */
 export const SADDLE_TANK = Object.freeze({
-  aftZ: -14.2,
-  foreZ: 13.2,
-  /** Length over which each end rounds off. */
-  endLengthM: 3.2,
+  aftZ: -15.8,
+  foreZ: 16.6,
+  /** Length over which each end fades into the hull. */
+  endLengthM: 1.4,
   maxHalfWidthM: TYPE_VIIC_DIMENSIONS.beamM / 2,
-  centreY: -1.45,
-  halfHeightM: 1.75,
+  centreY: -0.95,
+  halfHeightM: 1.3,
 });
+
+/** Outer half-breadth over the saddle tanks (plan view of the US Navy Type VIIC schematic). */
+const SADDLE_WIDTH_TABLE: Table = [
+  [-15.8, 2.12],
+  [-15, 2.22],
+  [-13.5, 2.38],
+  [-12.1, 2.56],
+  [-10.6, 2.69],
+  [-9.1, 2.82],
+  [-7.7, 2.9],
+  [-6.2, 2.96],
+  [-3.3, 3.05],
+  [-1.5, 3.1],
+  [2.5, 3.1],
+  [5.4, 3.02],
+  [8.3, 2.88],
+  [11.2, 2.64],
+  [14.1, 2.31],
+  [15.5, 2.12],
+  [16.6, 1.98],
+];
+const saddleWidthAt = pchip(SADDLE_WIDTH_TABLE);
+/** Saddle bulge (m) beyond the body amidships; the relative factor `saddle` is 1 there. */
+const SADDLE_FULL_BULGE_M = 0.7;
 
 /**
  * Central drainage area: the long free-flooding opening above the saddle tanks.
@@ -224,8 +266,10 @@ export interface HullStation {
   readonly bodyMaxY: number;
   readonly lowerFullness: number;
   readonly upperFullness: number;
-  /** 0..1 saddle tank presence. */
+  /** 0..1 saddle tank presence (relative bulge; 1 amidships). */
   readonly saddle: number;
+  /** Lateral bulge of the saddle tank beyond the body at its centre height (m). */
+  readonly saddleBulgeM: number;
 }
 
 const keelAt = pchip(KEEL_TABLE);
@@ -238,7 +282,7 @@ const upperFullnessAt = pchip(UPPER_FULLNESS_TABLE);
 
 export function hullStation(z: number): HullStation {
   const zc = Math.min(HULL_BOW_STATION_Z, Math.max(HULL_STERN_STATION_Z, z));
-  return {
+  const bare: HullStation = {
     keelY: keelAt(zc),
     deckY: deckAt(zc),
     deckHalfWidth: deckHalfWidthAt(zc),
@@ -246,8 +290,11 @@ export function hullStation(z: number): HullStation {
     bodyMaxY: bodyMaxYAt(zc),
     lowerFullness: lowerFullnessAt(zc),
     upperFullness: upperFullnessAt(zc),
-    saddle: saddleFactor(zc),
+    saddle: 0,
+    saddleBulgeM: 0,
   };
+  const bulge = saddleBulgeAt(zc, bodyHalfWidth(bare, SADDLE_TANK.centreY));
+  return { ...bare, saddleBulgeM: bulge, saddle: Math.min(1, bulge / SADDLE_FULL_BULGE_M) };
 }
 
 export function deckYAt(z: number): number {
@@ -258,20 +305,35 @@ export function deckHalfWidthAtZ(z: number): number {
   return deckHalfWidthAt(Math.min(HULL_BOW_STATION_Z, Math.max(HULL_STERN_STATION_Z, z)));
 }
 
-function saddleFactor(z: number): number {
+function saddleBulgeAt(z: number, bodyAtCentre: number): number {
   const { aftZ, foreZ, endLengthM } = SADDLE_TANK;
-  const a = smoothstep(aftZ, aftZ + endLengthM, z);
-  const f = 1 - smoothstep(foreZ - endLengthM, foreZ, z);
-  return Math.min(a, f);
+  if (z <= aftZ || z >= foreZ) return 0;
+  const fade = Math.min(
+    smoothstep(aftZ, aftZ + endLengthM, z),
+    1 - smoothstep(foreZ - endLengthM, foreZ, z),
+  );
+  return Math.max(0, saddleWidthAt(z) - bodyAtCentre) * fade;
 }
+
+/**
+ * Stem shift (m forward of the bow station) by height: nearly vertical under the deck tip,
+ * convex through the waterline, raking back into the forefoot (US Navy schematic profile).
+ */
+const stemShiftAt = pchip([
+  [-4.8, -1.73],
+  [-2.5, -0.95],
+  [-1.6, -0.64],
+  [-0.9, -0.42],
+  [-0.32, -0.06],
+  [0.48, 0.36],
+  [1.28, 0.8],
+  [2.0, 0.95],
+  [2.75, 0.99],
+]);
 
 /** Longitudinal shift applied to a hull point at station z and height y (stem/stern rake). */
 export function rakeShift(z: number, y: number): number {
-  if (z > 24) {
-    // The bulge fades out below the waterline so the forefoot keeps its keel-table curve.
-    const bulge = BOW_STEM_CURVE * y * Math.max(0, BOW_STEM_TOP_Y - y) * smoothstep(-1.6, 0.2, y);
-    return (y * BOW_RAKE + bulge) * smoothstep(24, HULL_BOW_STATION_Z, z);
-  }
+  if (z > 24) return stemShiftAt(y) * smoothstep(24, HULL_BOW_STATION_Z, z);
   if (z < -26) return -y * STERN_RAKE * smoothstep(-26, HULL_STERN_STATION_Z, z);
   return 0;
 }
@@ -303,19 +365,21 @@ export function bodyHalfWidth(st: HullStation, y: number): number {
   return wD + (wB - wD) * Math.pow(1 - Math.pow(t, st.upperFullness), 1 / st.upperFullness);
 }
 
-/** Extra half-breadth of the saddle tank at height y. */
+/**
+ * Extra half-breadth of the saddle tank at height y: a bean section, fuller below its
+ * centre so it curls back onto the pressure hull with a visible lower seam.
+ */
 export function saddleBulge(st: HullStation, y: number): number {
-  if (st.saddle <= 0) return 0;
-  const { centreY, maxHalfWidthM } = SADDLE_TANK;
-  const h = saddleHalfHeight(st);
-  const t = (y - centreY) / h;
+  if (st.saddleBulgeM <= 0) return 0;
+  const t = (y - SADDLE_TANK.centreY) / saddleHalfHeight(st);
   if (Math.abs(t) >= 1) return 0;
-  const base = bodyHalfWidth(st, centreY);
-  return st.saddle * Math.max(0, maxHalfWidthM - base) * Math.pow(1 - t * t, 0.55);
+  const k = t < 0 ? 2.3 : 2.0;
+  return st.saddleBulgeM * Math.pow(1 - Math.pow(Math.abs(t), k), 0.5);
 }
 
+/** Vertical half-extent of the saddle tank: the bean shrinks with its tapered ends. */
 export function saddleHalfHeight(st: HullStation): number {
-  return SADDLE_TANK.halfHeightM * (0.55 + 0.45 * st.saddle);
+  return SADDLE_TANK.halfHeightM * (0.42 + 0.58 * Math.sqrt(st.saddle));
 }
 
 export function drainageRange(side: Side): { aftZ: number; foreZ: number } {
@@ -341,13 +405,14 @@ export function hullHalfWidth(z: number, y: number): number {
 
 export const TOWER = Object.freeze({
   baseFrontZ: 5.55,
-  baseAftZ: -3.25,
+  /** Aft end of the single Turm 0 fairing, under the round flak platform (US Navy plan). */
+  baseAftZ: -2.3,
   baseHalfWidth: 1.5,
   sprayDeflectorY: 2.95,
   floorY: 3.3,
   /** Cantilevered circular Wintergarten platform for the 2 cm C/30 Flak. */
   platformY: 3.05,
-  platformCentreZ: -1.65,
+  platformCentreZ: -0.78,
   platformRadius: 1.48,
   bulwarkAftZ: 0.35,
   topFrontZ: 5.32,
@@ -358,17 +423,19 @@ export const TOWER = Object.freeze({
   hatchZ: 3.05,
 });
 
-export const DECK_GUN_Z = 10.9;
+/** 8.8 cm pedestal about 3 m ahead of the bridge front (US Navy schematic plan view). */
+export const DECK_GUN_Z = 8.2;
 export const NET_CUTTER = Object.freeze({ peakZ: 28.6, peakY: 4.55, rearLegZ: 28.1, midT: 0.45 });
 export const BOW_PLANES = Object.freeze({ z: 27.15, y: -3.05, chordM: 1.15, spanM: 1.75 });
-export const PROPELLERS = Object.freeze({ z: -30.05, y: -2.92, x: 0.94, radius: 0.76, blades: 3 });
-export const STERN_PLANES = Object.freeze({ z: -31.05, y: -2.92, chordM: 1.02, halfSpanM: 2.34 });
+/** Stern gear stations from the US Navy schematic profile: screws, then planes, rudders aftmost. */
+export const PROPELLERS = Object.freeze({ z: -29.0, y: -2.95, x: 0.94, radius: 0.74, blades: 3 });
+export const STERN_PLANES = Object.freeze({ z: -29.95, y: -2.95, chordM: 1.02, halfSpanM: 2.3 });
 export const RUDDERS = Object.freeze({
-  z: -32.15,
+  z: -30.95,
   x: 0.94,
-  bottomY: -3.76,
-  topY: -1.66,
-  chordM: 1.04,
+  bottomY: -3.72,
+  topY: -1.7,
+  chordM: 1.18,
 });
 export const ANCHOR = Object.freeze({ side: 'starboard' as Side, z: 30.55, y: 0.55 });
 export const STERN_WIRE_POST_Z = -31.0;

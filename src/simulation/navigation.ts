@@ -1,3 +1,4 @@
+import { createArtilleryMount } from './artilleryMount.ts';
 import type { BathymetryConfig } from './bathymetry.ts';
 import type { SubmarineConfig } from './config.ts';
 import { createDiveDynamics, isSubmergedPhase, normalizeDepthOrder, stepDive } from './diving.ts';
@@ -19,6 +20,7 @@ import type {
   SubmarineState,
   TorpedoDoorState,
 } from './types.ts';
+import { stepSubmarineSeaMotion, ZERO_SEA_MOTION } from './waves.ts';
 
 function sanitizeDoorState(
   state: TorpedoDoorState | undefined,
@@ -92,6 +94,8 @@ export function sanitizeState(
       config.pressureHull,
     ),
     seabedContact: state.seabedContact ?? createSeabedContactState(positionM, depthM, bathymetry),
+    seaMotion: state.seaMotion ?? ZERO_SEA_MOTION,
+    deckGun: state.deckGun ?? createArtilleryMount(config.deckGun),
   };
 }
 
@@ -159,6 +163,10 @@ export function applyHelmCommand(
       return toggleTorpedoDoorState(state, config);
     case 'launchTorpedo':
     case 'launchSternTorpedo':
+    case 'setDeckGunManned':
+    case 'setDeckGunAim':
+    case 'fireDeckGun':
+    case 'debugDeckGun':
     case 'pause':
     case 'debugSetVessel':
     case 'debugDamageVessel':
@@ -167,6 +175,7 @@ export function applyHelmCommand(
     case 'injectVesselEvent':
     case 'setPerceptionConfig':
     case 'triggerEncounter':
+    case 'debugArtillery':
       return state;
   }
 }
@@ -338,6 +347,18 @@ export function stepSubmarine(
     config.pressureHull,
   );
 
+  // Deterministic surface wave attitude shared by simulation (deck gun muzzle) and rendering.
+  const seaMotion = stepSubmarineSeaMotion(
+    state.seaMotion ?? ZERO_SEA_MOTION,
+    positionM.x,
+    positionM.z,
+    headingDeg,
+    seabed.depthM,
+    timeS,
+    dtS,
+    config.seaWave,
+  );
+
   return {
     positionM,
     headingDeg,
@@ -356,6 +377,8 @@ export function stepSubmarine(
     dive: seabed.dive,
     pressure,
     seabedContact: seabed.contact,
+    seaMotion,
+    ...(state.deckGun ? { deckGun: state.deckGun } : {}),
   };
 }
 

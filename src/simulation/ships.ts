@@ -1,3 +1,4 @@
+import { stepShipArtilleryDamage } from './artilleryImpacts.ts';
 import {
   DEFAULT_SHIP_DAMAGE_CONFIG,
   type NavalGroupConfig,
@@ -393,6 +394,7 @@ export function sanitizeShip(ship: NavalShipState): NavalShipState {
     ...(ship.perception ? { perception: ship.perception } : {}),
     ...(ship.spawnGeneration !== undefined ? { spawnGeneration: ship.spawnGeneration } : {}),
     ...(ship.groupId !== undefined ? { groupId: ship.groupId } : {}),
+    ...(ship.artilleryDamage ? { artilleryDamage: ship.artilleryDamage } : {}),
     ...(sunk && ship.wreckAgeS !== undefined && Number.isFinite(ship.wreckAgeS)
       ? { wreckAgeS: Math.max(0, ship.wreckAgeS) }
       : {}),
@@ -756,7 +758,11 @@ export function stepShips(
       (ship.ai !== undefined ||
         ship.speedMps !== 0 ||
         ship.damageState === 'heavilyDamaged' ||
-        ship.damageState === 'sunk')
+        ship.damageState === 'sunk' ||
+        (ship.artilleryDamage !== undefined &&
+          (ship.artilleryDamage.floodingRateMps > 0 ||
+            ship.artilleryDamage.fireIntensity > 0 ||
+            ship.artilleryDamage.propulsionFactor < 0.999)))
     ) {
       anyChange = true;
       break;
@@ -854,6 +860,10 @@ export function stepShips(
           z: ship.positionM.z + Math.cos(rad) * dist,
         },
       };
+    }
+
+    if (next.artilleryDamage && next.damageState !== 'sunk') {
+      next = stepShipArtilleryDamage(next, dtS, timeS);
     }
 
     if (next.damageState === 'heavilyDamaged') {

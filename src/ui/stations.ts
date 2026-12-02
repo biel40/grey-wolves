@@ -1,6 +1,7 @@
 import type { InputContext } from '../core/input/inputContext.ts';
 import type { StationAction } from '../core/input/actions.ts';
 import { t } from '../i18n/index.ts';
+import { evaluateMountOperability } from '../simulation/artilleryMount.ts';
 import type { SubmarineConfig } from '../simulation/config.ts';
 import type { SimulationSnapshot } from '../simulation/types.ts';
 
@@ -12,6 +13,7 @@ import type { SimulationSnapshot } from '../simulation/types.ts';
 export const STATION_IDS = [
   'command',
   'bridge',
+  'deckGun',
   'periscope',
   'chart',
   'hydrophone',
@@ -24,7 +26,7 @@ export const STATION_IDS = [
 export type StationId = (typeof STATION_IDS)[number];
 
 /** Camera a station uses; panels keep the follow camera behind them. */
-export type StationCamera = 'follow' | 'bridge' | 'periscope' | 'freeRoam';
+export type StationCamera = 'follow' | 'bridge' | 'deckGun' | 'periscope' | 'freeRoam';
 
 export interface StationInfo {
   readonly id: StationId;
@@ -70,6 +72,7 @@ function station(
 export const STATIONS: Readonly<Record<StationId, StationInfo>> = Object.freeze({
   command: station('command', 'view', 'follow', 'stationCommand'),
   bridge: station('bridge', 'view', 'bridge', 'stationBridge'),
+  deckGun: station('deckGun', 'view', 'deckGun', 'stationDeckGun'),
   periscope: station('periscope', 'view', 'periscope', 'stationPeriscope'),
   chart: station('chart', 'panel', 'follow', 'stationChart'),
   hydrophone: station('hydrophone', 'panel', 'follow', 'stationHydrophone'),
@@ -83,7 +86,7 @@ export const STATIONS: Readonly<Record<StationId, StationInfo>> = Object.freeze(
 export function inputContextFor(station: StationId): InputContext {
   const camera = STATIONS[station].camera;
   if (camera === 'freeRoam') return 'freeRoam';
-  if (camera === 'bridge' || camera === 'periscope') return 'optics';
+  if (camera === 'bridge' || camera === 'periscope' || camera === 'deckGun') return 'optics';
   return 'command';
 }
 
@@ -100,6 +103,24 @@ const BRIDGE_CLOSED: StationAvailability = Object.freeze({
     return t('station.bridgeClosed');
   },
 });
+const DECK_GUN_SUBMERGED: StationAvailability = Object.freeze({
+  available: false,
+  get reason(): string {
+    return t('deckGun.reason.submerged');
+  },
+});
+const DECK_GUN_DIVING: StationAvailability = Object.freeze({
+  available: false,
+  get reason(): string {
+    return t('deckGun.reason.diving');
+  },
+});
+const DECK_GUN_DESTROYED: StationAvailability = Object.freeze({
+  available: false,
+  get reason(): string {
+    return t('deckGun.reason.destroyed');
+  },
+});
 
 /** Availability follows the simulation only (no UI-side rules of its own). */
 export function stationAvailability(
@@ -107,6 +128,31 @@ export function stationAvailability(
   snapshot: SimulationSnapshot,
 ): StationAvailability {
   if (station === 'bridge' && snapshot.diveState !== 'surfaced') return BRIDGE_CLOSED;
+  if (station === 'deckGun') {
+    const sub = snapshot.submarine;
+    const isSurfaced =
+      snapshot.diveState === 'surfaced' &&
+      sub.targetDepthM === 0 &&
+      !sub.dive.emergency &&
+      !sub.pressure?.imploded;
+    const isDiving =
+      snapshot.diveState === 'preparingDive' ||
+      snapshot.diveState === 'diving' ||
+      snapshot.diveState === 'crashDiving' ||
+      sub.targetDepthM > 0;
+    if (sub.deckGun) {
+      const reason = evaluateMountOperability(sub.deckGun, {
+        isSurfaced,
+        isDiving,
+        keelDepthM: sub.depthM,
+      });
+      if (reason === 'destroyed') return DECK_GUN_DESTROYED;
+      if (reason === 'diving') return DECK_GUN_DIVING;
+      if (reason === 'submerged') return DECK_GUN_SUBMERGED;
+    } else if (!isSurfaced) {
+      return isDiving ? DECK_GUN_DIVING : DECK_GUN_SUBMERGED;
+    }
+  }
   return AVAILABLE;
 }
 
@@ -137,6 +183,7 @@ export const STATION_FOR_ACTION: Readonly<Partial<Record<StationAction, StationI
   Object.freeze({
     stationCommand: 'command',
     stationBridge: 'bridge',
+    stationDeckGun: 'deckGun',
     stationPeriscope: 'periscope',
     stationChart: 'chart',
     stationHydrophone: 'hydrophone',

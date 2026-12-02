@@ -27,6 +27,12 @@ Freesound requires login to download the master files `Stereotypical sinking sub
 and `UnderWater.wav`. The two respective runtime edits use the uploader's publicly playable HQ MP3.
 The [U-Boat Aces collection](https://www.uboataces.com/ref-submarine-sounds.shtml) was an artistic reference.
 
+## Naval gunfire
+
+| Runtime file | Original filename and source | Author or archive | License | Modifications |
+| --- | --- | --- | --- | --- |
+| `gunfire/gun-report.mp3` | [Torpedo and 5" Gun Exercise aboard USS Curtis Wilbur (DDG 54).webm](https://commons.wikimedia.org/wiki/File:Torpedo_and_5%22_Gun_Exercise_aboard_USS_Curtis_Wilbur_%28DDG_54%29.webm) | U.S. Navy | [CC BY 3.0][by3] | One 5-inch gun shot from the video soundtrack, declipped, high-passed, faded and loudness-normalized |
+
 [cc0]: https://creativecommons.org/publicdomain/zero/1.0/
 [by3]: https://creativecommons.org/licenses/by/3.0/
 [by4]: https://creativecommons.org/licenses/by/4.0/

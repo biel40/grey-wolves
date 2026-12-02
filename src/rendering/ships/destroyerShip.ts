@@ -9,8 +9,11 @@ import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import type { Scene } from '@babylonjs/core/scene';
+import type { ShipDamageZone } from '../../simulation/artilleryImpacts.ts';
 import { DEG_TO_RAD, clamp } from '../../simulation/math.ts';
+import type { ShipArtilleryState } from '../../simulation/navalArtillery.ts';
 import type { NavalShipState, ShipDamageState } from '../../simulation/types.ts';
+import { recoilOffsetM } from '../naval/artilleryFxConfig.ts';
 import type { LightingConfig } from '../lighting.ts';
 import type { NavalEffects, ShipEffectsEmitter } from '../naval/navalEffects.ts';
 import type { ShipClassProfile, SinkingVariant } from '../naval/shipProfiles.ts';
@@ -45,6 +48,7 @@ const MAX_WAVE_PITCH_RAD = 0.055;
 const MAX_WAVE_ROLL_RAD = 0.11;
 const MAX_IMPACT_SCARS = 6;
 const MAX_RUDDER_RAD = 0.56;
+const BORE_AXIS = new Vector3(0, 0, 1);
 const EMBER_DURATION_S = 18;
 
 const PREVIEW_DAMAGE: Readonly<Record<ShipDamageState, readonly [number, number]>> = {
@@ -302,6 +306,16 @@ interface ImpactBreachSlot {
   ageS: number;
 }
 
+/** Trainable gun mount nodes: training (yaw) -> elevation (pitch) -> recoil slide -> muzzle. */
+interface GunNodes {
+  readonly id: string;
+  readonly facingRad: number;
+  readonly train: TransformNode;
+  readonly elevation: TransformNode;
+  readonly recoil: TransformNode;
+  readonly muzzle: TransformNode;
+}
+
 /**
  * Rendered Royal Navy G-class fleet destroyer (HMS Griffin H31 archetype).
  * Combines 3 distance-switched LODs, spinning twin propellers, steering rudder,
@@ -320,6 +334,7 @@ export class DestroyerShip implements NavalEntityView {
   readonly #wake: SurfaceWake;
   readonly #lodRoots: TransformNode[] = [];
   readonly #animatedNodes = new Map<'propellerStbd' | 'propellerPort' | 'rudder', TransformNode>();
+  readonly #guns: GunNodes[] = [];
   readonly #navLightMats: StandardMaterial[] = [];
   readonly #navLightMeshes: Mesh[] = [];
   readonly #breaches: ImpactBreachSlot[] = [];
@@ -487,6 +502,43 @@ export class DestroyerShip implements NavalEntityView {
     }
   }
 
+  registerShellImpact(
+    localX: number,
+    localY: number,
+    localZ: number,
+    zone: ShipDamageZone,
+    fireIgnited: boolean,
+    power = 1,
+  ): void {
+    if (this.#disposed) return;
+    const pwr = clamp(power, 0.25, 2.0);
+    const clampedZ = clamp(localZ, -44, 44);
+    const side: 1 | -1 = localX >= 0 ? 1 : -1;
+
+    if (fireIgnited || zone === 'machinery' || zone === 'superstructure' || zone === 'deck') {
+      const smokeY = Math.max(this.#profile.hull.deckM + 0.4, localY + 0.5);
+      this.#emitter?.addDamagePoint(clamp(localX, -4.6, 4.6), smokeY, clampedZ);
+    }
+    this.#controller.applyImpact(localX, clampedZ, pwr * 0.22);
+    if (this.#debris) {
+      const m = this.root.getWorldMatrix();
+      Vector3.TransformCoordinatesFromFloatsToRef(localX, localY, clampedZ, m, this.#tmpVec);
+      const outX = (m.m[0] ?? 1) * side;
+      const outZ = (m.m[2] ?? 0) * side;
+      this.#debris.spawnBurst(
+        this.#tmpVec.x,
+        this.#tmpVec.y,
+        this.#tmpVec.z,
+        outX,
+        outZ,
+        0,
+        0,
+        Math.max(2, Math.round(4 * pwr)),
+        0.72 * Math.sqrt(pwr),
+      );
+    }
+  }
+
   setPresentation(profile: ShipClassProfile, variant: SinkingVariant | undefined): void {
     this.#profile = profile;
     this.#forcedVariant = variant;
@@ -637,9 +689,10 @@ export class DestroyerShip implements NavalEntityView {
 
     const e = this.#emitter;
     if (e) {
+      const artFire = state.artilleryDamage?.fireIntensity ?? 0;
       e.world.copyFrom(this.root.getWorldMatrix());
-      e.smoke = c.smoke;
-      e.fire = c.fire;
+      e.smoke = Math.min(1, Math.max(c.smoke, artFire * 0.85));
+      e.fire = Math.min(1, Math.max(c.fire, artFire * 0.9));
       e.bubbles = c.bubbles;
       e.foam = c.foam;
       e.foamX = x + sinH * c.pivotZ;
@@ -649,6 +702,53 @@ export class DestroyerShip implements NavalEntityView {
       e.plunges = c.plungeCount;
     }
     this.#syncNavLights();
+  }
+
+  /**
+   * Poses the gun mounts from the simulation battery: training, elevation and the recoil
+   * slide (from each mount's last shot, on simulated time so pause freezes it). Allocation-free.
+   */
+  applyArtillery(battery: ShipArtilleryState | undefined, timeS: number): void {
+    if (this.#disposed) return;
+    for (let i = 0; i < this.#guns.length; i++) {
+      const gun = this.#guns[i]!;
+      let train = 0;
+      let elevation = 0;
+      let recoil = 0;
+      const mounts = battery?.mounts;
+      if (mounts) {
+        for (let j = 0; j < mounts.length; j++) {
+          const m = mounts[j]!;
+          if (m.id !== gun.id) continue;
+          train = m.trainOffsetDeg;
+          elevation = m.elevationDeg;
+          if (m.lastFiredAtS !== null) recoil = recoilOffsetM(timeS - m.lastFiredAtS);
+          break;
+        }
+      }
+      gun.train.rotation.y = gun.facingRad + train * DEG_TO_RAD;
+      // Babylon's +X rotation dips +Z: negate so positive elevation raises the bore.
+      gun.elevation.rotation.x = -elevation * DEG_TO_RAD;
+      gun.recoil.position.z = -recoil;
+    }
+  }
+
+  /** World muzzle point and bore direction of a mount (false if unknown). Allocation-free. */
+  getMuzzleWorld(mountId: string, outPos: Vector3, outDir: Vector3): boolean {
+    if (this.#disposed) return false;
+    for (let i = 0; i < this.#guns.length; i++) {
+      const gun = this.#guns[i]!;
+      if (gun.id !== mountId) continue;
+      gun.train.computeWorldMatrix(true);
+      gun.elevation.computeWorldMatrix(true);
+      gun.recoil.computeWorldMatrix(true);
+      const world = gun.muzzle.computeWorldMatrix(true);
+      world.getTranslationToRef(outPos);
+      gun.elevation.getDirectionToRef(BORE_AXIS, outDir);
+      outDir.normalize();
+      return true;
+    }
+    return false;
   }
 
   dispose(): void {
@@ -661,6 +761,7 @@ export class DestroyerShip implements NavalEntityView {
     this.#navLightMeshes.length = 0;
     this.#lodRoots.length = 0;
     this.#animatedNodes.clear();
+    this.#guns.length = 0;
     this.root.dispose(false, false);
   }
 
@@ -697,6 +798,39 @@ export class DestroyerShip implements NavalEntityView {
       mesh.isPickable = false;
       mesh.receiveShadows = false;
       this.#animatedNodes.set(part.id, node);
+    }
+
+    // Trainable 4.7-inch mounts: visible at every LOD (pedestals stay in the LOD meshes).
+    for (const gun of model.gunMounts) {
+      const name = `${meshName}_gun${gun.id}`;
+      const train = new TransformNode(name, this.#scene);
+      train.rotationQuaternion = null;
+      train.parent = root;
+      train.position.set(gun.mount.localX, gun.mount.baseHeightM, gun.mount.localZ);
+      const facingRad = gun.mount.facingDeg * DEG_TO_RAD;
+      train.rotation.y = facingRad;
+      const shield = new Mesh(`${name}_shield`, this.#scene);
+      applyMeshData(shield, gun.shield);
+      shield.material = this.#materials.bySlot.superstructure;
+      shield.parent = train;
+      const elevation = new TransformNode(`${name}_elevation`, this.#scene);
+      elevation.rotationQuaternion = null;
+      elevation.parent = train;
+      elevation.position.set(gun.trunnion[0], gun.trunnion[1], gun.trunnion[2]);
+      const recoil = new TransformNode(`${name}_recoil`, this.#scene);
+      recoil.parent = elevation;
+      const barrel = new Mesh(`${name}_barrel`, this.#scene);
+      applyMeshData(barrel, gun.barrel);
+      barrel.material = this.#materials.bySlot.palette;
+      barrel.parent = recoil;
+      const muzzle = new TransformNode(`${name}_muzzle`, this.#scene);
+      muzzle.parent = recoil;
+      muzzle.position.set(0, 0, gun.muzzleZ);
+      for (const mesh of [shield, barrel]) {
+        mesh.isPickable = false;
+        mesh.receiveShadows = false;
+      }
+      this.#guns.push({ id: gun.id, facingRad, train, elevation, recoil, muzzle });
     }
   }
 

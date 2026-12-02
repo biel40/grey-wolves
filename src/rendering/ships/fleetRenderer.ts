@@ -1,6 +1,8 @@
 import type { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import type { Scene } from '@babylonjs/core/scene';
+import type { ShipDamageZone } from '../../simulation/artilleryImpacts.ts';
 import { normalizeHeadingDeg, shortestHeadingDeltaDeg } from '../../simulation/math.ts';
+import type { ShipArtilleryState } from '../../simulation/navalArtillery.ts';
 import type { ImpactEvent, NavalShipState, ShipClass } from '../../simulation/types.ts';
 import type { LightingConfig } from '../lighting.ts';
 import type { ExplosionOptions, NavalEffects } from '../naval/navalEffects.ts';
@@ -131,6 +133,27 @@ export class NavalFleetRenderer {
     for (const rec of this.#views.values()) rec.view.applyLighting(lighting);
   }
 
+  /** Poses gun mounts from the simulation batteries (call after `update`). Allocation-free. */
+  updateArtillery(batteries: readonly ShipArtilleryState[] | undefined, timeS: number): void {
+    if (this.#disposed || !batteries) return;
+    for (let i = 0; i < batteries.length; i++) {
+      const battery = batteries[i]!;
+      const view = this.#views.get(battery.shipId)?.view;
+      if (view instanceof DestroyerShip) view.applyArtillery(battery, timeS);
+    }
+  }
+
+  /** World muzzle point and bore axis of a ship's gun mount (false when not rendered). */
+  readonly muzzleOf = (
+    shipId: string,
+    mountId: string,
+    outPos: Vector3,
+    outDir: Vector3,
+  ): boolean => {
+    const view = this.#views.get(shipId)?.view;
+    return view instanceof DestroyerShip ? view.getMuzzleWorld(mountId, outPos, outDir) : false;
+  };
+
   /** Torpedo hit: explosion at the hull side, scar, fire source and a shudder of the hull. */
   notifyImpact(impact: ImpactEvent): void {
     if (this.#disposed) return;
@@ -149,6 +172,21 @@ export class NavalFleetRenderer {
         power,
       ),
     );
+  }
+
+  /** Ballistic shell hit against a ship: localized scar, zone fire/smoke, splinters and light shudder. */
+  notifyShellImpact(
+    shipId: string,
+    localX: number,
+    localY: number,
+    localZ: number,
+    zone: ShipDamageZone,
+    fireIgnited: boolean,
+    power = 1,
+  ): void {
+    if (this.#disposed) return;
+    const view = this.#views.get(shipId)?.view;
+    view?.registerShellImpact?.(localX, localY, localZ, zone, fireIgnited, power);
   }
 
   /**
@@ -222,6 +260,8 @@ export class NavalFleetRenderer {
         interp.founderingS = ship.founderingS;
         interp.rudderAngle = rudderAngle;
         interp.turnHeelDeg = turnHeelDeg;
+        if (ship.artilleryDamage) interp.artilleryDamage = ship.artilleryDamage;
+        else delete interp.artilleryDamage;
         rec.view.update(interp, timeS, dtS, cameraPos);
       } else {
         rec.view.update(ship, timeS, dtS, cameraPos);

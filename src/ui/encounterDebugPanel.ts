@@ -1,5 +1,6 @@
 import { DisposableBag, type Disposable } from '../core/lifecycle.ts';
 import type { EncounterState } from '../simulation/encounters.ts';
+import type { ArtilleryDebugCommand, ShipArtilleryState } from '../simulation/navalArtillery.ts';
 import type { Command, NavalShipState, SimulationSnapshot, Vec2 } from '../simulation/types.ts';
 import { setText } from './dom.ts';
 import { mpsToKnots } from './units.ts';
@@ -25,7 +26,9 @@ function fmtTime(t: number | null | undefined): string {
 /**
  * Development-only encounter inspector (`?encounter`): trigger the encounter manually, sink
  * the trigger ship through the real damage path, restart the scenario, and watch event
- * reception, responder state and FSM transition history. Dynamically imported only in DEV;
+ * reception, responder state and FSM transition history. The artillery row exercises the
+ * responder's deck guns without the enemy AI (engage/hold override, test shots at the
+ * submarine, knocking out and repairing mounts). Dynamically imported only in DEV;
  * dev panels are English only (see docs/PROJECT_STATE.md).
  */
 export class EncounterDebugPanel implements Disposable {
@@ -35,6 +38,7 @@ export class EncounterDebugPanel implements Disposable {
   #elapsedS = REFRESH_S;
   #encounterId: string | null = null;
   #triggerShipId: string | null = null;
+  #responderId: string | null = null;
 
   constructor(container: HTMLElement, host: EncounterDebugHost, onFocusBack: () => void) {
     const panel = document.createElement('aside');
@@ -51,6 +55,7 @@ export class EncounterDebugPanel implements Disposable {
 
     const row = document.createElement('div');
     row.style.cssText = 'display:flex;flex-wrap:wrap;gap:0.3rem;';
+    let target = row;
     const button = (label: string, testId: string, onClick: () => void): void => {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -62,7 +67,7 @@ export class EncounterDebugPanel implements Disposable {
         onClick();
         onFocusBack();
       });
-      row.append(btn);
+      target.append(btn);
     };
     button('Trigger encounter', 'encounter-trigger', () => {
       if (this.#encounterId) {
@@ -77,6 +82,30 @@ export class EncounterDebugPanel implements Disposable {
     button('Restart scenario', 'encounter-restart', () => host.restart());
     button('Free roam (C)', 'encounter-free-roam', () => host.toggleFreeRoam());
     panel.append(row);
+
+    const gunRow = document.createElement('div');
+    gunRow.style.cssText = row.style.cssText;
+    gunRow.dataset['testid'] = 'artillery-debug-controls';
+    target = gunRow;
+    const gun = (
+      label: string,
+      testId: string,
+      action: ArtilleryDebugCommand['action'],
+      extra: Partial<ArtilleryDebugCommand> = {},
+    ): void =>
+      button(label, testId, () => {
+        if (this.#responderId) {
+          host.issue({ type: 'debugArtillery', shipId: this.#responderId, action, ...extra });
+        }
+      });
+    gun('Guns: engage', 'artillery-engage', 'engage');
+    gun('Guns: hold', 'artillery-hold', 'hold');
+    gun('Guns: auto', 'artillery-auto', 'auto');
+    gun('Test shot', 'artillery-fire', 'fire');
+    gun('Hit test', 'artillery-fire-exact', 'fire', { exact: true });
+    gun('Knock out A', 'artillery-disable-a', 'disableMount', { mountId: 'A' });
+    gun('Repair guns', 'artillery-repair', 'repairMount');
+    panel.append(gunRow);
 
     this.#readout = document.createElement('pre');
     this.#readout.dataset['testid'] = 'encounter-debug-readout';
@@ -96,6 +125,7 @@ export class EncounterDebugPanel implements Disposable {
     const enc = snapshot.encounters?.[0];
     this.#encounterId = enc?.id ?? null;
     this.#triggerShipId = enc?.definition.trigger.shipIds[0] ?? null;
+    this.#responderId = enc?.responders[0]?.shipId ?? null;
     setText(this.#readout, enc ? describe(snapshot, enc) : 'No encounter in this scenario.');
   }
 
@@ -126,6 +156,8 @@ function describe(snapshot: SimulationSnapshot, enc: EncounterState): string {
   const responderId = enc.responders[0]?.shipId;
   const ship = snapshot.ships.find((s) => s.id === responderId);
   lines.push('', ...describeResponder(ship, enc.reportedDatumM, responderId));
+  const battery = snapshot.artillery?.find((b) => b.shipId === responderId);
+  lines.push('', ...describeArtillery(snapshot, battery));
   return lines.join('\n');
 }
 
@@ -152,6 +184,28 @@ function describeResponder(
     out.push(
       `    ${fmtTime(tr.timeS)} ${tr.from} → ${tr.to} (${tr.reason}${tr.triggerKind ? `/${tr.triggerKind}` : ''})`,
     );
+  }
+  return out;
+}
+
+function describeArtillery(
+  snapshot: SimulationSnapshot,
+  battery: ShipArtilleryState | undefined,
+): string[] {
+  if (!battery) return ['Artillery: none'];
+  const shells = snapshot.shells ?? [];
+  const out = [
+    `Artillery [${battery.control}] engaged=${battery.engaged ? 'yes' : 'no'} since ${fmtTime(battery.engagedSinceS)}  salvo ${battery.salvo}`,
+    `  laid on ${fmtPos(battery.targetM)}  shells in flight ${shells.length}  hull ${((snapshot.submarine.pressure?.hullIntegrity ?? 1) * 100).toFixed(0)}%`,
+  ];
+  for (const m of battery.mounts) {
+    out.push(
+      `  ${m.id} ${m.status.padEnd(9)} train ${m.trainOffsetDeg.toFixed(1).padStart(6)}°  elev ${m.elevationDeg.toFixed(1).padStart(4)}°  reload ${m.cooldownS.toFixed(1)}s  shots ${m.shotsFired}`,
+    );
+  }
+  const events = snapshot.artilleryEvents ?? [];
+  for (const ev of events.slice(-MAX_EVENTS)) {
+    out.push(`  #${ev.id} ${fmtTime(ev.timeS)} ${ev.kind} ${ev.mountId} ${fmtPos(ev.positionM)}`);
   }
   return out;
 }

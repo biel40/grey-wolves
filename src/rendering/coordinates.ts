@@ -41,6 +41,14 @@ export interface InterpolatedPose {
   periscopeExtension: number;
   /** Interpolated torpedo shutter opening in [0, 1] (0 = closed, 1 = open). */
   torpedoDoorProgress: number;
+  /** Shared simulation surface wave heave (m, + up). */
+  seaHeaveM: number;
+  /** Shared simulation surface wave pitch (rad, + bow down). */
+  seaPitchRad: number;
+  /** Shared simulation surface wave roll (rad, + starboard up). */
+  seaRollRad: number;
+  /** True when submarine snapshots carried authoritative simulation `seaMotion`. */
+  hasSimSeaMotion: boolean;
 }
 
 export function createPose(): InterpolatedPose {
@@ -60,6 +68,10 @@ export function createPose(): InterpolatedPose {
     depthDeltaM: 0,
     periscopeExtension: 0,
     torpedoDoorProgress: 0,
+    seaHeaveM: 0,
+    seaPitchRad: 0,
+    seaRollRad: 0,
+    hasSimSeaMotion: false,
   };
 }
 
@@ -95,6 +107,19 @@ export function interpolatePose(
   out.depthDeltaM = current.targetDepthM - out.depthM;
   out.periscopeExtension = lerp(previous.periscopeExtension, current.periscopeExtension, alpha);
   out.torpedoDoorProgress = lerp(previous.torpedoDoorProgress, current.torpedoDoorProgress, alpha);
+  const seaPrev = previous.seaMotion;
+  const seaCurr = current.seaMotion;
+  if (seaPrev && seaCurr) {
+    out.seaHeaveM = lerp(seaPrev.heaveM, seaCurr.heaveM, alpha);
+    out.seaPitchRad = lerp(seaPrev.pitchRad, seaCurr.pitchRad, alpha);
+    out.seaRollRad = lerp(seaPrev.rollRad, seaCurr.rollRad, alpha);
+    out.hasSimSeaMotion = true;
+  } else {
+    out.seaHeaveM = 0;
+    out.seaPitchRad = 0;
+    out.seaRollRad = 0;
+    out.hasSimSeaMotion = false;
+  }
   return out;
 }
 

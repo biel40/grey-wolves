@@ -231,122 +231,234 @@ function propeller(b: MeshBuilder, detail: number, handed: 1 | -1): number {
 }
 
 // ---------------------------------------------------------------------------
-// Weapons (visual, non-functional).
+// Weapons (8.8 cm SK C/35 deck gun + 2 cm Flak C/30).
 // ---------------------------------------------------------------------------
 
-/** 8.8 cm SK C/35: pedestal (static), carriage (traverse), cradle and barrel (elevation). */
+/**
+ * 8.8 cm SK C/35 L/45 deck gun:
+ * - pedestal (static on foredeck)
+ * - carriage (`deckGunTraverse`: turntable, cheeks, handwheels, shoulder braces)
+ * - cradle (`deckGunElevation`: recoil sleeve, hydraulic cylinders, elevating optical sight)
+ * - barrel (`deckGunRecoil`: recoiling 88 mm tube, breech block, operating lever)
+ * - tampion (`deckGunTampion`: removable muzzle plug shown when stowed/submerged)
+ */
 function deckGun(
   detail: number,
   s: MaterialBuilders,
   carriage: MaterialBuilders,
   cradle: MaterialBuilders,
+  barrel: MaterialBuilders,
+  tampion: MaterialBuilders,
 ): void {
   const seg = detail === 0 ? 24 : detail === 1 ? 14 : 8;
-  // Pedestal, in model space.
+  // 1. Static armored pedestal bolted to the foredeck at DECK_GUN_Z.
   const base = deckTop(DECK_GUN_Z);
   let first = lathe(
     s.paint,
     [
-      [0.46, 0],
-      [0.45, 0.04],
-      [0.33, 0.11],
-      [0.26, 0.52],
-      [0.27, 0.62],
-      [0.31, 0.66],
+      [0.5, 0],
+      [0.49, 0.045],
+      [0.37, 0.11],
+      [0.27, 0.52],
+      [0.28, 0.61],
+      [0.33, 0.66],
       [0, 0.661],
     ],
     seg,
   );
   s.paint.place({ y: base.y, z: DECK_GUN_Z }, first);
   s.paint.mapUvs(weathered, first);
-  // Carriage, relative to the traverse pivot (top of the pedestal).
-  first = cylinder(carriage.paint, 0.33, 0, 0.07, seg);
+  if (detail === 0) {
+    // Deck flange bolts and upper bronze/steel training gear ring.
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      first = cylinder(s.palette, 0.018, base.y + 0.04, base.y + 0.075, 6);
+      s.palette.place({ x: Math.cos(a) * 0.43, z: DECK_GUN_Z + Math.sin(a) * 0.43 }, first);
+      swatch(s.palette, first, 'gunSteel');
+    }
+    first = cylinder(s.palette, 0.34, base.y + 0.615, base.y + 0.655, 20);
+    s.palette.place({ z: DECK_GUN_Z }, first);
+    swatch(s.palette, first, 'gunSteel');
+  }
+
+  // 2. Traversing carriage (relative to traverse pivot at top of pedestal).
+  first = cylinder(carriage.paint, 0.34, 0, 0.075, seg);
   carriage.paint.mapUvs(weathered, first);
   for (const side of [1, -1]) {
+    // Twin armored trunnion side cheeks.
     first = extrude(
       carriage.paint,
       [
-        [-0.38, 0.06],
-        [0.36, 0.06],
-        [0.16, 0.66],
-        [-0.18, 0.66],
+        [-0.4, 0.06],
+        [0.38, 0.06],
+        [0.17, 0.68],
+        [-0.19, 0.68],
       ],
-      0.045,
+      0.048,
     );
-    carriage.paint.place({ ry: -Math.PI / 2, x: side * 0.2 }, first);
+    carriage.paint.place({ ry: -Math.PI / 2, x: side * 0.21 }, first);
     carriage.paint.mapUvs(weathered, first);
     if (detail <= 1) {
-      // Handwheels: training (right) and elevation (left).
+      // Trunnion bearing cap on top of each cheek (centered at y = DECK_GUN_TRUNNION_HEIGHT).
+      first = cylinder(carriage.palette, 0.082, -0.045, 0.045, 10);
+      carriage.palette.place(
+        { rz: Math.PI / 2, x: side * 0.21, y: DECK_GUN_TRUNNION_HEIGHT },
+        first,
+      );
+      swatch(carriage.palette, first, 'gunSteel');
+      // Handwheels: training (starboard) and elevation (port), with gear housing and spoke hub.
+      first = box(carriage.paint, 0.08, 0.14, 0.14, 0.015, 1);
+      carriage.paint.place({ x: side * 0.27, y: 0.37, z: -0.14 }, first);
+      carriage.paint.mapUvs(weathered, first);
       const wheel: Vec3[] = [];
       for (let i = 0; i <= 16; i++) {
         const a = (i / 16) * Math.PI * 2;
-        wheel.push(vec3(side * 0.47, 0.36 + Math.cos(a) * 0.13, -0.12 + Math.sin(a) * 0.13));
+        wheel.push(vec3(side * 0.49, 0.37 + Math.cos(a) * 0.14, -0.14 + Math.sin(a) * 0.14));
       }
       first = tube(carriage.palette, wheel, 0.014, 5);
       swatch(carriage.palette, first, 'blackPaint');
       first = beam(
         carriage.paint,
-        vec3(side * 0.22, 0.36, -0.12),
-        vec3(side * 0.47, 0.36, -0.12),
-        0.04,
-        0.04,
+        vec3(side * 0.24, 0.37, -0.14),
+        vec3(side * 0.49, 0.37, -0.14),
+        0.036,
+        0.036,
       );
       carriage.paint.mapUvs(weathered, first);
-      // Shoulder rests.
-      first = box(carriage.palette, 0.05, 0.2, 0.26, 0.03, 2);
-      carriage.palette.place({ x: side * 0.42, y: 0.72, z: -0.62 }, first);
+      // Tubular shoulder-brace arms and padded shoulder rests for the gunlayers.
+      first = tube(
+        carriage.paint,
+        [
+          vec3(side * 0.22, 0.48, -0.24),
+          vec3(side * 0.41, 0.62, -0.48),
+          vec3(side * 0.43, 0.7, -0.66),
+        ],
+        0.02,
+        6,
+      );
+      carriage.paint.mapUvs(weathered, first);
+      first = box(carriage.palette, 0.055, 0.21, 0.24, 0.028, 2);
+      carriage.palette.place({ x: side * 0.43, y: 0.72, z: -0.68 }, first);
       swatch(carriage.palette, first, 'rubber');
     }
   }
-  if (detail <= 1) {
-    // Sight box on the left of the cradle.
-    first = box(carriage.paint, 0.09, 0.12, 0.38, 0.02, 1);
-    carriage.paint.place({ x: -0.3, y: 0.74, z: 0.05 }, first);
+  if (detail === 0) {
+    // Transverse tie bar and rear shell-casing deflector guard beneath the breech.
+    first = box(carriage.paint, 0.38, 0.06, 0.16, 0.01, 1);
+    carriage.paint.place({ y: 0.26, z: 0.18 }, first);
     carriage.paint.mapUvs(weathered, first);
-    first = cylinder(carriage.palette, 0.035, -0.18, 0.18, 8);
-    carriage.palette.place({ rx: Math.PI / 2, x: -0.3, y: 0.84, z: 0.08 }, first);
-    swatch(carriage.palette, first, 'blackPaint');
+    first = tube(
+      carriage.palette,
+      [
+        vec3(-0.22, 0.24, -0.34),
+        vec3(-0.22, 0.22, -0.78),
+        vec3(0.22, 0.22, -0.78),
+        vec3(0.22, 0.24, -0.34),
+      ],
+      0.015,
+      5,
+    );
+    swatch(carriage.palette, first, 'gunSteel');
   }
-  // Cradle and barrel, relative to the trunnions (elevation pivot); barrel along +Z.
-  first = cylinder(cradle.paint, 0.15, -0.6, 0.78, seg);
+
+  // 3. Elevating recoil cradle and articulated optical sight (relative to trunnion pivot).
+  // Outer tubular cradle sleeve housing the sliding barrel jacket.
+  first = cylinder(cradle.paint, 0.158, -0.56, 0.86, seg);
   cradle.paint.place({ rx: Math.PI / 2 }, first);
   cradle.paint.mapUvs(weathered, first);
+  // Twin hydraulic recoil & recuperator cylinders beneath the cradle sleeve.
   for (const side of [1, -1]) {
-    first = cylinder(cradle.paint, 0.055, -0.45, 0.98, Math.max(8, seg / 2));
-    cradle.paint.place({ rx: Math.PI / 2, x: side * 0.075, y: -0.17 }, first);
+    first = cylinder(cradle.paint, 0.058, -0.5, 1.06, Math.max(8, seg / 2));
+    cradle.paint.place({ rx: Math.PI / 2, x: side * 0.082, y: -0.18 }, first);
     cradle.paint.mapUvs(weathered, first);
+    if (detail === 0) {
+      first = cylinder(cradle.palette, 0.064, 1.04, 1.11, 10);
+      cradle.palette.place({ rx: Math.PI / 2, x: side * 0.082, y: -0.18 }, first);
+      swatch(cradle.palette, first, 'bronze');
+    }
   }
+  if (detail <= 1) {
+    // Elevation toothed quadrant arc under the port cheek.
+    const arc: Vec3[] = [];
+    for (let i = 0; i <= 10; i++) {
+      const a = -0.55 + (i / 10) * 0.95;
+      arc.push(vec3(-0.18, -Math.cos(a) * 0.34, -0.04 + Math.sin(a) * 0.34));
+    }
+    first = tube(cradle.palette, arc, 0.016, 4);
+    swatch(cradle.palette, first, 'gunSteel');
+
+    // Articulated U-boot-Zielfernrohr optical sight mounted on port side of cradle (elevates with barrel).
+    first = beam(cradle.paint, vec3(-0.14, 0.06, -0.08), vec3(-0.35, 0.18, -0.12), 0.036, 0.042);
+    cradle.paint.mapUvs(weathered, first);
+    first = box(cradle.paint, 0.1, 0.13, 0.34, 0.018, 1);
+    cradle.paint.place({ x: -0.36, y: 0.19, z: -0.14 }, first);
+    cradle.paint.mapUvs(weathered, first);
+    // Optical telescope tube + objective hood + rubber brow/eyecup.
+    first = cylinder(cradle.palette, 0.034, -0.42, 0.24, 10);
+    cradle.palette.place({ rx: Math.PI / 2, x: -0.36, y: 0.27, z: -0.1 }, first);
+    swatch(cradle.palette, first, 'blackPaint');
+    first = cylinder(cradle.palette, 0.042, 0.2, 0.28, 10);
+    cradle.palette.place({ rx: Math.PI / 2, x: -0.36, y: 0.27, z: -0.1 }, first);
+    swatch(cradle.palette, first, 'gunSteel');
+    first = cylinder(cradle.palette, 0.038, -0.47, -0.41, 10);
+    cradle.palette.place({ rx: Math.PI / 2, x: -0.36, y: 0.27, z: -0.1 }, first);
+    swatch(cradle.palette, first, 'rubber');
+    // Brass deflection / range elevation drum.
+    first = cylinder(cradle.palette, 0.032, -0.04, 0.04, 8);
+    cradle.palette.place({ rz: Math.PI / 2, x: -0.43, y: 0.21, z: -0.14 }, first);
+    swatch(cradle.palette, first, 'bronze');
+  }
+
+  // 4. Recoiling barrel & sliding-wedge breech block (`deckGunRecoil`, slides along local -Z).
+  // Historically proportioned 8.8 cm SK C/35 L/45 tube (muzzle at z = +2.95 m).
   first = lathe(
-    cradle.palette,
+    barrel.palette,
     [
       [0, -0.62],
-      [0.13, -0.6],
-      [0.12, 0.78],
-      [0.098, 0.82],
-      [0.085, 1.4],
-      [0.072, 2.62],
-      [0.08, 2.67],
-      [0.08, 2.73],
-      [0.066, 2.75],
-      [0, 2.751],
+      [0.132, -0.6],
+      [0.126, 0.82],
+      [0.104, 0.88],
+      [0.092, 1.55],
+      [0.072, 2.82],
+      [0.084, 2.87],
+      [0.084, 2.94],
+      [0.072, 2.95],
+      [0.044, 2.95],
+      [0.044, 2.76],
+      [0, 2.755],
     ],
     seg,
   );
-  cradle.palette.place({ rx: Math.PI / 2 }, first);
-  swatch(cradle.palette, first, 'gunSteel');
-  // Breech block.
-  first = box(cradle.palette, 0.34, 0.32, 0.4, 0.03, 2);
-  cradle.palette.place({ z: -0.8 }, first);
-  swatch(cradle.palette, first, 'gunSteel');
-  // Watertight tampion in the muzzle.
-  first = cylinder(cradle.palette, 0.062, 2.73, 2.78, 10);
-  cradle.palette.place({ rx: Math.PI / 2 }, first);
-  swatch(cradle.palette, first, 'blackPaint');
+  barrel.palette.place({ rx: Math.PI / 2 }, first);
+  swatch(barrel.palette, first, 'gunSteel');
+  // Breech ring & horizontal sliding-wedge breech block (Keilverschluss).
+  first = box(barrel.palette, 0.34, 0.31, 0.36, 0.028, 2);
+  barrel.palette.place({ z: -0.78 }, first);
+  swatch(barrel.palette, first, 'gunSteel');
+  if (detail <= 1) {
+    // Breech operating crank lever (starboard) and recoil lug connecting to hydraulic rods.
+    first = beam(barrel.palette, vec3(0.18, 0.06, -0.78), vec3(0.32, 0.16, -0.84), 0.024, 0.024);
+    swatch(barrel.palette, first, 'bronze');
+    first = box(barrel.palette, 0.24, 0.15, 0.12, 0.015, 1);
+    barrel.palette.place({ y: -0.18, z: -0.68 }, first);
+    swatch(barrel.palette, first, 'gunSteel');
+  }
+
+  // 5. Removable watertight muzzle tampion (shown only when stowed / submerged).
+  first = cylinder(tampion.palette, 0.064, 2.93, 2.99, 10);
+  tampion.palette.place({ rx: Math.PI / 2 }, first);
+  swatch(tampion.palette, first, 'blackPaint');
 }
 
 export const DECK_GUN_TRAVERSE_PIVOT = (): Vec3 =>
   vec3(0, deckTop(DECK_GUN_Z).y + 0.66, DECK_GUN_Z);
-export const DECK_GUN_TRUNNION_HEIGHT = 0.6;
+export const DECK_GUN_TRUNNION_HEIGHT = 0.62;
+/** Local +Z muzzle tip offset from the elevation/recoil pivot (m). Matches DEFAULT_DECK_GUN_CONFIG.barrelLengthM. */
+export const DECK_GUN_MUZZLE_Z = 2.95;
+/** Local optical sight eyepiece offset from `deckGunElevation` pivot (m). */
+export const DECK_GUN_SIGHT_EYE_LOCAL: Vec3 = Object.freeze(vec3(-0.36, 0.27, -0.6));
+/** Local normal gunner eye offset from `deckGunTraverse` pivot (m). */
+export const DECK_GUN_GUNNER_EYE_LOCAL: Vec3 = Object.freeze(vec3(-0.44, 1.04, -1.62));
 
 /** 2 cm Flak C/30 on its Sockel C/30 pedestal in the centre of the circular Wintergarten. */
 function flak(
@@ -1045,12 +1157,14 @@ function sternTubeHousingAndSkeg(detail: number, b: MaterialBuilders): void {
   // Slim lower centerline deadwood / hydroplane drive skeg dropping below Tube V to the plane shaft.
   const planeY = STERN_PLANES.y;
   const planeZ = STERN_PLANES.z;
+  // Top edge stays 12 cm inside the keel line so the skeg never floats below the hull.
+  const seat = (sz: number): number => hullStation(sz).keelY + 0.12;
   const skegStations = [
-    { sz: -27.4, botY: -3.28, topY: -2.05, hw: 0.2 },
-    { sz: -28.8, botY: -3.14, topY: -2.04, hw: 0.16 },
-    { sz: -30.1, botY: -3.08, topY: -2.04, hw: 0.13 },
-    { sz: planeZ - 0.18, botY: planeY - 0.16, topY: -2.06, hw: 0.11 },
-    { sz: planeZ - 0.42, botY: planeY - 0.08, topY: -2.14, hw: 0.05 },
+    { sz: planeZ + 2.6, botY: -3.28, topY: seat(planeZ + 2.6), hw: 0.2 },
+    { sz: planeZ + 1.4, botY: -3.18, topY: seat(planeZ + 1.4), hw: 0.16 },
+    { sz: planeZ + 0.5, botY: -3.1, topY: seat(planeZ + 0.5), hw: 0.13 },
+    { sz: planeZ - 0.18, botY: planeY - 0.16, topY: seat(planeZ - 0.18), hw: 0.11 },
+    { sz: planeZ - 0.42, botY: planeY - 0.08, topY: seat(planeZ - 0.42), hw: 0.05 },
   ];
   const skegRings = skegStations.map((st) => [
     vec3(-st.hw * 0.75, st.botY, st.sz),
@@ -1605,9 +1719,9 @@ function deckHardware(detail: number, b: MaterialBuilders): void {
       swatch(b.palette, first, 'bareSteel');
     }
   }
-  // Pressure-tight cylindrical 8.8 cm ready-use ammunition container (port, aft of deck gun).
+  // Pressure-tight cylindrical 8.8 cm ready-use ammunition container (port, ahead of the gun).
   {
-    const az = DECK_GUN_Z - 1.6;
+    const az = DECK_GUN_Z + 1.5;
     const d = deckTop(az);
     const first = lathe(
       b.palette,
@@ -1624,7 +1738,7 @@ function deckHardware(detail: number, b: MaterialBuilders): void {
     swatch(b.palette, first, 'blackPaint');
   }
   // Bollards, in pairs, plus mooring cleats on LOD0.
-  for (const z of [26.3, 7.6, -24.8, -29.0]) {
+  for (const z of [26.3, 10.6, -24.8, -29.0]) {
     const d = deckTop(z);
     for (const side of [1, -1]) {
       for (const dz of [-0.16, 0.16]) {
@@ -1709,20 +1823,31 @@ export function buildFittings(
     g.wood.vertexCount,
   ];
 
-  // Deck gun: pedestal static, carriage traverses, cradle elevates.
+  // Deck gun: pedestal static, carriage traverses, cradle elevates, barrel recoils (animated at LOD0 & LOD1).
   if (d <= 2) {
     const tPivot = DECK_GUN_TRAVERSE_PIVOT();
     const ePivot = vec3(tPivot.x, tPivot.y + DECK_GUN_TRUNNION_HEIGHT, tPivot.z);
-    const carriage = lod.separateAnimated ? group('deckGunTraverse', tPivot) : builders();
-    const cradle = lod.separateAnimated
-      ? group('deckGunElevation', ePivot, 'deckGunTraverse')
+    const animateGun = lod.separateAnimated || d === 1;
+    const carriage = animateGun ? group('deckGunTraverse', tPivot, null, true) : builders();
+    const cradle = animateGun
+      ? group('deckGunElevation', ePivot, 'deckGunTraverse', true)
       : builders();
-    deckGun(d, s, carriage, cradle);
-    if (!lod.separateAnimated) {
+    const barrel = animateGun
+      ? group('deckGunRecoil', ePivot, 'deckGunElevation', true)
+      : builders();
+    const tampion = animateGun
+      ? group('deckGunTampion', ePivot, 'deckGunRecoil', true)
+      : builders();
+    deckGun(d, s, carriage, cradle, barrel, tampion);
+    if (!animateGun) {
       placeAll(carriage, tPivot);
       placeAll(cradle, ePivot);
+      placeAll(barrel, ePivot);
+      placeAll(tampion, ePivot);
       appendAll(s, carriage);
       appendAll(s, cradle);
+      appendAll(s, barrel);
+      appendAll(s, tampion);
     }
   }
   // Flak on the tower platform.

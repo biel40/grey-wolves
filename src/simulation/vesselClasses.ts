@@ -65,6 +65,29 @@ export interface VesselDamageClassConfig {
   readonly maxDamageSinkM: number;
 }
 
+/** One deck gun: where it sits on the hull and the sector it can bear on. */
+export interface GunMountLayout {
+  readonly id: string;
+  /** Mount centre in ship-local metres (+X starboard, +Z bow). */
+  readonly localX: number;
+  readonly localZ: number;
+  /** Deck height under the mount above the waterline, m. */
+  readonly baseHeightM: number;
+  /** Rest bearing relative to the bow, deg (0 = ahead, 180 = astern). */
+  readonly facingDeg: number;
+  /** Half-width of the training arc either side of `facingDeg` (superstructure blind arcs), deg. */
+  readonly arcHalfDeg: number;
+}
+
+/** Physical gun layout of a class (shared by simulation muzzle positions and rendering). */
+export interface ArtilleryLayout {
+  readonly mounts: readonly GunMountLayout[];
+  /** Trunnion (barrel pivot) height above the mount deck, m. */
+  readonly trunnionHeightM: number;
+  /** Barrel length from trunnion to muzzle, m. */
+  readonly barrelLengthM: number;
+}
+
 /** Complete data-driven definition for a surface naval vessel archetype. */
 export interface VesselClassConfig {
   readonly id: ShipClass;
@@ -80,7 +103,52 @@ export interface VesselClassConfig {
   readonly damage: VesselDamageClassConfig;
   /** Configurable FSM transition thresholds, dwell hysteresis, cooldowns & search geometry. */
   readonly fsm: VesselFsmConfig;
+  /** Deck guns, when the class carries any (`navalArtillery.ts`). */
+  readonly artillery?: ArtilleryLayout;
 }
+
+/**
+ * G-class main armament: four single QF 4.7-inch Mk IX guns (A and superfiring B forward,
+ * superfiring X and Y aft). Arcs are simplified blind sectors around the superstructure.
+ */
+export const G_CLASS_DESTROYER_ARTILLERY: ArtilleryLayout = Object.freeze({
+  trunnionHeightM: 1.18,
+  barrelLengthM: 5.35,
+  mounts: Object.freeze([
+    Object.freeze({
+      id: 'A',
+      localX: 0,
+      localZ: 35.6,
+      baseHeightM: 4.89,
+      facingDeg: 0,
+      arcHalfDeg: 145,
+    }),
+    Object.freeze({
+      id: 'B',
+      localX: 0,
+      localZ: 27.2,
+      baseHeightM: 6.56,
+      facingDeg: 0,
+      arcHalfDeg: 150,
+    }),
+    Object.freeze({
+      id: 'X',
+      localX: 0,
+      localZ: -28.6,
+      baseHeightM: 4.98,
+      facingDeg: 180,
+      arcHalfDeg: 150,
+    }),
+    Object.freeze({
+      id: 'Y',
+      localX: 0,
+      localZ: -38.8,
+      baseHeightM: 2.42,
+      facingDeg: 180,
+      arcHalfDeg: 145,
+    }),
+  ]),
+});
 
 /** Standard WWII ~5,500 GRT Atlantic merchant freighter collision envelope. */
 export const MERCHANT_CARGO_HULL: ShipCollisionHull = Object.freeze({
@@ -182,6 +250,7 @@ export const VESSEL_CLASS_REGISTRY: Readonly<Record<ShipClass, VesselClassConfig
       maxDamageSinkM: 2.4,
     }),
     fsm: DEFAULT_VESSEL_FSM_CONFIG,
+    artillery: G_CLASS_DESTROYER_ARTILLERY,
   }),
 });
 

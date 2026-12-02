@@ -3,12 +3,17 @@ import { Constants } from '@babylonjs/core/Engines/constants';
 import { DirectionalLight } from '@babylonjs/core/Lights/directionalLight';
 import { HemisphericLight } from '@babylonjs/core/Lights/hemisphericLight';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
+// Side effect: attaches `sphericalPolynomial` to BaseTexture so PBRMaterials receive diffuse IBL.
+// oxlint-disable-next-line import/no-unassigned-import
+import '@babylonjs/core/Materials/Textures/baseTexture.polynomial';
 import { RawCubeTexture } from '@babylonjs/core/Materials/Textures/rawCubeTexture';
 import { Texture } from '@babylonjs/core/Materials/Textures/texture';
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
+import type { SphericalPolynomial } from '@babylonjs/core/Maths/sphericalPolynomial';
 import { CreateSphere } from '@babylonjs/core/Meshes/Builders/sphereBuilder';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
+import { CubeMapToSphericalPolynomialTools } from '@babylonjs/core/Misc/HighDynamicRange/cubemapToSphericalPolynomial';
 import { Scene } from '@babylonjs/core/scene';
 import type { LightingConfig } from './lighting.ts';
 import {
@@ -277,15 +282,24 @@ function updateSkyDomeColors(
 }
 
 /**
- * Generates an offline 32x32x6 RGBA cubemap matching the active Atlantic sky/sea
- * lighting so Babylon PBRMaterials get realistic reflections on wet paint, glass,
- * steel and bronze with zero external files.
+ * Generates the 6 RGBA cubemap faces and linear-space spherical polynomial irradiance
+ * matching the active North Atlantic sky/sea lighting (100% offline, deterministic).
  */
-function createProceduralEnvironmentCube(scene: Scene, lighting: LightingConfig): RawCubeTexture {
-  const size = ENV_CUBE_SIZE;
+export function buildProceduralEnvironmentData(
+  lighting: LightingConfig,
+  size = ENV_CUBE_SIZE,
+): { readonly faces: Uint8Array[]; readonly sphericalPolynomial: SphericalPolynomial } {
   const faces: Uint8Array[] = [];
-  const { horizonHaze, skyLowerBand, skyZenith, seaDeep, sunDirection, sunColor, sunIntensity } =
-    lighting;
+  const {
+    horizonHaze,
+    skyLowerBand,
+    skyZenith,
+    seaShallow,
+    seaDeep,
+    sunDirection,
+    sunColor,
+    sunIntensity,
+  } = lighting;
   const sunX = -sunDirection.x;
   const sunY = -sunDirection.y;
   const sunZ = -sunDirection.z;
@@ -307,21 +321,28 @@ function createProceduralEnvironmentCube(scene: Scene, lighting: LightingConfig)
           g = lerp(lerp(horizonHaze.g, skyLowerBand.g, t1), skyZenith.g, t2);
           b = lerp(lerp(horizonHaze.b, skyLowerBand.b, t1), skyZenith.b, t2);
           const sunDot = Math.max(0, dx * sunX + dy * sunY + dz * sunZ);
-          const lobe = Math.pow(sunDot, 16) * sunIntensity * 0.45;
-          const glint = Math.pow(sunDot, 96) * sunIntensity * 0.65;
-          // Subtle Atlantic overcast cloud-band variation so metallic reflections feel organic.
+          const lobe = Math.pow(sunDot, 14) * sunIntensity * 0.42;
+          const glint = Math.pow(sunDot, 84) * sunIntensity * 0.62;
+          // Subtle Atlantic cloud-band variation so metallic reflections feel organic.
           const cloud =
             (Math.sin(dx * 5.2 + dz * 3.7) * Math.cos(dz * 4.1 - dy * 7.3) * 0.5 + 0.5) *
-            (1 - Math.min(1, dy * 1.4)) *
-            0.09;
+            (1 - Math.min(1, dy * 1.35)) *
+            0.08;
           r += sunColor.r * (lobe + glint) + cloud;
           g += sunColor.g * (lobe + glint) + cloud;
           b += sunColor.b * (lobe + glint) + cloud * 1.04;
         } else {
-          const t = Math.min(1, -dy / 0.35);
-          r = lerp(horizonHaze.r * 0.55, seaDeep.r, t);
-          g = lerp(horizonHaze.g * 0.55, seaDeep.g, t);
-          b = lerp(horizonHaze.b * 0.55, seaDeep.b, t);
+          // Real Atlantic water reflects grazing sky light upward onto curved lower hull flanks.
+          const t = Math.min(1, -dy / 0.42);
+          const horizonBounceR = horizonHaze.r * 0.68;
+          const horizonBounceG = horizonHaze.g * 0.68;
+          const horizonBounceB = horizonHaze.b * 0.68;
+          const nadirR = lerp(seaShallow.r, seaDeep.r, 0.5) * 1.25;
+          const nadirG = lerp(seaShallow.g, seaDeep.g, 0.5) * 1.25;
+          const nadirB = lerp(seaShallow.b, seaDeep.b, 0.5) * 1.25;
+          r = lerp(horizonBounceR, nadirR, t);
+          g = lerp(horizonBounceG, nadirG, t);
+          b = lerp(horizonBounceB, nadirB, t);
         }
         const i = (y * size + x) * 4;
         data[i] = byte(r);
@@ -332,6 +353,36 @@ function createProceduralEnvironmentCube(scene: Scene, lighting: LightingConfig)
     }
     faces.push(data);
   }
+
+  // Extract linear-space spherical polynomial irradiance directly from the 6 cubemap faces.
+  // Without this, Babylon PBR shaders skip diffuse IBL entirely (environmentIrradiance = 0).
+  const sphericalPolynomial = CubeMapToSphericalPolynomialTools.ConvertCubeMapToSphericalPolynomial(
+    {
+      size,
+      right: faces[0]!,
+      left: faces[1]!,
+      up: faces[2]!,
+      down: faces[3]!,
+      front: faces[4]!,
+      back: faces[5]!,
+      format: Constants.TEXTUREFORMAT_RGBA,
+      type: Constants.TEXTURETYPE_UNSIGNED_BYTE,
+      gammaSpace: true,
+    },
+    Math.min(16, size),
+  );
+
+  return { faces, sphericalPolynomial };
+}
+
+/**
+ * Generates an offline 64x64x6 RGBA cubemap with precomputed spherical polynomial
+ * irradiance matching the active Atlantic sky/sea lighting so Babylon PBRMaterials get
+ * physically grounded diffuse sky fill and specular reflections with zero external files.
+ */
+function createProceduralEnvironmentCube(scene: Scene, lighting: LightingConfig): RawCubeTexture {
+  const size = ENV_CUBE_SIZE;
+  const { faces, sphericalPolynomial } = buildProceduralEnvironmentData(lighting, size);
 
   const cube = new RawCubeTexture(
     scene,
@@ -344,6 +395,8 @@ function createProceduralEnvironmentCube(scene: Scene, lighting: LightingConfig)
     Texture.TRILINEAR_SAMPLINGMODE,
   );
   cube.name = `envCube_${lighting.id}`;
+  cube.gammaSpace = true;
+  cube.sphericalPolynomial = sphericalPolynomial;
   return cube;
 }
 

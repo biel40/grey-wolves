@@ -45,6 +45,7 @@ export const DEPTH_ORDER_ACTIONS = [
 export const STATION_ACTIONS = [
   'stationCommand',
   'stationBridge',
+  'stationDeckGun',
   'stationPeriscope',
   'stationChart',
   'stationHydrophone',
@@ -55,8 +56,16 @@ export const STATION_ACTIONS = [
   'stationComms',
 ] as const;
 
-/** Optics: train the bridge/periscope view and change magnification. */
-export const VIEW_ACTIONS = ['trainLeft', 'trainRight', 'opticZoom', 'binoculars'] as const;
+/** Optics & deck gun: train/elevate sight, change magnification and fire deck gun. */
+export const VIEW_ACTIONS = [
+  'trainLeft',
+  'trainRight',
+  'elevateUp',
+  'elevateDown',
+  'opticZoom',
+  'binoculars',
+  'fireDeckGun',
+] as const;
 
 export const CAMERA_ACTIONS = ['cameraBoost', 'cameraPrecision'] as const;
 

@@ -12,8 +12,8 @@ import type { TextureWorkerRequest, TextureWorkerResponse } from './uboatTexture
 
 const WATER_IOR = 1.33;
 const DRY_WHITE = new Color3(1, 1, 1);
-const WET_PAINT_TINT = new Color3(0.78, 0.81, 0.83);
-const WET_WOOD_TINT = new Color3(0.64, 0.63, 0.61);
+const WET_PAINT_TINT = new Color3(0.86, 0.88, 0.9);
+const WET_WOOD_TINT = new Color3(0.78, 0.77, 0.74);
 
 /**
  * Main-thread cache of generated texture payloads so session restarts reuse
@@ -337,10 +337,10 @@ export class UboatMaterials {
     this.paint.clearCoat.isEnabled = coatOn;
     this.wood.clearCoat.isEnabled = coatOn;
     if (coatOn) {
-      this.paint.clearCoat.intensity = wet * 0.78;
-      this.paint.clearCoat.roughness = 0.14 - wet * 0.08;
-      this.wood.clearCoat.intensity = wet * 0.65;
-      this.wood.clearCoat.roughness = 0.18 - wet * 0.09;
+      this.paint.clearCoat.intensity = wet * 0.62;
+      this.paint.clearCoat.roughness = 0.16 - wet * 0.09;
+      this.wood.clearCoat.intensity = wet * 0.52;
+      this.wood.clearCoat.roughness = 0.2 - wet * 0.1;
     }
   }
 
@@ -366,10 +366,11 @@ function createPbrMaterial(name: string, scene: Scene): PBRMaterial {
   mat.useRoughnessFromMetallicTextureGreen = true;
   mat.useMetallnessFromMetallicTextureBlue = true;
   mat.useRoughnessFromMetallicTextureAlpha = false;
-  mat.ambientTextureStrength = 1.0;
+  mat.ambientTextureStrength = 0.82;
   mat.directIntensity = 1.05;
-  mat.environmentIntensity = 0.95;
-  mat.maxSimultaneousLights = 2;
+  mat.environmentIntensity = 1.0;
+  // Sky, sun, menu hull fill and transient muzzle/explosion flash lights.
+  mat.maxSimultaneousLights = 4;
   return mat;
 }
 

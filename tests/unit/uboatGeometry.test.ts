@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { ATLAS } from '../../src/rendering/uboat/atlas.ts';
-import { PERISCOPE_TRAVEL_M } from '../../src/rendering/uboat/fittingsGeometry.ts';
+import {
+  DECK_GUN_TRAVERSE_PIVOT,
+  PERISCOPE_TRAVEL_M,
+} from '../../src/rendering/uboat/fittingsGeometry.ts';
 import {
   box,
   cylinder,
@@ -18,6 +21,7 @@ import {
 } from '../../src/rendering/uboat/towerGeometry.ts';
 import {
   BOW_TORPEDO_DOORS,
+  DECK_GUN_Z,
   deckYAt,
   HULL_BOW_STATION_Z,
   hullHalfWidth,
@@ -26,17 +30,24 @@ import {
   rakeShift,
   PROPELLERS,
   RUDDERS,
+  SADDLE_TANK,
   STERN_PLANES,
   STERN_TORPEDO_SHUTTER,
   STERN_TORPEDO_SHUTTER_TRAVEL_RAD,
   TORPEDO_SHUTTER_TRAVEL_RAD,
+  TOWER,
   torpedoShutterAngle,
   TYPE_VIIC_DIMENSIONS,
   vents,
 } from '../../src/rendering/uboat/typeVIIC.ts';
+import { DEFAULT_DECK_GUN_CONFIG } from '../../src/simulation/artilleryMount.ts';
 import { DEFAULT_SUBMARINE_CONFIG } from '../../src/simulation/config.ts';
 import { buildUboatModel, MATERIAL_SLOTS } from '../../src/rendering/uboat/uboatModel.ts';
-import { generateUboatTextures } from '../../src/rendering/uboat/uboatTextures.ts';
+import {
+  generateUboatTextures,
+  SAWFISH_EMBLEM,
+  sawfishEmblem,
+} from '../../src/rendering/uboat/uboatTextures.ts';
 
 /**
  * For a convex closed shape centred at `center`: counts triangles whose Babylon
@@ -341,6 +352,41 @@ describe('Type VIIC (U 96) model assembly', () => {
     const [gu, gv] = ATLAS.genericPaint.uv(0.5, 0.5);
     const [lu, lv] = ATLAS.lowerHullPaint.uv(0.5, 0.5);
     expect(sampleLuma(lu, lv)).toBeLessThan(sampleLuma(gu, gv) * 0.7);
+    // Upper paint and weathered deck wood stay clearly legible under overcast PBR lighting.
+    expect(sampleLuma(gu, gv) / 3).toBeGreaterThan(135);
+    let woodLumaSum = 0;
+    const woodPixels = a.wood.size * a.wood.size;
+    for (let i = 0; i < woodPixels; i++) {
+      const o = i * 4;
+      woodLumaSum += (a.wood.albedo[o]! + a.wood.albedo[o + 1]! + a.wood.albedo[o + 2]!) / 3;
+    }
+    expect(woodLumaSum / woodPixels).toBeGreaterThan(60);
+
+    // U 96 in 1941 wore plain grey (no splinter camouflage): the lower tower skin is one tone.
+    let towerMin = Infinity;
+    let towerMax = -Infinity;
+    for (let k = 0; k < 20; k++) {
+      const [tu, tv] = ATLAS.tower.uv(0.05 + (k / 19) * 0.9, 0.3);
+      const l = sampleLuma(tu, tv) / 3;
+      if (l < towerMin) towerMin = l;
+      if (l > towerMax) towerMax = l;
+    }
+    expect(towerMax - towerMin).toBeLessThan(30);
+  });
+
+  it('draws the laughing sawfish emblem with a forward-pointing saw', () => {
+    const body = sawfishEmblem(-0.1, -0.04);
+    expect(body.fill).toBeGreaterThan(0.9);
+    expect(sawfishEmblem(0, 0.55).fill).toBe(0);
+    // The saw runs towards the bow (+u, rotated by the emblem tilt), never aft.
+    const c = Math.cos(SAWFISH_EMBLEM.tiltRad);
+    const s = Math.sin(SAWFISH_EMBLEM.tiltRad);
+    expect(sawfishEmblem(0.7 * c, 0.7 * s).fill).toBeGreaterThan(0.5);
+    expect(sawfishEmblem(-0.95 * c, -0.95 * s).fill).toBe(0);
+    // An eye with a white ring and dark pupil.
+    const eyeU = 0.17 * c - 0.06 * s;
+    const eyeV = 0.17 * s + 0.06 * c;
+    expect(sawfishEmblem(eyeU, eyeV).ink).toBeGreaterThan(0.5);
   });
 
   it('staggers hydraulic torpedo shutters through unlatch, sweep and seated endpoints', () => {
@@ -437,7 +483,8 @@ describe('Type VIIC bow lines', () => {
     const waterline = stemZ(0);
     const tip = stemZ(topY);
     expect(tip).toBeCloseTo(TYPE_VIIC_DIMENSIONS.lengthOverallM / 2, 1);
-    expect(tip - waterline).toBeGreaterThan(0.9);
+    // US Navy schematic: the deck tip overhangs the waterline stem by about 0.9 m.
+    expect(tip - waterline).toBeGreaterThan(0.8);
     // Convex profile: mid-height stem bulges forward of the straight waterline -> tip chord.
     expect(stemZ(topY / 2) - (waterline + tip) / 2).toBeGreaterThan(0.08);
     // The stem leans back as it rounds into the deck (no sharp wedge corner at the top).
@@ -476,5 +523,44 @@ describe('Type VIIC bow lines', () => {
       prevW = w;
       prevDeck = deck;
     }
+  });
+});
+
+describe('Type VIIC lines against the US Navy schematic', () => {
+  it('carries high bean-shaped saddle tanks with a long plan-view taper', () => {
+    // Full 6.2 m beam amidships, reached high on the side (saddle centre near -1 m).
+    let maxW = 0;
+    let maxWY = 0;
+    for (let y = -4.7; y <= 1; y += 0.02) {
+      const w = hullHalfWidth(0, y);
+      if (w > maxW) {
+        maxW = w;
+        maxWY = y;
+      }
+    }
+    expect(maxW * 2).toBeCloseTo(TYPE_VIIC_DIMENSIONS.beamM, 1);
+    expect(maxWY).toBeGreaterThan(-1.6);
+    expect(maxWY).toBeLessThan(-0.4);
+    // The tank curls back onto the round pressure hull: a seam below it, not a slab side.
+    expect(hullHalfWidth(0, -2.6)).toBeLessThan(maxW - 0.7);
+    // Plan view: gradual taper (no step) from amidships to the tank ends.
+    let prev = hullHalfWidth(0, SADDLE_TANK.centreY);
+    for (let z = 0.5; z <= SADDLE_TANK.foreZ + 1; z += 0.5) {
+      const w = hullHalfWidth(z, SADDLE_TANK.centreY);
+      expect(prev - w).toBeLessThan(0.16);
+      prev = w;
+    }
+    expect(hullHalfWidth(-11, SADDLE_TANK.centreY)).toBeGreaterThan(2.55);
+    expect(hullHalfWidth(-20.8, -2)).toBeLessThan(1.85);
+  });
+
+  it('places the deck gun about 3 m ahead of the bridge and matches the artillery config', () => {
+    expect(DECK_GUN_Z - TOWER.topFrontZ).toBeGreaterThan(2.4);
+    expect(DECK_GUN_Z - TOWER.topFrontZ).toBeLessThan(3.6);
+    const pivot = DECK_GUN_TRAVERSE_PIVOT();
+    expect(DEFAULT_DECK_GUN_CONFIG.localZ).toBeCloseTo(pivot.z, 2);
+    expect(DEFAULT_DECK_GUN_CONFIG.localY).toBeCloseTo(pivot.y, 1);
+    // Round 2 cm platform behind the bridge, its aft edge on the fairing end.
+    expect(TOWER.platformCentreZ - TOWER.platformRadius).toBeCloseTo(TOWER.baseAftZ, 0);
   });
 });

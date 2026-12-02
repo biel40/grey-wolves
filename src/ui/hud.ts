@@ -7,6 +7,7 @@ import type { Command, DiveState, SimulationSnapshot } from '../simulation/types
 import { CameraControlsBar } from './cameraControls.ts';
 import { ChartStation, TrackRecorder } from './chartStation.ts';
 import { CommsLog } from './commsLog.ts';
+import { DeckGunPanel } from './deckGunHud.ts';
 import {
   mechButton,
   pictogram,
@@ -65,6 +66,7 @@ export interface HudHost {
   toggleTacticalPause(): void;
   stepTimeScale(direction: 1 | -1): void;
   setOpticBearing(relativeDeg: number): void;
+  toggleDeckGunOptics?(): void;
   focusGame(): void;
   playUi?(kind: UiSoundKind): void;
   /** Called whenever the bottom command strip height changes (keeps periscope optics aligned). */
@@ -87,7 +89,7 @@ export interface HudOptions {
   readonly host: HudHost;
 }
 
-const CAMERA_MODES = ['orbit', 'chase', 'freeRoam', 'bridge', 'periscope'] as const;
+const CAMERA_MODES = ['orbit', 'chase', 'freeRoam', 'bridge', 'periscope', 'deckGun'] as const;
 
 /** Translated camera-mode placard (unknown modes show their id). */
 export function cameraModeLabel(mode: string): string {
@@ -135,6 +137,7 @@ export class Hud implements Disposable {
   #lastMode: HudMode | null = null;
   #lastIllumination = '';
   #lastDiveState: DiveState | null = null;
+  #lastDeckGunAvailabilityKey = '';
   #lastFreeRoam: boolean | null = null;
   #lastPaused: boolean | null = null;
   #lastSpeedOrder = Number.NaN;
@@ -392,7 +395,9 @@ export class Hud implements Disposable {
   get overlayOpen(): boolean {
     return (
       this.#helpOpen ||
-      (this.#activePanel !== null && !(this.#activePanel instanceof OpticsOverlay))
+      (this.#activePanel !== null &&
+        !(this.#activePanel instanceof OpticsOverlay) &&
+        !(this.#activePanel instanceof DeckGunPanel))
     );
   }
 
@@ -471,8 +476,13 @@ export class Hud implements Disposable {
     this.#lastSpeedOrder = speedOrder;
     this.#lastHeadingOrder = headingOrder;
 
-    if (snapshot.diveState !== this.#lastDiveState) {
+    const deckGunAvailKey = `${snapshot.diveState}:${sub.targetDepthM > 0}:${sub.deckGun?.state === 'DESTROYED'}`;
+    if (
+      snapshot.diveState !== this.#lastDiveState ||
+      deckGunAvailKey !== this.#lastDeckGunAvailabilityKey
+    ) {
       this.#lastDiveState = snapshot.diveState;
+      this.#lastDeckGunAvailabilityKey = deckGunAvailKey;
       this.#stationNav.syncAvailability(snapshot);
     }
 
@@ -560,6 +570,12 @@ export class Hud implements Disposable {
       case 'bridge':
       case 'periscope':
         panel = new OpticsOverlay(ctx);
+        break;
+      case 'deckGun':
+        panel = new DeckGunPanel(ctx, {
+          onFire: () => this.#host.issue({ type: 'fireDeckGun' }),
+          onToggleOptics: () => this.#host.toggleDeckGunOptics?.(),
+        });
         break;
       case 'chart':
         panel = new ChartStation(ctx, this.#track, (c) => this.#host.issue(c));
@@ -696,6 +712,20 @@ export class Hud implements Disposable {
         right: key('trainRight'),
       });
       items.push(train);
+    } else if (id === 'deckGun') {
+      items.push(
+        button(
+          'deckGun.optics',
+          'deckGun.opticsTip',
+          () => host.toggleDeckGunOptics?.(),
+          'opticZoom',
+        ),
+        button('common.close', 'common.returnToCommand', () => host.closeStation(), 'togglePause'),
+      );
+      const hint = document.createElement('span');
+      hint.className = 'context-note';
+      hint.textContent = t('deckGun.ctxHint', { fire: key('fireDeckGun') });
+      items.push(hint);
     } else {
       items.push(
         button('common.close', 'common.returnToCommand', () => host.closeStation(), 'togglePause'),

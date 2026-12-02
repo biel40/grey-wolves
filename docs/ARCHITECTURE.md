@@ -81,6 +81,13 @@ Simulation.step(dtSeconds, commands) -> SimulationSnapshot  // { tick, timeS, pa
   after `responseDelayS` of simulated time each responder gets an abstract `distressReport` intel
   event (imprecise incident datum, never the submarine) until its FSM takes it up. Producer
   (sinking) and responder (destroyer) never reference each other.
+- Naval artillery (`navalArtillery.ts`, `artilleryMount.ts`, `artilleryProjectiles.ts`,
+  `artilleryImpacts.ts`, shared `waves.ts`) runs in `Simulation.step` after torpedoes: enemy
+  batteries (`artillery`), arcade `shells`, ballistic `ballisticShells`, submarine `deckGun` mount
+  FSM (`SubmarineState.deckGun`, coupled to `SubmarineState.seaMotion`), localized ship damage
+  (`NavalShipState.artilleryDamage`) and `artilleryEvents`. Rendering reads them (`Uboat.applyDeckGun`,
+  `DeckGunCamera`, `NavalFleetRenderer.notifyShellImpact`, `ArtilleryEffects`); audio layers live in
+  `src/audio/artilleryAudio.ts`.
 - Naval sound cues leave rendering as plain world-space events (`drainNavalSounds`, ambience
   levels); `GameSession` forwards them with the camera pose to `GameAudio` (no layer imports).
 - Particles and water columns draw in rendering group 1 with the depth of group 0 kept, so they

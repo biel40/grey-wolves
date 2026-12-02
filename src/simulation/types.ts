@@ -1,6 +1,15 @@
+import type { ShipArtilleryDamageState } from './artilleryImpacts.ts';
+import type { ArtilleryMountState } from './artilleryMount.ts';
+import type { BallisticShellState } from './artilleryProjectiles.ts';
 import type { BathymetryConfig } from './bathymetry.ts';
 import type { EncounterState } from './encounters.ts';
 import type { GameplayEvent } from './gameplayEvents.ts';
+import type {
+  ArtilleryDebugCommand,
+  ArtilleryEvent,
+  ShellState,
+  ShipArtilleryState,
+} from './navalArtillery.ts';
 import type { NavalGroupState } from './navalGroups.ts';
 import type { SubmarinePressureState } from './pressure.ts';
 import type { SeabedContactState } from './seabedCollision.ts';
@@ -16,6 +25,7 @@ import type {
   VesselPerceptionConfig,
   VesselPerceptionState,
 } from './vesselPerception.ts';
+import type { SeaMotionState } from './waves.ts';
 
 /**
  * Simulation contracts (brief section 04).
@@ -64,6 +74,10 @@ export interface SubmarineState {
   readonly pressure?: SubmarinePressureState;
   /** Physical seabed contact, water depth beneath boat and under-keel clearance. */
   readonly seabedContact?: SeabedContactState;
+  /** Shared surface wave heave, pitch and roll integrated deterministically in simulation. */
+  readonly seaMotion?: SeaMotionState;
+  /** Articulated 8.8 cm SK C/35 deck gun mount state (ammo, FSM, aim, condition). */
+  readonly deckGun?: ArtilleryMountState;
 }
 
 /**
@@ -170,6 +184,8 @@ export interface NavalShipState {
   readonly groupId?: string;
   /** Seconds since the vessel became `sunk`; it is removed after `wreckRetentionS`. */
   readonly wreckAgeS?: number;
+  /** Localized shell damage zones, ongoing flooding, fires and propulsion degradation. */
+  readonly artilleryDamage?: ShipArtilleryDamageState;
 }
 
 /** Sunk vessel removed from `SimulationSnapshot.ships`, kept for tallies and reports. */
@@ -232,6 +248,18 @@ export type Command =
   | { readonly type: 'toggleTorpedoDoor' }
   | { readonly type: 'launchTorpedo' }
   | { readonly type: 'launchSternTorpedo' }
+  | { readonly type: 'setDeckGunManned'; readonly manned: boolean }
+  | {
+      readonly type: 'setDeckGunAim';
+      readonly azimuthDeg: number;
+      readonly elevationDeg: number;
+    }
+  | { readonly type: 'fireDeckGun' }
+  | {
+      readonly type: 'debugDeckGun';
+      readonly condition?: number;
+      readonly ammoRemaining?: number;
+    }
   | { readonly type: 'pause'; readonly paused: boolean }
   | {
       readonly type: 'debugSetVessel';
@@ -266,6 +294,10 @@ export type Command =
       readonly difficulty?: PerceptionDifficultyId;
       readonly visibilityFactor?: number;
     }
+  | ({
+      /** Development artillery control: mode override, test shot, mount disable/repair. */
+      readonly type: 'debugArtillery';
+    } & ArtilleryDebugCommand)
   | {
       /** Activates a dormant encounter as if its trigger had fired (development tool). */
       readonly type: 'triggerEncounter';
@@ -311,4 +343,12 @@ export interface SimulationSnapshot {
   readonly gameplayEvents?: readonly GameplayEvent[];
   /** Scenario encounters and their activation state. */
   readonly encounters?: readonly EncounterState[];
+  /** Deck-gun batteries of armed ships (`navalArtillery.ts`). */
+  readonly artillery?: readonly ShipArtilleryState[];
+  /** Enemy arcade shells in flight. */
+  readonly shells?: readonly ShellState[];
+  /** Physically simulated ballistic shells in flight (`artilleryProjectiles.ts`). */
+  readonly ballisticShells?: readonly BallisticShellState[];
+  /** Recent artillery events (fire, impacts, reload), oldest first, retained for a few seconds. */
+  readonly artilleryEvents?: readonly ArtilleryEvent[];
 }

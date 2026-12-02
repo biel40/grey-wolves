@@ -38,7 +38,7 @@ const TOWER_DECK_Y = deckYAt(1.5);
 export const TOWER_LEVELS: readonly PlanShape[] = [
   {
     y: TOWER_DECK_Y - 0.03,
-    front: TOWER.baseFrontZ + 0.3,
+    front: TOWER.baseFrontZ + 0.55,
     aft: TOWER.bulwarkAftZ,
     halfWidth: 1.28,
     cheekBulge: 0.28,
@@ -51,7 +51,7 @@ export const TOWER_LEVELS: readonly PlanShape[] = [
   },
   {
     y: TOWER_DECK_Y + 0.14,
-    front: 5.7,
+    front: 5.92,
     aft: TOWER.bulwarkAftZ + 0.02,
     halfWidth: 1.22,
     cheekBulge: 0.27,

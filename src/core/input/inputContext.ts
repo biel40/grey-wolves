@@ -13,7 +13,10 @@ export type InputContext = 'command' | 'optics' | 'freeRoam';
 const OPTICS_ONLY: ReadonlySet<InputAction> = new Set<InputAction>([
   'trainLeft',
   'trainRight',
+  'elevateUp',
+  'elevateDown',
   'opticZoom',
+  'fireDeckGun',
 ]);
 const FREE_ROAM_BLOCKED: ReadonlySet<InputAction> = new Set<InputAction>([
   ...DEPTH_ORDER_ACTIONS,

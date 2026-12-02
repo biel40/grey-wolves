@@ -138,6 +138,8 @@ export const PICTOGRAMS: Readonly<Record<string, string>> = {
     '<circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5M5 5l3.5 3.5M15.5 15.5L19 19M19 5l-3.5 3.5M8.5 15.5L5 19"/>',
   bridge:
     '<path d="M4 19h16M6 19l1.5-8h9L18 19M9 11V7h6v4"/><circle cx="10" cy="15" r="1.4"/><circle cx="14" cy="15" r="1.4"/>',
+  deckGun:
+    '<path d="M4 19h16M7 19l1.5-5h4l1.5 5M8.5 14v-3.5h4.5v3.5M13 11.5l8-3.5M13 13l7.5-3.2M6 11.5h2.5"/><circle cx="10.5" cy="12" r="1.2"/>',
   periscope:
     '<path d="M9 21V8h-4V4h8v17"/><path d="M13 7h5"/><circle cx="19" cy="7" r="1.5"/><path d="M6 21h10"/>',
   chart:

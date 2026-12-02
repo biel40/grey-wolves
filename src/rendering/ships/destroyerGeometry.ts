@@ -12,6 +12,11 @@ import {
   type Vec3,
 } from '../uboat/meshBuilder.ts';
 import { pchip, smoothstep } from '../uboat/typeVIIC.ts';
+import {
+  G_CLASS_DESTROYER_ARTILLERY,
+  type ArtilleryLayout,
+  type GunMountLayout,
+} from '../../simulation/vesselClasses.ts';
 
 /**
  * Procedural Royal Navy G-class Fleet Destroyer (1935 design, HMS Griffin H31 archetype).
@@ -68,9 +73,25 @@ export interface DestroyerAnimatedPart {
   readonly data: MeshData;
 }
 
+/** One trainable gun mount (see `buildGunMountPart`), placed from the class artillery layout. */
+export interface DestroyerGunPart {
+  readonly id: string;
+  readonly mount: GunMountLayout;
+  /** Shield & carriage (superstructure material), origin at the mount centre on deck. */
+  readonly shield: MeshData;
+  /** Breech, cradle, barrel & recuperator (palette material), origin at the trunnion. */
+  readonly barrel: MeshData;
+  /** Trunnion position in the mount's training frame, m. */
+  readonly trunnion: readonly [number, number, number];
+  /** Muzzle distance from the trunnion along the bore, m. */
+  readonly muzzleZ: number;
+}
+
 export interface DestroyerModelData {
   readonly lods: readonly [DestroyerLodData, DestroyerLodData, DestroyerLodData];
   readonly animatedParts: readonly DestroyerAnimatedPart[];
+  /** Trainable 4.7-inch mounts A, B, X, Y (shared by every LOD). */
+  readonly gunMounts: readonly DestroyerGunPart[];
   /** Reusable jagged petaled torpedo breach cavity scaled to destroyer plating (outward = +X). */
   readonly breachMesh: MeshData;
   /** Reusable blast scorch halo patch (outward = +X). */
@@ -481,94 +502,68 @@ function buildDestroyerHull(slots: BuilderSlots, lod: 0 | 1 | 2): void {
   }
 }
 
-/** Builds one QF 4.7-inch Mk IX single destroyer gun with authentic open-backed RN CP XVII shield. */
-function buildGun47Inch(
-  slots: BuilderSlots,
-  z: number,
-  deckY: number,
-  facingSign: 1 | -1,
-  lod: 0 | 1 | 2,
-): void {
+/** Static part of a QF 4.7-inch Mk IX mount: the cylindrical pedestal on the deck. */
+function buildGunPedestal(slots: BuilderSlots, z: number, deckY: number, lod: 0 | 1 | 2): void {
   const pal = slots.palette;
-  const sup = slots.superstructure;
-
-  if (lod === 2) {
-    const blk = box(sup, 1.9, 1.5, 2.3);
-    sup.place({ x: 0, y: deckY + 0.85, z }, blk);
-    const bar = cylinder(pal, 0.12, 0, 4.6, 5, true);
-    pal.place(
-      { x: 0, y: deckY + 1.15, z: z + facingSign * 0.5, rx: facingSign * (Math.PI / 2 - 0.06) },
-      bar,
-    );
-    paintSwatch(pal, bar, 'gunSteel');
-    return;
-  }
-
-  // Cylindrical mounting pedestal.
-  const pedV = cylinder(pal, 0.62, deckY, deckY + 0.92, lod === 0 ? 12 : 8, true);
+  const pedV = cylinder(pal, 0.62, deckY, deckY + 0.92, lod === 0 ? 12 : lod === 1 ? 8 : 6, true);
   pal.place({ z }, pedV);
   paintSwatch(pal, pedV, 'admiraltyDark');
+}
 
-  // Open-backed sloped Royal Navy CP XVII gun shield (sloped glacis front, angled roof, side cheeks).
+/**
+ * Moving parts of one QF 4.7-inch Mk IX mount, built once and shared by every LOD:
+ * - `shield`: open-backed RN CP XVII shield (sloped glacis, angled roof, side cheeks), trains
+ *   about the mount axis; origin on the deck at the mount centre, facing +Z.
+ * - `barrel`: breech, cradle, tapered 45-calibre barrel and recuperator; elevates about the
+ *   trunnion and recoils along its axis; origin at the trunnion, bore along +Z.
+ */
+function buildGunMountPart(layout: ArtilleryLayout, mount: GunMountLayout): DestroyerGunPart {
   const shield = new MeshBuilder();
-  // Front sloped plate.
   const frontV = box(shield, 1.85, 1.48, 0.14);
-  shield.place({ x: 0, y: 0.95, z: 0.92, rx: -0.34 }, frontV);
-  // Roof plate.
+  shield.place({ x: 0, y: 1.07, z: 0.92, rx: -0.34 }, frontV);
   const roofV = box(shield, 1.85, 0.12, 1.45);
-  shield.place({ x: 0, y: 1.66, z: 0.08, rx: 0.08 }, roofV);
-  // Starboard & port side cheeks (open back!).
+  shield.place({ x: 0, y: 1.78, z: 0.08, rx: 0.08 }, roofV);
   for (const s of [-1, 1] as const) {
     const cheekV = box(shield, 0.12, 1.46, 1.85);
-    shield.place({ x: s * 0.9, y: 0.94, z: 0.06 }, cheekV);
+    shield.place({ x: s * 0.9, y: 1.06, z: 0.06 }, cheekV);
   }
-  shield.place({ x: 0, y: deckY + 0.12, z, ry: facingSign > 0 ? 0 : Math.PI });
+  // Carriage cheeks either side of the cradle (part of the training structure).
+  for (const s of [-1, 1] as const) {
+    const carriageV = box(shield, 0.1, 0.5, 0.9);
+    shield.place({ x: s * 0.36, y: 0.95, z: -0.1 }, carriageV);
+  }
   shield.mapUvs((px, py, pz) => [(px + pz) * 0.25, py * 0.25]);
-  sup.append(shield);
 
-  // Breech block & cradle inside shield.
-  const breechV = box(pal, 0.54, 0.48, 1.25);
-  pal.place({ x: 0, y: deckY + 1.15, z: z - facingSign * 0.15 }, breechV);
-  paintSwatch(pal, breechV, 'darkSteel');
-
-  // Tapered 45-calibre 4.7-inch barrel (~5.35 m long) + recoil recuperator cylinder underneath.
-  const barrelSegs = lod === 0 ? 10 : 6;
+  const barrel = new MeshBuilder();
+  const breechV = box(barrel, 0.54, 0.48, 1.25);
+  barrel.place({ x: 0, y: -0.03, z: -0.4 }, breechV);
+  paintSwatch(barrel, breechV, 'darkSteel');
   const barrelV = lathe(
-    pal,
+    barrel,
     [
       [0.16, 0],
       [0.145, 1.7],
       [0.115, 3.6],
-      [0.092, 5.25],
-      [0.105, 5.35],
-      [0.06, 5.35],
+      [0.092, layout.barrelLengthM - 0.1],
+      [0.105, layout.barrelLengthM],
+      [0.06, layout.barrelLengthM],
     ],
-    barrelSegs,
+    8,
   );
-  pal.place(
-    {
-      x: 0,
-      y: deckY + 1.18,
-      z: z + facingSign * 0.25,
-      rx: facingSign * (Math.PI / 2 - 0.05),
-    },
-    barrelV,
-  );
-  paintSwatch(pal, barrelV, 'gunSteel');
+  barrel.place({ x: 0, y: 0, z: 0, rx: Math.PI / 2 }, barrelV);
+  paintSwatch(barrel, barrelV, 'gunSteel');
+  const recV = cylinder(barrel, 0.09, 0, 1.9, 6, true);
+  barrel.place({ x: 0, y: -0.2, z: 0.2, rx: Math.PI / 2 }, recV);
+  paintSwatch(barrel, recV, 'admiraltyDark');
 
-  if (lod === 0) {
-    const recV = cylinder(pal, 0.09, 0, 1.9, 6, true);
-    pal.place(
-      {
-        x: 0,
-        y: deckY + 0.98,
-        z: z + facingSign * 0.45,
-        rx: facingSign * (Math.PI / 2 - 0.05),
-      },
-      recV,
-    );
-    paintSwatch(pal, recV, 'admiraltyDark');
-  }
+  return {
+    id: mount.id,
+    mount,
+    shield: shield.toMeshData(),
+    barrel: barrel.toMeshData(),
+    trunnion: [0, layout.trunnionHeightM, 0.25],
+    muzzleZ: layout.barrelLengthM,
+  };
 }
 
 /** Builds a quadruple 21-inch (533 mm) Mk VIII torpedo tube bank on centerline. */
@@ -1147,11 +1142,11 @@ function buildLod(lod: 0 | 1 | 2): DestroyerLodData {
   buildRakedFunnel(slots, 8.6, 3.8, DESTROYER_DIMENSIONS.foreFunnelTopY, 1.08, 1.82, 0.105, lod);
   buildRakedFunnel(slots, -3.8, 3.45, DESTROYER_DIMENSIONS.aftFunnelTopY, 0.92, 1.4, 0.105, lod);
 
-  // Four 4.7-inch Mk IX single guns (A, B superfiring, X superfiring, Y).
-  buildGun47Inch(slots, 35.6, destroyerDeckY(35.6), 1, lod);
-  buildGun47Inch(slots, 27.2, 6.56, 1, lod);
-  buildGun47Inch(slots, -28.6, 4.98, -1, lod);
-  buildGun47Inch(slots, -38.8, destroyerDeckY(-38.8), -1, lod);
+  // Four 4.7-inch Mk IX single guns (A, B superfiring, X superfiring, Y): static pedestals here;
+  // shields and barrels are separate trainable parts (`gunMounts`).
+  for (const mount of G_CLASS_DESTROYER_ARTILLERY.mounts) {
+    buildGunPedestal(slots, mount.localZ, mount.baseHeightM, lod);
+  }
 
   // Twin quadruple 21-inch torpedo tube mounts.
   buildQuadTorpedoMount(slots, 2.2, destroyerDeckY(2.2), lod);
@@ -1180,6 +1175,9 @@ export function buildDestroyerModel(): DestroyerModelData {
       { id: 'propellerPort', pivot: [-2.05, -2.85, -42.5], material: 'palette', data: propData },
       { id: 'rudder', pivot: [0, -2.55, -46.5], material: 'palette', data: rudderData },
     ],
+    gunMounts: G_CLASS_DESTROYER_ARTILLERY.mounts.map((m) =>
+      buildGunMountPart(G_CLASS_DESTROYER_ARTILLERY, m),
+    ),
     breachMesh: buildDestroyerBreachMesh(),
     scorchQuadMesh: buildDestroyerScorchMesh(),
   };

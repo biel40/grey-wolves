@@ -82,6 +82,18 @@ function start(): () => void {
     maxPixelRatio: getQualityProfile(quality).maxPixelRatio,
     renderScale,
   });
+  // Dev only: `?uboatstudio` shows the Type VIIC master model on a review stage instead of the game.
+  if (import.meta.env.DEV && params.has('uboatstudio')) {
+    document.getElementById('boot')?.remove();
+    let stopStudio: (() => void) | null = null;
+    void import('./rendering/uboatStudio.ts').then(({ startUboatStudio }) => {
+      stopStudio = startUboatStudio(renderEngine.engine, params);
+    });
+    return () => {
+      stopStudio?.();
+      renderEngine.dispose();
+    };
+  }
   let app: GameApp;
   try {
     app = new GameApp({

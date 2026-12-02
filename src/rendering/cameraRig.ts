@@ -3,25 +3,36 @@ import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import type { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import type { Scene } from '@babylonjs/core/scene';
 import type { ActionSource } from '../core/input/actions.ts';
+import { DeckGunCamera } from './deckGunCamera.ts';
 import {
   DEFAULT_FREE_ROAM_CONFIG,
   FreeRoamCameraController,
   type FreeRoamConfig,
 } from './freeRoamCamera.ts';
 import { StationCamera, type StationView } from './stationCamera.ts';
+import type { Uboat } from './uboat/uboat.ts';
 
 /** External follow camera modes tethered to the submarine. */
 export const FOLLOW_CAMERA_MODES = ['orbit', 'chase'] as const;
 export type FollowCameraMode = (typeof FOLLOW_CAMERA_MODES)[number];
 
-/** All available camera modes, including independent 3D Free Roam observation. */
-export const CAMERA_MODES = ['orbit', 'chase', 'freeRoam', 'bridge', 'periscope'] as const;
+/** All available camera modes, including independent 3D Free Roam and Deck Gun gunner views. */
+export const CAMERA_MODES = [
+  'orbit',
+  'chase',
+  'freeRoam',
+  'bridge',
+  'periscope',
+  'deckGun',
+] as const;
 export type CameraMode = (typeof CAMERA_MODES)[number];
 
 export interface CameraRigOptions {
   /** Attach pointer/wheel controls to the engine's input element. */
   readonly attachControls: boolean;
   readonly freeRoamConfig?: FreeRoamConfig;
+  /** Playable U-boat view (enables the articulated 8.8 cm Deck Gun station camera). */
+  readonly uboat?: Uboat;
 }
 
 const TWO_PI = Math.PI * 2;
@@ -37,6 +48,8 @@ export class CameraRig {
   readonly freeRoam: FreeRoamCameraController;
   /** Bridge watch and attack-periscope optics. */
   readonly station: StationCamera;
+  /** 8.8 cm SK C/35 Deck Gun gunner and optical sight camera (present when Uboat is wired). */
+  readonly deckGun: DeckGunCamera | null;
   readonly #scene: Scene;
   readonly #attachControls: boolean;
   readonly #savedTarget = new Vector3();
@@ -84,6 +97,9 @@ export class CameraRig {
       options.freeRoamConfig ?? DEFAULT_FREE_ROAM_CONFIG,
     );
     this.station = new StationCamera(scene, target, options.attachControls);
+    this.deckGun = options.uboat
+      ? new DeckGunCamera(scene, options.uboat, options.attachControls)
+      : null;
   }
 
   get mode(): CameraMode {
@@ -98,15 +114,16 @@ export class CameraRig {
     return this.freeRoam.baseSpeedMps;
   }
 
-  /** True while the bridge or periscope view is active. */
+  /** True while the bridge, periscope or deck gun view is active. */
   get isStationView(): boolean {
-    return this.#mode === 'bridge' || this.#mode === 'periscope';
+    return this.#mode === 'bridge' || this.#mode === 'periscope' || this.#mode === 'deckGun';
   }
 
   /** World position of whichever camera is currently active. */
   get activePosition(): Vector3 {
     if (this.#mode === 'freeRoam') return this.freeRoam.camera.position;
-    if (this.isStationView) return this.station.camera.position;
+    if (this.#mode === 'deckGun' && this.deckGun) return this.deckGun.camera.position;
+    if (this.#mode === 'bridge' || this.#mode === 'periscope') return this.station.camera.position;
     return this.camera.position;
   }
 
@@ -116,6 +133,11 @@ export class CameraRig {
     if (mode === 'freeRoam') {
       if (this.isStationView) this.#exitStation();
       this.#enterFreeRoam();
+      return;
+    }
+    if (mode === 'deckGun') {
+      if (!this.deckGun) return;
+      this.#enterDeckGun();
       return;
     }
     if (mode === 'bridge' || mode === 'periscope') {
@@ -212,7 +234,9 @@ export class CameraRig {
     this.#clearShakeOffset();
     if (this.#mode === 'freeRoam') {
       this.freeRoam.update(input, frameDtS, paused);
-    } else if (this.isStationView) {
+    } else if (this.#mode === 'deckGun' && this.deckGun) {
+      this.deckGun.update(frameDtS, input, paused);
+    } else if (this.#mode === 'bridge' || this.#mode === 'periscope') {
       this.station.update(headingRad, periscopeExtension, frameDtS, input, paused);
     } else if (this.#mode === 'chase' && frameDtS > 0 && !paused) {
       // ArcRotate places the camera at (cos a, sin a) on the XZ plane around the target;
@@ -230,6 +254,7 @@ export class CameraRig {
   }
 
   dispose(): void {
+    this.deckGun?.dispose();
     this.station.dispose();
     this.freeRoam.dispose();
     this.camera.detachControl();
@@ -251,6 +276,8 @@ export class CameraRig {
   #enterStation(view: StationView): void {
     if (this.#mode === 'freeRoam') {
       this.freeRoam.deactivate();
+    } else if (this.#mode === 'deckGun') {
+      this.deckGun?.deactivate();
     } else if (this.#mode === 'orbit' || this.#mode === 'chase') {
       this.#previousFollowMode = this.#mode;
       this.camera.detachControl();
@@ -260,8 +287,24 @@ export class CameraRig {
     this.#scene.activeCamera = this.station.camera;
   }
 
+  #enterDeckGun(): void {
+    if (!this.deckGun) return;
+    if (this.#mode === 'freeRoam') {
+      this.freeRoam.deactivate();
+    } else if (this.#mode === 'bridge' || this.#mode === 'periscope') {
+      this.station.deactivate();
+    } else if (this.#mode === 'orbit' || this.#mode === 'chase') {
+      this.#previousFollowMode = this.#mode;
+      this.camera.detachControl();
+    }
+    this.#mode = 'deckGun';
+    this.deckGun.activate();
+    this.#scene.activeCamera = this.deckGun.camera;
+  }
+
   #exitStation(): void {
-    this.station.deactivate();
+    if (this.#mode === 'deckGun') this.deckGun?.deactivate();
+    else this.station.deactivate();
     this.#mode = this.#previousFollowMode;
     this.#scene.activeCamera = this.camera;
     if (this.#attachControls) this.camera.attachControl();
@@ -280,6 +323,9 @@ export class CameraRig {
     if (this.#shakeMode === 'freeRoam') {
       this.freeRoam.camera.rotation.x -= this.#shakeX;
       this.freeRoam.camera.rotation.y -= this.#shakeY;
+    } else if (this.#shakeMode === 'deckGun' && this.deckGun) {
+      this.deckGun.camera.rotation.x -= this.#shakeX;
+      this.deckGun.camera.rotation.y -= this.#shakeY;
     } else if (this.#shakeMode === 'bridge' || this.#shakeMode === 'periscope') {
       this.station.camera.rotation.x -= this.#shakeX;
       this.station.camera.rotation.y -= this.#shakeY;
@@ -325,7 +371,10 @@ export class CameraRig {
     if (this.#mode === 'freeRoam') {
       this.freeRoam.camera.rotation.x += dx;
       this.freeRoam.camera.rotation.y += dy;
-    } else if (this.isStationView) {
+    } else if (this.#mode === 'deckGun' && this.deckGun) {
+      this.deckGun.camera.rotation.x += dx;
+      this.deckGun.camera.rotation.y += dy;
+    } else if (this.#mode === 'bridge' || this.#mode === 'periscope') {
       this.station.camera.rotation.x += dx;
       this.station.camera.rotation.y += dy;
     } else {

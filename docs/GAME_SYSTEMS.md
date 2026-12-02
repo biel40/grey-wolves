@@ -164,23 +164,14 @@ simulated depth, vertical speed and ballast rate plus the local wave height:
 Presentation only: gameplay damage (`NavalShipState.damageState`, list, sinkage) drives it and is
 never written back. Tuning: `src/rendering/naval/navalFxConfig.ts`; per-class look and timing:
 `shipProfiles.ts` (seven profiles; only the merchant model exists, the rest are sandbox-only).
+Deck guns: [naval artillery](NAVAL_ARTILLERY.md).
 
-- A torpedo impact raises a layered explosion at the struck side: a brief flash (point light on
-  the hulls, warm glow on the sea), a shader water column (ballistic rise, ragged crown, curtain
-  collapse, noise erosion), a thrown-water fringe whose landings raise secondary splashes, hanging
-  mist, a short fireball and smoke from the breach, 3D tumbling timber/crate/steel wreckage whose
-  buoyant pieces bob on the waves as flotsam, a jagged petaled 3D hull breach with an upward-fanning
-  scorch halo and smoldering inner glow, an underwater bubble cloud, and foam with a shock ring and
-  ripples drawn by the ocean shader on the displaced surface.
-- Sinking (`SinkingController`) and progressive structural breakup (`BreakupController`, tuning in
-  `BREAKUP_CONFIG`): AFLOAT → DAMAGED (gameplay `damaged`: lists, stays afloat) → UNSTABLE
-  (`heavilyDamaged`: list grows, the hull rolls, lights flicker out) → SINKING (bow first, stern
-  first, even keel or capsize, seeded per ship; flooding accelerates into a final plunge, cargo
-  hatches blow open or wash off, rigging snaps, funnel and masts collapse, lifeboats drop and float
-  free, engine boilers erupt with steam on flooding, and the hull girder cracks open exposing jagged
-  interior bulkheads before snapping cleanly in two) → SUBMERGED (the broken wreck settles to its
-  rest depth, visible underwater). Phases only move forward; further hits shudder the hull and hurry
-  flooding but never reset it.
+- A torpedo impact raises a layered explosion (flash, shader water column, secondary splashes, mist,
+  fireball/smoke, buoyant 3D wreckage, jagged 3D hull breach with scorch halo, underwater bubbles
+  and ocean-shader foam/ripples).
+- Sinking (`SinkingController`) and breakup (`BreakupController`): AFLOAT → DAMAGED → UNSTABLE →
+  SINKING (seeded variant, collapsing funnel/masts, blown hatches, floating lifeboats, boiler steam,
+  hull fracture in two) → SUBMERGED. Phases only move forward; further hits hurry flooding.
 - Gameplay foundering (`src/simulation/ships.ts`, `DEFAULT_SHIP_DAMAGE_CONFIG`): a mortally
   damaged (`heavilyDamaged`) ship stays afloat for `founderS`, then becomes `sunk`: stopped and no
   longer a target, so torpedoes run over the wreck. Each further hit cuts the remaining time. The
@@ -188,14 +179,10 @@ never written back. Tuning: `src/rendering/naval/navalFxConfig.ts`; per-class lo
 - Breaches above water smoke and burn (oil tankers black), steam when they go under; escaping air
   bubbles and hull foam follow the flooding rate and linger over the wreck. Wave motion fades as
   the hull floods. A mortally hit ship loses way gradually.
-- Scorch marks stay on the struck hull sections through listing, breakup and sinking. From above,
-  the wave surface clips the submerged part of each mark. Underwater, the same marks follow the
-  wreck with the scene's lighting and fog.
-- Effects live in world space (camera switches never reset them) and draw after the ocean while
-  sharing its depth. Budgets scale with graphics quality and camera distance.
-- Dev sandbox (`?navalfx`, development builds only): vessel profile, sinking variant, explosion
-  and replay, damage / sink / reset / follow gameplay, sinking speed, quality, and above /
-  waterline / below viewpoints. The debug overlay shows live explosions and particles.
+- Scorch marks stay on struck hull sections through listing, breakup and sinking; wave clipping and
+  underwater lighting/fog apply automatically. Effects live in world space and scale with quality.
+- Dev sandbox (`?navalfx`, dev builds only): profile, sinking variant, explosion/replay, damage,
+  speed, quality and viewpoints. Debug overlay shows live explosions and particles.
 
 ## Audio
 

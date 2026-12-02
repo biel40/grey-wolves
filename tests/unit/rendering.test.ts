@@ -7,6 +7,7 @@ import {
   LIGHTING_PRESETS,
 } from '../../src/core/visualSettings.ts';
 import { createPose, depthToWorldY, interpolatePose } from '../../src/rendering/coordinates.ts';
+import { buildProceduralEnvironmentData } from '../../src/rendering/environment.ts';
 import {
   getLightingConfig,
   underwaterRefractionBackgroundToRef,
@@ -178,6 +179,29 @@ describe('quality profiles and lighting presets', () => {
         expect(out[ch]).toBeLessThanOrEqual(hi + 1e-9);
       }
     }
+  });
+
+  it('computes non-zero spherical polynomial IBL irradiance for every lighting preset', () => {
+    const luma = (v: Vector3): number => 0.2126 * v.x + 0.7152 * v.y + 0.0722 * v.z;
+    const sideIrradiance: Record<string, number> = {};
+
+    for (const preset of LIGHTING_PRESETS) {
+      const cfg = getLightingConfig(preset);
+      const { faces, sphericalPolynomial: sp } = buildProceduralEnvironmentData(cfg, 16);
+      expect(faces.length).toBe(6);
+      // Spherical polynomial evaluated at +Y (sky), +X (vertical hull flank), and -Y (sea bounce).
+      const upL = luma(sp.yy.add(sp.y));
+      const sideL = luma(sp.xx.add(sp.x));
+      const downL = luma(sp.yy.subtract(sp.y));
+      expect(upL).toBeGreaterThan(0);
+      expect(sideL).toBeGreaterThan(0);
+      expect(upL).toBeGreaterThan(downL);
+      sideIrradiance[preset] = sideL;
+    }
+    expect(sideIrradiance.day).toBeGreaterThan(sideIrradiance.night!);
+    expect(sideIrradiance.overcast).toBeGreaterThan(sideIrradiance.night!);
+    // Overcast vertical flank irradiance must be substantial so naval hulls never crush to black.
+    expect(sideIrradiance.overcast).toBeGreaterThan(0.08);
   });
 });
 

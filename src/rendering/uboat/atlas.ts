@@ -118,41 +118,41 @@ export interface Swatch {
 }
 
 export const SWATCHES = Object.freeze({
-  /** Greased, darkened steel: gun barrel and breech. */
-  gunSteel: { cell: 0, color: [54, 57, 60], roughness: 0.38, metallic: 0.86 },
+  /** Parkerized & oiled Krupp naval steel: 8.8 cm / 2 cm gun barrel and breech. */
+  gunSteel: { cell: 0, color: [98, 104, 110], roughness: 0.36, metallic: 0.84 },
   /** Galvanised wire rope (jumping wires, railing wires). */
-  wireRope: { cell: 1, color: [96, 98, 98], roughness: 0.52, metallic: 0.8 },
+  wireRope: { cell: 1, color: [128, 132, 134], roughness: 0.48, metallic: 0.8 },
   /** Manganese bronze propellers, sea-dulled warm olive-bronze. */
-  bronze: { cell: 2, color: [134, 98, 60], roughness: 0.46, metallic: 0.88 },
+  bronze: { cell: 2, color: [162, 122, 74], roughness: 0.44, metallic: 0.88 },
   /** Brown-glazed porcelain insulators. */
-  porcelain: { cell: 3, color: [104, 62, 40], roughness: 0.22, metallic: 0 },
-  rubber: { cell: 4, color: [24, 24, 24], roughness: 0.9, metallic: 0 },
+  porcelain: { cell: 3, color: [126, 78, 52], roughness: 0.22, metallic: 0 },
+  rubber: { cell: 4, color: [48, 50, 52], roughness: 0.88, metallic: 0 },
   /** Periscope and UZO optics. */
-  glass: { cell: 5, color: [16, 22, 26], roughness: 0.06, metallic: 0.2 },
+  glass: { cell: 5, color: [24, 34, 40], roughness: 0.06, metallic: 0.2 },
   /** Periscope tubes: polished, then salt-dulled steel. */
-  periscopeSteel: { cell: 6, color: [150, 154, 156], roughness: 0.28, metallic: 0.95 },
-  /** Railings, stanchions and small fittings in Dunkelgrau 51. */
-  greyPaint: { cell: 7, color: [120, 131, 137], roughness: 0.6, metallic: 0 },
-  blackPaint: { cell: 8, color: [34, 34, 35], roughness: 0.65, metallic: 0 },
+  periscopeSteel: { cell: 6, color: [176, 180, 184], roughness: 0.26, metallic: 0.94 },
+  /** Railings, stanchions and small fittings in weathered naval grey. */
+  greyPaint: { cell: 7, color: [152, 162, 168], roughness: 0.56, metallic: 0 },
+  blackPaint: { cell: 8, color: [62, 65, 68], roughness: 0.58, metallic: 0 },
   /** Exposed bare steel at wear points (net cutter teeth, bollard tops). */
-  bareSteel: { cell: 9, color: [110, 108, 104], roughness: 0.5, metallic: 0.9 },
+  bareSteel: { cell: 9, color: [148, 148, 144], roughness: 0.46, metallic: 0.88 },
   /** Navigation light lenses (red/green) appear dark by day. */
-  lensRed: { cell: 10, color: [96, 18, 16], roughness: 0.1, metallic: 0 },
-  lensGreen: { cell: 11, color: [18, 70, 30], roughness: 0.1, metallic: 0 },
+  lensRed: { cell: 10, color: [112, 24, 22], roughness: 0.1, metallic: 0 },
+  lensGreen: { cell: 11, color: [24, 86, 38], roughness: 0.1, metallic: 0 },
   /** Treated wood (seats, gratings) where it is cheaper than the deck material. */
-  darkWood: { cell: 12, color: [44, 38, 32], roughness: 0.8, metallic: 0 },
+  darkWood: { cell: 12, color: [84, 72, 60], roughness: 0.78, metallic: 0 },
   /** Rust-stained steel for the lower net cutter and anchor. */
-  rustySteel: { cell: 13, color: [92, 62, 44], roughness: 0.78, metallic: 0.3 },
+  rustySteel: { cell: 13, color: [118, 78, 56], roughness: 0.76, metallic: 0.3 },
   /** Weathered light-brown wood planks (Wintergarten bench seats). */
-  benchWood: { cell: 14, color: [142, 124, 98], roughness: 0.82, metallic: 0 },
+  benchWood: { cell: 14, color: [156, 138, 112], roughness: 0.8, metallic: 0 },
   /** Polished naval brass (bridge target-bearing repeater / compass dial). */
-  brass: { cell: 15, color: [198, 162, 78], roughness: 0.28, metallic: 0.95 },
+  brass: { cell: 15, color: [208, 172, 86], roughness: 0.28, metallic: 0.94 },
   /** Orange-red painted canvas lifebuoy mounted on the aft tower cheek. */
-  lifebuoyOrange: { cell: 16, color: [186, 74, 42], roughness: 0.68, metallic: 0 },
+  lifebuoyOrange: { cell: 16, color: [196, 82, 48], roughness: 0.66, metallic: 0 },
   /** Dark perforated steel grating (Wintergarten deck and shoulder vents). */
-  gratingDark: { cell: 17, color: [48, 52, 55], roughness: 0.72, metallic: 0.55 },
+  gratingDark: { cell: 17, color: [74, 79, 84], roughness: 0.68, metallic: 0.52 },
   /** Off-white canvas securing straps on the lifebuoy. */
-  canvasWhite: { cell: 18, color: [196, 192, 182], roughness: 0.85, metallic: 0 },
+  canvasWhite: { cell: 18, color: [204, 200, 192], roughness: 0.84, metallic: 0 },
 } satisfies Record<string, Swatch>);
 
 export type SwatchName = keyof typeof SWATCHES;

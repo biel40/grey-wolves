@@ -59,7 +59,16 @@ export type NavalSoundKind =
   | 'steam'
   | 'torpedoDoorOpen'
   | 'torpedoDoorClose'
-  | 'torpedoLaunch';
+  | 'torpedoLaunch'
+  | 'gunFire'
+  | 'deckGunFire'
+  | 'deckGunReloadOpen'
+  | 'deckGunReloadLock'
+  | 'deckGunDeploy'
+  | 'deckGunDryClick'
+  | 'shellSplash'
+  | 'shellHit'
+  | 'shellHitSuperstructure';
 export type NavalSoundSink = (
   kind: NavalSoundKind,
   x: number,

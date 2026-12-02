@@ -47,8 +47,8 @@ describe('naval command interface (NullEngine)', () => {
     document.body.innerHTML = '';
   });
 
-  it('renders the command strip with ten stations, three instruments and live readouts', () => {
-    expect(document.querySelectorAll('.station-selector button')).toHaveLength(10);
+  it('renders the command strip with eleven stations, three instruments and live readouts', () => {
+    expect(document.querySelectorAll('.station-selector button')).toHaveLength(11);
     for (const gauge of ['speed', 'heading', 'depth']) {
       expect(document.querySelector(`[data-gauge="${gauge}"] .dial`)).not.toBeNull();
     }

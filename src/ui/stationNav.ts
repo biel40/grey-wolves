@@ -78,7 +78,7 @@ export class StationNav {
       button.type = 'button';
       button.className = 'station-button';
       button.dataset['station'] = id;
-      if (index === 0 || index === 5) button.dataset['tipAlign'] = 'start';
+      if (index === 0 || index === 6) button.dataset['tipAlign'] = 'start';
       button.setAttribute('aria-label', info.label);
 
       const keyText = info.action ? keyLabel(options.bindings, info.action) : '';

@@ -394,6 +394,15 @@ export const NAVAL_SOUNDS = [
   'torpedoLaunch',
   'seabedImpact',
   'hullImplosion',
+  'gunFire',
+  'deckGunFire',
+  'deckGunReloadOpen',
+  'deckGunReloadLock',
+  'deckGunDeploy',
+  'deckGunDryClick',
+  'shellSplash',
+  'shellHit',
+  'shellHitSuperstructure',
 ] as const;
 export type NavalSound = (typeof NAVAL_SOUNDS)[number];
 
@@ -459,6 +468,15 @@ export const NAVAL_AUDIO = {
     torpedoLaunch: { level: 1.0, refDistanceM: 45 },
     seabedImpact: { level: 0.76, refDistanceM: 60 },
     hullImplosion: { level: AUDIO_CUES.collapse.level, refDistanceM: 120 },
+    gunFire: { level: 1.6, refDistanceM: 110 },
+    deckGunFire: { level: 1.75, refDistanceM: 95 },
+    deckGunReloadOpen: { level: 0.72, refDistanceM: 18 },
+    deckGunReloadLock: { level: 0.84, refDistanceM: 20 },
+    deckGunDeploy: { level: 0.65, refDistanceM: 18 },
+    deckGunDryClick: { level: 0.52, refDistanceM: 14 },
+    shellSplash: { level: 1.2, refDistanceM: 60 },
+    shellHit: { level: 1.5, refDistanceM: 50 },
+    shellHitSuperstructure: { level: 1.38, refDistanceM: 50 },
   },
   rolloff: 1,
   maxDistanceM: 8000,
@@ -487,6 +505,94 @@ export const NAVAL_AUDIO = {
   bubbleInAirShare: 0.25,
   ambienceTimeS: 0.4,
 } as const;
+
+/** Recorded naval gunfire clips (see docs/ASSETS.md, "Naval gunfire audio manifest"). */
+export const NAVAL_GUNFIRE_AUDIO_CUES = {
+  gunReport: 'sfx/gunfire/gun-report.mp3',
+} as const;
+
+export type NavalGunfireAudioClip = keyof typeof NAVAL_GUNFIRE_AUDIO_CUES;
+
+/** Perspective shaping shared by the gunfire cues (heard through water or the pressure hull). */
+export const NAVAL_GUNFIRE_PERSPECTIVE_MIX: Readonly<
+  Record<AudioPerspective, { readonly gain: number; readonly cutoffHz: number }>
+> = Object.freeze({
+  aboveWater: Object.freeze({ gain: 1, cutoffHz: 16_000 }),
+  underwater: Object.freeze({ gain: 0.5, cutoffHz: 700 }),
+  interior: Object.freeze({ gain: 0.6, cutoffHz: 1100 }),
+});
+
+/**
+ * Naval gunfire cues from recorded clips (no synthesis): the recorded destroyer gun report; if
+ * it is not loaded, the `fallback` layers (a sped-up blast transient for the crack, the rumble
+ * for its body). Smaller water displacement for shell columns; metal plus transient for a hit on
+ * the casing. Gains are relative to the cue.
+ */
+export interface GunfireAudioLayer {
+  readonly clip: NavalImpactAudioCue | NavalGunfireAudioClip;
+  /** Played only when none of the cue's primary layers is loaded. */
+  readonly fallback?: boolean;
+  readonly gain: number;
+  /** Playback-rate range (pitch/size variation). */
+  readonly rate: readonly [number, number];
+  /** Low-pass ceiling for this layer, Hz. */
+  readonly cutoffHz: number;
+}
+
+export const GUNFIRE_AUDIO_LAYERS: Readonly<
+  Record<'gunFire' | 'shellSplash' | 'shellHit', readonly GunfireAudioLayer[]>
+> = Object.freeze({
+  gunFire: Object.freeze([
+    Object.freeze<GunfireAudioLayer>({
+      clip: 'gunReport',
+      gain: 1,
+      rate: [0.9, 1.06],
+      cutoffHz: 16_000,
+    }),
+    Object.freeze<GunfireAudioLayer>({
+      clip: 'explosion',
+      fallback: true,
+      gain: 1,
+      rate: [1.18, 1.34],
+      cutoffHz: 14_000,
+    }),
+    Object.freeze<GunfireAudioLayer>({
+      clip: 'explosionRumble',
+      fallback: true,
+      gain: 0.55,
+      rate: [1.08, 1.22],
+      cutoffHz: 1200,
+    }),
+  ]),
+  shellSplash: Object.freeze([
+    Object.freeze<GunfireAudioLayer>({
+      clip: 'waterDisplacement',
+      gain: 0.8,
+      rate: [1.25, 1.45],
+      cutoffHz: 6000,
+    }),
+    Object.freeze<GunfireAudioLayer>({
+      clip: 'splash',
+      gain: 0.7,
+      rate: [0.9, 1.1],
+      cutoffHz: 7000,
+    }),
+  ]),
+  shellHit: Object.freeze([
+    Object.freeze<GunfireAudioLayer>({
+      clip: 'explosionMetal',
+      gain: 1,
+      rate: [1.05, 1.2],
+      cutoffHz: 6000,
+    }),
+    Object.freeze<GunfireAudioLayer>({
+      clip: 'explosion',
+      gain: 0.75,
+      rate: [1.3, 1.5],
+      cutoffHz: 12_000,
+    }),
+  ]),
+});
 
 /** Non-looping randomized cadence (seconds) for escalating pressure-hull structural stress sounds. */
 export const PRESSURE_AUDIO_CONFIG = Object.freeze({

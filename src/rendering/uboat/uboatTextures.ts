@@ -60,12 +60,105 @@ type Rgb = readonly [number, number, number];
 const srgb = (c: readonly [number, number, number]): Rgb => [c[0] / 255, c[1] / 255, c[2] / 255];
 
 const UPPER = srgb(PAINT.dunkelgrau51);
+const PRIMER = srgb(PAINT.primerGrey);
 const LOWER = srgb(PAINT.schiffsboden3Grau);
 const RUST = srgb(PAINT.rust);
+const RUST_DARK = srgb(PAINT.rustDark);
 const RUST_LIGHT = srgb(PAINT.rustLight);
 const SALT = srgb(PAINT.salt);
 const SOOT = srgb(PAINT.soot);
 const HATCH = srgb(PAINT.hatchBlack);
+
+function smooth01(t: number): number {
+  const x = Math.min(1, Math.max(0, t));
+  return x * x * (3 - 2 * x);
+}
+
+const SAWFISH_GREEN = srgb(PAINT.sawfishGreen);
+const SAWFISH_INK = srgb(PAINT.sawfishInk);
+const SAWFISH_WHITE = srgb(PAINT.sawfishWhite);
+
+/** U 96 laughing sawfish on both tower sides (after the 3rd patrol): centre and size, metres. */
+export const SAWFISH_EMBLEM = Object.freeze({ z: 2.75, y: 3.98, lengthM: 1.7, tiltRad: 0.36 });
+
+const sdEllipse = (u: number, v: number, a: number, b: number): number =>
+  (Math.hypot(u / a, v / b) - 1) * Math.min(a, b);
+/** Signed distance to triangle abc (negative inside). */
+function sdTri(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number,
+): number {
+  const edge = (x0: number, y0: number, x1: number, y1: number): [number, number] => {
+    const ex = x1 - x0;
+    const ey = y1 - y0;
+    const wx = px - x0;
+    const wy = py - y0;
+    const t = Math.min(1, Math.max(0, (wx * ex + wy * ey) / (ex * ex + ey * ey)));
+    const dx = wx - ex * t;
+    const dy = wy - ey * t;
+    return [dx * dx + dy * dy, ex * wy - ey * wx];
+  };
+  const [d0, s0] = edge(ax, ay, bx, by);
+  const [d1, s1] = edge(bx, by, cx, cy);
+  const [d2, s2] = edge(cx, cy, ax, ay);
+  const inside = (s0 >= 0 && s1 >= 0 && s2 >= 0) || (s0 <= 0 && s1 <= 0 && s2 <= 0);
+  return Math.sqrt(Math.min(d0, d1, d2)) * (inside ? -1 : 1);
+}
+
+/**
+ * Laughing sawfish emblem in emblem space (metres, +u towards the bow, +v up): returns
+ * coverage of the green body, the dark outline/mouth and the white eye/teeth (0..1).
+ * Drawn from simple shapes after the owner's reference; not traced from any artwork.
+ */
+export function sawfishEmblem(
+  u0: number,
+  v0: number,
+): { fill: number; ink: number; white: number } {
+  const { tiltRad } = SAWFISH_EMBLEM;
+  const cs = Math.cos(tiltRad);
+  const sn = Math.sin(tiltRad);
+  const u = u0 * cs + v0 * sn;
+  const v = -u0 * sn + v0 * cs;
+  const out = { fill: 0, ink: 0, white: 0 };
+  if (Math.abs(u) > 1.05 || Math.abs(v) > 0.6) return out;
+  // Body, head, forked tail, dorsal and pectoral fins.
+  let d = sdEllipse(u + 0.12, v, 0.42, 0.17);
+  d = Math.min(d, sdEllipse(u - 0.18, v + 0.01, 0.2, 0.15));
+  d = Math.min(d, sdTri(u, v, -0.48, 0.02, -0.78, 0.26, -0.68, 0.0));
+  d = Math.min(d, sdTri(u, v, -0.48, -0.02, -0.74, -0.2, -0.66, 0.0));
+  d = Math.min(d, sdTri(u, v, -0.22, 0.12, -0.02, 0.13, -0.24, 0.34));
+  d = Math.min(d, sdTri(u, v, -0.04, -0.1, 0.1, -0.12, -0.1, -0.3));
+  // Saw: tapering blade with alternating teeth above and below.
+  const k = (u - 0.4) / 0.07;
+  const tooth = u > 0.4 ? 0.032 * (1 - 2 * Math.abs(k - Math.floor(k) - 0.5)) : 0;
+  const bladeHalf = 0.045 - Math.max(0, u - 0.36) * 0.02 + tooth;
+  d = Math.min(d, Math.max(Math.abs(v) - bladeHalf, Math.abs(u - 0.66) - 0.32));
+  const aa = 0.012;
+  const body = smooth01(0.5 - d / aa);
+  const edge = smooth01(0.5 - (Math.abs(d) - 0.014) / aa);
+  // Grinning mouth (dark arc with white teeth) and eye.
+  const mouthR = Math.hypot(u - 0.2, v - 0.06);
+  const mouth = v < 0.02 && u > 0.06 && u < 0.36 ? Math.abs(mouthR - 0.13) : 1;
+  const teeth = v < 0.0 && u > 0.1 && u < 0.33 && mouthR > 0.095 && mouthR < 0.125;
+  const eye = Math.hypot(u - 0.17, v - 0.06);
+  out.fill = body;
+  out.ink = Math.max(
+    edge,
+    smooth01(0.5 - (mouth - 0.012) / aa),
+    smooth01(0.5 - (eye - 0.022) / aa),
+  );
+  out.white = Math.max(
+    teeth ? body * 0.9 : 0,
+    smooth01(0.5 - (eye - 0.048) / aa) * (1 - smooth01(0.5 - (eye - 0.022) / aa)),
+  );
+  return out;
+}
 
 /** Float working buffers for one atlas. */
 class Canvas {
@@ -427,40 +520,65 @@ function paintHullBand(c: Canvas, side: Side, region: AtlasRegion, seed: number)
 
       c.set(i, LOWER);
       c.mix(i, UPPER, splitT);
-      // Individual shipyard steel plate tonal variation + subtle ocean weathering.
-      c.scale(i, 0.93 + pVar * 0.075 + nLow * 0.085 + (nFine - 0.5) * 0.035);
       // Physical waterline roughness gradient: sun-chalked matte upper casing vs. damp satin lower hull.
       const baseRough = below
-        ? 0.49 + Math.min(0.16, Math.max(0, (split - y) * 0.06))
-        : 0.63 + Math.min(0.08, Math.max(0, y * 0.05));
+        ? 0.45 + Math.min(0.16, Math.max(0, (split - y) * 0.055))
+        : 0.59 + Math.min(0.09, Math.max(0, y * 0.05));
       c.rough[i] = baseRough + (pVar - 0.5) * 0.08 + (nMid - 0.5) * 0.1;
-      // Sun-faded upper surfaces, slightly lighter.
-      if (y > deckY - 0.5) c.scale(i, 1.0 + 0.04 * Math.min(1, (y - deckY + 0.5) / 0.5));
-      // Scum lines at the usual trims, faint.
-      const scum =
-        Math.max(0, 1 - Math.abs(y - 0.015) / 0.038) * 0.25 +
-        Math.max(0, 1 - Math.abs(y - 0.2) / 0.024) * 0.09;
-      c.mix(i, [0.24, 0.22, 0.18], scum * (0.6 + nMid * 0.8));
-      // Wave wash keeps the lowest strake damp: slightly darker and glossier, fading upward
-      // (irregular edge from the low-frequency field so it never reads as a painted stripe).
-      if (!below && y < 0.6) {
-        const damp = Math.pow(1 - y / 0.6, 2) * (0.7 + 0.6 * nLow);
-        c.scale(i, 1 - 0.09 * damp);
-        c.rough[i] = c.rough[i]! - 0.16 * damp;
+      // Anisotropic vertical Atlantic rain/salt runoff patina & multi-scale steel mottling.
+      const vStreak = sample(mid, NOISE_N, zc * 6.8, y * 0.95);
+      const vFine = sample(fine, NOISE_N, zc * 19.5, y * 2.4);
+      const patina = (vStreak - 0.5) * 0.14 + (vFine - 0.5) * 0.075 + (nLow - 0.5) * 0.1;
+      // Subtle shipyard plate variation + organic marine grime/chalking (no flat plastic panels).
+      c.scale(i, 0.95 + pVar * 0.055 + patina);
+      c.rough[i] = Math.min(0.92, Math.max(0.24, c.rough[i]! + (vStreak - 0.5) * 0.12));
+      // Sun-faded upper casing shoulders and dried salt spray haze.
+      if (y > deckY - 0.55) {
+        const topFade = Math.min(1, (y - deckY + 0.55) / 0.55);
+        c.scale(i, 1.0 + 0.04 * topFade);
+        if (nLow > 0.54) c.mix(i, SALT, (nLow - 0.54) * 0.2 * topFade);
       }
-      // Below the waterline: anti-fouling mottling, mineral wash and subtle stern overhang rust.
+      // Scum & dried mineral tide line along the operating waterline.
+      const scum =
+        Math.max(0, 1 - Math.abs(y - 0.015) / 0.052) * 0.34 +
+        Math.max(0, 1 - Math.abs(y - 0.22) / 0.032) * 0.14;
+      c.mix(i, [0.27, 0.26, 0.2], scum * (0.55 + nMid * 0.9));
+      // Subtle dried sea-salt crust & chalk flecks just above the splash zone.
+      if (!below && y > 0.15 && y < 1.05 && nMid > 0.6 && nLow > 0.44) {
+        const saltBand = Math.sin(((y - 0.15) / 0.9) * Math.PI);
+        const saltStrength = (nMid - 0.6) * 0.68 * saltBand;
+        c.mix(i, SALT, saltStrength);
+        c.rough[i] = Math.min(0.92, c.rough[i]! + saltStrength * 0.26);
+      }
+      // Patchy marine rust blooms along saddle-tank shoulders and upper casing weld pockets.
+      if (!below && y > 0.05 && y < 1.15 && nMid > 0.74 && vStreak > 0.58) {
+        const bloom = Math.min(0.42, (nMid - 0.74) * 1.8 * (vStreak - 0.5));
+        c.mix(i, nFine > 0.55 ? RUST_DARK : RUST, bloom);
+        c.rough[i] = Math.min(0.9, c.rough[i]! + bloom * 0.4);
+      }
+      // Wave wash keeps the lowest strake damp: gently darker and glossier, fading upward
+      // (irregular edge from the low-frequency field so it never reads as a painted stripe).
+      if (!below && y < 0.65) {
+        const damp = Math.pow(1 - y / 0.65, 2) * (0.7 + 0.6 * nLow);
+        c.scale(i, 1 - 0.07 * damp);
+        c.rough[i] = Math.max(0.28, c.rough[i]! - 0.18 * damp);
+      }
+      // Below the waterline: anti-fouling mottling, marine algae patina and subtle stern overhang rust.
       if (below) {
-        c.mix(i, [0.16, 0.19, 0.17], Math.max(0, 1 - (split - y) / 0.65) * 0.2 * nLow);
-        if (zc < -29.8 && y < -0.9 && nMid > 0.52) {
-          c.mix(i, RUST, Math.min(0.45, (nMid - 0.52) * 0.85 * ((-29.8 - zc) / 3.6)));
-          c.rough[i] = Math.min(0.88, c.rough[i]! + 0.15);
+        c.mix(i, [0.23, 0.27, 0.25], Math.max(0, 1 - (split - y) / 0.75) * 0.24 * nLow);
+        if (zc < -29.8 && y < -0.9 && nMid > 0.5) {
+          c.mix(i, RUST, Math.min(0.48, (nMid - 0.5) * 0.88 * ((-29.8 - zc) / 3.6)));
+          c.rough[i] = Math.min(0.88, c.rough[i]! + 0.16);
         }
       }
-      // Subtle chipped paint / worn primer on bow waterline and high-wear shoulders.
-      if (zc > 27 && Math.abs(y - 0.1) < 0.6 && nMid > 0.72) {
-        c.mix(i, [0.52, 0.53, 0.52], (nMid - 0.72) * 2.1);
-        c.rough[i] = 0.48;
-        c.metal[i] = Math.min(0.45, (nMid - 0.72) * 1.4);
+      // Chipped paint / exposed zinc-lead primer & bare steel on bow stem, deck margin & high-wear shoulders.
+      const bowWear = zc > 25.5 && Math.abs(y - 0.25) < 0.85 && nMid > 0.68;
+      const edgeWear = y > deckY - 0.14 && nMid > 0.74 && nFine > 0.55;
+      if (bowWear || edgeWear) {
+        const chip = Math.min(1, (nMid - (bowWear ? 0.68 : 0.74)) * 2.6);
+        c.mix(i, PRIMER, chip * 0.72);
+        c.rough[i] = 0.44;
+        c.metal[i] = Math.min(0.48, chip * 0.55);
       }
 
       // Steel plate oil-canning ("starving-horse" slight hull rippling between 60 cm internal
@@ -703,21 +821,46 @@ function paintTower(c: Canvas, seed: number): void {
       const nMid = sample(mid, NOISE_N, nx * 1.5, ny * 1.5);
       const nFine = sample(fine, NOISE_N, nx * 5, ny * 5);
       c.set(i, UPPER);
-      c.scale(i, 0.92 + nLow * 0.14 + (nFine - 0.5) * 0.04);
-      // Subtle salt-faded lightening on the upper flanks (matches weathered Atlantic grey).
-      if (y > TOWER.sprayDeflectorY + 0.2 && nLow > 0.55) {
-        c.mix(i, SALT, (nLow - 0.55) * 0.18);
+      c.rough[i] = 0.58 + (nMid - 0.5) * 0.12;
+      // Laughing sawfish on both sides of the bridge, painted on the plain grey steel.
+      if (Math.abs(y - SAWFISH_EMBLEM.y) < 0.6 && Math.abs(Math.sin(phi)) > 0.5) {
+        const shape = y < TOWER_LEVELS[4]!.y ? TOWER_LEVELS[3]! : TOWER_LEVELS[4]!;
+        const zSkin = planPoint(shape, phi).z;
+        const e = sawfishEmblem(zSkin - SAWFISH_EMBLEM.z, y - SAWFISH_EMBLEM.y);
+        const worn = 0.82 + 0.18 * nLow;
+        c.mix(i, SAWFISH_GREEN, e.fill * worn);
+        c.mix(i, SAWFISH_WHITE, e.white * worn);
+        c.mix(i, SAWFISH_INK, e.ink * worn);
+        c.rough[i] = c.rough[i]! - 0.06 * e.fill;
       }
-      c.rough[i] = 0.62 + (nMid - 0.5) * 0.12;
+      // Vertical rain/sea-spray streaks & weathered steel patina across the tower skin.
+      const tStreak = sample(mid, NOISE_N, a * 175, y * 1.15);
+      const tFine = sample(fine, NOISE_N, a * 420, y * 2.8);
+      c.scale(i, 0.94 + (tStreak - 0.5) * 0.14 + (tFine - 0.5) * 0.075 + (nLow - 0.5) * 0.09);
+      c.rough[i] = Math.min(0.9, Math.max(0.3, c.rough[i]! + (tStreak - 0.5) * 0.12));
+      // Salt-faded lightening and spray haze on upper flanks & cheeks.
+      if (y > TOWER.sprayDeflectorY + 0.15 && nLow > 0.5) {
+        c.mix(i, SALT, (nLow - 0.5) * 0.24 * (0.6 + tStreak * 0.6));
+        c.rough[i] = Math.min(0.88, c.rough[i]! + 0.06);
+      }
+      // Chipped primer & subtle metallic edge wear along the spray deflector lip and upper rim.
+      if ((Math.abs(y - TOWER.sprayDeflectorY) < 0.06 || y > 4.65) && nMid > 0.66 && nFine > 0.46) {
+        const chip = Math.min(1, (nMid - 0.66) * 2.5);
+        c.mix(i, PRIMER, chip * 0.64);
+        c.rough[i] = 0.44;
+        c.metal[i] = Math.min(0.4, chip * 0.45);
+      }
       // Smooth `mid` unevenness (see paintHullBand: the `fine` field hatches in the normal map).
       let h = (sample(mid, NOISE_N, nx * 2, ny * 2) - 0.5) * 0.07;
-      // Rust along the deck-to-tower weld flange where seawater pools.
+      // Organic, patchy corrosion along the deck-to-tower weld flange (never a flat orange stripe).
       const deckY = deckYAt(1.5);
-      if (y < deckY + 0.32) {
-        const t = (1 - Math.max(0, y - deckY) / 0.32) * (0.35 + nMid * 0.55);
-        c.mix(i, RUST, t * 0.7);
-        c.rough[i] = 0.84;
-        c.ao[i] = 0.74;
+      if (y < deckY + 0.3) {
+        const baseProximity = 1 - Math.max(0, y - deckY) / 0.3;
+        const patch = smooth01((nMid * 0.6 + tStreak * 0.5 - 0.4) / 0.46);
+        const rustT = baseProximity * baseProximity * patch * 0.58;
+        c.mix(i, nFine > 0.38 ? RUST_DARK : RUST, rustT);
+        c.rough[i] = Math.min(0.9, c.rough[i]! + rustT * 0.32);
+        c.ao[i] = Math.min(c.ao[i]!, 1 - baseProximity * 0.22);
       }
       // Horizontal weld/lap plate seams.
       h += Math.max(0, 1 - Math.abs(y - TOWER.floorY) / 0.012) * 0.65;
@@ -786,13 +929,20 @@ function paintGeneric(
       const col = Math.floor((lu * 3 + row * 0.35) % 3);
       const pVar = plateHash(row + seed * 7, col);
       c.set(i, base);
-      c.scale(i, 0.91 + pVar * 0.08 + nLow * 0.1 + (nFine - 0.5) * 0.045);
-      c.rough[i] = baseRoughness + (pVar - 0.5) * 0.08 + (nMid - 0.5) * 0.12;
+      const gStreak = sample(mid, NOISE_N, nx * 2.2, ny * 0.42);
+      c.scale(
+        i,
+        0.92 + pVar * 0.055 + (gStreak - 0.5) * 0.12 + (nLow - 0.5) * 0.1 + (nFine - 0.5) * 0.055,
+      );
+      c.rough[i] = Math.min(
+        0.92,
+        Math.max(0.28, baseRoughness + (pVar - 0.5) * 0.08 + (nMid - 0.5) * 0.12),
+      );
       if (underwaterPatina) {
-        c.mix(i, [0.16, 0.19, 0.17], nLow * 0.16);
+        c.mix(i, [0.22, 0.26, 0.24], nLow * 0.2);
       }
       if (nMid * nLow > 1 - wear) {
-        c.mix(i, RUST, 0.48);
+        c.mix(i, nFine > 0.52 ? RUST_DARK : RUST, 0.52);
         c.rough[i] = 0.86;
       }
       // Smooth `mid` unevenness (see paintHullBand: the `fine` field hatches in the normal map).
@@ -835,7 +985,8 @@ function buildWood(size: number): TextureSet {
   for (let p = 0; p < PLANKS_ACROSS; p++) joints.push([rng(), (rng() + 0.5) % 1]);
   const tone = Array.from({ length: PLANKS_ACROSS * 2 }, () => 0.85 + rng() * 0.3);
   const base = srgb(PAINT.blackPreservative);
-  const brown: Rgb = [0.3, 0.22, 0.15];
+  const weatheredTeak: Rgb = [0.39, 0.36, 0.31];
+  const saltDriftwood: Rgb = [0.54, 0.53, 0.49];
   for (let py = 0; py < size; py++) {
     const v = py / size;
     for (let px = 0; px < size; px++) {
@@ -852,42 +1003,35 @@ function buildWood(size: number): TextureSet {
         1 - Math.abs(v - j0!),
         1 - Math.abs(v - j1!),
       );
-      const gap = f < 0.045 || f > 0.955;
-      const grain = sample(fine, NOISE_N, u * 4 * 64, v * 64);
-      const streak = sample(mid, NOISE_N, u * 2 * 16 + plank * 3.1, v * 4);
-      const wear = sample(low, NOISE_N, u * 8, v * 8);
+      // Open drainage gaps between the slats (the casing floods through them).
+      const gap = f < 0.03 || f > 0.97;
+      // Longitudinal wood grain fibers running strictly along plank length (v axis).
+      const fiber = sample(fine, NOISE_N, u * 256 + plank * 17.3, v * 12);
+      const streak = sample(mid, NOISE_N, u * 72 + plank * 5.7, v * 3.5);
+      const wear = sample(low, NOISE_N, u * 10, v * 5);
+      // Foot-traffic wear lightens central walkway planks; outer margins stay damper/darker.
+      const centerWalk = Math.max(0, 1 - Math.abs(u - 0.5) * 2.1);
       c.set(i, base);
-      c.mix(i, brown, 0.3 + wear * 0.55);
-      c.scale(i, tone[plank * 2 + segment]! * (0.85 + grain * 0.3 + (streak - 0.5) * 0.2));
-      // Salt bleaching in small patches.
-      if (wear > 0.72 && grain > 0.6) c.mix(i, [0.5, 0.48, 0.44], (wear - 0.72) * 1.4);
-      c.rough[i] = 0.78 + grain * 0.12;
-      let h = 0.6 + (grain - 0.5) * 0.25;
-      // Rounded plank edges, gaps and butt joints.
+      c.mix(i, weatheredTeak, 0.34 + wear * 0.36 + centerWalk * 0.18);
+      c.scale(i, tone[plank * 2 + segment]! * (0.84 + fiber * 0.26 + (streak - 0.5) * 0.24));
+      // Salt-bleached silver-grey driftwood ridges along sun- and spray-exposed fibers.
+      if (wear > 0.5 && fiber > 0.5) {
+        c.mix(i, saltDriftwood, Math.min(0.58, (wear - 0.5) * 1.1 * (0.55 + fiber * 0.55)));
+      }
+      c.rough[i] = 0.72 + fiber * 0.14 - centerWalk * 0.04;
+      let h = 0.6 + (fiber - 0.5) * 0.34 + (streak - 0.5) * 0.12;
+      // Rounded plank edges, caulked gaps and staggered butt joints.
       const edge = Math.min(f, 1 - f);
       if (edge < 0.1) h -= (0.1 - edge) * 6;
       if (gap) {
-        c.set(i, [0.02, 0.02, 0.018]);
-        c.ao[i] = 0.2;
-        c.rough[i] = 0.95;
+        c.set(i, [0.055, 0.052, 0.048]);
+        c.ao[i] = 0.28;
+        c.rough[i] = 0.94;
         h = -1;
       }
       if (dj < 0.003) {
-        c.scale(i, 0.35);
+        c.scale(i, 0.42);
         h -= 0.6;
-      }
-      // Characteristic Type VIIC casing flooding slots/grating strips along outer planks & centreline.
-      const slotZ = (v * 6) % 1;
-      const inOuterSlotBand = plank === 1 || plank === 2 || plank === 11 || plank === 12;
-      const inCenterSlotBand = plank === 6 || plank === 7;
-      if (
-        (inOuterSlotBand && slotZ > 0.16 && slotZ < 0.84 && edge > 0.12 && edge < 0.36) ||
-        (inCenterSlotBand && slotZ > 0.28 && slotZ < 0.72 && edge > 0.22)
-      ) {
-        c.set(i, [0.022, 0.022, 0.02]);
-        c.ao[i] = 0.18;
-        c.rough[i] = 0.92;
-        h = -1.2;
       }
       c.height[i] = h;
     }

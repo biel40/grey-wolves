@@ -31,20 +31,23 @@ describe('StationNav', () => {
     document.body.append(nav.element);
 
     const buttons = [...nav.element.querySelectorAll<HTMLButtonElement>('.station-button')];
-    expect(buttons).toHaveLength(10);
+    expect(buttons).toHaveLength(11);
     expect(buttons[0]!.querySelector('.station-name')?.textContent).toBe('Mando');
     expect(buttons[0]!.querySelector('.station-key')?.textContent).toBe('F2');
-    expect(buttons[7]!.dataset['station']).toBe('damage');
-    expect(buttons[7]!.querySelector('.station-key')).toBeNull();
-    expect(buttons[9]!.querySelector('.station-name')?.textContent).toBe('Exterior');
-    expect(buttons[9]!.dataset['tip']).toContain('Cámara libre');
-    expect(buttons[9]!.dataset['tip']).toContain('[C]');
+    expect(buttons[2]!.dataset['station']).toBe('deckGun');
+    expect(buttons[2]!.querySelector('.station-name')?.textContent).toBe('Cañón');
+    expect(buttons[2]!.querySelector('.station-key')?.textContent).toBe('F10');
+    expect(buttons[8]!.dataset['station']).toBe('damage');
+    expect(buttons[8]!.querySelector('.station-key')).toBeNull();
+    expect(buttons[10]!.querySelector('.station-name')?.textContent).toBe('Exterior');
+    expect(buttons[10]!.dataset['tip']).toContain('Cámara libre');
+    expect(buttons[10]!.dataset['tip']).toContain('[C]');
 
     nav.setActive('external');
-    expect(buttons[9]!.getAttribute('aria-current')).toBe('true');
+    expect(buttons[10]!.getAttribute('aria-current')).toBe('true');
     expect(buttons[0]!.getAttribute('aria-current')).toBe('false');
 
-    buttons[3]!.click();
+    buttons[4]!.click();
     expect(onSelect).toHaveBeenCalledExactlyOnceWith('chart');
 
     // Syncing availability disables the bridge while submerged and updates its tooltip.

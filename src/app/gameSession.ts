@@ -500,10 +500,23 @@ export class GameSession implements Disposable {
     }
     const camera = STATIONS[id].camera;
     const wasFreeRoam = this.#renderer.isFreeRoam;
-    if (camera === 'freeRoam' || camera === 'bridge' || camera === 'periscope') {
+    const wasDeckGun = this.#station === 'deckGun';
+    if (
+      camera === 'freeRoam' ||
+      camera === 'bridge' ||
+      camera === 'periscope' ||
+      camera === 'deckGun'
+    ) {
       this.#renderer.setCameraMode(camera);
     } else if (this.#renderer.cameraMode !== 'orbit' && this.#renderer.cameraMode !== 'chase') {
       this.#renderer.returnToFollowCamera();
+    }
+    if (camera === 'deckGun' && !wasDeckGun) {
+      const gun = this.#current.submarine.deckGun;
+      this.#renderer.seedDeckGunCameraAim(gun?.azimuthDeg ?? 0, gun?.elevationDeg ?? 2);
+      this.#pending.push({ type: 'setDeckGunManned', manned: true });
+    } else if (camera !== 'deckGun' && wasDeckGun) {
+      this.#pending.push({ type: 'setDeckGunManned', manned: false });
     }
     if (wasFreeRoam !== this.#renderer.isFreeRoam) {
       this.#helm.reset();
@@ -635,6 +648,19 @@ export class GameSession implements Disposable {
       input,
       this.loop.timeScale,
     );
+    if (!this.#implosionActive && !this.#current.paused && this.#station === 'deckGun') {
+      const aim = this.#renderer.consumeDeckGunAim();
+      if (aim) {
+        this.#pending.push({
+          type: 'setDeckGunAim',
+          azimuthDeg: aim.azimuthDeg,
+          elevationDeg: aim.elevationDeg,
+        });
+      }
+      if (this.#renderer.consumeDeckGunFire()) {
+        this.#pending.push({ type: 'fireDeckGun' });
+      }
+    }
     const audio = this.#deps.audio;
     audio?.setListenerWater(this.#renderer.cameraWaterBlend);
     if (audio) {
@@ -687,6 +713,7 @@ export class GameSession implements Disposable {
     toggleTacticalPause: () => this.setPaused(!this.#current.paused, false),
     stepTimeScale: (direction) => this.stepTimeScale(direction),
     setOpticBearing: (deg) => this.#renderer.setOpticBearing(deg),
+    toggleDeckGunOptics: () => this.#renderer.toggleDeckGunOptics(),
     focusGame: () => this.#deps.focusTarget?.focus({ preventScroll: true }),
     playUi: (kind) => this.#deps.uiSounds?.play(kind),
     onStripInsetChange: (insetPx) => this.#renderer.setPeriscopeBottomInset(insetPx),
@@ -728,11 +755,15 @@ export class GameSession implements Disposable {
         this.#renderer.setBinoculars(!this.#renderer.binoculars);
       }
     }
-    if (
-      input.consumePresses('opticZoom') > 0 &&
-      (this.#station === 'bridge' || this.#station === 'periscope')
-    ) {
-      this.#renderer.cycleOpticZoom();
+    if (input.consumePresses('opticZoom') > 0) {
+      if (this.#station === 'deckGun') {
+        this.#renderer.cycleDeckGunZoom();
+      } else if (this.#station === 'bridge' || this.#station === 'periscope') {
+        this.#renderer.cycleOpticZoom();
+      }
+    }
+    if (input.consumePresses('fireDeckGun') > 0 && !paused && this.#station === 'deckGun') {
+      this.#pending.push({ type: 'fireDeckGun' });
     }
     if (input.consumePresses('help') > 0) this.#hud.toggleHelp();
     if (input.consumePresses('toggleHud') > 0) {
@@ -764,6 +795,16 @@ export class GameSession implements Disposable {
       this.selectStation('command');
       this.#hud.report(t('source.bridge'), t('report.bridgeCleared'), current.timeS);
     }
+    if (this.#station === 'deckGun' && !stationAvailability('deckGun', current).available) {
+      this.selectStation('command');
+      const destroyed = current.submarine.deckGun?.state === 'DESTROYED';
+      this.#hud.report(
+        t('source.deckGun'),
+        t(destroyed ? 'report.deckGunDestroyed' : 'report.deckGunCleared'),
+        current.timeS,
+        destroyed ? 'alert' : 'report',
+      );
+    }
     const hit = current.impacts.some((impact) => impact.timeS === current.timeS);
     if (this.#timeIndex > 0 && (current.submarine.dive.emergency || hit)) {
       this.#setTimeIndex(0);
@@ -789,6 +830,12 @@ export class GameSession implements Disposable {
     view.opticPitchDeg = renderer.opticPitchDeg;
     view.magnification = renderer.opticMagnification;
     view.binoculars = renderer.binoculars;
+    view.deckGunOptical = renderer.deckGunOpticalView;
+    view.deckGunMagnification = renderer.deckGunMagnification;
+    view.deckGunFovRad = renderer.deckGunFovRad;
+    view.deckGunBoreNdcX = renderer.deckGunBoreNdcX;
+    view.deckGunBoreNdcY = renderer.deckGunBoreNdcY;
+    view.deckGunPointerLocked = renderer.deckGunPointerLocked;
     view.quality = renderer.quality;
     view.stripInsetPx = this.#hud.stripInsetPx;
     view.timeScale = this.loop.timeScale;

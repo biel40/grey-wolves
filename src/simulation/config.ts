@@ -1,3 +1,4 @@
+import { DEFAULT_DECK_GUN_CONFIG, type ArtilleryMountConfig } from './artilleryMount.ts';
 import { DEFAULT_BATHYMETRY_CONFIG, type BathymetryConfig } from './bathymetry.ts';
 import {
   DEFAULT_PRESSURE_HULL_CONFIG,
@@ -7,6 +8,7 @@ import {
 } from './pressure.ts';
 import { DEFAULT_SEABED_COLLISION_CONFIG, type SeabedCollisionConfig } from './seabedCollision.ts';
 import type { ShipClass } from './types.ts';
+import { DEFAULT_SUBMARINE_WAVE_CONFIG, type SubmarineWaveConfig } from './waves.ts';
 
 /**
  * Provisional balance parameters (brief: "Los parametros de balance son provisionales y
@@ -112,6 +114,10 @@ export interface SubmarineConfig {
   readonly sternTorpedoTubeDepthOffsetM: number;
   /** Seconds to retain impact events in snapshots so rendering reliably consumes them. */
   readonly impactRetentionS: number;
+  /** Shared surface wave buoyancy parameters for deterministic sea motion. */
+  readonly seaWave: SubmarineWaveConfig;
+  /** 8.8 cm SK C/35 deck gun mount configuration (ballistics, reload, limits, arcs). */
+  readonly deckGun: ArtilleryMountConfig;
 }
 
 /**
@@ -299,6 +305,8 @@ export const DEFAULT_SUBMARINE_CONFIG: SubmarineConfig = Object.freeze({
   sternTorpedoTubeForwardM: -31.85,
   sternTorpedoTubeDepthOffsetM: 1.77,
   impactRetentionS: 10,
+  seaWave: DEFAULT_SUBMARINE_WAVE_CONFIG,
+  deckGun: DEFAULT_DECK_GUN_CONFIG,
 });
 
 /** Abstract gameplay damage rules for surface ships (presentation lives in `src/rendering/naval`). */
@@ -343,6 +351,100 @@ export const DEFAULT_ENCOUNTER_TUNING: EncounterTuning = Object.freeze({
   datumErrorM: 90,
   acknowledgeTimeoutS: 20,
   enablePerceptionOnActivation: true,
+});
+
+/**
+ * Fictional, arcade naval artillery balance (`navalArtillery.ts`). Not a ballistic model:
+ * shells fly a fixed-speed visual arc to an aim point chosen at the moment of firing.
+ */
+export interface NavalArtilleryConfig {
+  /** Deterministic seed for dispersion and reload jitter. */
+  readonly seed: number;
+  /** Mount training (traverse) rate, deg/s. */
+  readonly trainRateDegPerS: number;
+  /** Barrel elevation rate, deg/s. */
+  readonly elevationRateDegPerS: number;
+  /** Visual barrel elevation at `maxRangeM`, deg (linear with range; not a firing table). */
+  readonly maxElevationDeg: number;
+  /** A mount fires only once trained within this error, deg. */
+  readonly aimToleranceDeg: number;
+  /** Seconds between shots of one mount, plus up to `reloadJitterS`. */
+  readonly reloadS: number;
+  readonly reloadJitterS: number;
+  /** Per-mount offset of the first shot so mounts do not fire in lockstep, s. */
+  readonly staggerS: number;
+  /** Visible training time after the battery engages before anyone may fire, s. */
+  readonly firstShotDelayS: number;
+  readonly minRangeM: number;
+  readonly maxRangeM: number;
+  /** Mean shell speed used only for the flight time, m/s. */
+  readonly shellSpeedMps: number;
+  readonly minFlightS: number;
+  readonly maxFlightS: number;
+  /** Visual arc apex per second squared of flight, m/s^2. */
+  readonly arcApexPerS2: number;
+  /** Dispersion radius = (base + range * perM) * bracketing factor, m. */
+  readonly dispersionBaseM: number;
+  readonly dispersionPerM: number;
+  /** Elongation of the dispersion along the line of fire (shots fall long/short). */
+  readonly rangeSpreadFactor: number;
+  readonly lateralSpreadFactor: number;
+  /** Each shot at the same target multiplies the dispersion by this (bracketing). */
+  readonly bracketDecay: number;
+  readonly minBracketFactor: number;
+  /** A target estimate jumping farther than this restarts bracketing, m. */
+  readonly retargetResetM: number;
+  /** Minimum visual perception signal needed to lay guns on a contact. */
+  readonly minVisualSignal: number;
+  /** Deepest keel depth at which shells can strike the submarine (casing/tower exposed), m. */
+  readonly maxHittableKeelDepthM: number;
+  /** Arcade submarine hit box (half length/beam) plus margin, m. */
+  readonly submarineHalfLengthM: number;
+  readonly submarineHalfBeamM: number;
+  readonly hitMarginM: number;
+  /** Hull integrity removed by one shell hit on the surfaced submarine. */
+  readonly hullHitDamage: number;
+  /** A torpedo hit within this distance (along the hull) disables a mount, m. */
+  readonly mountDisableRadiusM: number;
+  /** Seconds artillery events stay in the snapshot (renderers must never miss one). */
+  readonly eventRetentionS: number;
+  readonly maxShells: number;
+  readonly maxEvents: number;
+}
+
+export const DEFAULT_NAVAL_ARTILLERY_CONFIG: NavalArtilleryConfig = Object.freeze({
+  seed: 1939,
+  trainRateDegPerS: 9,
+  elevationRateDegPerS: 7,
+  maxElevationDeg: 24,
+  aimToleranceDeg: 1.5,
+  reloadS: 7,
+  reloadJitterS: 1.6,
+  staggerS: 1.3,
+  firstShotDelayS: 4,
+  minRangeM: 150,
+  maxRangeM: 3000,
+  shellSpeedMps: 380,
+  minFlightS: 0.9,
+  maxFlightS: 7,
+  arcApexPerS2: 1.3,
+  dispersionBaseM: 14,
+  dispersionPerM: 0.035,
+  rangeSpreadFactor: 1.5,
+  lateralSpreadFactor: 0.6,
+  bracketDecay: 0.82,
+  minBracketFactor: 0.4,
+  retargetResetM: 160,
+  minVisualSignal: 0.12,
+  maxHittableKeelDepthM: 6.5,
+  submarineHalfLengthM: 33.5,
+  submarineHalfBeamM: 3.1,
+  hitMarginM: 0.8,
+  hullHitDamage: 0.075,
+  mountDisableRadiusM: 6,
+  eventRetentionS: 8,
+  maxShells: 32,
+  maxEvents: 64,
 });
 
 /** Gameplay domain events kept in `SimulationSnapshot.gameplayEvents` (newest last). */

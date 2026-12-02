@@ -13,7 +13,7 @@ export type SubmarineClassId = 'typeVIIC';
 
 export type StructuralStressLevel = 'none' | 'warning' | 'dangerous' | 'critical' | 'imploded';
 
-export type SubmarineLossCause = 'pressureHullFailure' | 'seabedImpact';
+export type SubmarineLossCause = 'pressureHullFailure' | 'seabedImpact' | 'gunfire';
 
 /** Physical constants for hydrostatic pressure calculations (SI units). */
 export interface PressurePhysicsConfig {
@@ -485,6 +485,33 @@ export function stepPressure(
     imploded: false,
     implosion: null,
   };
+}
+
+/**
+ * Applies discrete external structural damage (e.g. a shell hit) outside the per-tick pressure
+ * step. Integrity never heals; reaching zero latches the loss with `cause`. Lower integrity also
+ * lowers the effective safe and collapse depths in later `stepPressure` calls.
+ */
+export function applyExternalHullDamage(
+  prev: SubmarinePressureState,
+  damage: number,
+  cause: SubmarineLossCause,
+  timeS: number,
+  depthM: number,
+  positionM: Vec2,
+): SubmarinePressureState {
+  if (prev.imploded || !(damage > 0)) return prev;
+  const hullIntegrity = clamp(prev.hullIntegrity - damage, 0, 1);
+  if (hullIntegrity > 0) return { ...prev, hullIntegrity };
+  return createImplodedState(
+    prev,
+    prev.externalPressurePa,
+    prev.pressureDifferentialPa,
+    timeS,
+    depthM,
+    positionM,
+    cause,
+  );
 }
 
 function createImplodedState(

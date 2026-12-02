@@ -10,12 +10,14 @@ import {
   type LightingPreset,
 } from '../core/visualSettings.ts';
 import { DEFAULT_BATHYMETRY_CONFIG, type BathymetryConfig } from '../simulation/bathymetry.ts';
+import { SUBMARINE_TARGET_ID, type ArtilleryEvent } from '../simulation/navalArtillery.ts';
 import type { SimulationSnapshot, TorpedoDoorState } from '../simulation/types.ts';
 import { CameraRig, type CameraMode } from './cameraRig.ts';
 import { createPose, interpolatePose } from './coordinates.ts';
 import { Environment } from './environment.ts';
 import { ImplosionEffects } from './implosionFx.ts';
 import { getLightingConfig } from './lighting.ts';
+import { ArtilleryEffects } from './naval/artilleryFx.ts';
 import { NavalEffects, type NavalAmbience, type NavalSoundSink } from './naval/navalEffects.ts';
 import { NavalSandbox } from './naval/navalSandbox.ts';
 import type { SinkingPhase } from './naval/sinkingController.ts';
@@ -119,6 +121,7 @@ export class GameRenderer implements Disposable {
   readonly #depthLight = createDepthLightSample();
   #cameraDepthM = 0;
   readonly #naval: NavalEffects;
+  readonly #artillery: ArtilleryEffects;
   readonly #fleet: NavalFleetRenderer;
   readonly #torpedoes: TorpedoRenderer;
   readonly #tubes: TorpedoTubeController;
@@ -185,6 +188,7 @@ export class GameRenderer implements Disposable {
     this.#underwaterPass.syncFromOptics(this.#ocean.optics, lighting, this.#ocean.opticalConfig);
     this.#implosionFx = new ImplosionEffects(scene, profile, lighting);
     this.#naval = new NavalEffects(scene, this.#ocean, profile, lighting);
+    this.#artillery = new ArtilleryEffects(scene, this.#naval, profile, lighting);
     this.#fleet = new NavalFleetRenderer(
       scene,
       profile,
@@ -204,6 +208,7 @@ export class GameRenderer implements Disposable {
     this.#tubes = new TorpedoTubeController(options.torpedoTubeConfig);
     this.#cameraRig = new CameraRig(scene, this.#submarine.mesh, {
       attachControls: options.attachCameraControls,
+      uboat: this.#submarine,
     });
     this.#periscopeOptics = new PeriscopeOpticsPass(this.#cameraRig.station.camera, {
       quality: this.#quality,
@@ -275,6 +280,11 @@ export class GameRenderer implements Disposable {
     return this.#naval.ambience;
   }
 
+  /** Naval gunfire presentation (diagnostics and tests). */
+  get artilleryEffects(): ArtilleryEffects {
+    return this.#artillery;
+  }
+
   /** Live naval explosions (diagnostics and tests). */
   get navalExplosions(): number {
     return this.#naval.activeExplosions;
@@ -326,6 +336,7 @@ export class GameRenderer implements Disposable {
   /** Hands this frame's naval sound cues (world positions) to `sink`. */
   drainNavalSounds(sink: NavalSoundSink): void {
     this.#naval.drainSounds(sink);
+    this.#artillery.drainSounds(sink);
   }
 
   readonly #onTorpedoLaunched = (tube: TorpedoTubeIndex): void => {
@@ -426,6 +437,89 @@ export class GameRenderer implements Disposable {
     this.#cameraRig.station.setRelativeBearing(relativeDeg);
   }
 
+  /** True while the Deck Gun station is using the elevating optical sight (2.5x / 5x). */
+  get deckGunOpticalView(): boolean {
+    return this.#cameraRig.deckGun?.opticalView ?? false;
+  }
+
+  /** Current Deck Gun sight magnification (1x normal view, 2.5x / 5x optical sight). */
+  get deckGunMagnification(): number {
+    return this.#cameraRig.deckGun?.magnification ?? 1;
+  }
+
+  /** Current Deck Gun vertical field of view, radians. */
+  get deckGunFovRad(): number {
+    return this.#cameraRig.deckGun?.fovRad ?? 0;
+  }
+
+  /** Actual barrel bore on screen in NDC (NaN when off-view); the view itself shows the order. */
+  get deckGunBoreNdcX(): number {
+    return this.#cameraRig.deckGun?.boreNdcX ?? Number.NaN;
+  }
+
+  get deckGunBoreNdcY(): number {
+    return this.#cameraRig.deckGun?.boreNdcY ?? Number.NaN;
+  }
+
+  /** True while the mouse is captured for deck-gun aiming. */
+  get deckGunPointerLocked(): boolean {
+    return this.#cameraRig.deckGun?.pointerLocked ?? false;
+  }
+
+  cycleDeckGunZoom(): void {
+    this.#cameraRig.deckGun?.cycleZoom();
+  }
+
+  toggleDeckGunOptics(): void {
+    this.#cameraRig.deckGun?.toggleOpticalView();
+  }
+
+  consumeDeckGunAim(): { readonly azimuthDeg: number; readonly elevationDeg: number } | null {
+    return this.#cameraRig.deckGun?.consumeAimUpdate() ?? null;
+  }
+
+  consumeDeckGunFire(): boolean {
+    return this.#cameraRig.deckGun?.consumeFireRequested() ?? false;
+  }
+
+  setDeckGunDesiredAim(azimuthDeg: number, elevationDeg: number): void {
+    this.#cameraRig.deckGun?.setDesiredAim(azimuthDeg, elevationDeg);
+  }
+
+  seedDeckGunCameraAim(azimuthDeg: number, elevationDeg: number): void {
+    this.#cameraRig.deckGun?.activate(azimuthDeg, elevationDeg);
+  }
+
+  getDeckGunMuzzleWorld(outPos: Vector3, outDir: Vector3): boolean {
+    return this.#submarine.getDeckGunMuzzleWorld(outPos, outDir);
+  }
+
+  readonly #resolveMuzzle = (
+    shipId: string,
+    mountId: string,
+    outPos: Vector3,
+    outDir: Vector3,
+  ): boolean => {
+    if (shipId === SUBMARINE_TARGET_ID) {
+      return this.#submarine.getDeckGunMuzzleWorld(outPos, outDir);
+    }
+    return this.#fleet.muzzleOf(shipId, mountId, outPos, outDir);
+  };
+
+  readonly #onShipShellHit = (ev: ArtilleryEvent): void => {
+    if (!ev.targetId || ev.damageZone === undefined) return;
+    const power = (ev.caliberMm ?? 88) / 88;
+    this.#fleet.notifyShellImpact(
+      ev.targetId,
+      ev.localX ?? 0,
+      ev.localY ?? 2,
+      ev.localZ ?? 0,
+      ev.damageZone,
+      Boolean(ev.fireIgnited),
+      power,
+    );
+  };
+
   setQuality(quality: GraphicsQuality): void {
     if (this.#disposed || this.#quality === quality) return;
     this.#quality = quality;
@@ -444,6 +538,7 @@ export class GameRenderer implements Disposable {
     this.#underwaterParticles.setQuality(profile);
     this.#implosionFx.setQuality(profile);
     this.#naval.setQuality(profile);
+    this.#artillery.setQuality(profile);
     this.#fleet.setQuality(profile);
     this.#torpedoes.setQuality(profile);
   }
@@ -462,6 +557,7 @@ export class GameRenderer implements Disposable {
     this.#underwaterParticles.applyLighting(lighting);
     this.#implosionFx.applyLighting(lighting);
     this.#naval.applyLighting(lighting);
+    this.#artillery.applyLighting(lighting);
     this.#fleet.applyLighting(lighting);
     this.#torpedoes.applyLighting(lighting);
   }
@@ -517,12 +613,23 @@ export class GameRenderer implements Disposable {
 
     // 2. Update submarine pose, implosion deformation & independent tube meshes first so follow camera stays locked.
     const pressure = current.submarine.pressure;
-    if (pressure?.imploded && !this.#implosionFx.triggered) {
+    // A boat lost to shellfire founders; only a pressure or seabed failure implodes.
+    if (
+      pressure?.imploded &&
+      pressure.implosion?.cause !== 'gunfire' &&
+      !this.#implosionFx.triggered
+    ) {
       this.#implosionFx.trigger(pose.x, -pose.depthM + 2.4, pose.z, pose.headingRad);
     }
     this.#implosionFx.update(pose.x, -pose.depthM + 2.4, pose.z, simDt);
     this.#submarine.setImplosionDeformation(this.#implosionFx.collapseDeformation);
     this.#submarine.update(pose, timeS, simDt, this.#cameraRig.activePosition, this.#tubes.tubes);
+    this.#submarine.applyDeckGun(
+      current.submarine.deckGun,
+      timeS,
+      previous.submarine.deckGun,
+      alpha,
+    );
 
     // Subtle structural stress camera vibration (warning -> critical); stops after implosion.
     const stressVib =
@@ -601,6 +708,22 @@ export class GameRenderer implements Disposable {
 
     // 6. Update naval surface entities, active torpedoes, underwater launch FX and impact VFX.
     this.#fleet.update(current.ships, timeS, simDt, previous.ships, alpha, camPos);
+    this.#fleet.updateArtillery(current.artillery, timeS);
+    this.#artillery.update(
+      current.artilleryEvents,
+      current.shells,
+      timeS,
+      simDt,
+      camPos,
+      this.#resolveMuzzle,
+      current.ballisticShells,
+      alpha,
+      this.#onShipShellHit,
+    );
+    const deckKick = this.#artillery.consumeDeckGunKick();
+    if (deckKick > 0 && !current.paused) {
+      this.#cameraRig.deckGun?.addRecoilKick(deckKick);
+    }
     this.#torpedoes.update(
       previous.torpedoes,
       current.torpedoes,
@@ -652,7 +775,10 @@ export class GameRenderer implements Disposable {
 
     // Explosions, splashes, smoke, fire, bubbles and foam for everything updated above.
     this.#naval.update(timeS, simDt, camPos);
-    const shock = this.#naval.consumeShockImpulse() + this.#implosionFx.consumeShockImpulse();
+    const shock =
+      this.#naval.consumeShockImpulse() +
+      this.#implosionFx.consumeShockImpulse() +
+      this.#artillery.consumeShockImpulse();
     if (shock > 0.01 && !current.paused) this.#cameraRig.addBlastShake(shock);
 
     const listener = this.#listener;
@@ -692,6 +818,7 @@ export class GameRenderer implements Disposable {
     this.#diveEffects.dispose();
     this.#torpedoes.dispose();
     this.#fleet.dispose();
+    this.#artillery.dispose();
     this.#naval.dispose();
     this.#seabed.dispose();
     this.#ocean.dispose();

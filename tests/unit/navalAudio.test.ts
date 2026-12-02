@@ -3,6 +3,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   NAVAL_AUDIO,
+  NAVAL_GUNFIRE_AUDIO_CUES,
+  NAVAL_GUNFIRE_PERSPECTIVE_MIX,
   NAVAL_IMPACT_AUDIO_CUES,
   NAVAL_IMPACT_PERSPECTIVE_MIX,
   TORPEDO_AUDIO_CUES,
@@ -424,5 +426,75 @@ describe('GameAudio naval cues', () => {
     );
     expect(uwRumbleCut).toBeLessThan(airRumbleCut);
     expect(airRumbleGain).toBeGreaterThan(0);
+  });
+});
+
+describe('GameAudio naval gunfire clip', () => {
+  /** Serves only URLs matching `pattern` (200 + bytes); everything else 404s. */
+  function servingRequest(pattern: RegExp) {
+    return class extends EventTarget {
+      responseType = '';
+      status = 404;
+      response: ArrayBuffer | null = null;
+      #url = '';
+      open(_method: string, url: string): void {
+        this.#url = url;
+      }
+      send(): void {
+        if (pattern.test(this.#url)) {
+          this.status = 200;
+          this.response = new ArrayBuffer(8);
+        }
+        this.dispatchEvent(new Event('load'));
+      }
+      abort(): void {}
+    };
+  }
+
+  async function start(pattern: RegExp): Promise<{ audio: GameAudio; context: FakeContext }> {
+    window.localStorage.clear();
+    const context = new FakeContext();
+    vi.stubGlobal(
+      'AudioContext',
+      vi.fn<() => FakeContext>(function () {
+        return context;
+      }),
+    );
+    vi.stubGlobal('XMLHttpRequest', servingRequest(pattern));
+    const audio = new GameAudio(window);
+    audio.beginSession(surfaced, DEFAULT_SUBMARINE_CONFIG);
+    window.dispatchEvent(new Event('pointerup'));
+    await settle();
+    return { audio, context };
+  }
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('registers the recorded gun report under sfx/gunfire', () => {
+    expect(NAVAL_GUNFIRE_AUDIO_CUES.gunReport).toMatch(/^sfx\/gunfire\/[\w-]+\.mp3$/);
+  });
+
+  it('plays the recorded gun report alone when it is loaded', async () => {
+    const { audio, context } = await start(/\.mp3$/);
+    audio.setListenerPose(0, 2, 0, 1, 0, 0);
+    const before = context.sources.length;
+    audio.playNaval('gunFire', 300, 6, 0, 1);
+    expect(context.sources.length - before).toBe(1);
+    audio.dispose();
+  });
+
+  it('falls back to the layered impact clips when the recording is missing', async () => {
+    const { audio, context } = await start(/sfx\/impact\//);
+    audio.setListenerPose(0, 2, 0, 1, 0, 0);
+    const before = context.sources.length;
+    audio.playNaval('gunFire', 300, 6, 0, 1);
+    expect(context.sources.length - before).toBe(2);
+    // Heard from inside the hull the report is muffled.
+    audio.setListenerPerspective('interior');
+    audio.playNaval('gunFire', 600, 6, 0, 1);
+    expect(context.filters.at(-1)!.frequency.value).toBeLessThanOrEqual(
+      NAVAL_GUNFIRE_PERSPECTIVE_MIX.interior.cutoffHz,
+    );
+    audio.dispose();
   });
 });

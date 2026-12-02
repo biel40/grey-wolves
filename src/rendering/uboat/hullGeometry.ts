@@ -107,8 +107,13 @@ function segmentBounds(z: number): {
   const h = saddleHalfHeight(st);
   const yN0 = DRAINAGE_AREA.bottomY;
   const yN1 = Math.min(DRAINAGE_AREA.topY, yD - 0.12);
-  const yJ1 = clamp(SADDLE_TANK.centreY - h, yK + 0.05, yN0 - 0.6);
-  const yJ2 = clamp(SADDLE_TANK.centreY + h, yJ1 + 0.05, yN0 - 0.02);
+  // Beyond the saddle tanks the seams only split tessellation bands: keep them where the
+  // bow shutters and stern fittings expect dense rows (lower band down to -2.4 m).
+  const k = Math.sqrt(st.saddle);
+  const lowSeam = SADDLE_TANK.centreY - h;
+  const highSeam = SADDLE_TANK.centreY + h;
+  const yJ1 = clamp(-2.41 + (lowSeam + 2.41) * k, yK + 0.05, yN0 - 0.6);
+  const yJ2 = clamp(-0.49 + (highSeam + 0.49) * k, yJ1 + 0.05, yN0 - 0.02);
   return { yK, yJ1, yJ2, yN0, yN1, yD };
 }
 

@@ -3,7 +3,8 @@
 Canonical configuration for the playable boat, its sources, and what is still uncertain. The
 values in code live in `src/rendering/uboat/typeVIIC.ts`. Status: research done; the model
 generator, PBR materials and Web Worker texture loader are **wired into the renderer**
-(see [PROJECT_STATE](PROJECT_STATE.md)). Visual photo comparison is pending owner browser review.
+(see [PROJECT_STATE](PROJECT_STATE.md)). The dev-only studio (`npm run dev`, then `/?uboatstudio`;
+keys 1-9, 0, -, = pick a view) shows fixed orthographic and 3/4 views for reference comparison.
 
 ## Canonical boat and date
 
@@ -44,18 +45,24 @@ forward tubes, one aft tube and outer doors swinging on a vertical axis towards 
 The game uses that layout and vertical-axis motion for the exterior shutters. Their outlines,
 hinge placement and travel are approximations fitted to the procedural hull.
 
-- Station-by-station hull lines (keel, sheer, deck width, saddle-tank extent), tower plan
-  shape, and the positions of the gun, hatches, bollards, KDB, planes, rudders and propellers.
-  These are proportioned from photographs, not from a lines plan.
+- Hull lines are fitted to the public-domain US Navy (DTMB) Type VIIC schematic on Wikimedia
+  Commons (`Type_VIIC_U-boat_schematic_drawing.png`): plan half-breadths of the body and saddle
+  tanks (`BODY_HALF_WIDTH_TABLE`, `SADDLE_WIDTH_TABLE`), aft keel rise, stem profile
+  (`rakeShift`), deck gun about 3 m ahead of the bridge, Wintergarten centre, and stern gear
+  stations. The scale was read off the drawing by hand (about ±0.1 m). It is a generic VIIC,
+  so U 96 specifics still come from photographs.
+- Saddle tanks run from about z -15.8 to +16.6 m, from the pressure-hull crown down to its
+  centreline, with a gradual taper at both ends.
+- Tower plan shape, hatches, bollards and the KDB are proportioned from photographs.
 - The exact z positions of the vent groups. The counts are sourced; their stations are estimated.
 - The medium vents above the drainage area use the U 93/U 94 pattern (T16/B10, paired); U 96 is
   not listed.
 - The D/F loop sits to starboard. This comes from general VIIC references, not a U 96 photo.
 - Bow form, compared against U 995 photographs (a VIIC/41, used only for the bow lines, not
-  its late-war fittings): convex raked stem that rounds back into the sheer (`BOW_STEM_CURVE`,
+  its late-war fittings): stem profile from the schematic (near-vertical top, convex forefoot;
   LOA unchanged), rounded ~0.1 m stem bar, widest bow breadth carried high with full rounded
-  casing shoulders instead of a tumblehome wedge. Proportions are estimated, not from a lines plan.
-- Turm 0 front rakes back ~0.5 m from casing to rim with slight tumblehome and a base flare
+  casing shoulders instead of a tumblehome wedge. Casing shoulders are estimated from photos.
+- Turm 0 front rakes back ~0.75 m from casing to rim with slight tumblehome and a base flare
   (estimated from U 96 photographs).
 - The anchor is on the starboard side, as in the owner's reference image, stowed in a dark
   hawse pocket and laid flush along the curved bow plating.
@@ -64,14 +71,21 @@ hinge placement and travel are approximations fitted to the procedural hull.
 
 ## Deliberate omissions
 
-- The laughing sawfish emblem (added after the 3rd patrol) is left out because its colour is
-  unresolved; sources cite red, blue, green and black.
+- No camouflage. The Atlantic splinter scheme tried earlier has no support in U 96 photographs,
+  the museum model or the box art.
+
+## Disputed, chosen
+
+- Laughing sawfish emblem (carried from the 4th patrol): painted on both tower sides in green
+  with a dark outline and white teeth, following the owner's museum reference. Other sources cite
+  red, blue or black; the colours are `PAINT.sawfish*` in `typeVIIC.ts`.
 - The war ensign is not modelled; the flagstaff is empty.
 - The exhaust shroud (style 3), which U 96 received "at some stage", has no date, so it is left out.
 
 ## Sources
 
 - uboat.net: Type VIIC, Type VIIC/41, U 96, U 995 pages.
+- Wikimedia Commons: Type VIIC U-boat schematic drawing (US Navy, public domain).
 - Wikipedia: Type VII submarine, German submarine U-96 (1940), 8.8 cm SK C/35, 2 cm Flak 30.
 - naval-encyclopedia.com: Type VIIC class.
 - Accurate Model Parts (hosted on uboatarchive.net, Modeling section): Type VII U-Boat

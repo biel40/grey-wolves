@@ -3,12 +3,15 @@ import type { SubmarineConfig } from '../simulation/config.ts';
 import { isSubmergedPhase, reserveImmersion } from '../simulation/diving.ts';
 import { clamp } from '../simulation/math.ts';
 import type { DiveState, SimulationSnapshot } from '../simulation/types.ts';
+import { ARTILLERY_AUDIO_LAYERS, isArtillerySoundKind } from './artilleryAudio.ts';
 import {
   AUDIO_CUES,
   AUDIO_MIX,
   AUDIO_STORAGE_KEY,
   DEFAULT_AUDIO_SETTINGS,
   NAVAL_AUDIO,
+  NAVAL_GUNFIRE_AUDIO_CUES,
+  NAVAL_GUNFIRE_PERSPECTIVE_MIX,
   NAVAL_IMPACT_AUDIO_CUES,
   NAVAL_IMPACT_PERSPECTIVE_MIX,
   PRESSURE_AUDIO_CONFIG,
@@ -24,6 +27,7 @@ import {
   type AudioCue,
   type AudioPerspective,
   type AudioSettings,
+  type NavalGunfireAudioClip,
   type NavalImpactAudioCue,
   type NavalSound,
   type SubmarineLoop,
@@ -138,8 +142,8 @@ export class GameAudio implements Disposable {
   readonly #loads = new Map<AudioCue, ClipLoad>();
   readonly #torpedoLoads = new Map<TorpedoAudioCue, ClipLoad>();
   readonly #torpedoBuffers = new Map<TorpedoAudioCue, AudioBuffer>();
-  readonly #impactLoads = new Map<NavalImpactAudioCue, ClipLoad>();
-  readonly #impactBuffers = new Map<NavalImpactAudioCue, AudioBuffer>();
+  readonly #impactLoads = new Map<RecordedNavalClip, ClipLoad>();
+  readonly #impactBuffers = new Map<RecordedNavalClip, AudioBuffer>();
   readonly #navalLastCue = new Map<NavalSound, { t: number; x: number; z: number }>();
   readonly #tubeMoveVoices = new Map<number, Voice>();
   readonly #submarineTubeVoices = new Map<number, Set<Voice>>();
@@ -287,7 +291,16 @@ export class GameAudio implements Disposable {
       if (pressure?.imploded) {
         if (!this.#implosionPlayed) {
           this.#implosionPlayed = true;
-          this.playNaval('hullImplosion', sub.positionM.x, -sub.depthM + 2.4, sub.positionM.z, 1.4);
+          // Shellfire losses already sounded their final hit; only a collapse implodes.
+          if (pressure.implosion?.cause !== 'gunfire') {
+            this.playNaval(
+              'hullImplosion',
+              sub.positionM.x,
+              -sub.depthM + 2.4,
+              sub.positionM.z,
+              1.4,
+            );
+          }
         }
       }
 
@@ -749,6 +762,37 @@ export class GameAudio implements Disposable {
         this.#playSpatial(context, buffer, x, y, z, level, cue.refDistanceM, delayS, rate);
       return;
     }
+    if (isArtillerySoundKind(kind)) {
+      const shape = NAVAL_GUNFIRE_PERSPECTIVE_MIX[this.#perspective];
+      const ceilingHz = Math.min(shape.cutoffHz, navalAbsorptionHz(distance));
+      const layers = ARTILLERY_AUDIO_LAYERS[kind];
+      const lookup = (layer: (typeof layers)[number]): AudioBuffer | undefined =>
+        layer.bank === 'torpedo'
+          ? this.#torpedoBuffers.get(layer.clip as TorpedoAudioCue)
+          : this.#impactBuffers.get(layer.clip as NavalImpactAudioCue | NavalGunfireAudioClip);
+      const primaryLoaded = layers.some((l) => !l.fallback && lookup(l) !== undefined);
+      for (const layer of layers) {
+        if (Boolean(layer.fallback) === primaryLoaded) continue;
+        const buffer = lookup(layer);
+        if (!buffer) continue;
+        const [lo, hi] = layer.rate;
+        this.#playSpatial(
+          context,
+          buffer,
+          x,
+          y,
+          z,
+          level * layer.gain * shape.gain,
+          layer.refDistanceM ?? cue.refDistanceM,
+          delayS,
+          lo + (hi - lo) * this.#nextVariation(),
+          false,
+          true,
+          Math.min(layer.cutoffHz, ceilingHz),
+        );
+      }
+      return;
+    }
     if (kind === 'hullImplosion' || kind === 'seabedImpact') {
       const buffer =
         kind === 'hullImplosion'
@@ -1102,18 +1146,19 @@ export class GameAudio implements Disposable {
     }
   }
 
-  /** Preloads and decodes all 6 recorded torpedo impact clips once per AudioContext. */
+  /** Preloads and decodes the recorded impact and gunfire clips once per AudioContext. */
   #preloadImpactAudio(context: AudioContext): void {
-    const cues = Object.keys(NAVAL_IMPACT_AUDIO_CUES) as NavalImpactAudioCue[];
+    const files: Readonly<Record<RecordedNavalClip, string>> = {
+      ...NAVAL_IMPACT_AUDIO_CUES,
+      ...NAVAL_GUNFIRE_AUDIO_CUES,
+    };
+    const cues = Object.keys(files) as RecordedNavalClip[];
     for (let i = 0; i < cues.length; i++) {
       const cue = cues[i]!;
       if (this.#impactBuffers.has(cue) || this.#impactLoads.has(cue)) continue;
       const request = new XMLHttpRequest();
       const buffer = new Promise<AudioBuffer | null>((resolve) => {
-        request.open(
-          'GET',
-          `${import.meta.env.BASE_URL}assets/audio/${NAVAL_IMPACT_AUDIO_CUES[cue]}`,
-        );
+        request.open('GET', `${import.meta.env.BASE_URL}assets/audio/${files[cue]}`);
         request.responseType = 'arraybuffer';
         request.timeout = 15_000;
         request.addEventListener(
@@ -1511,6 +1556,9 @@ export class GameAudio implements Disposable {
     clip?.request.abort();
   }
 }
+
+/** Recorded clips decoded into `#impactBuffers`. */
+type RecordedNavalClip = NavalImpactAudioCue | NavalGunfireAudioClip;
 
 function isImpactAudioCue(kind: NavalSound): kind is NavalImpactAudioCue {
   return kind in NAVAL_IMPACT_AUDIO_CUES;

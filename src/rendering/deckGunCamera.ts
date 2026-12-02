@@ -1,0 +1,457 @@
+import { FreeCamera } from '@babylonjs/core/Cameras/freeCamera';
+import { Vector3 } from '@babylonjs/core/Maths/math.vector';
+import type { Scene } from '@babylonjs/core/scene';
+import type { ActionSource } from '../core/input/actions.ts';
+import { DisposableBag, type Disposable } from '../core/lifecycle.ts';
+import {
+  DEFAULT_DECK_GUN_CONFIG,
+  type ArtilleryMountConfig,
+} from '../simulation/artilleryMount.ts';
+import { clamp } from '../simulation/math.ts';
+import { magnifiedFov } from './stationCamera.ts';
+import type { Uboat } from './uboat/uboat.ts';
+
+/** Configurable feel and optics parameters for the Type VIIC 8.8 cm Deck Gun station. */
+export interface DeckGunCameraConfig {
+  /** Base vertical FOV in normal (1x) gunner view, radians. */
+  readonly baseFovRad: number;
+  /** Optical sight magnification steps (index 0 = 1x normal gunner view). */
+  readonly zoomLevels: readonly number[];
+  /** Mouse sensitivity at 1x magnification, degrees per CSS pixel (divided by magnification). */
+  readonly mouseDegPerPx: number;
+  /** Keyboard fine-lay rate at 1x magnification, deg/s (divided by sqrt(magnification)). */
+  readonly keyRateDegPerS: number;
+  /** Fraction of submarine hull roll inherited by the gunner camera up vector (0 = level, 1 = rigid). */
+  readonly rollCoupling: number;
+  /** Brief vertical camera kick on firing, radians. */
+  readonly recoilKickRad: number;
+  /** Recoil kick decay time constant, s. */
+  readonly recoilKickDecayS: number;
+  /** Near clip in the gunner view, m. */
+  readonly normalNearClipM: number;
+  /** Near clip in the optical sight, m: past the muzzle so the gun's own parts never fill the glass. */
+  readonly opticalNearClipM: number;
+  /** Cursor travel (px) below which a press-release without pointer lock counts as a click. */
+  readonly clickSlopPx: number;
+}
+
+export const DEFAULT_DECK_GUN_CAMERA_CONFIG: DeckGunCameraConfig = Object.freeze({
+  baseFovRad: 0.86,
+  zoomLevels: Object.freeze([1, 2.5, 5]),
+  mouseDegPerPx: 0.1,
+  keyRateDegPerS: 20,
+  rollCoupling: 0.82,
+  recoilKickRad: 0.022,
+  recoilKickDecayS: 0.18,
+  normalNearClipM: 0.12,
+  opticalNearClipM: 3.8,
+  clickSlopPx: 6,
+});
+
+const WORLD_UP = new Vector3(0, 1, 0);
+
+/**
+ * Deck Gun station camera controller.
+ *
+ * The eye rides the articulated `Uboat` 8.8 cm SK C/35 gun (gunner position or the elevating
+ * Zielfernrohr) and looks along the *ordered* lay, so the view answers the mouse immediately;
+ * the barrel then slews at its finite rate and its actual bore is reported in NDC for the HUD.
+ * Mouse aiming uses pointer lock (first click captures, `Esc` releases); without it, dragging
+ * aims and a still click fires. Never mutates simulation state directly.
+ */
+export class DeckGunCamera implements Disposable {
+  readonly camera: FreeCamera;
+  readonly #uboat: Uboat;
+  readonly #config: DeckGunCameraConfig;
+  readonly #mountConfig: ArtilleryMountConfig;
+  readonly #bag = new DisposableBag();
+  readonly #pos = new Vector3();
+  readonly #fwd = new Vector3();
+  readonly #up = new Vector3();
+  readonly #bore = new Vector3();
+  readonly #dir = new Vector3();
+  readonly #right = new Vector3();
+  readonly #camUp = new Vector3();
+  readonly #target = new Vector3();
+  #active = false;
+  #zoomIndex = 0;
+  #desiredAzimuthDeg = 0;
+  #desiredElevationDeg = 2;
+  #aimDirty = false;
+  #fireRequested = false;
+  #pointerLocked = false;
+  #lockUnavailable = false;
+  #dragPointer: number | null = null;
+  #dragX = 0;
+  #dragY = 0;
+  #dragTravelPx = 0;
+  #dragFiresOnRelease = false;
+  #recoilKick = 0;
+  #boreNdcX = Number.NaN;
+  #boreNdcY = Number.NaN;
+  #canvas: HTMLCanvasElement | null = null;
+
+  constructor(
+    scene: Scene,
+    uboat: Uboat,
+    attachControls: boolean,
+    config: DeckGunCameraConfig = DEFAULT_DECK_GUN_CAMERA_CONFIG,
+    mountConfig: ArtilleryMountConfig = DEFAULT_DECK_GUN_CONFIG,
+  ) {
+    this.#uboat = uboat;
+    this.#config = config;
+    this.#mountConfig = mountConfig;
+
+    const camera = new FreeCamera('deckGunCamera', new Vector3(0, 4, 10), scene, false);
+    camera.inputs.clear();
+    camera.minZ = config.normalNearClipM;
+    camera.maxZ = 12000;
+    camera.fov = config.baseFovRad;
+    this.camera = camera;
+
+    const canvas = scene.getEngine().getRenderingCanvas();
+    this.#canvas = canvas;
+    if (attachControls && canvas) this.#bindPointer(canvas);
+  }
+
+  get active(): boolean {
+    return this.#active;
+  }
+
+  get opticalView(): boolean {
+    return this.#zoomIndex > 0;
+  }
+
+  get magnification(): number {
+    return this.#config.zoomLevels[this.#zoomIndex] ?? 1;
+  }
+
+  /** Current vertical field of view, radians. */
+  get fovRad(): number {
+    return this.camera.fov;
+  }
+
+  get desiredAzimuthDeg(): number {
+    return this.#desiredAzimuthDeg;
+  }
+
+  get desiredElevationDeg(): number {
+    return this.#desiredElevationDeg;
+  }
+
+  /** True while the mouse is captured for aiming. */
+  get pointerLocked(): boolean {
+    return this.#pointerLocked;
+  }
+
+  /** Actual barrel bore in normalized device coordinates (x right, y up; NaN when off-view). */
+  get boreNdcX(): number {
+    return this.#boreNdcX;
+  }
+
+  get boreNdcY(): number {
+    return this.#boreNdcY;
+  }
+
+  /** Activates the station camera and seeds desired aim from the mount's current pose. */
+  activate(currentAzimuthDeg = 0, currentElevationDeg = 2): void {
+    this.#active = true;
+    this.#zoomIndex = 0;
+    this.#desiredAzimuthDeg = clamp(
+      currentAzimuthDeg,
+      this.#mountConfig.minAzimuthDeg,
+      this.#mountConfig.maxAzimuthDeg,
+    );
+    this.#desiredElevationDeg = clamp(
+      currentElevationDeg,
+      this.#mountConfig.minElevationDeg,
+      this.#mountConfig.maxElevationDeg,
+    );
+    this.#aimDirty = false;
+    this.#fireRequested = false;
+    this.#dragPointer = null;
+    this.#boreNdcX = Number.NaN;
+    this.#boreNdcY = Number.NaN;
+    this.#applyFov();
+  }
+
+  deactivate(): void {
+    this.#active = false;
+    this.#dragPointer = null;
+    this.#fireRequested = false;
+    this.#exitPointerLock();
+  }
+
+  /** Cycles between Normal View (1x) and Optical Sight magnifications (2.5x, 5x). */
+  cycleZoom(): void {
+    this.#zoomIndex = (this.#zoomIndex + 1) % this.#config.zoomLevels.length;
+    this.#applyFov();
+  }
+
+  /** Toggles directly between Normal Gunner View (1x) and Optical Sight (2.5x). */
+  toggleOpticalView(): void {
+    this.#zoomIndex = this.#zoomIndex === 0 ? 1 : 0;
+    this.#applyFov();
+  }
+
+  /** Applies a brief controlled upward recoil impulse when the 8.8 cm fires. */
+  addRecoilKick(scale = 1): void {
+    this.#recoilKick = Math.min(0.06, this.#recoilKick + this.#config.recoilKickRad * scale);
+  }
+
+  /** Sets desired gun aim directly (e.g. from touch controls, gamepad or tests). */
+  setDesiredAim(azimuthDeg: number, elevationDeg: number): void {
+    const az = clamp(azimuthDeg, this.#mountConfig.minAzimuthDeg, this.#mountConfig.maxAzimuthDeg);
+    const el = clamp(
+      elevationDeg,
+      this.#mountConfig.minElevationDeg,
+      this.#mountConfig.maxElevationDeg,
+    );
+    if (az !== this.#desiredAzimuthDeg || el !== this.#desiredElevationDeg) {
+      this.#desiredAzimuthDeg = az;
+      this.#desiredElevationDeg = el;
+      this.#aimDirty = true;
+    }
+  }
+
+  /** Consumes pending aim update if player moved the mouse/keys since last read. */
+  consumeAimUpdate(): { readonly azimuthDeg: number; readonly elevationDeg: number } | null {
+    if (!this.#aimDirty) return null;
+    this.#aimDirty = false;
+    return { azimuthDeg: this.#desiredAzimuthDeg, elevationDeg: this.#desiredElevationDeg };
+  }
+
+  /** Consumes a pending left-click fire request. */
+  consumeFireRequested(): boolean {
+    if (!this.#fireRequested) return false;
+    this.#fireRequested = false;
+    return true;
+  }
+
+  /** Per-frame update after `uboat.update()` and `uboat.applyDeckGun()`. Allocation-free. */
+  update(frameDtS: number, input: ActionSource | undefined, paused: boolean): void {
+    if (!this.#active) return;
+
+    const dt = Math.max(0, frameDtS);
+    if (paused) {
+      // A click while paused must never fire on resume, and the cursor belongs to the menu.
+      this.#fireRequested = false;
+      this.#dragPointer = null;
+      if (this.#pointerLocked) this.#exitPointerLock();
+    } else if (input && dt > 0) {
+      const yawDir = (input.isHeld('trainRight') ? 1 : 0) - (input.isHeld('trainLeft') ? 1 : 0);
+      const pitchDir = (input.isHeld('elevateUp') ? 1 : 0) - (input.isHeld('elevateDown') ? 1 : 0);
+      if (yawDir !== 0 || pitchDir !== 0) {
+        const rate = this.#config.keyRateDegPerS / Math.sqrt(this.magnification);
+        this.setDesiredAim(
+          this.#desiredAzimuthDeg + yawDir * rate * dt,
+          this.#desiredElevationDeg + pitchDir * rate * dt,
+        );
+      }
+    }
+
+    if (this.#recoilKick > 1e-4 && !paused && dt > 0) {
+      this.#recoilKick *= Math.exp(-dt / Math.max(0.02, this.#config.recoilKickDecayS));
+    } else if (!paused && this.#recoilKick <= 1e-4) {
+      this.#recoilKick = 0;
+    }
+
+    const optical = this.opticalView;
+    if (
+      !this.#uboat.getDeckGunCameraPose(
+        optical,
+        this.#desiredAzimuthDeg,
+        this.#desiredElevationDeg,
+        this.#pos,
+        this.#fwd,
+        this.#up,
+        this.#bore,
+      )
+    ) {
+      this.#boreNdcX = Number.NaN;
+      this.#boreNdcY = Number.NaN;
+      return;
+    }
+    this.camera.minZ = optical ? this.#config.opticalNearClipM : this.#config.normalNearClipM;
+
+    // Blend hull-rolled up with world up so waves feel vivid and physical without vertigo.
+    const rc = this.#config.rollCoupling;
+    this.camera.upVector.set(
+      this.#up.x * rc + WORLD_UP.x * (1 - rc),
+      this.#up.y * rc + WORLD_UP.y * (1 - rc),
+      this.#up.z * rc + WORLD_UP.z * (1 - rc),
+    );
+    this.camera.upVector.normalize();
+
+    // Subtle upward recoil kick along the hull up vector.
+    const kickY = this.#recoilKick;
+    this.#dir.set(
+      this.#fwd.x + this.#up.x * kickY,
+      this.#fwd.y + this.#up.y * kickY,
+      this.#fwd.z + this.#up.z * kickY,
+    );
+    this.#dir.normalize();
+    this.camera.position.copyFrom(this.#pos);
+    this.#target.set(
+      this.#pos.x + this.#dir.x * 100,
+      this.#pos.y + this.#dir.y * 100,
+      this.#pos.z + this.#dir.z * 100,
+    );
+    this.camera.setTarget(this.#target);
+    this.#projectBore();
+  }
+
+  dispose(): void {
+    this.deactivate();
+    this.#bag.dispose();
+    this.camera.dispose();
+  }
+
+  /** Projects the barrel's actual bore axis into this camera's NDC (left-handed camera basis). */
+  #projectBore(): void {
+    Vector3.CrossToRef(this.camera.upVector, this.#dir, this.#right);
+    this.#right.normalize();
+    Vector3.CrossToRef(this.#dir, this.#right, this.#camUp);
+    const depth = Vector3.Dot(this.#bore, this.#dir);
+    if (depth < 0.05) {
+      this.#boreNdcX = Number.NaN;
+      this.#boreNdcY = Number.NaN;
+      return;
+    }
+    const tanHalfV = Math.tan(this.camera.fov * 0.5);
+    const aspect = this.camera.getScene().getEngine().getAspectRatio(this.camera) || 1;
+    this.#boreNdcX = Vector3.Dot(this.#bore, this.#right) / depth / (tanHalfV * aspect);
+    this.#boreNdcY = Vector3.Dot(this.#bore, this.#camUp) / depth / tanHalfV;
+  }
+
+  #applyFov(): void {
+    this.camera.fov = magnifiedFov(this.#config.baseFovRad, this.magnification);
+  }
+
+  #applyPointerDelta(dx: number, dy: number): void {
+    const scale = this.#config.mouseDegPerPx / this.magnification;
+    this.setDesiredAim(
+      this.#desiredAzimuthDeg + dx * scale,
+      this.#desiredElevationDeg - dy * scale,
+    );
+  }
+
+  #requestPointerLock(): void {
+    const canvas = this.#canvas;
+    if (!canvas || typeof canvas.requestPointerLock !== 'function') {
+      this.#lockUnavailable = true;
+      return;
+    }
+    try {
+      const maybePromise: unknown = canvas.requestPointerLock();
+      if (
+        maybePromise !== null &&
+        typeof maybePromise === 'object' &&
+        'catch' in maybePromise &&
+        typeof (maybePromise as Promise<void>).catch === 'function'
+      ) {
+        void (maybePromise as Promise<void>).catch(() => {
+          this.#lockUnavailable = true;
+        });
+      }
+    } catch {
+      this.#lockUnavailable = true;
+    }
+  }
+
+  #exitPointerLock(): void {
+    const doc = this.#canvas?.ownerDocument;
+    if (doc && doc.pointerLockElement === this.#canvas) {
+      try {
+        doc.exitPointerLock?.();
+      } catch {
+        // Ignore environments without exitPointerLock.
+      }
+    }
+    this.#pointerLocked = false;
+  }
+
+  #bindPointer(canvas: HTMLCanvasElement): void {
+    const doc = canvas.ownerDocument;
+
+    this.#bag.listen(doc, 'pointerlockchange', () => {
+      this.#pointerLocked = doc.pointerLockElement === canvas;
+      if (this.#pointerLocked) this.#dragPointer = null;
+    });
+    this.#bag.listen(doc, 'pointerlockerror', () => {
+      this.#pointerLocked = false;
+      this.#lockUnavailable = true;
+    });
+
+    this.#bag.listen(canvas, 'contextmenu', (event: MouseEvent) => {
+      if (!this.#active) return;
+      event.preventDefault();
+    });
+
+    this.#bag.listen(canvas, 'pointerdown', (event: PointerEvent) => {
+      if (!this.#active) return;
+      if (event.button === 2) {
+        event.preventDefault();
+        this.toggleOpticalView();
+        return;
+      }
+      if (event.button !== 0) return;
+      if (this.#pointerLocked) {
+        this.#fireRequested = true;
+        return;
+      }
+      // Not captured: the press starts a drag-to-aim. With a mouse the first click captures the
+      // pointer and never fires; where capture is unavailable a still click fires on release.
+      this.#dragPointer = event.pointerId;
+      this.#dragX = event.clientX;
+      this.#dragY = event.clientY;
+      this.#dragTravelPx = 0;
+      const mouse = event.pointerType === 'mouse';
+      if (mouse && !this.#lockUnavailable) this.#requestPointerLock();
+      this.#dragFiresOnRelease = mouse && this.#lockUnavailable;
+    });
+
+    this.#bag.listen(doc, 'pointermove', (event: PointerEvent) => {
+      if (!this.#active) return;
+      if (this.#pointerLocked) {
+        this.#applyPointerDelta(event.movementX, event.movementY);
+        return;
+      }
+      if (event.pointerId !== this.#dragPointer) return;
+      const dx = event.clientX - this.#dragX;
+      const dy = event.clientY - this.#dragY;
+      this.#dragX = event.clientX;
+      this.#dragY = event.clientY;
+      this.#dragTravelPx += Math.abs(dx) + Math.abs(dy);
+      this.#applyPointerDelta(dx, dy);
+    });
+
+    const endDrag = (event: PointerEvent): void => {
+      if (event.pointerId !== this.#dragPointer) return;
+      this.#dragPointer = null;
+      if (
+        event.type === 'pointerup' &&
+        this.#active &&
+        this.#dragFiresOnRelease &&
+        this.#dragTravelPx < this.#config.clickSlopPx
+      ) {
+        this.#fireRequested = true;
+      }
+    };
+    this.#bag.listen(doc, 'pointerup', endDrag);
+    this.#bag.listen(doc, 'pointercancel', endDrag);
+
+    this.#bag.listen(
+      canvas,
+      'wheel',
+      (event: WheelEvent) => {
+        if (!this.#active) return;
+        event.preventDefault();
+        const next = this.#zoomIndex + (event.deltaY < 0 ? 1 : -1);
+        this.#zoomIndex = clamp(next, 0, this.#config.zoomLevels.length - 1);
+        this.#applyFov();
+      },
+      { passive: false },
+    );
+  }
+}

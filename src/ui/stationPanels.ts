@@ -44,6 +44,15 @@ export interface HudView {
   opticPitchDeg: number;
   magnification: number;
   binoculars: boolean;
+  deckGunOptical?: boolean;
+  deckGunMagnification?: number;
+  /** Deck gun vertical field of view, radians (calibrates the sight's range stadia). */
+  deckGunFovRad?: number;
+  /** Actual barrel bore on screen in NDC (x right, y up); NaN when off-view. */
+  deckGunBoreNdcX?: number;
+  deckGunBoreNdcY?: number;
+  /** True while the mouse is captured for aiming. */
+  deckGunPointerLocked?: boolean;
   quality: GraphicsQuality;
   stripInsetPx: number;
   timeScale: number;

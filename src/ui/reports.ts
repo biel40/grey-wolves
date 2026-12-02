@@ -1,6 +1,7 @@
 import { t as tr, type MessageKey } from '../i18n/index.ts';
 import type { SubmarineConfig } from '../simulation/config.ts';
 import { isSubmergedPhase } from '../simulation/diving.ts';
+import { SUBMARINE_TARGET_ID } from '../simulation/navalArtillery.ts';
 import type { StructuralStressLevel } from '../simulation/pressure.ts';
 import { isTorpedoDepthExceeded } from '../simulation/torpedoes.ts';
 import type { DiveState, SimulationSnapshot } from '../simulation/types.ts';
@@ -27,11 +28,20 @@ export interface ReportSettings {
   readonly settleS: number;
   /** Fraction of max depth that triggers the depth warning (hysteresis below it). */
   readonly depthWarnFraction: number;
+  /** Quiet gap after which enemy gunfire is reported again as a new bombardment, s. */
+  readonly underFireRepeatS: number;
+  /** A shell landing within this distance of the boat is reported as a near miss, m. */
+  readonly nearMissM: number;
+  /** Minimum gap between near-miss reports, s. */
+  readonly nearMissRepeatS: number;
 }
 
 export const DEFAULT_REPORT_SETTINGS: ReportSettings = Object.freeze({
   settleS: 0.6,
   depthWarnFraction: 0.75,
+  underFireRepeatS: 45,
+  nearMissM: 60,
+  nearMissRepeatS: 12,
 });
 
 type Sink = (report: Report) => void;
@@ -64,6 +74,12 @@ export class ReportGenerator {
   #lastStressLevel: StructuralStressLevel = 'none';
   #wasGrounded = false;
   readonly #seenImpacts = new Set<number>();
+  #lastArtilleryEventId = 0;
+  #lastEnemyFireS = Number.NEGATIVE_INFINITY;
+  #lastNearMissS = Number.NEGATIVE_INFINITY;
+  #lastDeckGunHitS = Number.NEGATIVE_INFINITY;
+  #reportedDeckGunEmpty = false;
+  #reportedDeckGunDestroyed = false;
 
   constructor(config: SubmarineConfig, settings: ReportSettings = DEFAULT_REPORT_SETTINGS) {
     this.#config = config;
@@ -83,6 +99,9 @@ export class ReportGenerator {
       this.#lastStressLevel = sub.pressure?.stressLevel ?? 'none';
       this.#wasGrounded = Boolean(sub.seabedContact?.grounded);
       for (const impact of snapshot.impacts) this.#seenImpacts.add(impact.id);
+      for (const ev of snapshot.artilleryEvents ?? []) {
+        this.#lastArtilleryEventId = Math.max(this.#lastArtilleryEventId, ev.id);
+      }
       return;
     }
     if (snapshot === prev || snapshot.tick === prev.tick) return;
@@ -297,6 +316,8 @@ export class ReportGenerator {
       }
     }
 
+    this.#gunfireReports(snapshot, sink);
+
     const seabed = sub.seabedContact;
     if (seabed) {
       if (seabed.grounded && !this.#wasGrounded) {
@@ -316,6 +337,94 @@ export class ReportGenerator {
         });
       }
       this.#wasGrounded = seabed.grounded;
+    }
+  }
+
+  /** Enemy gunfire and player 8.8 cm deck gun crew reports. */
+  #gunfireReports(snapshot: SimulationSnapshot, sink: Sink): void {
+    const sub = snapshot.submarine;
+    const t = snapshot.timeS;
+    const gun = sub.deckGun;
+    if (gun) {
+      if (gun.ammoRemaining <= 0 && !this.#reportedDeckGunEmpty) {
+        this.#reportedDeckGunEmpty = true;
+        sink({
+          timeS: t,
+          source: tr('source.deckGun'),
+          message: tr('report.deckGunEmpty'),
+          category: 'alert',
+        });
+      } else if (gun.ammoRemaining > 0) {
+        this.#reportedDeckGunEmpty = false;
+      }
+      if (gun.state === 'DESTROYED' && !this.#reportedDeckGunDestroyed) {
+        this.#reportedDeckGunDestroyed = true;
+        sink({
+          timeS: t,
+          source: tr('source.deckGun'),
+          message: tr('report.deckGunDestroyed'),
+          category: 'alert',
+        });
+      } else if (gun.state !== 'DESTROYED') {
+        this.#reportedDeckGunDestroyed = false;
+      }
+    }
+
+    for (const ev of snapshot.artilleryEvents ?? []) {
+      if (ev.id <= this.#lastArtilleryEventId) continue;
+      this.#lastArtilleryEventId = ev.id;
+      const isOwnDeckGun = ev.shipId === SUBMARINE_TARGET_ID;
+      if (ev.kind === 'fire') {
+        if (!isOwnDeckGun) {
+          if (t - this.#lastEnemyFireS > this.#settings.underFireRepeatS) {
+            sink({
+              timeS: t,
+              source: tr('source.bridge'),
+              message: tr('report.underFire'),
+              category: 'alert',
+            });
+          }
+          this.#lastEnemyFireS = t;
+        }
+      } else if (ev.kind === 'shipHit' && isOwnDeckGun) {
+        if (t - this.#lastDeckGunHitS >= 3.5) {
+          this.#lastDeckGunHitS = t;
+          const msgKey: MessageKey =
+            ev.damageZone === 'waterline'
+              ? 'report.deckGunHitWaterline'
+              : ev.fireIgnited
+                ? 'report.deckGunHitFire'
+                : 'report.deckGunHit';
+          sink({
+            timeS: t,
+            source: tr('source.deckGun'),
+            message: tr(msgKey),
+            category: 'event',
+          });
+        }
+      } else if (ev.kind === 'submarineHit') {
+        const integrity = Math.round((sub.pressure?.hullIntegrity ?? 0) * 100);
+        sink({
+          timeS: t,
+          source: tr('source.chief'),
+          message: tr('report.shellHit', { integrity }),
+          category: 'alert',
+        });
+      } else if (
+        ev.kind === 'waterImpact' &&
+        !isOwnDeckGun &&
+        t - this.#lastNearMissS >= this.#settings.nearMissRepeatS &&
+        Math.hypot(ev.positionM.x - sub.positionM.x, ev.positionM.z - sub.positionM.z) <=
+          this.#settings.nearMissM
+      ) {
+        this.#lastNearMissS = t;
+        sink({
+          timeS: t,
+          source: tr('source.bridge'),
+          message: tr('report.shellNearMiss'),
+          category: 'report',
+        });
+      }
     }
   }
 

@@ -1,9 +1,14 @@
+import { createArtilleryMount, setMountAim, setMountManned } from './artilleryMount.ts';
+import type { BallisticProjectileConfig } from './artilleryProjectiles.ts';
+import type { ArtilleryImpactConfig } from './artilleryImpacts.ts';
 import type { BathymetryConfig } from './bathymetry.ts';
 import {
+  DEFAULT_NAVAL_ARTILLERY_CONFIG,
   DEFAULT_NAVAL_GROUP_CONFIG,
   DEFAULT_SHIP_DAMAGE_CONFIG,
   DEFAULT_SUBMARINE_CONFIG,
   GAMEPLAY_EVENT_LOG_SIZE,
+  type NavalArtilleryConfig,
   type NavalGroupConfig,
   type SubmarineConfig,
 } from './config.ts';
@@ -17,7 +22,14 @@ import {
 import { appendGameplayEvents, detectShipFounderingEvents } from './gameplayEvents.ts';
 import { DEG_TO_RAD } from './math.ts';
 import { applyHelmCommand, getDiveState, sanitizeState, stepSubmarine } from './navigation.ts';
+import {
+  applyArtilleryControl,
+  stepNavalArtillery,
+  syncArtilleryBatteries,
+  type ArtilleryDebugCommand,
+} from './navalArtillery.ts';
 import { planNavalGroups, resolveNavalGroups, type NavalGroupState } from './navalGroups.ts';
+import { applyExternalHullDamage } from './pressure.ts';
 import {
   applyShipDebugPatch,
   applyShipHit,
@@ -66,6 +78,12 @@ export interface SimulationOptions {
   readonly wreckRetentionS?: number;
   /** Encounters activated by gameplay events (see `encounters.ts`). */
   readonly encounters?: readonly EncounterDefinition[];
+  /** Deck-gun balance (fictional, arcade). */
+  readonly artilleryConfig?: NavalArtilleryConfig;
+  /** Ballistic projectile physics tuning (gravity, wind, substeps). */
+  readonly projectileConfig?: BallisticProjectileConfig;
+  /** Localized shell damage tuning for surface ships. */
+  readonly impactConfig?: ArtilleryImpactConfig;
 }
 
 /**
@@ -83,11 +101,16 @@ export class Simulation {
   readonly #vesselFsmCallbacks: VesselFsmCallbacks | undefined;
   readonly #groupConfig: NavalGroupConfig;
   readonly #wreckRetentionS: number;
+  readonly #artilleryConfig: NavalArtilleryConfig;
+  readonly #projectileConfig: BallisticProjectileConfig | undefined;
+  readonly #impactConfig: ArtilleryImpactConfig | undefined;
   #perceptionConfig: VesselPerceptionConfig;
   #snapshot: SimulationSnapshot;
   #nextTorpedoId = 1;
   #nextImpactId = 1;
   #nextGameplayEventId = 1;
+  #nextShellId = 1;
+  #nextArtilleryEventId = 1;
 
   constructor(
     initialState: SubmarineState,
@@ -102,6 +125,9 @@ export class Simulation {
     this.#perceptionConfig = createPerceptionConfig(options?.perception);
     this.#groupConfig = options?.groupConfig ?? DEFAULT_NAVAL_GROUP_CONFIG;
     this.#wreckRetentionS = options?.wreckRetentionS ?? DEFAULT_SHIP_DAMAGE_CONFIG.wreckRetentionS;
+    this.#artilleryConfig = options?.artilleryConfig ?? DEFAULT_NAVAL_ARTILLERY_CONFIG;
+    this.#projectileConfig = options?.projectileConfig;
+    this.#impactConfig = options?.impactConfig;
     const submarine = sanitizeState(initialState, config, this.bathymetry, this.vesselSeed);
     const ships = initialShips.map(sanitizeShip);
     this.#snapshot = {
@@ -123,6 +149,10 @@ export class Simulation {
       wrecks: [],
       gameplayEvents: [],
       encounters: Object.freeze((options?.encounters ?? []).map(createEncounterState)),
+      artillery: syncArtilleryBatteries([], ships),
+      shells: [],
+      ballisticShells: [],
+      artilleryEvents: [],
     };
   }
 
@@ -147,6 +177,12 @@ export class Simulation {
     let wrecks = previous.wrecks ?? [];
     let encounters = previous.encounters ?? [];
     let gameplayEvents = previous.gameplayEvents ?? [];
+    let artillery = previous.artillery ?? [];
+    let shells = previous.shells ?? [];
+    let ballisticShells = previous.ballisticShells ?? [];
+    let artilleryEvents = previous.artilleryEvents ?? [];
+    let artilleryFire: ArtilleryDebugCommand[] | null = null;
+    let deckGunFireRequested = false;
 
     for (const command of commands) {
       if (command.type === 'pause') {
@@ -231,11 +267,55 @@ export class Simulation {
           paused ? previous.timeS : previous.timeS + dtS,
           command.datumM,
         );
+      } else if (command.type === 'debugArtillery') {
+        if (command.action === 'fire') {
+          if (!paused) (artilleryFire ??= []).push(command);
+        } else {
+          artillery = applyArtilleryControl(syncArtilleryBatteries(artillery, ships), command);
+        }
       } else if (command.type === 'debugRemoveVessel') {
         ships = ships.filter((s) => s.id !== command.shipId);
+      } else if (command.type === 'debugDeckGun') {
+        const prevGun = submarine.deckGun ?? createArtilleryMount(this.config.deckGun);
+        const nextCond =
+          command.condition !== undefined && Number.isFinite(command.condition)
+            ? Math.max(0, Math.min(1, command.condition))
+            : prevGun.condition;
+        const nextAmmo =
+          command.ammoRemaining !== undefined && Number.isFinite(command.ammoRemaining)
+            ? Math.max(0, Math.min(prevGun.maxAmmo, Math.round(command.ammoRemaining)))
+            : prevGun.ammoRemaining;
+        submarine = {
+          ...submarine,
+          deckGun: Object.freeze({
+            ...prevGun,
+            condition: nextCond,
+            ammoRemaining: nextAmmo,
+            reloadRemainingS: nextAmmo <= 0 ? 0 : prevGun.reloadRemainingS,
+            state:
+              nextCond <= 0
+                ? 'DESTROYED'
+                : prevGun.state === 'DESTROYED'
+                  ? 'INACTIVE'
+                  : prevGun.state,
+            blockReason:
+              nextCond <= 0 ? 'destroyed' : nextAmmo <= 0 ? 'outOfAmmo' : prevGun.blockReason,
+          }),
+        };
       } else if (submarine.pressure?.imploded) {
         // Controls are permanently disabled once the pressure hull collapses.
         continue;
+      } else if (command.type === 'setDeckGunManned') {
+        const gun = submarine.deckGun ?? createArtilleryMount(this.config.deckGun);
+        submarine = { ...submarine, deckGun: setMountManned(gun, Boolean(command.manned)) };
+      } else if (command.type === 'setDeckGunAim') {
+        const gun = submarine.deckGun ?? createArtilleryMount(this.config.deckGun);
+        submarine = {
+          ...submarine,
+          deckGun: setMountAim(gun, command.azimuthDeg, command.elevationDeg, this.config.deckGun),
+        };
+      } else if (command.type === 'fireDeckGun') {
+        if (!paused) deckGunFireRequested = true;
       } else if (command.type === 'launchTorpedo' || command.type === 'launchSternTorpedo') {
         const isStern = command.type === 'launchSternTorpedo';
         const allowed = isStern
@@ -351,6 +431,52 @@ export class Simulation {
       ships = torpedoResult.ships;
       impacts = torpedoResult.impacts;
       this.#nextImpactId = torpedoResult.nextImpactId;
+      const gunnery = stepNavalArtillery(
+        {
+          batteries: artillery,
+          shells,
+          ballisticShells,
+          events: artilleryEvents,
+          ships,
+          submarine,
+          encounters,
+          impacts,
+          fireCommands: artilleryFire ?? [],
+          deckGunFireRequested,
+          surfacedDraughtM: this.config.dive.surfacedDraughtM,
+          deckGunConfig: this.config.deckGun,
+          ...(this.#projectileConfig ? { projectileConfig: this.#projectileConfig } : {}),
+          ...(this.#impactConfig ? { impactConfig: this.#impactConfig } : {}),
+          timeS: nextTimeS,
+          dtS,
+          nextShellId: this.#nextShellId,
+          nextEventId: this.#nextArtilleryEventId,
+        },
+        this.#artilleryConfig,
+      );
+      artillery = gunnery.batteries;
+      shells = gunnery.shells;
+      ballisticShells = gunnery.ballisticShells;
+      artilleryEvents = gunnery.events;
+      ships = gunnery.ships;
+      if (gunnery.deckGun) {
+        submarine = { ...submarine, deckGun: gunnery.deckGun };
+      }
+      this.#nextShellId = gunnery.nextShellId;
+      this.#nextArtilleryEventId = gunnery.nextEventId;
+      if (gunnery.submarineDamage > 0 && submarine.pressure) {
+        submarine = {
+          ...submarine,
+          pressure: applyExternalHullDamage(
+            submarine.pressure,
+            gunnery.submarineDamage,
+            'gunfire',
+            nextTimeS,
+            submarine.depthM,
+            submarine.positionM,
+          ),
+        };
+      }
       const resolved = resolveNavalGroups(groups, ships, nextTimeS, this.#groupConfig);
       groups = resolved.groups;
       const pruned = removeExpiredWrecks(resolved.ships, wrecks, nextTimeS, this.#wreckRetentionS);
@@ -391,6 +517,10 @@ export class Simulation {
       wrecks,
       gameplayEvents,
       encounters,
+      artillery,
+      shells,
+      ballisticShells,
+      artilleryEvents,
     };
     return this.#snapshot;
   }

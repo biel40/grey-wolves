@@ -7,6 +7,7 @@ import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import type { Scene } from '@babylonjs/core/scene';
+import type { ArtilleryMountState } from '../../simulation/artilleryMount.ts';
 import { DEG_TO_RAD, clamp } from '../../simulation/math.ts';
 import { depthToWorldY, type InterpolatedPose } from '../coordinates.ts';
 import {
@@ -17,12 +18,18 @@ import {
   type DiveVisualConfig,
 } from '../diveVisuals.ts';
 import type { LightingConfig } from '../lighting.ts';
+import { DECK_GUN_RECOIL_PROFILE, recoilOffsetM } from '../naval/artilleryFxConfig.ts';
 import type { QualityProfile } from '../quality.ts';
 import { tubeBoreRadialScale } from '../torpedoKinematics.ts';
 import { attachUnderwaterOptics, type OceanOpticsUniforms } from '../underwaterOpticsPlugin.ts';
 import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight, type WaveComponent } from '../waves.ts';
 import { swatchUv } from './atlas.ts';
-import { PERISCOPE_TRAVEL_M } from './fittingsGeometry.ts';
+import {
+  DECK_GUN_GUNNER_EYE_LOCAL,
+  DECK_GUN_MUZZLE_Z,
+  DECK_GUN_SIGHT_EYE_LOCAL,
+  PERISCOPE_TRAVEL_M,
+} from './fittingsGeometry.ts';
 import { box, cylinder, lathe, MeshBuilder, type MeshData } from './meshBuilder.ts';
 import {
   DEFAULT_TORPEDO_TUBE_ANIM_CONFIG,
@@ -290,6 +297,115 @@ export class Uboat {
     return out;
   }
 
+  /**
+   * Poses the articulated 8.8 cm SK C/35 deck gun (traverse, elevation, hydraulic barrel recoil
+   * and watertight muzzle tampion) from the simulation mount state. Allocation-free.
+   */
+  applyDeckGun(
+    mount: ArtilleryMountState | undefined,
+    timeS: number,
+    prevMount?: ArtilleryMountState,
+    alpha = 1,
+  ): void {
+    if (!mount) return;
+    const a = clamp(alpha, 0, 1);
+    const azDeg =
+      prevMount !== undefined
+        ? prevMount.azimuthDeg + (mount.azimuthDeg - prevMount.azimuthDeg) * a
+        : mount.azimuthDeg;
+    const elDeg =
+      prevMount !== undefined
+        ? prevMount.elevationDeg + (mount.elevationDeg - prevMount.elevationDeg) * a
+        : mount.elevationDeg;
+    const azRad = azDeg * DEG_TO_RAD;
+    const elRad = elDeg * DEG_TO_RAD;
+    const recoilM =
+      mount.lastFiredAtS !== null
+        ? recoilOffsetM(timeS - mount.lastFiredAtS, DECK_GUN_RECOIL_PROFILE)
+        : 0;
+    const showTampion = mount.deployProgress < 0.35;
+
+    for (const [parts, rests] of [
+      [this.#parts, this.#partRestPos],
+      [this.#lod1Parts, this.#lod1RestPos],
+    ] as const) {
+      const trav = parts.get('deckGunTraverse');
+      if (trav) trav.rotation.y = azRad;
+      const elev = parts.get('deckGunElevation');
+      if (elev) elev.rotation.x = -elRad;
+      const rec = parts.get('deckGunRecoil');
+      const recRest = rests.get('deckGunRecoil');
+      if (rec && recRest) {
+        rec.position.set(recRest.x, recRest.y, recRest.z - recoilM);
+      }
+      const tamp = parts.get('deckGunTampion');
+      if (tamp) tamp.setEnabled(showTampion);
+    }
+  }
+
+  /**
+   * Copies the 8.8 cm deck gun's exact world muzzle tip position and unit bore axis into
+   * `outPos` and `outDir` (follows submarine heave/pitch/roll + traverse + elevation + recoil).
+   */
+  getDeckGunMuzzleWorld(outPos: Vector3, outDir: Vector3): boolean {
+    const rec = this.#parts.get('deckGunRecoil') ?? this.#parts.get('deckGunElevation');
+    if (!rec) return false;
+    this.mesh.computeWorldMatrix(true);
+    const world = rec.computeWorldMatrix(true);
+    Vector3.TransformCoordinatesFromFloatsToRef(0, 0, DECK_GUN_MUZZLE_Z, world, outPos);
+    Vector3.TransformNormalFromFloatsToRef(0, 0, 1, world, outDir);
+    outDir.normalize();
+    return true;
+  }
+
+  /**
+   * Copies the gunner or optical-sight eye position (riding the articulated gun and submarine
+   * wave motion), the ordered laying direction, the hull up axis and the barrel's actual bore
+   * axis. The camera looks along the order so the view answers the mouse at once while the
+   * barrel slews to follow at its finite rate. Allocation-free.
+   */
+  getDeckGunCameraPose(
+    optical: boolean,
+    orderedAzimuthDeg: number,
+    orderedElevationDeg: number,
+    outPos: Vector3,
+    outForward: Vector3,
+    outUp: Vector3,
+    outBore: Vector3,
+  ): boolean {
+    const trav = this.#parts.get('deckGunTraverse');
+    const elev = this.#parts.get('deckGunElevation');
+    if (!trav || !elev) return false;
+    this.mesh.computeWorldMatrix(true);
+    const travWorld = trav.computeWorldMatrix(true);
+    const elevWorld = elev.computeWorldMatrix(true);
+    const eye = optical ? DECK_GUN_SIGHT_EYE_LOCAL : DECK_GUN_GUNNER_EYE_LOCAL;
+    Vector3.TransformCoordinatesFromFloatsToRef(
+      eye.x,
+      eye.y,
+      eye.z,
+      optical ? elevWorld : travWorld,
+      outPos,
+    );
+    // Ordered bore in the traverse pivot's unrotated (hull) frame, same convention as `applyDeckGun`.
+    const az = orderedAzimuthDeg * DEG_TO_RAD;
+    const el = orderedElevationDeg * DEG_TO_RAD;
+    const hull = trav.parent ? trav.parent.getWorldMatrix() : this.mesh.getWorldMatrix();
+    Vector3.TransformNormalFromFloatsToRef(
+      Math.sin(az) * Math.cos(el),
+      Math.sin(el),
+      Math.cos(az) * Math.cos(el),
+      hull,
+      outForward,
+    );
+    outForward.normalize();
+    Vector3.TransformNormalFromFloatsToRef(0, 1, 0, hull, outUp);
+    outUp.normalize();
+    Vector3.TransformNormalFromFloatsToRef(0, 0, 1, elevWorld, outBore);
+    outBore.normalize();
+    return true;
+  }
+
   #muzzleNodeFor(tube: 1 | 2 | 3 | 4 | 5 | 'starboard' | 'port' | 'stern'): TransformNode {
     if (tube === 1 || tube === 'starboard') return this.#muzzleStarboard;
     if (tube === 2 || tube === 'port') return this.#muzzlePort;
@@ -330,52 +446,59 @@ export class Uboat {
     const sinH = Math.sin(pose.headingRad);
     const cosH = Math.cos(pose.headingRad);
 
-    // 1. Surface wave interaction, decaying with depth (orbital motion ~ exp(-kz)).
-    //    Dive trim and heel come from the simulation; waves only add to them.
+    // 1. Surface wave interaction: prefer authoritative simulation seaMotion when available
+    //    so submarine hull, deck gun barrel, gunner camera and ballistic muzzles are locked
+    //    without ever double-applying waves.
     const vis = this.#visual;
     const submergence = hullSubmergenceM(pose.depthM);
     const coupling = waveCoupling(submergence, vis);
     this.#surfaceFactor = wakeFactor(submergence, vis);
-    const maxWavePitch = vis.maxWavePitchDeg * DEG_TO_RAD;
-    const maxWaveRoll = vis.maxWaveRollDeg * DEG_TO_RAD;
-    const rollArm = vis.waveRollArmM;
 
-    let targetHeave = 0;
-    let targetWavePitch = 0;
-    let targetWaveRoll = 0;
+    if (pose.hasSimSeaMotion) {
+      this.#heaveM = pose.seaHeaveM;
+      this.#pitchRad = pose.seaPitchRad;
+      this.#rollRad = pose.seaRollRad;
+    } else {
+      const maxWavePitch = vis.maxWavePitchDeg * DEG_TO_RAD;
+      const maxWaveRoll = vis.maxWaveRollDeg * DEG_TO_RAD;
+      const rollArm = vis.waveRollArmM;
 
-    if (coupling > 0) {
-      const bowX = pose.x + sinH * BUOYANCY_HALF_LENGTH_M;
-      const bowZ = pose.z + cosH * BUOYANCY_HALF_LENGTH_M;
-      const sternX = pose.x - sinH * BUOYANCY_HALF_LENGTH_M;
-      const sternZ = pose.z - cosH * BUOYANCY_HALF_LENGTH_M;
-      const stbdX = pose.x + cosH * rollArm;
-      const stbdZ = pose.z - sinH * rollArm;
-      const portX = pose.x - cosH * rollArm;
-      const portZ = pose.z + sinH * rollArm;
+      let targetHeave = 0;
+      let targetWavePitch = 0;
+      let targetWaveRoll = 0;
 
-      const hBow = sampleWaveHeight(bowX, bowZ, timeS, this.#waves);
-      const hStern = sampleWaveHeight(sternX, sternZ, timeS, this.#waves);
-      const hStbd = sampleWaveHeight(stbdX, stbdZ, timeS, this.#waves);
-      const hPort = sampleWaveHeight(portX, portZ, timeS, this.#waves);
+      if (coupling > 0) {
+        const bowX = pose.x + sinH * BUOYANCY_HALF_LENGTH_M;
+        const bowZ = pose.z + cosH * BUOYANCY_HALF_LENGTH_M;
+        const sternX = pose.x - sinH * BUOYANCY_HALF_LENGTH_M;
+        const sternZ = pose.z - cosH * BUOYANCY_HALF_LENGTH_M;
+        const stbdX = pose.x + cosH * rollArm;
+        const stbdZ = pose.z - sinH * rollArm;
+        const portX = pose.x - cosH * rollArm;
+        const portZ = pose.z + sinH * rollArm;
 
-      // Gentle low-pass average over hull footprint.
-      targetHeave = (hBow + hStern + hStbd + hPort) * 0.25 * coupling;
-      // Positive rx pitches bow (+Z) downward in Babylon left-handed Y-up.
-      targetWavePitch =
-        clamp(Math.atan2(hStern - hBow, BUOYANCY_HALF_LENGTH_M * 2), -maxWavePitch, maxWavePitch) *
-        coupling;
-      // Positive rz lifts starboard (+X) toward +Y in Babylon left-handed Y-up.
-      targetWaveRoll =
-        clamp(Math.atan2(hStbd - hPort, rollArm * 2), -maxWaveRoll, maxWaveRoll) * coupling;
+        const hBow = sampleWaveHeight(bowX, bowZ, timeS, this.#waves);
+        const hStern = sampleWaveHeight(sternX, sternZ, timeS, this.#waves);
+        const hStbd = sampleWaveHeight(stbdX, stbdZ, timeS, this.#waves);
+        const hPort = sampleWaveHeight(portX, portZ, timeS, this.#waves);
+
+        targetHeave = (hBow + hStern + hStbd + hPort) * 0.25 * coupling;
+        targetWavePitch =
+          clamp(
+            Math.atan2(hStern - hBow, BUOYANCY_HALF_LENGTH_M * 2),
+            -maxWavePitch,
+            maxWavePitch,
+          ) * coupling;
+        targetWaveRoll =
+          clamp(Math.atan2(hStbd - hPort, rollArm * 2), -maxWaveRoll, maxWaveRoll) * coupling;
+      }
+
+      const heaveBlend = dt > 0 ? 1 - Math.exp(-dt * vis.waveHeaveResponsePerS) : 1;
+      const rotBlend = dt > 0 ? 1 - Math.exp(-dt * vis.waveAttitudeResponsePerS) : 1;
+      this.#heaveM += (targetHeave - this.#heaveM) * heaveBlend;
+      this.#pitchRad += (targetWavePitch - this.#pitchRad) * rotBlend;
+      this.#rollRad += (targetWaveRoll - this.#rollRad) * rotBlend;
     }
-
-    // Wave motion is smoothed (hull inertia); the simulated trim/heel are already smooth.
-    const heaveBlend = dt > 0 ? 1 - Math.exp(-dt * vis.waveHeaveResponsePerS) : 1;
-    const rotBlend = dt > 0 ? 1 - Math.exp(-dt * vis.waveAttitudeResponsePerS) : 1;
-    this.#heaveM += (targetHeave - this.#heaveM) * heaveBlend;
-    this.#pitchRad += (targetWavePitch - this.#pitchRad) * rotBlend;
-    this.#rollRad += (targetWaveRoll - this.#rollRad) * rotBlend;
 
     // Model origin y = 0 is the design waterline; the simulation tracks the keel (KEEL_Y).
     this.mesh.position.set(pose.x, depthToWorldY(pose.depthM) - KEEL_Y + this.#heaveM, pose.z);

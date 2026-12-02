@@ -15,9 +15,10 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
 
 ## Working
 
-- Naval command interface (SH III/IV inspired, original art): command strip, ten stations, functional
-  telegraph/compass/depth gauge, bridge and periscope optics, chart, weapons, crew & damage, log,
-  comms log, time compression, night/emergency lighting. See [HUD](GAME_SYSTEMS.md#hud).
+- Naval command interface (SH III/IV inspired, original art): command strip, eleven stations
+  (including 8.8 cm Deck Gun), functional telegraph/compass/depth gauge, bridge, deck gun and
+  periscope optics, chart, weapons, crew & damage, log, comms log, time compression, night/emergency
+  lighting. See [HUD](GAME_SYSTEMS.md#hud).
 
 - Naval testing sandbox (North Atlantic): procedural Type VIIC submarine (U 96, 4th patrol) with 4
   LODs, animated fittings (propellers, rudders, hydroplanes, periscopes, five outer torpedo shutters),
@@ -53,7 +54,15 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   gameplay event that activates the encounter (`gameplayEvents.ts`, `encounters.ts`), and after
   a simulated delay the destroyer runs in on an imprecise incident datum, searches, then resumes
   patrol. Sandbox layout and behaviour in `src/gameplay/sandboxEncounter.ts`; dev inspector
-  `?encounter`. No guns or depth charges. Contracts: [ARCHITECTURE](ARCHITECTURE.md#contracts).
+  `?encounter`. No depth charges. Contracts: [ARCHITECTURE](ARCHITECTURE.md#contracts).
+- Naval artillery & Type VIIC 8.8 cm SK C/35 deck gun: reusable pure-TS mount FSM
+  (`artilleryMount.ts`), RK2 ballistic projectile physics with drag, wind and continuous swept
+  collisions against dynamic ocean waves and 3D ship hulls/superstructures
+  (`artilleryProjectiles.ts`), 6-zone localized ship damage with flooding, fires, speed loss and
+  sinking integration (`artilleryImpacts.ts`), articulated pedestal/carriage/cradle/sight/recoiling
+  barrel model (`fittingsGeometry.ts`), wave-coupled `DeckGunStation` (`F10`/`U`, 1× open + 2.5×/5×
+  optical sight, WWII HUD), spatial audio (`artilleryAudio.ts`) and enemy destroyer 4.7-inch
+  batteries. See [naval artillery](NAVAL_ARTILLERY.md).
 - Gameplay foundering: mortally damaged ships sink after a configurable time and stop taking
   hits; further hits hurry them. See [naval effects](GAME_SYSTEMS.md#naval-effects).
 - Naval explosions and sinking: 5-phase overlapping torpedo impact lifecycle with hybrid 3D
@@ -113,8 +122,9 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
 
 ## Limitations and open items
 
-- Type VIIC hull lines and fitting coordinates are proportioned from photos rather than a lines
-  plan; visual inspection and screenshot comparison still need the owner's browser review.
+- Type VIIC hull lines are fitted by hand to a generic US Navy schematic (about ±0.1 m), not a
+  U 96 lines plan; tower details come from photos. The sawfish emblem colour is disputed (green
+  chosen). See [TYPE_VIIC_REFERENCE](TYPE_VIIC_REFERENCE.md).
 - Periscope and bridge are optical views only: no contacts, detection, fire-control solution or
   hydrophone data; battery, fuel, air, crew and repair parties are not simulated (hull integrity,
   pressure stress and flooding are simulated).
@@ -125,8 +135,8 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
 - The submarine mix uses archival effects and field recordings. The hull stress and tank bubble
   edits use licensed public previews while their original masters require a Freesound account.
   See [audio credits](../public/AUDIO_CREDITS.md).
-- Waves move the boat only in rendering (heave/pitch/roll layer that fades with depth); the
-  simulation itself does not see waves.
+- Submarine surface wave buoyancy (`seaMotion` in `src/simulation/waves.ts`) is shared between
+  simulation and rendering for deck gun aiming and ocean impacts; ship buoyancy remains visual-only.
 - Only the merchant freighter and Royal Navy G-class destroyer models exist; the remaining five ship
   profiles are presentation-only (sandbox). The G-class destroyer visual silhouette and ocean wake
   still need the owner's inspection in a visible browser (`?destroyer`).
@@ -138,6 +148,11 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   start range need the owner's check in a visible browser.
 - Naval VFX were reviewed in a hidden browser pane (~1 FPS); the look and feel at 60 FPS, the
   audio mix and frame cost still need the owner's check in a visible browser.
+- Naval gunfire was verified by deterministic tests and a NullEngine render test; its look at
+  distance, through the periscope, the audio mix and the balance (hit rate, `hullHitDamage`)
+  need the owner's check in a visible browser. The gun report is a recorded modern 5-inch shot
+  (U.S. Navy, CC BY 3.0) standing in for the 4.7-inch; shell splashes and hull hits still layer
+  the torpedo-impact recordings.
 - PWA installability not verified (needs a real HTTPS deployment).
 - Real-device performance not measured in a visible browser yet; see [PERFORMANCE](PERFORMANCE.md).
 - Not a Git repository yet (owner decision pending).

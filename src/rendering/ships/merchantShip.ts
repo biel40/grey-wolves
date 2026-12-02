@@ -9,6 +9,7 @@ import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import type { Scene } from '@babylonjs/core/scene';
+import type { ShipDamageZone } from '../../simulation/artilleryImpacts.ts';
 import { DEG_TO_RAD, clamp } from '../../simulation/math.ts';
 import type { NavalShipState, ShipDamageState } from '../../simulation/types.ts';
 import type { LightingConfig } from '../lighting.ts';
@@ -80,6 +81,15 @@ export interface NavalEntityView {
   update(state: NavalShipState, timeS: number, dtS: number, cameraPos?: Vector3): void;
   /** Hull hit: jagged breach, fire/smoke source, 3D debris and shudder. Never resets sinking. */
   registerImpact(localX: number, localZ: number, depthM: number, power?: number): void;
+  /** Localized naval shell hit: scaled impact scar, zone fire/smoke, light splinters and shudder. */
+  registerShellImpact?(
+    localX: number,
+    localY: number,
+    localZ: number,
+    zone: ShipDamageZone,
+    fireIgnited: boolean,
+    power?: number,
+  ): void;
   applyLighting(lighting: LightingConfig): void;
   setQuality(profile: QualityProfile): void;
   setPresentation(profile: ShipClassProfile, variant: SinkingVariant | undefined): void;
@@ -514,6 +524,7 @@ export class MerchantShip implements NavalEntityView {
       );
       // Rotate 180 deg around Y for port hits so outward face (+X -> -X) keeps clean front winding.
       slot.root.rotation.set(0, (side > 0 ? 0 : Math.PI) - tangentYaw, 0);
+      slot.root.scaling.set(1, 1, 1);
       slot.root.setEnabled(true);
       slot.ember.setEnabled(true);
       slot.active = true;
@@ -559,6 +570,87 @@ export class MerchantShip implements NavalEntityView {
         crateCount,
         steelCount,
         1.24 * Math.sqrt(this.#profile.explosion.scale * pwr),
+      );
+    }
+  }
+
+  registerShellImpact(
+    localX: number,
+    localY: number,
+    localZ: number,
+    zone: ShipDamageZone,
+    fireIgnited: boolean,
+    power = 1,
+  ): void {
+    if (this.#disposed) return;
+    const pwr = clamp(power, 0.25, 2.0);
+    const clampedZ = clamp(localZ, -52, 52);
+    const side: 1 | -1 = localX >= 0 ? 1 : -1;
+
+    // Place a smaller localized shell scar on the hull plating (distinct from a torpedo breach).
+    if (zone !== 'superstructure') {
+      const slot = this.#breaches[this.#scarCount % MAX_IMPACT_SCARS];
+      this.#scarCount++;
+      if (slot) {
+        const scarY = clamp(localY, -1.0, this.#profile.hull.deckM - 0.3);
+        const hullW = merchantHalfWidth(clampedZ, scarY);
+        const wFore = merchantHalfWidth(clamp(clampedZ + 1.5, -55, 55), scarY);
+        const wAft = merchantHalfWidth(clamp(clampedZ - 1.5, -55, 55), scarY);
+        const tangentYaw = Math.atan2(wFore - wAft, 3.0) * side;
+        const sectionId: MerchantPartId =
+          clampedZ > MERCHANT_BREAK_Z.fore
+            ? 'bow'
+            : clampedZ < MERCHANT_BREAK_Z.aft
+              ? 'stern'
+              : 'midships';
+        const sectionNode = this.#partNodes.get(sectionId) ?? this.root;
+        const sectionPivot = this.#basePivots.get(sectionId) ?? [0, 0, 0];
+
+        slot.root.parent = sectionNode;
+        slot.root.position.set(
+          side * hullW - sectionPivot[0],
+          scarY - sectionPivot[1],
+          clampedZ - sectionPivot[2],
+        );
+        slot.root.rotation.set(0, (side > 0 ? 0 : Math.PI) - tangentYaw, 0);
+        const s = clamp(0.36 + 0.1 * pwr, 0.32, 0.56);
+        slot.root.scaling.set(s, s, s);
+        slot.root.setEnabled(true);
+        slot.ember.setEnabled(fireIgnited);
+        slot.active = true;
+        slot.ageS = 0;
+      }
+    }
+
+    // Localized fire/smoke source at the exact struck zone.
+    if (fireIgnited || zone === 'machinery' || zone === 'deck' || zone === 'superstructure') {
+      const smokeY =
+        zone === 'superstructure'
+          ? Math.max(this.#profile.hull.deckM + 2.5, localY)
+          : Math.max(this.#profile.hull.deckM + 0.35, localY + 0.6);
+      this.#emitter?.addDamagePoint(clamp(localX, -7.2, 7.2), smokeY, clampedZ);
+    }
+
+    // Subtle localized impact shudder (clearly lighter than a torpedo keel blast).
+    this.#controller.applyImpact(localX, clampedZ, pwr * 0.24);
+    this.#previewSide = side;
+
+    if (this.#debris) {
+      const m = this.root.getWorldMatrix();
+      Vector3.TransformCoordinatesFromFloatsToRef(localX, localY, clampedZ, m, this.#tmpVec);
+      const outX = (m.m[0] ?? 1) * side;
+      const outZ = (m.m[2] ?? 0) * side;
+      const splinters = Math.max(2, Math.round(4 * pwr));
+      this.#debris.spawnBurst(
+        this.#tmpVec.x,
+        this.#tmpVec.y,
+        this.#tmpVec.z,
+        outX,
+        outZ,
+        zone === 'deck' ? splinters : 1,
+        zone === 'deck' ? 1 : 0,
+        splinters,
+        0.72 * Math.sqrt(pwr),
       );
     }
   }
@@ -726,9 +818,10 @@ export class MerchantShip implements NavalEntityView {
 
     const e = this.#emitter;
     if (e) {
+      const artFire = state.artilleryDamage?.fireIntensity ?? 0;
       e.world.copyFrom(this.root.getWorldMatrix());
-      e.smoke = c.smoke;
-      e.fire = c.fire;
+      e.smoke = Math.min(1, Math.max(c.smoke, artFire * 0.85));
+      e.fire = Math.min(1, Math.max(c.fire, artFire * 0.9));
       e.bubbles = c.bubbles;
       e.foam = c.foam;
       e.foamX = x + sinH * c.pivotZ;
