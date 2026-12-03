@@ -4,6 +4,12 @@ import { t } from '../i18n/index.ts';
 import { isSubmergedPhase } from '../simulation/diving.ts';
 import type { SubmarineConfig } from '../simulation/config.ts';
 import { clamp, normalizeHeadingDeg } from '../simulation/math.ts';
+import {
+  ENGINE_ORDER_IDS,
+  orderSpeedMps,
+  type EngineOrderId,
+  type PropulsionMode,
+} from '../simulation/propulsion.ts';
 import type { Command, SimulationSnapshot } from '../simulation/types.ts';
 import { knotsToMps, mpsToKnots } from './units.ts';
 
@@ -11,6 +17,8 @@ export interface HelmSettings {
   /** Ordered-speed increment per step, in knots (the player thinks in knots). */
   readonly speedStepKnots: number;
   readonly headingStepDeg: number;
+  /** Direct rudder order increment, degrees. */
+  readonly rudderStepDeg: number;
   readonly depthStepM: number;
   /** Hold time before a held key starts repeating. */
   readonly repeatDelayS: number;
@@ -20,34 +28,25 @@ export interface HelmSettings {
   readonly diveOrderDepthM: number;
 }
 
-/** One engine-telegraph position. `fraction` scales max ahead (> 0) or max astern (< 0) speed. */
+/** One engine-telegraph position and the simulation order it sends. */
 export interface EngineOrder {
   readonly action: EngineOrderAction;
+  readonly id: EngineOrderId;
   readonly label: string;
   /** Short dial engraving. */
   readonly mark: string;
-  readonly fraction: number;
 }
 
-/** Telegraph positions, astern full to ahead flank (provisional balance values). */
-export const ENGINE_ORDERS: readonly EngineOrder[] = Object.freeze([
-  engineOrder('engineAsternFull', -1),
-  engineOrder('engineAsternStandard', -0.75),
-  engineOrder('engineAsternHalf', -0.5),
-  engineOrder('engineAsternSlow', -0.25),
-  engineOrder('engineStop', 0),
-  engineOrder('engineAheadSlow', 0.2),
-  engineOrder('engineAheadHalf', 0.4),
-  engineOrder('engineAheadStandard', 0.6),
-  engineOrder('engineAheadFull', 0.8),
-  engineOrder('engineAheadFlank', 1),
-]);
+/** Telegraph positions, back emergency to ahead flank (same order as `ENGINE_ORDER_IDS`). */
+export const ENGINE_ORDERS: readonly EngineOrder[] = Object.freeze(
+  ENGINE_ORDER_ACTIONS.map((action, i) => engineOrder(action, ENGINE_ORDER_IDS[i]!)),
+);
 
 /** Label and engraving are read through `t()` so they follow the active language. */
-function engineOrder(action: EngineOrderAction, fraction: number): EngineOrder {
+function engineOrder(action: EngineOrderAction, id: EngineOrderId): EngineOrder {
   return Object.freeze({
     action,
-    fraction,
+    id,
     get label(): string {
       return t(`engine.${action}`);
     },
@@ -57,24 +56,30 @@ function engineOrder(action: EngineOrderAction, fraction: number): EngineOrder {
   });
 }
 
-/** Ordered speed of a telegraph position, m/s. */
-export function engineOrderSpeedMps(order: EngineOrder, config: SubmarineConfig): number {
-  return order.fraction >= 0
-    ? order.fraction * config.maxSpeedSurfacedMps
-    : order.fraction * config.maxReverseSpeedMps;
+/** Steady speed a telegraph position is set up for in a drive, m/s. */
+export function engineOrderSpeedMps(
+  order: EngineOrder,
+  config: SubmarineConfig,
+  mode: PropulsionMode = 'diesel',
+): number {
+  return orderSpeedMps(order.id, mode, config.propulsion);
 }
 
 /**
  * Continuous telegraph position for an ordered speed: index into ENGINE_ORDERS, interpolated
  * between neighbouring positions so W/S speed steps move the handle between notches.
  */
-export function engineOrderPosition(speedMps: number, config: SubmarineConfig): number {
+export function engineOrderPosition(
+  speedMps: number,
+  config: SubmarineConfig,
+  mode: PropulsionMode = 'diesel',
+): number {
   const last = ENGINE_ORDERS.length - 1;
-  if (speedMps <= engineOrderSpeedMps(ENGINE_ORDERS[0]!, config)) return 0;
+  if (speedMps <= engineOrderSpeedMps(ENGINE_ORDERS[0]!, config, mode)) return 0;
   for (let i = 1; i <= last; i++) {
-    const hi = engineOrderSpeedMps(ENGINE_ORDERS[i]!, config);
+    const hi = engineOrderSpeedMps(ENGINE_ORDERS[i]!, config, mode);
     if (speedMps <= hi) {
-      const lo = engineOrderSpeedMps(ENGINE_ORDERS[i - 1]!, config);
+      const lo = engineOrderSpeedMps(ENGINE_ORDERS[i - 1]!, config, mode);
       return i - 1 + (hi === lo ? 1 : (speedMps - lo) / (hi - lo));
     }
   }
@@ -94,6 +99,7 @@ export function holdDepthOrder(snapshot: SimulationSnapshot, config: SubmarineCo
 export const DEFAULT_HELM_SETTINGS: HelmSettings = Object.freeze({
   speedStepKnots: 1,
   headingStepDeg: 5,
+  rudderStepDeg: 5,
   depthStepM: 5,
   repeatDelayS: 0.35,
   repeatIntervalS: 0.1,
@@ -126,6 +132,8 @@ export class HelmController {
     speedDown: 0,
     turnPort: 0,
     turnStarboard: 0,
+    rudderPort: 0,
+    rudderStarboard: 0,
     depthUp: 0,
     depthDown: 0,
   };
@@ -153,6 +161,7 @@ export class HelmController {
     const launchPresses = input.consumePresses('launchTorpedo');
     const launchSternPresses = input.consumePresses('launchSternTorpedo');
     const crashPresses = input.consumePresses('crashDive');
+    const amidshipsPresses = input.consumePresses('rudderAmidships');
     let engineOrder: EngineOrder | null = null;
     for (let i = 0; i < ENGINE_ORDER_ACTIONS.length; i++) {
       if (input.consumePresses(ENGINE_ORDER_ACTIONS[i]!) > 0) engineOrder = ENGINE_ORDERS[i]!;
@@ -186,6 +195,14 @@ export class HelmController {
         this.#commands.push({ type: 'setHeading', headingDeg });
       }
 
+      const rudderSteps = steps.rudderStarboard - steps.rudderPort;
+      if (rudderSteps !== 0 || amidshipsPresses > 0) {
+        this.#commands.push({
+          type: 'setRudder',
+          rudderDeg: this.#rudderOrder(sub, rudderSteps, amidshipsPresses > 0),
+        });
+      }
+
       const depthSteps = steps.depthDown - steps.depthUp;
       if (depthSteps !== 0) {
         const depthM = steppedDepthOrder(
@@ -200,8 +217,7 @@ export class HelmController {
     }
 
     if (engineOrder !== null) {
-      const speedMps = engineOrderSpeedMps(engineOrder, this.#config);
-      this.#commands.push({ type: 'setSpeed', speedMps });
+      this.#commands.push({ type: 'setEngineOrder', order: engineOrder.id });
     }
     if (surfacePresses > 0) {
       this.#commands.push({ type: 'setDepth', depthM: 0 });
@@ -232,6 +248,22 @@ export class HelmController {
       this.#commands.push({ type: 'launchSternTorpedo' });
     }
     return this.#commands;
+  }
+
+  /**
+   * Direct rudder order: steps from the current order (or, when the helmsman was steering a
+   * course, from where the rudder stands), snapped to the step grid; amidships first if asked.
+   */
+  #rudderOrder(sub: SimulationSnapshot['submarine'], steps: number, amidships: boolean): number {
+    const step = this.#settings.rudderStepDeg;
+    const max = this.#config.steering.maxRudderDeg;
+    const steering = sub.steering;
+    const current = amidships
+      ? 0
+      : steering?.mode === 'manual'
+        ? steering.rudderOrderDeg
+        : (steering?.rudderAngleDeg ?? 0);
+    return clamp(snapToStep(current, step) + steps * step, -max, max);
   }
 
   /** Clears key-repeat timers (e.g. after a restart or camera transition). */

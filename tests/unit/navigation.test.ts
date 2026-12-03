@@ -9,7 +9,9 @@ import {
   stepSubmarine,
 } from '../../src/simulation/navigation.ts';
 import { createDiveDynamics } from '../../src/simulation/diving.ts';
-import type { SubmarineState } from '../../src/simulation/types.ts';
+import { DEG_TO_RAD, shortestHeadingDeltaDeg } from '../../src/simulation/math.ts';
+import { maxRpm, type EngineOrderId } from '../../src/simulation/propulsion.ts';
+import type { Command, SubmarineState } from '../../src/simulation/types.ts';
 
 const DT = 1 / 30;
 const DRAUGHT = CFG.dive.surfacedDraughtM;
@@ -48,27 +50,105 @@ function run(
   }
   return current;
 }
+const KN = 1852 / 3600;
+const order = (s: SubmarineState, engine: EngineOrderId): SubmarineState =>
+  applyHelmCommand(s, { type: 'setEngineOrder', order: engine }, CFG);
+const submerged = (overrides: Partial<SubmarineState> = {}): SubmarineState =>
+  state({ depthM: 40, targetDepthM: 40, ...overrides });
+/** Steady at ahead standard (11 kn surfaced), on the given course. */
+const underway = (headingDeg = 0): SubmarineState =>
+  run(order(state({ headingDeg, targetHeadingDeg: headingDeg }), 'aheadStandard'), 300);
+const turnOff = (s: SubmarineState): number => shortestHeadingDeltaDeg(0, s.headingDeg);
 
-describe('speed', () => {
-  it('accelerates gradually, never jumping to the ordered speed', () => {
-    const start = state({ targetSpeedMps: CFG.maxSpeedSurfacedMps });
-    const after1 = stepSubmarine(start, CFG, DT);
-    expect(after1.speedMps).toBeCloseTo(CFG.accelerationMps2 * DT, 10);
+describe('propulsion', () => {
+  it('holds the documented Type VIIC top speeds at full power', () => {
+    const surfaced = run(order(state(), 'aheadFlank'), 600);
+    expect(surfaced.speedMps / KN).toBeCloseTo(17.7, 1);
+    expect(surfaced.propulsion!.rpm).toBeCloseTo(CFG.propulsion.dieselMaxRpm, 6);
+    const deep = run(order(submerged(), 'aheadFlank'), 600);
+    expect(deep.speedMps / KN).toBeCloseTo(7.6, 1);
+    expect(deep.propulsion!.rpm).toBeCloseTo(maxRpm('electric', CFG.propulsion), 6);
+  });
+
+  it('sets a regime, not a speed: shafts spin up first and the hull follows with inertia', () => {
+    const ordered = order(state(), 'aheadStandard');
+    expect(ordered.speedMps).toBe(0);
+    expect(ordered.targetSpeedMps / KN).toBeCloseTo(11, 9);
+    const after1 = stepSubmarine(ordered, CFG, DT);
+    expect(after1.propulsion!.rpm).toBeCloseTo(CFG.propulsion.diesel.spinUpRpmPerS * DT, 9);
+    expect(after1.speedMps).toBeLessThan(1e-3);
     let previous = 0;
-    run(start, 120, (s) => {
-      expect(s.speedMps - previous).toBeLessThanOrEqual(CFG.accelerationMps2 * DT + 1e-12);
+    const at30 = run(ordered, 30, (s) => {
+      expect(s.speedMps).toBeGreaterThanOrEqual(previous);
+      expect(s.speedMps - previous).toBeLessThan(0.2 * DT);
       previous = s.speedMps;
     });
-    expect(previous).toBeCloseTo(CFG.maxSpeedSurfacedMps, 6);
+    expect(at30.speedMps).toBeLessThan(0.9 * ordered.targetSpeedMps);
+    expect(run(ordered, 400).speedMps / KN).toBeCloseTo(11, 1);
   });
 
-  it('decelerates gradually to stop', () => {
-    const end = run(state({ speedMps: 5, targetSpeedMps: 0 }), 10);
-    expect(end.speedMps).toBeCloseTo(5 - CFG.decelerationMps2 * 10, 6);
-    expect(run(end, 60).speedMps).toBe(0);
+  it('gives each order its own speed per drive, not a linear fraction of the top speed', () => {
+    const diesel = CFG.propulsion.diesel.orderSpeedKn;
+    const electric = CFG.propulsion.electric.orderSpeedKn;
+    expect(diesel.aheadOneThird / diesel.aheadFlank).not.toBeCloseTo(1 / 3, 1);
+    expect(run(order(state(), 'aheadOneThird'), 500).speedMps / KN).toBeCloseTo(
+      diesel.aheadOneThird,
+      1,
+    );
+    expect(run(order(submerged(), 'aheadOneThird'), 500).speedMps / KN).toBeCloseTo(
+      electric.aheadOneThird,
+      1,
+    );
   });
 
-  it('clamps speed orders to configured limits', () => {
+  it('keeps way on after all stop and coasts to rest', () => {
+    const cruising = run(order(state(), 'aheadFull'), 400);
+    const stopped = order(cruising, 'allStop');
+    expect(run(stopped, 10).speedMps).toBeGreaterThan(0.8 * cruising.speedMps);
+    let previous = cruising.speedMps;
+    const end = run(stopped, 900, (s) => {
+      expect(s.speedMps).toBeLessThanOrEqual(previous);
+      expect(s.speedMps).toBeGreaterThanOrEqual(0);
+      previous = s.speedMps;
+    });
+    expect(end.speedMps).toBe(0);
+    expect(end.propulsion!.rpm).toBe(0);
+  });
+
+  it('reverses progressively: shafts run down, rest, then turn astern', () => {
+    const cruising = underway();
+    let restTicks = 0;
+    let rpmWhileResting = 0;
+    let previous = cruising.speedMps;
+    const end = run(order(cruising, 'backEmergency'), 600, (s) => {
+      const resting = s.propulsion!.reversalHoldS > 0;
+      restTicks += resting ? 1 : 0;
+      rpmWhileResting = Math.max(rpmWhileResting, resting ? Math.abs(s.propulsion!.rpm) : 0);
+      expect(Math.abs(s.speedMps - previous)).toBeLessThan(0.3 * DT);
+      previous = s.speedMps;
+    });
+    expect(restTicks * DT).toBeCloseTo(CFG.propulsion.reversalDwellS, 1);
+    expect(rpmWhileResting).toBe(0);
+    expect(end.propulsion!.rpm).toBeLessThan(0);
+    expect(end.speedMps / KN).toBeCloseTo(CFG.propulsion.diesel.orderSpeedKn.backEmergency, 1);
+  });
+
+  it('changes to the electric drive on diving and slows to its top speed gradually', () => {
+    expect(currentMaxForwardSpeedMps('surfaced', CFG)).toBe(CFG.maxSpeedSurfacedMps);
+    expect(currentMaxForwardSpeedMps('preparingDive', CFG)).toBe(CFG.maxSpeedSubmergedMps);
+    const fast = run(order(state(), 'aheadFlank'), 400);
+    expect(fast.propulsion!.mode).toBe('diesel');
+    const diving = applyHelmCommand(fast, { type: 'setDepth', depthM: 40 }, CFG);
+    // The drive follows the dive phase from the next tick.
+    const after2 = run(diving, 2 * DT);
+    expect(after2.propulsion!.mode).toBe('electric');
+    expect(after2.speedMps).toBeGreaterThan(fast.speedMps - 0.05);
+    const end = run(diving, 900);
+    expect(end.speedMps / KN).toBeCloseTo(7.6, 1);
+    expect(end.targetSpeedMps).toBeCloseTo(CFG.maxSpeedSubmergedMps, 9);
+  });
+
+  it('clamps speed orders and ignores invalid orders', () => {
     const s = state();
     expect(applyHelmCommand(s, { type: 'setSpeed', speedMps: 999 }, CFG).targetSpeedMps).toBe(
       CFG.maxSpeedSurfacedMps,
@@ -76,24 +156,12 @@ describe('speed', () => {
     expect(applyHelmCommand(s, { type: 'setSpeed', speedMps: -999 }, CFG).targetSpeedMps).toBe(
       -CFG.maxReverseSpeedMps,
     );
-  });
-
-  it('ignores non-finite orders', () => {
-    const s = state({ targetSpeedMps: 2 });
     expect(applyHelmCommand(s, { type: 'setSpeed', speedMps: Number.NaN }, CFG)).toBe(s);
     expect(applyHelmCommand(s, { type: 'setHeading', headingDeg: Infinity }, CFG)).toBe(s);
+    expect(applyHelmCommand(s, { type: 'setRudder', rudderDeg: Number.NaN }, CFG)).toBe(s);
     expect(applyHelmCommand(s, { type: 'setDepth', depthM: Number.NaN }, CFG)).toBe(s);
-  });
-
-  it('is limited to the submerged maximum while submerged, decaying gradually', () => {
-    expect(currentMaxForwardSpeedMps('surfaced', CFG)).toBe(CFG.maxSpeedSurfacedMps);
-    expect(currentMaxForwardSpeedMps('preparingDive', CFG)).toBe(CFG.maxSpeedSubmergedMps);
-    expect(currentMaxForwardSpeedMps('submerged', CFG)).toBe(CFG.maxSpeedSubmergedMps);
-    const submergedFast = state({ depthM: 30, targetDepthM: 30, speedMps: 8, targetSpeedMps: 9 });
-    const after1 = stepSubmarine(submergedFast, CFG, DT);
-    expect(after1.speedMps).toBeLessThan(8);
-    expect(after1.speedMps).toBeGreaterThan(8 - 0.1);
-    expect(run(submergedFast, 60).speedMps).toBeCloseTo(CFG.maxSpeedSubmergedMps, 6);
+    const bogus = { type: 'setEngineOrder', order: 'warp' } as unknown as Command;
+    expect(applyHelmCommand(s, bogus, CFG)).toBe(s);
   });
 
   it('never exceeds hard limits under any order sequence', () => {
@@ -112,46 +180,103 @@ describe('speed', () => {
   });
 });
 
-describe('heading', () => {
-  it('turns gradually and settles exactly on the ordered heading', () => {
-    const start = state({
-      speedMps: CFG.fullRudderSpeedMps,
-      targetSpeedMps: CFG.fullRudderSpeedMps,
-      targetHeadingDeg: 90,
+describe('steering', () => {
+  it('cannot pivot at rest, whatever the rudder or course order', () => {
+    const rudder = run(applyHelmCommand(state(), { type: 'setRudder', rudderDeg: 35 }, CFG), 120);
+    expect(rudder.headingDeg).toBe(0);
+    expect(rudder.steering!.rudderAngleDeg).toBe(35);
+    const course = run(applyHelmCommand(state(), { type: 'setHeading', headingDeg: 90 }, CFG), 120);
+    expect(course.headingDeg).toBe(0);
+  });
+
+  it('swings to an ordered course on a curve, easing off without overshoot', () => {
+    const start = applyHelmCommand(underway(), { type: 'setHeading', headingDeg: 90 }, CFG);
+    let maxHeading = 0;
+    let rudder = 0;
+    const end = run(start, 240, (s) => {
+      maxHeading = Math.max(maxHeading, turnOff(s));
+      const angle = s.steering!.rudderAngleDeg;
+      expect(Math.abs(angle - rudder)).toBeLessThanOrEqual(
+        CFG.steering.rudderRateDegPerS * DT + 1e-9,
+      );
+      rudder = angle;
     });
-    const after1 = stepSubmarine(start, CFG, DT);
-    expect(after1.headingDeg).toBeGreaterThan(0);
-    expect(after1.headingDeg).toBeLessThanOrEqual(CFG.maxTurnRateDegPerS * DT + 1e-12);
-    expect(run(start, 120).headingDeg).toBe(90);
+    expect(maxHeading).toBeLessThan(90.5);
+    expect(Math.abs(end.headingDeg - 90)).toBeLessThan(0.3);
+    expect(Math.abs(end.steering!.yawRateDegPerS)).toBeLessThan(0.05);
+  });
+
+  it('turns on a circle set by the rudder, not the speed, and loses speed in the turn', () => {
+    const radius = CFG.steering.turningDiameterSurfacedM / 2;
+    for (const engine of ['aheadSlow', 'aheadFull'] as const) {
+      const straight = run(order(state(), engine), 500);
+      const turning = run(
+        applyHelmCommand(straight, { type: 'setRudder', rudderDeg: 35 }, CFG),
+        300,
+      );
+      const yawRad = turning.steering!.yawRateDegPerS * DEG_TO_RAD;
+      expect(turning.speedMps / yawRad).toBeGreaterThan(0.6 * radius);
+      expect(turning.speedMps / yawRad).toBeLessThan(1.05 * radius);
+      const loss = 1 - turning.speedMps / straight.speedMps;
+      expect(loss).toBeGreaterThan(0.08);
+      expect(loss).toBeLessThan(0.45);
+      // The stern skids outward: a starboard turn drifts to port.
+      expect(turning.steering!.swayMps).toBeLessThan(0);
+    }
+  });
+
+  it('reverses the rudder effect when moving astern', () => {
+    const astern = run(order(state(), 'backStandard'), 300);
+    expect(astern.speedMps).toBeLessThan(-1);
+    const end = run(applyHelmCommand(astern, { type: 'setRudder', rudderDeg: 35 }, CFG), 30);
+    expect(turnOff(end)).toBeLessThan(-1);
   });
 
   it('takes the shortest way across north', () => {
-    const start = state({ headingDeg: 350, speedMps: 4, targetSpeedMps: 4, targetHeadingDeg: 10 });
-    const after = stepSubmarine(start, CFG, DT);
-    expect(after.headingDeg).toBeGreaterThan(350);
-    const end = run(start, 60, (s) => {
-      expect(s.headingDeg).toBeGreaterThanOrEqual(0);
-      expect(s.headingDeg).toBeLessThan(360);
-      const ok = s.headingDeg >= 350 || s.headingDeg <= 10;
-      expect(ok).toBe(true);
+    const start = applyHelmCommand(underway(350), { type: 'setHeading', headingDeg: 10 }, CFG);
+    const end = run(start, 150, (s) => {
+      expect(s.headingDeg >= 349.9 || s.headingDeg <= 10.5).toBe(true);
     });
-    expect(end.headingDeg).toBe(10);
+    expect(Math.abs(shortestHeadingDeltaDeg(end.headingDeg, 10))).toBeLessThan(0.3);
   });
 
-  it('turns slower at low speed but still answers the helm (accessibility aid)', () => {
-    const slow = stepSubmarine(state({ targetHeadingDeg: 90 }), CFG, DT);
-    const fast = stepSubmarine(
-      state({ speedMps: 6, targetSpeedMps: 6, targetHeadingDeg: 90 }),
-      CFG,
-      DT,
-    );
-    expect(slow.headingDeg).toBeGreaterThan(0);
-    expect(slow.headingDeg).toBeLessThan(fast.headingDeg);
+  it('direct rudder overrides the ordered course until a course is ordered again', () => {
+    const manual = applyHelmCommand(underway(), { type: 'setRudder', rudderDeg: -20 }, CFG);
+    expect(manual.steering!.mode).toBe('manual');
+    const turned = run(manual, 60);
+    expect(turned.targetHeadingDeg).toBe(turned.headingDeg);
+    expect(turnOff(turned)).toBeLessThan(-20);
+    const resumed = run(applyHelmCommand(turned, { type: 'setHeading', headingDeg: 0 }, CFG), 300);
+    expect(resumed.steering!.mode).toBe('heading');
+    expect(Math.abs(turnOff(resumed))).toBeLessThan(0.3);
   });
 
   it('normalizes ordered headings', () => {
     const s = applyHelmCommand(state(), { type: 'setHeading', headingDeg: -45 }, CFG);
     expect(s.targetHeadingDeg).toBe(315);
+  });
+});
+
+describe('fixed-step consistency', () => {
+  it('gives the same manoeuvre with 30, 60 and 120 Hz steps', () => {
+    const results = [1 / 30, 1 / 60, 1 / 120].map((dt) => {
+      let s = applyHelmCommand(
+        order(state(), 'aheadFull'),
+        { type: 'setHeading', headingDeg: 120 },
+        CFG,
+      );
+      const steps = Math.round(180 / dt);
+      for (let i = 0; i < steps; i++) s = stepSubmarine(s, CFG, dt);
+      return s;
+    });
+    const [base, ...others] = results;
+    for (const r of others) {
+      expect(Math.abs(r.speedMps - base!.speedMps)).toBeLessThan(0.02);
+      expect(Math.abs(shortestHeadingDeltaDeg(r.headingDeg, base!.headingDeg))).toBeLessThan(0.3);
+      const dx = r.positionM.x - base!.positionM.x;
+      const dz = r.positionM.z - base!.positionM.z;
+      expect(Math.hypot(dx, dz)).toBeLessThan(3);
+    }
   });
 });
 

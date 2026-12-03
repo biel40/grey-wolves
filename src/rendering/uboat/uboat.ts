@@ -3,6 +3,7 @@ import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { CreateBox } from '@babylonjs/core/Meshes/Builders/boxBuilder';
+import { CreateDisc } from '@babylonjs/core/Meshes/Builders/discBuilder';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
@@ -32,6 +33,12 @@ import {
 } from './fittingsGeometry.ts';
 import { box, cylinder, lathe, MeshBuilder, type MeshData } from './meshBuilder.ts';
 import {
+  DEFAULT_PROPELLER_VISUAL,
+  advancePropellerAngle,
+  propellerAheadSpin,
+  propellerBlurOpacity,
+} from './propellerMotion.ts';
+import {
   DEFAULT_TORPEDO_TUBE_ANIM_CONFIG,
   bowShutterSlideProfile,
   bowShutterUnseatProfile,
@@ -42,6 +49,7 @@ import {
   BOW_TORPEDO_DOORS,
   BOW_TORPEDO_ROWS,
   KEEL_Y,
+  PROPELLERS,
   smoothstep,
   STERN_TORPEDO_SHUTTER,
   STERN_TORPEDO_SHUTTER_TRAVEL_RAD,
@@ -52,7 +60,7 @@ import { buildUboatModel, type ModelMesh } from './uboatModel.ts';
 
 /** Wave sampling arm lengths along the hull (m) for realistic buoyancy pitch and roll. */
 const BUOYANCY_HALF_LENGTH_M = 25;
-const MAX_RUDDER_RAD = 0.48;
+/** Full plane deflection (normalized 1) in radians; matches the planes' hull clearance. */
 const MAX_PLANE_RAD = 0.4;
 
 /**
@@ -90,6 +98,9 @@ export class Uboat {
   readonly #bowSoundAnchor: TransformNode;
   readonly #waves: readonly WaveComponent[];
   readonly #visual: DiveVisualConfig;
+  /** Shared blur-disc material and the two discs (LOD0 screws only). */
+  readonly #blurMat: StandardMaterial;
+  readonly #blurDiscs: Mesh[] = [];
 
   #profile: QualityProfile;
   #activeLod = -1;
@@ -97,8 +108,6 @@ export class Uboat {
   #pitchRad = 0;
   #rollRad = 0;
   #propAngleRad = 0;
-  #rudderRad = 0;
-  #planeRad = 0;
   #wetness = 0.25;
   #surfaceFactor = 1;
   #implosionDeform = 0;
@@ -218,6 +227,8 @@ export class Uboat {
 
       if (i === 0) this.#buildNavLights(lodRoot);
     }
+
+    this.#blurMat = this.#buildPropellerBlur(optics);
 
     this.applyLighting(lighting);
     this.#setActiveLod(0);
@@ -544,38 +555,36 @@ export class Uboat {
   }
 
   dispose(): void {
+    this.#blurMat.dispose();
     this.#warheadBrassMat.dispose();
     this.#materials.dispose();
   }
 
   #animateFittings(pose: InterpolatedPose, dt: number): void {
-    // Counter-rotating twin propellers.
-    this.#propAngleRad = (this.#propAngleRad + pose.speedMps * dt * 2.4) % (Math.PI * 2);
+    // Twin outward-turning screws from the simulated shaft revolutions (never from speed).
+    const cfg = DEFAULT_PROPELLER_VISUAL;
+    this.#propAngleRad = advancePropellerAngle(this.#propAngleRad, pose.shaftRpm, dt, cfg);
     const propStbd = this.#parts.get('propellerStarboard');
     const propPort = this.#parts.get('propellerPort');
-    if (propStbd) propStbd.rotation.z = this.#propAngleRad;
-    if (propPort) propPort.rotation.z = -this.#propAngleRad;
+    if (propStbd) propStbd.rotation.z = propellerAheadSpin('starboard') * this.#propAngleRad;
+    if (propPort) propPort.rotation.z = propellerAheadSpin('port') * this.#propAngleRad;
+    const blur = this.#profile.id === 'low' ? 0 : propellerBlurOpacity(pose.shaftRpm, dt, cfg);
+    if (this.#blurMat) this.#blurMat.alpha = blur;
+    for (const disc of this.#blurDiscs) disc.isVisible = blur > 0.005;
 
-    // Twin rudders deflect smoothly toward ordered turn.
-    const targetRudder = clamp(
-      (-pose.turnDeltaDeg / 25) * MAX_RUDDER_RAD,
-      -MAX_RUDDER_RAD,
-      MAX_RUDDER_RAD,
-    );
-    const ctrlBlend = dt > 0 ? 1 - Math.exp(-dt * 4) : 1;
-    this.#rudderRad += (targetRudder - this.#rudderRad) * ctrlBlend;
+    // Twin rudders on their stocks at the simulated rudder angle (+ = starboard: trailing
+    // edge to +X, which is a negative Babylon yaw for an edge aft of the stock).
     const rudStbd = this.#parts.get('rudderStarboard');
     const rudPort = this.#parts.get('rudderPort');
-    if (rudStbd) rudStbd.rotation.y = this.#rudderRad;
-    if (rudPort) rudPort.rotation.y = this.#rudderRad;
+    if (rudStbd) rudStbd.rotation.y = -pose.rudderAngleRad;
+    if (rudPort) rudPort.rotation.y = -pose.rudderAngleRad;
 
-    // Bow and stern hydroplanes follow the simulated planesman's order.
-    const targetPlane = clamp(pose.planeAngle, -1, 1) * MAX_PLANE_RAD;
-    this.#planeRad += (targetPlane - this.#planeRad) * ctrlBlend;
+    // Bow and stern planes at their simulated deflections (dive: bow leading edge down,
+    // stern leading edge up).
     const bowPlanes = this.#parts.get('bowPlanes');
     const sternPlanes = this.#parts.get('sternPlanes');
-    if (bowPlanes) bowPlanes.rotation.x = this.#planeRad;
-    if (sternPlanes) sternPlanes.rotation.x = -this.#planeRad;
+    if (bowPlanes) bowPlanes.rotation.x = clamp(pose.bowPlaneAngle, -1, 1) * MAX_PLANE_RAD;
+    if (sternPlanes) sternPlanes.rotation.x = -clamp(pose.sternPlaneAngle, -1, 1) * MAX_PLANE_RAD;
 
     // Periscopes follow the manual simulation extension smoothly.
     const scopeFactor = smoothstep(0, 1, pose.periscopeExtension);
@@ -589,6 +598,35 @@ export class Uboat {
       skyScope.position.y =
         (this.#partRestY.get('skyPeriscope') ?? 0) + scopeFactor * PERISCOPE_TRAVEL_M.sky;
     }
+  }
+
+  /**
+   * Translucent bronze disc on each screw's plane: the localized rotational blur at high
+   * revolutions (the hull is never blurred). Opacity is set per frame from the shaft rpm.
+   */
+  #buildPropellerBlur(optics: OceanOpticsUniforms | undefined): StandardMaterial {
+    const mat = new StandardMaterial('uboat_propellerBlur', this.#scene);
+    mat.diffuseColor.set(0.42, 0.31, 0.19);
+    mat.specularColor.set(0.08, 0.07, 0.05);
+    mat.backFaceCulling = false;
+    mat.alpha = 0;
+    attachUnderwaterOptics(mat, optics);
+    for (const name of ['propellerStarboard', 'propellerPort']) {
+      const node = this.#parts.get(name);
+      if (!node) continue;
+      const disc = CreateDisc(
+        `uboat__blur`,
+        { radius: PROPELLERS.radius * 0.97, tessellation: 40, sideOrientation: Mesh.DOUBLESIDE },
+        this.#scene,
+      );
+      disc.parent = node;
+      disc.position.z = -0.03;
+      disc.material = mat;
+      disc.isPickable = false;
+      disc.isVisible = false;
+      this.#blurDiscs.push(disc);
+    }
+    return mat;
   }
 
   #animateTorpedoShutters(progress: number, tubes?: readonly TorpedoTubeSnapshot[]): void {

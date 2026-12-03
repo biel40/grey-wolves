@@ -778,7 +778,7 @@ function systemsFor(id: string, config: SubmarineConfig): readonly SystemLine[] 
           name: t('system.sternPlanes'),
           read: (s) => [
             'operational',
-            t('value.planes', { pct: Math.round(s.submarine.dive.planeAngle * 100) }),
+            t('value.planes', { pct: Math.round(s.submarine.dive.bowPlaneAngle * 100) }),
           ],
         },
       ];
@@ -859,7 +859,7 @@ function systemsFor(id: string, config: SubmarineConfig): readonly SystemLine[] 
           name: t('system.bowPlanes'),
           read: (s) => [
             'operational',
-            t('value.planes', { pct: Math.round(s.submarine.dive.planeAngle * 100) }),
+            t('value.planes', { pct: Math.round(s.submarine.dive.bowPlaneAngle * 100) }),
           ],
         },
       ];

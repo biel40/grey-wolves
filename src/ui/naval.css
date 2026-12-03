@@ -1058,6 +1058,53 @@
   stroke-width: 0.8;
 }
 
+/* Rudder angle strip under the compass: pointer = actual, brass mark = ordered. */
+.rudder-strip {
+  display: block;
+  width: var(--dial);
+  height: calc(var(--dial) * 0.14);
+  overflow: visible;
+}
+
+.rudder-strip .strip-face {
+  fill: var(--face);
+  stroke: rgb(0 0 0 / 0.45);
+  stroke-width: 0.6;
+}
+
+.rudder-strip .tick {
+  stroke: var(--face-ink);
+  stroke-width: 0.7;
+}
+
+.rudder-strip .tick-major {
+  stroke-width: 1.3;
+}
+
+.rudder-strip .dial-text {
+  fill: var(--face-ink);
+  font: 700 7px/1 var(--font-instrument);
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+
+.rudder-strip .needle,
+.rudder-strip .order-marker {
+  transform-box: view-box;
+  transform-origin: 0 0;
+  transition: transform var(--t-needle) linear;
+}
+
+.rudder-strip .needle path {
+  fill: #191612;
+}
+
+.rudder-strip .order-marker path {
+  fill: var(--brass-hi);
+  stroke: #2b2418;
+  stroke-width: 0.5;
+}
+
 .dial .drag-marker {
   fill: none;
   stroke: var(--red);
@@ -2454,6 +2501,15 @@
   stroke-width: 2.2;
 }
 
+/* Route legs: reached waypoints fade, the one being steered for is filled. */
+.chart-svg .waypoint[data-leg='passed'] {
+  opacity: 0.45;
+}
+
+.chart-svg .waypoint[data-leg='active'] circle {
+  fill: var(--brass-hi);
+}
+
 .chart-svg .chart-label {
   fill: #1f1c16;
   font-family: var(--font-type);
@@ -3160,6 +3216,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .rudder-strip .needle,
+  .rudder-strip .order-marker,
   .dial .needle,
   .dial .order-marker,
   .dial .reply-needle,

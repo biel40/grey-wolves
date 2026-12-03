@@ -1,5 +1,7 @@
 import type { Disposable } from '../core/lifecycle.ts';
+import type { SimulationSnapshot } from '../simulation/types.ts';
 import { setText } from './dom.ts';
+import { navigationDebugLines } from './navigationDebug.ts';
 
 export interface DebugStats {
   readonly fps: number;
@@ -19,9 +21,19 @@ export interface DebugEnvironment {
 
 const REFRESH_INTERVAL_S = 0.5;
 
+/** Off, readouts, or readouts plus the 3D navigation vectors (`?debug=vectors`). */
+export type DebugMode = 'off' | 'panel' | 'vectors';
+
+const NEXT_MODE: Readonly<Record<DebugMode, DebugMode>> = {
+  off: 'panel',
+  panel: 'vectors',
+  vectors: 'off',
+};
+
 /**
- * Performance overlay (toggle with the ` key or ?debug in the URL). Shows measured
- * values only; targets from the brief are never presented as results.
+ * Developer overlay (` cycles off → readouts → readouts + vectors; `?debug` in the URL). Shows
+ * measured and simulated values only; targets from the brief are never presented as results.
+ * Never part of the player's interface.
  */
 export class DebugOverlay implements Disposable {
   readonly element: HTMLPreElement;
@@ -30,12 +42,14 @@ export class DebugOverlay implements Disposable {
   #frames = 0;
   #frameTimeSumS = 0;
   #worstFrameS = 0;
+  #mode: DebugMode;
 
-  constructor(container: HTMLElement, environment: DebugEnvironment, visible: boolean) {
+  constructor(container: HTMLElement, environment: DebugEnvironment, mode: DebugMode) {
     this.#environment = environment;
+    this.#mode = mode;
     this.element = document.createElement('pre');
     this.element.className = 'debug-overlay';
-    this.element.hidden = !visible;
+    this.element.hidden = mode === 'off';
     this.element.setAttribute('aria-hidden', 'true');
     container.append(this.element);
   }
@@ -44,12 +58,24 @@ export class DebugOverlay implements Disposable {
     return !this.element.hidden;
   }
 
-  toggle(): void {
-    this.element.hidden = !this.element.hidden;
+  get mode(): DebugMode {
+    return this.#mode;
+  }
+
+  /** Advances to the next mode and returns it. */
+  toggle(): DebugMode {
+    this.#mode = NEXT_MODE[this.#mode];
+    this.element.hidden = this.#mode === 'off';
+    return this.#mode;
   }
 
   /** Accumulates frame timings and refreshes the text a couple of times per second. */
-  update(frameDtS: number, getStats: () => DebugStats, droppedSteps: number): void {
+  update(
+    frameDtS: number,
+    getStats: () => DebugStats,
+    droppedSteps: number,
+    snapshot?: SimulationSnapshot,
+  ): void {
     if (this.element.hidden) return;
     this.#frames++;
     this.#frameTimeSumS += frameDtS;
@@ -71,6 +97,7 @@ export class DebugOverlay implements Disposable {
         `dropped    ${droppedSteps} ticks`,
         `WebGL      ${this.#environment.webGLVersion}`,
         `GPU        ${this.#environment.gpu}`,
+        ...(snapshot ? navigationDebugLines(snapshot) : []),
       ].join('\n'),
     );
     this.#elapsedS = 0;

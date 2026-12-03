@@ -48,8 +48,13 @@ SubmarineState { positionM {x,z}, headingDeg, speedMps, depthM /* keel */,
                  targetHeadingDeg, targetSpeedMps, targetDepthM,
                  periscopeRaised, periscopeExtension, torpedo…,
                  dive { phase, phaseTimeS, emergency, verticalSpeedMps, ballast,
-                        pitchDeg, rollDeg (+ rates), planeAngle } }
-Command = setHeading | setSpeed | setDepth{emergency?} | setPeriscope | … | pause
+                        pitchDeg, rollDeg (+ rates), planeAngle (order),
+                        bowPlaneAngle, sternPlaneAngle (actual) },
+                 propulsion { engineOrder, orderedSpeedMps, mode, targetRpm, rpm, thrustN, … },
+                 steering { mode, rudderOrderDeg, rudderAngleDeg, yawRateDegPerS, swayMps },
+                 route { waypoints, activeIndex, engaged } /* orders courses only */ }
+Command = setHeading | setRudder | setSpeed | setEngineOrder | setDepth{emergency?}
+        | setRoute{waypoints, activeIndex?} | followRoute{following} | … | pause
 Simulation.step(dtSeconds, commands) -> SimulationSnapshot  // { tick, timeS, paused, submarine, diveState }
 ```
 
@@ -58,6 +63,10 @@ Simulation.step(dtSeconds, commands) -> SimulationSnapshot  // { tick, timeS, pa
   the boat mesh sits at `-depth - KEEL_Y` (model origin = design waterline).
 - `dive` is the single authoritative vertical state: rendering (attitude, planes, effects),
   cameras, HUD and audio read it; none of them animate depth or trim on their own.
+- `propulsion` and `steering` are likewise authoritative for shafts, rudders and yaw: orders set
+  regimes, `stepSubmarine` integrates them; `targetSpeedMps` is the speed the order settles at.
+  The renderer animates screws from `propulsion.rpm`, rudders from `rudderAngleDeg` and planes
+  from the actual plane angles (interpolated in `InterpolatedPose`), never from speed or orders.
 - Heading 0° → +Z, 90° → +X (clockwise), normalized to [0, 360). Babylon is left-handed:
   `rotation.y = headingRad`.
 - Commands apply in order at the start of a step; non-finite values are ignored; values are clamped.

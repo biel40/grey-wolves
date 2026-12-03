@@ -17,6 +17,7 @@ import {
 import { submarinePlatformPose } from '../../src/simulation/navalArtillery.ts';
 import { DEFAULT_SUBMARINE_CONFIG } from '../../src/simulation/config.ts';
 import { Scene } from '@babylonjs/core/scene';
+import { ZERO_SEA_MOTION } from '../../src/simulation/waves.ts';
 import { FakeScheduler } from '../helpers/fakeScheduler.ts';
 
 describe('Deck Gun 8.8 cm SK C/35 sandbox integration (all 12 validation scenarios)', () => {
@@ -69,6 +70,7 @@ describe('Deck Gun 8.8 cm SK C/35 sandbox integration (all 12 validation scenari
         rollDeg: -3.1,
       },
       seaMotion: {
+        ...ZERO_SEA_MOTION,
         heaveM: 0.36,
         pitchRad: 0.042,
         rollRad: -0.055,

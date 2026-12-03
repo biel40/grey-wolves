@@ -38,8 +38,8 @@ function runScript(ticks: number): SimulationSnapshot {
 
 describe('Simulation', () => {
   it('AC-04: same commands and ticks produce the same state', () => {
-    const a = runScript(1500);
-    const b = runScript(1500);
+    const a = runScript(3600);
+    const b = runScript(3600);
     expect(b.tick).toBe(a.tick);
     expect(b.timeS).toBeCloseTo(a.timeS, 9);
     expect(b.diveState).toBe(a.diveState);

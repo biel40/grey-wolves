@@ -1,17 +1,23 @@
 import { createArtilleryMount } from './artilleryMount.ts';
 import type { BathymetryConfig } from './bathymetry.ts';
-import type { SubmarineConfig } from './config.ts';
+import type { DiveConfig, SubmarineConfig } from './config.ts';
 import { createDiveDynamics, isSubmergedPhase, normalizeDepthOrder, stepDive } from './diving.ts';
-import {
-  DEG_TO_RAD,
-  clamp,
-  easedRate,
-  moveToward,
-  normalizeHeadingDeg,
-  shortestHeadingDeltaDeg,
-} from './math.ts';
+import { DEG_TO_RAD, clamp, moveToward, normalizeHeadingDeg } from './math.ts';
 import { sanitizePressureState, stepPressure } from './pressure.ts';
+import {
+  ENGINE_ORDER_IDS,
+  createPropulsionState,
+  estimatedTargetSpeedMps,
+  hullModel,
+  orderSpeedMps,
+  stepPropulsion,
+  type EngineOrderId,
+  type PropulsionMode,
+  type PropulsionState,
+} from './propulsion.ts';
 import { createSeabedContactState, resolveSeabedInteraction } from './seabedCollision.ts';
+import { disengageRoute, EMPTY_ROUTE, engageRoute, sanitizeRoute, stepRoute } from './route.ts';
+import { STEERING_AT_REST, stepSteering, type SteeringState } from './steering.ts';
 import { stepTorpedoSystems, toggleTorpedoDoorState } from './torpedoes.ts';
 import type {
   Command,
@@ -66,17 +72,24 @@ export function sanitizeState(
     depthM = initialContact.waterDepthM;
   }
 
+  const speedMps = clamp(state.speedMps, -config.maxReverseSpeedMps, config.maxSpeedSurfacedMps);
+  const dive = sanitizeDive(state.dive, depthM, config);
+  const propulsion = sanitizePropulsion(
+    state.propulsion,
+    speedMps,
+    clamp(state.targetSpeedMps, -config.maxReverseSpeedMps, config.maxSpeedSurfacedMps),
+    dive.phase,
+    depthM,
+    config,
+  );
+
   return {
     positionM,
     headingDeg: normalizeHeadingDeg(state.headingDeg),
-    speedMps: clamp(state.speedMps, -config.maxReverseSpeedMps, config.maxSpeedSurfacedMps),
+    speedMps,
     depthM,
     targetHeadingDeg: normalizeHeadingDeg(state.targetHeadingDeg),
-    targetSpeedMps: clamp(
-      state.targetSpeedMps,
-      -config.maxReverseSpeedMps,
-      config.maxSpeedSurfacedMps,
-    ),
+    targetSpeedMps: targetSpeedFor(propulsion, dive.phase, config),
     targetDepthM: normalizeDepthOrder(state.targetDepthM, config.dive, config.maxDepthM),
     periscopeRaised: Boolean(state.periscopeRaised),
     periscopeExtension: clamp(state.periscopeExtension, 0, 1),
@@ -85,7 +98,7 @@ export function sanitizeState(
     torpedoesRemaining: Math.max(0, Math.round(rawAmmo)),
     sternTorpedoesRemaining: Math.max(0, Math.round(rawSternAmmo)),
     torpedoCooldownS: Math.max(0, rawCooldown),
-    dive: sanitizeDive(state.dive, depthM, config),
+    dive,
     pressure: sanitizePressureState(
       pressure,
       depthM,
@@ -94,13 +107,127 @@ export function sanitizeState(
       config.pressureHull,
     ),
     seabedContact: state.seabedContact ?? createSeabedContactState(positionM, depthM, bathymetry),
-    seaMotion: state.seaMotion ?? ZERO_SEA_MOTION,
+    seaMotion: { ...ZERO_SEA_MOTION, ...state.seaMotion },
     deckGun: state.deckGun ?? createArtilleryMount(config.deckGun),
+    propulsion,
+    steering: sanitizeSteering(state.steering, config),
+    route: state.route
+      ? sanitizeRoute(
+          state.route.waypoints,
+          state.route.activeIndex,
+          state.route.engaged,
+          config.route,
+        )
+      : EMPTY_ROUTE,
   };
 }
 
 const finite = (value: number, fallback: number): number =>
   Number.isFinite(value) ? value : fallback;
+
+/** 0 surfaced at trim … 1 once the reserve-buoyancy volume (casing) is under water. */
+export function hullSubmergence(depthM: number, dive: DiveConfig): number {
+  return clamp((depthM - dive.surfacedDraughtM) / dive.reserveBuoyancyHeightM, 0, 1);
+}
+
+/** Diesels drive the shafts only while surfaced (same rule as the speed limit). */
+export function propulsionMode(phase: DiveState): PropulsionMode {
+  return isSubmergedPhase(phase) ? 'electric' : 'diesel';
+}
+
+/** Speed the current order settles at in the drive the phase allows, m/s. */
+function targetSpeedFor(
+  propulsion: PropulsionState,
+  phase: DiveState,
+  config: SubmarineConfig,
+): number {
+  return estimatedTargetSpeedMps(
+    propulsion.engineOrder,
+    propulsion.orderedSpeedMps,
+    propulsionMode(phase),
+    currentMaxForwardSpeedMps(phase, config),
+    config.maxReverseSpeedMps,
+    config.propulsion,
+  );
+}
+
+/** The state's propulsion, or shafts cruising steadily at its speed toward its speed order. */
+function propulsionOf(state: SubmarineState, config: SubmarineConfig): PropulsionState {
+  return (
+    state.propulsion ??
+    createPropulsionState(
+      state.speedMps,
+      state.targetSpeedMps,
+      propulsionMode(state.dive.phase),
+      hullSubmergence(state.depthM, config.dive),
+      config.propulsion,
+    )
+  );
+}
+
+function isEngineOrder(order: unknown): order is EngineOrderId {
+  return (ENGINE_ORDER_IDS as readonly unknown[]).includes(order);
+}
+
+function sanitizePropulsion(
+  propulsion: PropulsionState | undefined,
+  speedMps: number,
+  targetSpeedMps: number,
+  phase: DiveState,
+  depthM: number,
+  config: SubmarineConfig,
+): PropulsionState {
+  const rest = createPropulsionState(
+    speedMps,
+    targetSpeedMps,
+    propulsionMode(phase),
+    hullSubmergence(depthM, config.dive),
+    config.propulsion,
+  );
+  if (!propulsion) return rest;
+  const rpmLimit = config.propulsion.dieselMaxRpm;
+  return {
+    ...rest,
+    engineOrder: isEngineOrder(propulsion.engineOrder) ? propulsion.engineOrder : null,
+    orderedSpeedMps: clamp(
+      finite(propulsion.orderedSpeedMps, targetSpeedMps),
+      -config.maxReverseSpeedMps,
+      config.maxSpeedSurfacedMps,
+    ),
+    rpm: clamp(finite(propulsion.rpm, rest.rpm), -rpmLimit, rpmLimit),
+    reversalHoldS: Math.max(0, finite(propulsion.reversalHoldS, 0)),
+  };
+}
+
+function sanitizeSteering(
+  steering: SteeringState | undefined,
+  config: SubmarineConfig,
+): SteeringState {
+  if (!steering) return STEERING_AT_REST;
+  const max = config.steering.maxRudderDeg;
+  return {
+    mode: steering.mode === 'manual' ? 'manual' : 'heading',
+    rudderOrderDeg: clamp(finite(steering.rudderOrderDeg, 0), -max, max),
+    rudderAngleDeg: clamp(finite(steering.rudderAngleDeg, 0), -max, max),
+    yawRateDegPerS: finite(steering.yawRateDegPerS, 0),
+    swayMps: finite(steering.swayMps, 0),
+  };
+}
+
+/** Sets a new engine or speed order and the speed it is expected to settle at. */
+function withPropulsionOrder(
+  state: SubmarineState,
+  engineOrder: EngineOrderId | null,
+  orderedSpeedMps: number,
+  config: SubmarineConfig,
+): SubmarineState {
+  const propulsion = { ...propulsionOf(state, config), engineOrder, orderedSpeedMps };
+  return {
+    ...state,
+    propulsion,
+    targetSpeedMps: targetSpeedFor(propulsion, state.dive.phase, config),
+  };
+}
 
 /** Keeps a supplied dive state (finite, bounded) or derives one at rest for the depth. */
 function sanitizeDive(
@@ -121,6 +248,8 @@ function sanitizeDive(
     rollDeg: finite(dive.rollDeg, 0),
     rollRateDegPerS: finite(dive.rollRateDegPerS, 0),
     planeAngle: clamp(finite(dive.planeAngle, 0), -1, 1),
+    bowPlaneAngle: clamp(finite(dive.bowPlaneAngle, 0), -1, 1),
+    sternPlaneAngle: clamp(finite(dive.sternPlaneAngle, 0), -1, 1),
   };
 }
 
@@ -138,17 +267,70 @@ export function applyHelmCommand(
   switch (command.type) {
     case 'setHeading':
       if (!Number.isFinite(command.headingDeg)) return state;
-      return { ...state, targetHeadingDeg: normalizeHeadingDeg(command.headingDeg) };
-    case 'setSpeed':
-      if (!Number.isFinite(command.speedMps)) return state;
       return {
         ...state,
-        targetSpeedMps: clamp(
-          command.speedMps,
-          -config.maxReverseSpeedMps,
-          config.maxSpeedSurfacedMps,
+        targetHeadingDeg: normalizeHeadingDeg(command.headingDeg),
+        steering: { ...(state.steering ?? STEERING_AT_REST), mode: 'heading' },
+        // A course from the captain overrides the route pilot.
+        route: disengageRoute(state.route ?? EMPTY_ROUTE),
+      };
+    case 'setRudder': {
+      if (!Number.isFinite(command.rudderDeg)) return state;
+      const max = config.steering.maxRudderDeg;
+      return {
+        ...state,
+        // Under direct rudder the ordered course follows the boat (no stale course to return to).
+        targetHeadingDeg: state.headingDeg,
+        steering: {
+          ...(state.steering ?? STEERING_AT_REST),
+          mode: 'manual',
+          rudderOrderDeg: clamp(command.rudderDeg, -max, max),
+        },
+        route: disengageRoute(state.route ?? EMPTY_ROUTE),
+      };
+    }
+    case 'setRoute': {
+      const prev = state.route ?? EMPTY_ROUTE;
+      return {
+        ...state,
+        route: sanitizeRoute(
+          command.waypoints,
+          command.activeIndex ?? prev.activeIndex,
+          prev.engaged,
+          config.route,
         ),
       };
+    }
+    case 'followRoute': {
+      const prev = state.route ?? EMPTY_ROUTE;
+      if (!command.following) {
+        // Cancelled: hold the present course.
+        return prev.engaged
+          ? { ...state, targetHeadingDeg: state.headingDeg, route: disengageRoute(prev) }
+          : state;
+      }
+      const route = engageRoute(prev);
+      if (!route.engaged) return state;
+      return {
+        ...state,
+        route,
+        steering: { ...(state.steering ?? STEERING_AT_REST), mode: 'heading' },
+      };
+    }
+    case 'setSpeed':
+      if (!Number.isFinite(command.speedMps)) return state;
+      return withPropulsionOrder(
+        state,
+        null,
+        clamp(command.speedMps, -config.maxReverseSpeedMps, config.maxSpeedSurfacedMps),
+        config,
+      );
+    case 'setEngineOrder': {
+      if (!isEngineOrder(command.order)) return state;
+      const mode = propulsionMode(state.dive.phase);
+      const speedMps = orderSpeedMps(command.order, mode, config.propulsion);
+      return withPropulsionOrder(state, command.order, speedMps, config);
+    }
     case 'setDepth': {
       if (!Number.isFinite(command.depthM)) return state;
       const targetDepthM = normalizeDepthOrder(command.depthM, config.dive, config.maxDepthM);
@@ -194,46 +376,6 @@ export function isAtPeriscopeDepth(state: SubmarineState, config: SubmarineConfi
   );
 }
 
-function stepSpeed(state: SubmarineState, config: SubmarineConfig, dtS: number): number {
-  const effectiveTarget = clamp(
-    state.targetSpeedMps,
-    -config.maxReverseSpeedMps,
-    currentMaxForwardSpeedMps(state.dive.phase, config),
-  );
-  const current = state.speedMps;
-  // Speeding up (magnitude grows in the same direction) uses acceleration;
-  // slowing down or reversing uses the higher deceleration rate.
-  const growing =
-    Math.abs(effectiveTarget) > Math.abs(current) &&
-    (current === 0 || Math.sign(effectiveTarget) === Math.sign(current));
-  const rate = growing ? config.accelerationMps2 : config.decelerationMps2;
-  const next = moveToward(current, effectiveTarget, rate * dtS);
-  return clamp(next, -config.maxReverseSpeedMps, config.maxSpeedSurfacedMps);
-}
-
-function stepHeading(
-  state: SubmarineState,
-  config: SubmarineConfig,
-  speedMps: number,
-  dtS: number,
-): number {
-  const error = shortestHeadingDeltaDeg(state.headingDeg, state.targetHeadingDeg);
-  if (error === 0) return state.headingDeg;
-  const rudderFactor = clamp(
-    Math.abs(speedMps) / config.fullRudderSpeedMps,
-    config.minTurnFactor,
-    1,
-  );
-  const maxRate = config.maxTurnRateDegPerS * rudderFactor;
-  const minRate = Math.min(config.minTurnRateDegPerS, maxRate);
-  const rate = easedRate(error, config.headingGainPerS, minRate, maxRate);
-  const turn = clamp(rate * dtS, -Math.abs(error), Math.abs(error));
-  // Land exactly on the target once reached to avoid endless micro-corrections.
-  return Math.abs(turn) >= Math.abs(error)
-    ? state.targetHeadingDeg
-    : normalizeHeadingDeg(state.headingDeg + turn);
-}
-
 function stepPeriscope(state: SubmarineState, config: SubmarineConfig, dtS: number): number {
   const target = state.periscopeRaised ? 1 : 0;
   if (state.periscopeExtension === target) return target;
@@ -265,12 +407,45 @@ export function stepSubmarine(
   );
   const imploded = prevPressure.imploded;
 
-  // On implosion, propulsion is lost rapidly and rudder steering stops.
-  const rawSpeedMps = imploded
-    ? moveToward(state.speedMps, 0, Math.max(config.decelerationMps2 * 3.5, 0.9) * dtS)
-    : stepSpeed(state, config, dtS);
-  const headingDeg = imploded ? state.headingDeg : stepHeading(state, config, rawSpeedMps, dtS);
-  const turnRateDegPerS = shortestHeadingDeltaDeg(state.headingDeg, headingDeg) / dtS;
+  // The route pilot orders a course like the captain would (the helmsman still steers it).
+  const routed = stepRoute(state.route ?? EMPTY_ROUTE, state.positionM, config.route);
+  const orderedHeadingDeg = routed.headingDeg ?? state.targetHeadingDeg;
+
+  // Shafts and surge, then rudders and yaw (on implosion the shafts stop and steering dies).
+  const submergence = hullSubmergence(state.depthM, config.dive);
+  const prevSteering = state.steering ?? STEERING_AT_REST;
+  const prevPropulsion = propulsionOf(state, config);
+  const surge = stepPropulsion(
+    prevPropulsion,
+    {
+      speedMps: state.speedMps,
+      targetSpeedMps: imploded ? 0 : targetSpeedFor(prevPropulsion, state.dive.phase, config),
+      mode: propulsionMode(state.dive.phase),
+      submergence,
+      yawRateRadPerS: prevSteering.yawRateDegPerS * DEG_TO_RAD,
+      imploded,
+      dtS,
+    },
+    config.propulsion,
+  );
+  const rawSpeedMps = surge.speedMps;
+  const steering = stepSteering(
+    prevSteering,
+    {
+      headingDeg: state.headingDeg,
+      targetHeadingDeg: orderedHeadingDeg,
+      speedMps: rawSpeedMps,
+      aheadThrustFraction:
+        Math.max(0, surge.propulsion.thrustN) / hullModel(config.propulsion).maxThrustN,
+      submergence,
+      lengthM: config.propulsion.boat.lengthOverallM,
+      frozen: imploded,
+      dtS,
+    },
+    config.steering,
+  );
+  const turnRateDegPerS = steering.yawRateDegPerS;
+  const headingDeg = normalizeHeadingDeg(state.headingDeg + turnRateDegPerS * dtS);
 
   const extraSinkAccelMps2 = imploded
     ? config.pressureHull.implodedSinkAccelMps2
@@ -295,11 +470,13 @@ export function stepSubmarine(
     ? state.periscopeExtension
     : stepPeriscope(state, config, dtS);
 
+  // Surge along the heading plus sway to starboard (+X at heading 0).
   const headingRad = headingDeg * DEG_TO_RAD;
-  const distanceM = rawSpeedMps * dtS;
+  const sin = Math.sin(headingRad);
+  const cos = Math.cos(headingRad);
   const positionM = {
-    x: state.positionM.x + Math.sin(headingRad) * distanceM,
-    z: state.positionM.z + Math.cos(headingRad) * distanceM,
+    x: state.positionM.x + (sin * rawSpeedMps + cos * steering.swayMps) * dtS,
+    z: state.positionM.z + (cos * rawSpeedMps - sin * steering.swayMps) * dtS,
   };
 
   // Resolve physical submarine-seabed contact (bow, stern, keel, bilge, impact damage, drag).
@@ -364,8 +541,11 @@ export function stepSubmarine(
     headingDeg,
     speedMps: seabed.speedMps,
     depthM: seabed.depthM,
-    targetHeadingDeg: state.targetHeadingDeg,
-    targetSpeedMps: pressure.imploded ? 0 : state.targetSpeedMps,
+    // Under direct rudder the ordered course follows the boat.
+    targetHeadingDeg: steering.mode === 'manual' ? headingDeg : orderedHeadingDeg,
+    targetSpeedMps: pressure.imploded
+      ? 0
+      : targetSpeedFor(surge.propulsion, seabed.dive.phase, config),
     targetDepthM: state.targetDepthM,
     periscopeRaised: state.periscopeRaised,
     periscopeExtension,
@@ -379,6 +559,9 @@ export function stepSubmarine(
     seabedContact: seabed.contact,
     seaMotion,
     ...(state.deckGun ? { deckGun: state.deckGun } : {}),
+    propulsion: surge.propulsion,
+    steering,
+    route: routed.route,
   };
 }
 

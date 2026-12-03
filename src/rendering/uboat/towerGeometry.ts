@@ -490,23 +490,20 @@ function buildCompassFairing(paint: MeshBuilder, palette: MeshBuilder, detailed:
   });
   paint.shade((_x, y) => (y < TOWER_DECK_Y + 0.14 ? 0.78 : 1), first);
 
-  // Subtle riveted flange skirt at deck level and side inspection vent grille (LOD0).
+  // Subtle flush horizontal louvered inspection vent on the compass fairing flanks (LOD0).
   if (detailed) {
     for (const side of [1, -1]) {
       const vz = baseZ + 0.62;
       const vy = TOWER_DECK_Y + 0.24;
-      const vx = side * 0.54;
-      const vf = box(palette, 0.04, 0.16, 0.24);
+      const vx = side * 0.545;
+      const vf = box(palette, 0.02, 0.095, 0.24);
       palette.place({ x: vx, y: vy, z: vz, ry: side * -0.22 }, vf);
       swatch(palette, vf, 'blackPaint');
-      for (const dz of [-0.06, 0.06]) {
-        const bar = box(paint, 0.055, 0.16, 0.02);
-        paint.place({ x: vx + side * 0.005, y: vy, z: vz + dz, ry: side * -0.22 }, bar);
-        paint.mapUvs(generic, bar);
+      for (const dy of [-0.024, 0.024]) {
+        const slat = box(paint, 0.032, 0.014, 0.245);
+        paint.place({ x: vx + side * 0.004, y: vy + dy, z: vz, ry: side * -0.22 }, slat);
+        paint.mapUvs(generic, slat);
       }
-      const hbar = box(paint, 0.055, 0.02, 0.24);
-      paint.place({ x: vx + side * 0.005, y: vy, z: vz, ry: side * -0.22 }, hbar);
-      paint.mapUvs(generic, hbar);
     }
   }
 }
@@ -770,26 +767,39 @@ function buildTowerDetails(
     paint.mapUvs(generic, first);
     paint.shade(() => 0.78, first);
 
-    // 4. Recessed vertical climbing ladder rungs behind the cylindrical cheek leading up to Wintergarten.
+    // 4. Individual small recessed climbing footholds (Trittstufen) & slim rungs along the
+    //    tapered aft spine leading up to the Wintergarten (never a solid black slab).
     const ladderZ = -0.12;
-    const spineX = side * 0.67;
-    first = box(palette, 0.04, 1.55, 0.46);
-    palette.place({ x: spineX, y: TOWER_DECK_Y + 0.9, z: ladderZ }, first);
-    swatch(palette, first, 'blackPaint');
+    const spineWallX = (y: number): number => {
+      const y0 = TOWER_DECK_Y - 0.03;
+      const y1 = TOWER_DECK_Y + 0.35;
+      const y2 = TOWER.platformY - 0.06;
+      const hw =
+        y <= y1
+          ? 0.72 + ((y - y0) / (y1 - y0)) * (0.68 - 0.72)
+          : 0.68 + ((y - y1) / (y2 - y1)) * (0.62 - 0.68);
+      return hw * 0.982;
+    };
     for (let r = 0; r < 4; r++) {
       const ry = TOWER_DECK_Y + 0.36 + r * 0.38;
+      const wx = side * spineWallX(ry);
+      // Small recessed dark foothold pocket flush with the grey steel spine plating.
+      first = box(palette, 0.016, 0.085, 0.22);
+      palette.place({ x: wx + side * 0.002, y: ry + 0.025, z: ladderZ }, first);
+      swatch(palette, first, 'blackPaint');
+      // Slim painted steel step bar across the foothold.
       first = tube(
         palette,
         [
-          vec3(spineX, ry, ladderZ - 0.16),
-          vec3(spineX + side * 0.09, ry, ladderZ - 0.14),
-          vec3(spineX + side * 0.09, ry, ladderZ + 0.14),
-          vec3(spineX, ry, ladderZ + 0.16),
+          vec3(wx - side * 0.005, ry - 0.01, ladderZ - 0.12),
+          vec3(wx + side * 0.055, ry - 0.01, ladderZ - 0.1),
+          vec3(wx + side * 0.055, ry - 0.01, ladderZ + 0.1),
+          vec3(wx - side * 0.005, ry - 0.01, ladderZ + 0.12),
         ],
-        0.014,
+        0.012,
         5,
       );
-      swatch(palette, first, 'bareSteel');
+      swatch(palette, first, 'greyPaint');
     }
 
     // 5. Forward jumping-wire corner shackle brackets at the top bow corners of the bridge.

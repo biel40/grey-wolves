@@ -1,6 +1,7 @@
 import { t } from '../i18n/index.ts';
+import { EMPTY_ROUTE, etaS, routeRemainingM, type RouteState } from '../simulation/route.ts';
 import type { Command, SimulationSnapshot } from '../simulation/types.ts';
-import { mechButton, polar, setDisabled, setPressed, svg } from './components.ts';
+import { formatClock, mechButton, polar, setDisabled, setPressed, svg } from './components.ts';
 import { setText } from './dom.ts';
 import { formatHeading } from './format.ts';
 import type { PanelContext, StationPanel } from './stationPanels.ts';
@@ -85,7 +86,7 @@ export class ChartStation implements StationPanel {
   readonly #rulerText: SVGTextElement;
   readonly #legend: Record<'scale' | 'scaleText' | 'grid' | 'pos' | 'route', HTMLElement>;
   readonly #tools: Record<Tool, HTMLButtonElement>;
-  readonly #steer: HTMLButtonElement;
+  readonly #follow: HTMLButtonElement;
   readonly #delete: HTMLButtonElement;
   readonly #recorder: TrackRecorder;
   readonly #issue: (command: Command) => void;
@@ -100,6 +101,9 @@ export class ChartStation implements StationPanel {
   #h = 0;
   #boatPos: ChartPoint = { x: 0, z: 0 };
   #boatHeading = 0;
+  #boatSpeedMps = 0;
+  /** The simulation's route (active leg, following or not); `waypoints` is the edit buffer. */
+  #routeState: RouteState = EMPTY_ROUTE;
   #followBoat = true;
   #selected = -1;
   #trackVersion = -1;
@@ -221,11 +225,12 @@ export class ChartStation implements StationPanel {
       ruler: tool('ruler', t('chart.ruler'), t('chart.rulerTip')),
       note: tool('note', t('chart.note'), t('chart.noteTip')),
     };
-    this.#steer = mechButton(
+    this.#follow = mechButton(
       {
-        label: t('chart.steer'),
-        tip: t('chart.steerTip'),
-        onPress: () => this.#steerToWaypoint(),
+        label: t('chart.follow'),
+        tip: t('chart.followTip'),
+        toggle: true,
+        onPress: () => this.#issue({ type: 'followRoute', following: !this.#routeState.engaged }),
       },
       ctx.signal,
     );
@@ -255,7 +260,7 @@ export class ChartStation implements StationPanel {
       this.#tools.ruler,
       this.#tools.note,
       centre,
-      this.#steer,
+      this.#follow,
       this.#delete,
       clear,
     );
@@ -310,6 +315,16 @@ export class ChartStation implements StationPanel {
     const sub = snapshot.submarine;
     this.#boatPos = { x: sub.positionM.x, z: sub.positionM.z };
     this.#boatHeading = sub.headingDeg;
+    this.#boatSpeedMps = Math.max(0, sub.speedMps);
+    const route = sub.route ?? EMPTY_ROUTE;
+    if (
+      route.activeIndex !== this.#routeState.activeIndex ||
+      route.engaged !== this.#routeState.engaged
+    ) {
+      this.#routeState = route;
+      this.#drawMarks();
+    }
+    this.#routeState = route;
     const w = this.#svg.clientWidth;
     const h = this.#svg.clientHeight;
     if (w !== this.#w || h !== this.#h) {
@@ -347,7 +362,8 @@ export class ChartStation implements StationPanel {
         }),
       );
     }
-    setDisabled(this.#steer, this.waypoints.length === 0);
+    setDisabled(this.#follow, this.waypoints.length === 0);
+    setPressed(this.#follow, route.engaged);
     setDisabled(this.#delete, this.#selected < 0);
   }
 
@@ -424,22 +440,32 @@ export class ChartStation implements StationPanel {
       setText(this.#legend.route, t('chart.noRoute'));
       return;
     }
+    // The pending route: from the boat through the waypoints not yet reached.
+    const active = Math.min(this.#routeState.activeIndex, this.waypoints.length);
     let out = `${this.#sx(this.#boatPos.x).toFixed(1)},${this.#sy(this.#boatPos.z).toFixed(1)} `;
-    let total = 0;
-    let prev: ChartPoint = this.#boatPos;
-    for (const p of this.waypoints) {
+    for (let i = active; i < this.waypoints.length; i++) {
+      const p = this.waypoints[i]!;
       out += `${this.#sx(p.x).toFixed(1)},${this.#sy(p.z).toFixed(1)} `;
-      total += distanceM(prev, p);
-      prev = p;
     }
-    this.#route.setAttribute('points', out);
-    const first = this.waypoints[0]!;
+    this.#route.setAttribute('points', active < this.waypoints.length ? out : '');
+    const next = this.waypoints[active];
+    if (!next) {
+      setText(this.#legend.route, t('chart.routeDone'));
+      return;
+    }
+    const remaining = routeRemainingM(
+      { waypoints: this.waypoints, activeIndex: active, engaged: false },
+      this.#boatPos,
+    );
+    const eta = etaS(remaining, this.#boatSpeedMps);
     setText(
       this.#legend.route,
       t('chart.routeSummary', {
-        bearing: formatHeading(Math.round(bearingDeg(this.#boatPos, first)) % 360),
-        range: formatRange(distanceM(this.#boatPos, first)),
-        total: formatRange(total),
+        n: active + 1,
+        bearing: formatHeading(Math.round(bearingDeg(this.#boatPos, next)) % 360),
+        range: formatRange(distanceM(this.#boatPos, next)),
+        total: formatRange(remaining),
+        eta: eta === null ? '—' : formatClock(eta),
       }),
     );
   }
@@ -454,6 +480,12 @@ export class ChartStation implements StationPanel {
       );
       g.dataset['index'] = String(i);
       g.dataset['selected'] = String(i === this.#selected);
+      g.dataset['leg'] =
+        i < this.#routeState.activeIndex
+          ? 'passed'
+          : i === this.#routeState.activeIndex
+            ? 'active'
+            : 'pending';
       svg('circle', { r: 6 }, g);
       const label = svg('text', { x: 9, y: -7, class: 'chart-label', 'font-size': 11 }, g);
       label.textContent = t('chart.waypointMark', { n: i + 1 });
@@ -475,19 +507,22 @@ export class ChartStation implements StationPanel {
     this.#lastBoatKey = '';
   }
 
-  #steerToWaypoint(): void {
-    const target = this.waypoints[this.#selected] ?? this.waypoints[0];
-    if (!target) return;
+  /** Hands the edited route to the navigator (it keeps following it if it was). */
+  #sendRoute(activeIndex = this.#routeState.activeIndex): void {
     this.#issue({
-      type: 'setHeading',
-      headingDeg: Math.round(bearingDeg(this.#boatPos, target)) % 360,
+      type: 'setRoute',
+      waypoints: this.waypoints.map((p) => ({ x: p.x, z: p.z })),
+      activeIndex,
     });
   }
 
   #deleteSelected(): void {
     if (this.#selected < 0) return;
-    this.waypoints.splice(this.#selected, 1);
+    const removed = this.#selected;
+    this.waypoints.splice(removed, 1);
     this.#selected = -1;
+    const active = this.#routeState.activeIndex;
+    this.#sendRoute(removed < active ? active - 1 : active);
     this.#drawMarks();
   }
 
@@ -495,6 +530,7 @@ export class ChartStation implements StationPanel {
     this.waypoints.length = 0;
     this.notes.length = 0;
     this.#selected = -1;
+    this.#sendRoute(0);
     this.#drawMarks();
   }
 
@@ -556,6 +592,7 @@ export class ChartStation implements StationPanel {
         if (this.#tool === 'waypoint') {
           this.waypoints.push(at);
           this.#selected = this.waypoints.length - 1;
+          this.#sendRoute();
           this.#drawMarks();
         } else if (this.#tool === 'ruler') {
           this.#drag = { kind: 'ruler', index: -1, start: at };
@@ -616,6 +653,7 @@ export class ChartStation implements StationPanel {
       if (this.#pointers.size < 2) this.#pinchDist = 0;
       if (this.#drag?.kind === 'ruler' && e.type !== 'pointerup')
         this.#ruler.style.display = 'none';
+      if (this.#drag?.kind === 'waypoint') this.#sendRoute();
       this.#drag = null;
     };
     s.addEventListener('pointerup', end, { signal });

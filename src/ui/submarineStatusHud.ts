@@ -14,6 +14,7 @@ import {
 } from './components.ts';
 import { setText } from './dom.ts';
 import {
+  formatHeading,
   formatPeriscopeStatus,
   formatSternTorpedoCount,
   formatTorpedoCount,
@@ -98,6 +99,8 @@ export class SubmarineStatusHud {
   readonly #trimRow: HTMLElement;
   readonly #trimIcon: SVGSVGElement;
   readonly #trimOutput: HTMLOutputElement;
+  readonly #helmRow: HTMLElement;
+  readonly #helmOutput: HTMLOutputElement;
 
   // Module 3: Equipment & torpedo status
   readonly #periscopeButton: HTMLButtonElement;
@@ -124,6 +127,7 @@ export class SubmarineStatusHud {
   #lastPropulsionKey = '';
   #lastBallast = -1;
   #lastTrim = Number.NaN;
+  #lastHelm = Number.NaN;
   #lastPeriscopeStatus: PeriscopeStatus | null = null;
   #lastTorpedoDoor: TorpedoDoorState | null = null;
   #lastTorpedoDepthLocked: boolean | null = null;
@@ -323,7 +327,20 @@ export class SubmarineStatusHud {
     trimReadout.append(trimGauge, this.#trimOutput);
     this.#trimRow.append(trimLabel, trimReadout);
 
-    sysList.append(this.#propulsionRow, this.#ballastRow, this.#trimRow);
+    // Helm: who steers (helmsman on the ordered course, direct rudder, or the route navigator)
+    this.#helmRow = document.createElement('div');
+    this.#helmRow.className = 'sys-row sys-helm';
+    this.#helmRow.dataset['hud'] = 'helm';
+    this.#helmRow.dataset['tipAlign'] = 'end';
+    setTip(this.#helmRow, t('hud.status.helmTip'));
+    const helmLabel = document.createElement('span');
+    helmLabel.className = 'metric-label';
+    helmLabel.textContent = t('hud.status.helm');
+    this.#helmOutput = document.createElement('output');
+    this.#helmOutput.className = 'metric-value helm-value';
+    this.#helmRow.append(helmLabel, this.#helmOutput);
+
+    sysList.append(this.#propulsionRow, this.#ballastRow, this.#trimRow, this.#helmRow);
     systems.append(sysHead, sysList);
 
     topGrid.append(structural, systems);
@@ -528,12 +545,14 @@ export class SubmarineStatusHud {
     }
 
     // 4. Propulsion (clearly distinguished diesel vs electric vs stopped vs offline)
-    const submerged = isSubmergedPhase(snapshot.diveState);
-    const moving = Math.abs(sub.speedMps) > 0.05;
+    // The drive in use while the shafts turn (the simulated state, not the speed made good).
+    const drive = sub.propulsion;
+    const driving = drive ? drive.rpm !== 0 : Math.abs(sub.speedMps) > 0.05;
+    const electric = drive ? drive.mode === 'electric' : isSubmergedPhase(snapshot.diveState);
     const propulsionMode: PropulsionMode = pressure?.imploded
       ? 'offline'
-      : moving
-        ? submerged
+      : driving
+        ? electric
           ? 'electric'
           : 'diesel'
         : 'stopped';
@@ -574,6 +593,29 @@ export class SubmarineStatusHud {
       setText(this.#trimOutput, `${trim > 0 ? '+' : ''}${trim.toFixed(1)}°`);
       const clampedDeg = Math.max(-28, Math.min(28, trim));
       this.#trimIcon.style.transform = `rotate(${clampedDeg.toFixed(1)}deg)`;
+    }
+
+    // 6b. Helm mode, from the simulated steering and route state (text rebuilt only on change)
+    const route = sub.route?.engaged ? sub.route : null;
+    const manual = sub.steering?.mode === 'manual';
+    const leg = route ? route.activeIndex + 1 : 0;
+    const legs = route ? route.waypoints.length : 0;
+    const helmKey = route
+      ? 1e6 + 1000 * leg + legs
+      : manual
+        ? -1
+        : Math.round(sub.targetHeadingDeg) % 360;
+    if (helmKey !== this.#lastHelm) {
+      this.#lastHelm = helmKey;
+      this.#helmRow.dataset['mode'] = route ? 'route' : manual ? 'manual' : 'course';
+      setText(
+        this.#helmOutput,
+        route
+          ? t('hud.helm.route', { n: leg, total: legs })
+          : manual
+            ? t('hud.helm.manual')
+            : `${t('hud.helm.course')} ${formatHeading(helmKey)}`,
+      );
     }
 
     // 7. Periscope equipment control

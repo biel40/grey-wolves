@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ActionState } from '../../src/core/input/actions.ts';
 import { TRAINING_SCENARIO } from '../../src/gameplay/trainingScenario.ts';
 import { DEFAULT_SUBMARINE_CONFIG as CFG } from '../../src/simulation/config.ts';
+import { currentMaxForwardSpeedMps } from '../../src/simulation/navigation.ts';
 import { Simulation } from '../../src/simulation/simulation.ts';
 import type { Command } from '../../src/simulation/types.ts';
 import {
@@ -26,6 +27,41 @@ function setup() {
 }
 
 describe('HelmController', () => {
+  it('telegraph keys send engine orders, not speeds', () => {
+    const { actions, sim, tick } = setup();
+    actions.press('engineAheadHalf', 'k');
+    actions.release('engineAheadHalf', 'k');
+    expect(tick()).toEqual([{ type: 'setEngineOrder', order: 'aheadOneThird' }]);
+    expect(sim.snapshot.submarine.propulsion?.engineOrder).toBe('aheadOneThird');
+    expect(sim.snapshot.submarine.speedMps).toBeLessThan(0.01);
+  });
+
+  it('rudder keys step a direct rudder order; amidships centres it', () => {
+    const { actions, sim, tick } = setup();
+    const step = DEFAULT_HELM_SETTINGS.rudderStepDeg;
+    for (let i = 0; i < 2; i++) {
+      actions.press('rudderStarboard', 'k');
+      actions.release('rudderStarboard', 'k');
+      tick();
+    }
+    expect(sim.snapshot.submarine.steering?.mode).toBe('manual');
+    expect(sim.snapshot.submarine.steering?.rudderOrderDeg).toBe(2 * step);
+    for (let i = 0; i < 20; i++) {
+      actions.press('rudderPort', 'k');
+      actions.release('rudderPort', 'k');
+      tick();
+    }
+    expect(sim.snapshot.submarine.steering?.rudderOrderDeg).toBe(-CFG.steering.maxRudderDeg);
+    actions.press('rudderAmidships', 'k');
+    actions.release('rudderAmidships', 'k');
+    expect(tick()).toEqual([{ type: 'setRudder', rudderDeg: 0 }]);
+    // A course order hands steering back to the helmsman.
+    actions.press('turnStarboard', 'k');
+    actions.release('turnStarboard', 'k');
+    tick();
+    expect(sim.snapshot.submarine.steering?.mode).toBe('heading');
+  });
+
   it('a tap orders exactly one step', () => {
     const { actions, sim, tick } = setup();
     actions.press('speedUp', 'k');
@@ -73,7 +109,10 @@ describe('HelmController', () => {
       actions.release('depthDown', 'k');
       tick();
     }
-    expect(sim.snapshot.submarine.targetSpeedMps).toBe(CFG.maxSpeedSurfacedMps);
+    // The ordered speed tops out at the limit of the drive in use (electric once diving).
+    expect(sim.snapshot.submarine.targetSpeedMps).toBe(
+      currentMaxForwardSpeedMps(sim.snapshot.diveState, CFG),
+    );
     expect(sim.snapshot.submarine.targetDepthM).toBe(CFG.maxDepthM);
     for (let i = 0; i < pressesToMax + 20; i++) {
       actions.press('speedDown', 'k');

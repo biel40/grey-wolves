@@ -20,6 +20,7 @@ import {
 import { TRAINING_SCENARIO, type Scenario } from '../gameplay/trainingScenario.ts';
 import { getLocale, setLocale, storeLocale } from '../i18n/index.ts';
 import { MenuScene } from '../rendering/menuScene.ts';
+import type { DebugMode } from '../ui/debugOverlay.ts';
 import { MainMenu } from '../ui/mainMenu.ts';
 import type { PlayerSettingsAdapter } from '../ui/settingsPanel.ts';
 import { TouchHelm } from '../ui/touchHelm.ts';
@@ -41,7 +42,7 @@ export interface GameAppOptions {
   readonly lighting?: LightingPreset;
   readonly onQualityChange?: (quality: GraphicsQuality) => void;
   readonly onRenderScaleChange?: (renderScale: number) => void;
-  readonly debugVisible?: boolean;
+  readonly debugMode?: DebugMode;
   readonly navalSandbox?: boolean;
   /** Dev-only: show the depth/seabed/pressure test panel (`?depthtest`). */
   readonly depthTestPanel?: boolean;
@@ -389,7 +390,7 @@ export class GameApp implements Disposable {
       trigger: (action) => this.actions.trigger(action),
       uiSounds: this.#uiSounds,
       uiPreferences: this.#uiPrefs,
-      debugVisible: this.#session === null ? (o.debugVisible ?? false) : false,
+      debugMode: this.#session === null ? (o.debugMode ?? 'off') : 'off',
       navalSandbox: o.navalSandbox ?? false,
       depthTestPanel: o.depthTestPanel ?? false,
       oceanTestPanel: o.oceanTestPanel ?? false,

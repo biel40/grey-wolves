@@ -4,10 +4,20 @@ import { isSubmergedPhase } from '../simulation/diving.ts';
 import { SUBMARINE_TARGET_ID } from '../simulation/navalArtillery.ts';
 import type { StructuralStressLevel } from '../simulation/pressure.ts';
 import { isTorpedoDepthExceeded } from '../simulation/torpedoes.ts';
-import type { DiveState, SimulationSnapshot } from '../simulation/types.ts';
+import { ENGINE_ORDER_IDS } from '../simulation/propulsion.ts';
+import type { DiveState, SimulationSnapshot, SubmarineState } from '../simulation/types.ts';
 import { formatHeading, formatTorpedoDepthLimitMessage } from './format.ts';
-import { ENGINE_ORDERS, engineOrderSpeedMps } from './helmController.ts';
+import { ENGINE_ORDERS } from './helmController.ts';
 import { mpsToKnots } from './units.ts';
+
+/** Engine-room order identity: the telegraph position, or the ordered speed (m/s). */
+function engineOrderKey(sub: SubmarineState): number {
+  const p = sub.propulsion;
+  if (!p) return sub.targetSpeedMps;
+  return p.engineOrder !== null
+    ? 1000 + ENGINE_ORDER_IDS.indexOf(p.engineOrder)
+    : p.orderedSpeedMps;
+}
 
 /**
  * Crew reports derived from simulation transitions. Pure: it compares consecutive snapshots
@@ -45,6 +55,13 @@ export const DEFAULT_REPORT_SETTINGS: ReportSettings = Object.freeze({
 });
 
 type Sink = (report: Report) => void;
+
+const helmReport = (timeS: number, message: string, category: Report['category']): Report => ({
+  timeS,
+  source: tr('source.helm'),
+  message,
+  category,
+});
 
 /** [source key, message key, category]; text is translated when the report is emitted. */
 const PHASE_REPORTS: Partial<Record<DiveState, readonly [MessageKey, MessageKey, ReportCategory]>> =
@@ -93,7 +110,7 @@ export class ReportGenerator {
     const sub = snapshot.submarine;
     const t = snapshot.timeS;
     if (prev === null) {
-      this.#speed.value = this.#speed.reported = sub.targetSpeedMps;
+      this.#speed.value = this.#speed.reported = engineOrderKey(sub);
       this.#heading.value = this.#heading.reported = sub.targetHeadingDeg;
       this.#depth.value = this.#depth.reported = sub.targetDepthM;
       this.#lastStressLevel = sub.pressure?.stressLevel ?? 'none';
@@ -107,8 +124,15 @@ export class ReportGenerator {
     if (snapshot === prev || snapshot.tick === prev.tick) return;
     const p = prev.submarine;
 
-    this.#settle(this.#speed, sub.targetSpeedMps, t, (v) => sink(this.#speedReport(v, t)));
-    this.#settle(this.#heading, sub.targetHeadingDeg, t, (v) => {
+    this.#settle(this.#speed, engineOrderKey(sub), t, () => sink(this.#speedReport(sub, t)));
+    this.#routeReports(p, sub, t, sink);
+    // Under direct rudder or the route navigator the ordered course keeps changing on its own:
+    // nothing to acknowledge until the captain orders one.
+    const course =
+      sub.steering?.mode === 'manual' || sub.route?.engaged
+        ? this.#heading.value
+        : sub.targetHeadingDeg;
+    this.#settle(this.#heading, course, t, (v) => {
       this.#headingSteady = false;
       sink({
         timeS: t,
@@ -428,6 +452,32 @@ export class ReportGenerator {
     }
   }
 
+  #routeReports(p: SubmarineState, sub: SubmarineState, t: number, sink: Sink): void {
+    const before = p.route;
+    const now = sub.route;
+    if (!now) return;
+    const wasEngaged = before?.engaged ?? false;
+    if (now.engaged && !wasEngaged) {
+      sink(helmReport(t, tr('report.routeEngaged', { n: now.activeIndex + 1 }), 'order'));
+    } else if (now.engaged && before && now.activeIndex > before.activeIndex) {
+      const message = tr('report.waypointReached', {
+        n: now.activeIndex,
+        next: now.activeIndex + 1,
+      });
+      sink(helmReport(t, message, 'report'));
+    } else if (!now.engaged && wasEngaged) {
+      // The course left standing is the captain's now: acknowledge it here, not as a new order.
+      this.#heading.value = this.#heading.reported = sub.targetHeadingDeg;
+      this.#headingSteady = true;
+      if (now.activeIndex >= now.waypoints.length && now.waypoints.length > 0) {
+        const heading = formatHeading(Math.round(sub.targetHeadingDeg) % 360);
+        sink(helmReport(t, tr('report.routeComplete', { heading }), 'report'));
+      } else {
+        sink(helmReport(t, tr('report.routeCancelled'), 'order'));
+      }
+    }
+  }
+
   #settle(pending: Pending, value: number, t: number, emit: (value: number) => void): void {
     if (value !== pending.value) {
       pending.value = value;
@@ -440,13 +490,12 @@ export class ReportGenerator {
     }
   }
 
-  #speedReport(speedMps: number, t: number): Report {
-    const order = ENGINE_ORDERS.find(
-      (o) => Math.abs(engineOrderSpeedMps(o, this.#config) - speedMps) < 1e-6,
-    );
-    const knots = mpsToKnots(speedMps).toFixed(1);
+  #speedReport(sub: SubmarineState, t: number): Report {
+    const id = sub.propulsion?.engineOrder;
+    const order = id ? ENGINE_ORDERS.find((o) => o.id === id) : undefined;
+    const knots = mpsToKnots(sub.targetSpeedMps).toFixed(1);
     const message = order
-      ? order.fraction === 0
+      ? order.id === 'allStop'
         ? tr('report.engineStop', { order: order.label })
         : tr('report.engineOrder', { order: order.label, knots })
       : tr('report.revolutions', { knots });

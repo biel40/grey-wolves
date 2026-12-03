@@ -2,6 +2,7 @@
 import { NullEngine } from '@babylonjs/core/Engines/nullEngine';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { Scene } from '@babylonjs/core/scene';
+import { ZERO_SEA_MOTION } from '../../src/simulation/waves.ts';
 import { afterEach, describe, expect, it } from 'vitest';
 import { TRAINING_SCENARIO } from '../../src/gameplay/trainingScenario.ts';
 import { createPose, interpolatePose } from '../../src/rendering/coordinates.ts';
@@ -30,7 +31,7 @@ describe('Deck gun aiming: ordered-lay camera, bore marker and click/drag input'
     const sub = {
       ...TRAINING_SCENARIO.initialSubmarine,
       headingDeg: 127,
-      seaMotion: { heaveM: 0.2, pitchRad: 0.03, rollRad: -0.05 },
+      seaMotion: { ...ZERO_SEA_MOTION, heaveM: 0.2, pitchRad: 0.03, rollRad: -0.05 },
     };
     const pose = createPose();
     interpolatePose(sub, sub, 1, 1 / 30, pose);

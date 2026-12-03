@@ -69,9 +69,12 @@ function destroyerWakeConfig(id: string): SurfaceWakeConfig {
     bowBandWidthM: 3.4,
     sternStartHalfW: 2.9,
     sternEndHalfW: 11.5,
+    wakeSpreadMps: 0.8,
     minSpeedMps: 0.35,
     fullEffectSpeedMps: 12.5,
     wakeDecayPerS: 0.055,
+    washFullRpm: 0,
+    washShare: 0,
   });
 }
 

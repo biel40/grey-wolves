@@ -55,8 +55,8 @@ hinge placement and travel are approximations fitted to the procedural hull.
   centreline, with a gradual taper at both ends.
 - Tower plan shape, hatches, bollards and the KDB are proportioned from photographs.
 - The exact z positions of the vent groups. The counts are sourced; their stations are estimated.
-- The medium vents above the drainage area use the U 93/U 94 pattern (T16/B10, paired); U 96 is
-  not listed.
+- The medium vents above the drainage area run as a uniform, frame-aligned horizontal row of
+  elongated stadium slots (`0.62 m` spacing); U 96 is not listed for this band in the AMP guide.
 - The D/F loop sits to starboard. This comes from general VIIC references, not a U 96 photo.
 - Bow form, compared against U 995 photographs (a VIIC/41, used only for the bow lines, not
   its late-war fittings): stem profile from the schematic (near-vertical top, convex forefoot;
@@ -73,12 +73,11 @@ hinge placement and travel are approximations fitted to the procedural hull.
 
 - No camouflage. The Atlantic splinter scheme tried earlier has no support in U 96 photographs,
   the museum model or the box art.
+- No conning-tower emblem (the green laughing sawfish was removed per owner direction, leaving plain
+  weathered Dunkelgrau 51 steel).
 
 ## Disputed, chosen
 
-- Laughing sawfish emblem (carried from the 4th patrol): painted on both tower sides in green
-  with a dark outline and white teeth, following the owner's museum reference. Other sources cite
-  red, blue or black; the colours are `PAINT.sawfish*` in `typeVIIC.ts`.
 - The war ensign is not modelled; the flagstaff is empty.
 - The exhaust shroud (style 3), which U 96 received "at some stage", has no date, so it is left out.
 

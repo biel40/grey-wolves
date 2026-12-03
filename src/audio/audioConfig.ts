@@ -57,7 +57,9 @@ export const SUBMARINE_TRANSIENTS = ['alarm', 'hatch', 'valve', 'motorStart'] as
 export type SubmarineLoop = (typeof SUBMARINE_LOOPS)[number];
 export type SubmarineTransient = (typeof SUBMARINE_TRANSIENTS)[number];
 export const SUBMARINE_AUDIO = {
-  minShaftSpeedMps: 0.2,
+  /** Shaft rpm below which the engines are stopped (silent) / fully engaged. */
+  runningRpm: 2,
+  engagedRpm: 40,
   minBallastFlowPerS: 0.002,
   minGain: 0.003,
   rateEpsilon: 0.01,
@@ -65,10 +67,11 @@ export const SUBMARINE_AUDIO = {
   retireAfterS: 0.95,
   cueReleaseS: 0.18,
   hatchDelayS: 0.46,
-  dieselCoastShare: 0.5,
   electricNearSurfaceShare: 0.42,
   propulsionIdleShare: 0.36,
   propulsionRate: [0.74, 1.16],
+  /** Extra water and wave ambience at full surfaced speed (flow past the hull). */
+  flowNoiseGain: 0.25,
   cueRateVariation: 0.045,
   perspective: {
     aboveWater: {

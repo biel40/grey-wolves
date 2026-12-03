@@ -101,7 +101,7 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
     const later = app!.session!.snapshot.submarine;
     expect(later.speedMps).toBeLessThanOrEqual(later.targetSpeedMps + 1e-9);
     expect(Math.abs(later.depthM - 13)).toBeLessThanOrEqual(0.3);
-    expect(later.headingDeg).toBe(95);
+    expect(Math.abs(later.headingDeg - 95)).toBeLessThan(0.3);
     expect(hudText('[data-gauge="depth"] [data-hud="value"]')).toBe('13 m');
     expect(app!.session!.snapshot.diveState).toBe('submerged');
     expect(gaugeOrder('depth').hidden).toBe(true);
@@ -154,6 +154,8 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
 
     // Order the submarine forward before entering Free Roam so we verify it keeps running.
     for (let i = 0; i < 4; i++) tap('KeyW', scheduler);
+    // Give the shafts and hull time to gather way (the boat has real inertia).
+    scheduler.frames(60 * 30, FRAME_MS);
     const orderedSpeedBefore = session.snapshot.submarine.targetSpeedMps;
     const orderedHeadingBefore = session.snapshot.submarine.targetHeadingDeg;
     const orderedDepthBefore = session.snapshot.submarine.targetDepthM;
@@ -455,7 +457,7 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
     expect(sternWake.isEnabled()).toBe(false);
 
     for (let i = 0; i < 6; i++) tap('KeyW', scheduler);
-    scheduler.frames(60 * 10, FRAME_MS);
+    scheduler.frames(60 * 30, FRAME_MS);
     expect(bowFoam.isEnabled()).toBe(true);
     expect(sternWake.isEnabled()).toBe(true);
 
@@ -523,7 +525,7 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
   it('restarting disposes every dive particle system and texture', () => {
     const count = (): number =>
       app!.session!.scene.particleSystems.filter((system) => system.name.startsWith('dive')).length;
-    expect(count()).toBe(4);
+    expect(count()).toBe(5);
     const oldScene = app!.session!.scene;
     app!.session!.dispose();
     expect(oldScene.particleSystems.length).toBe(0);

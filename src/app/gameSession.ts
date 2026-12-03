@@ -45,7 +45,7 @@ import { Simulation } from '../simulation/simulation.ts';
 import { isTorpedoDepthExceeded } from '../simulation/torpedoes.ts';
 import type { Command, SimulationSnapshot } from '../simulation/types.ts';
 import { visibilityForLightingPreset } from '../simulation/vesselPerception.ts';
-import { DebugOverlay } from '../ui/debugOverlay.ts';
+import { DebugOverlay, type DebugMode } from '../ui/debugOverlay.ts';
 import type { DestroyerSandboxPanel } from '../ui/destroyerSandboxPanel.ts';
 import type { EncounterDebugPanel } from '../ui/encounterDebugPanel.ts';
 import { formatTorpedoDepthLimitMessage } from '../ui/format.ts';
@@ -96,7 +96,7 @@ export interface GameSessionDeps {
   readonly trigger?: (action: InputAction) => void;
   readonly uiSounds?: UiSounds;
   readonly uiPreferences?: UiPreferenceStore;
-  readonly debugVisible?: boolean;
+  readonly debugMode?: DebugMode;
   /** Development builds only: show the naval VFX sandbox panel (`?navalfx`). */
   readonly navalSandbox?: boolean;
   readonly webGLVersion?: number;
@@ -289,9 +289,10 @@ export class GameSession implements Disposable {
         new DebugOverlay(
           deps.uiRoot,
           { webGLVersion: deps.webGLVersion ?? 0, gpu: deps.gpuDescription ?? 'unknown' },
-          deps.debugVisible ?? false,
+          deps.debugMode ?? 'off',
         ),
       );
+      this.#renderer.setNavigationVectors(this.#debug.mode === 'vectors');
       this.loop = new GameLoop(
         { tick: this.#tick, frame: this.#frame, error: this.#onLoopError },
         deps.scheduler,
@@ -698,7 +699,12 @@ export class GameSession implements Disposable {
     this.#destroyerPanel?.update(this.#current, frameDtS);
     this.#encounterPanel?.update(this.#current, frameDtS);
     this.#updateHud();
-    this.#debug.update(frameDtS, () => this.#renderer.getStats(), this.loop.droppedSteps);
+    this.#debug.update(
+      frameDtS,
+      () => this.#renderer.getStats(),
+      this.loop.droppedSteps,
+      this.#current,
+    );
   };
 
   readonly #hudHost: HudHost = {
@@ -774,7 +780,9 @@ export class GameSession implements Disposable {
       this.#prefs.update({ illumination: night ? 'standard' : 'night' });
     }
     if (input.consumePresses('cycleCamera') > 0) this.#renderer.cycleCamera();
-    if (input.consumePresses('toggleDebug') > 0) this.#debug.toggle();
+    if (input.consumePresses('toggleDebug') > 0) {
+      this.#renderer.setNavigationVectors(this.#debug.toggle() === 'vectors');
+    }
     if (input.consumePresses('tacticalPause') > 0) this.setPaused(!paused, false);
     if (input.consumePresses('timeFaster') > 0) this.stepTimeScale(1);
     if (input.consumePresses('timeSlower') > 0) this.stepTimeScale(-1);

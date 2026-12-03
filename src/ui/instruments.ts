@@ -1,5 +1,7 @@
 import { t as tr } from '../i18n/index.ts';
 import type { SubmarineConfig } from '../simulation/config.ts';
+import { ENGINE_ORDER_IDS } from '../simulation/propulsion.ts';
+import type { SubmarineState } from '../simulation/types.ts';
 import { arcPath, pointerAngleDeg, polar, setTip, svg, unwrapDeg } from './components.ts';
 import { setText } from './dom.ts';
 import { ENGINE_ORDERS, engineOrderPosition } from './helmController.ts';
@@ -155,10 +157,15 @@ export class CompassInstrument {
   readonly #order: SVGGElement;
   readonly #drag: SVGLineElement;
   readonly #readout: Readout;
+  readonly #rudderStrip: SVGSVGElement;
+  readonly #rudderPointer: SVGGElement;
+  readonly #rudderOrder: SVGGElement;
   #needleDeg = Number.NaN;
   #orderDeg = Number.NaN;
   #lastValue = Number.NaN;
   #lastOrder = Number.NaN;
+  #lastRudder = Number.NaN;
+  #lastRudderOrder = Number.NaN;
 
   constructor(callbacks: CompassCallbacks, signal: AbortSignal) {
     const { root, dial } = createShell('heading', tr('instr.course'));
@@ -200,8 +207,54 @@ export class CompassInstrument {
     this.#needle = needle(dial, 44);
     svg('circle', { r: 4.2, class: 'hub' }, dial);
 
+    // Rudder angle indicator: port left, starboard right; pointer = actual, brass = ordered.
+    const strip = svg('svg', {
+      viewBox: `${-RUDDER_STRIP_HALF - 8} -7 ${2 * RUDDER_STRIP_HALF + 16} 14`,
+      class: 'rudder-strip',
+      role: 'img',
+    });
+    strip.dataset['hud'] = 'rudder';
+    strip.dataset['tip'] = tr('instr.rudderTip');
+    svg(
+      'rect',
+      {
+        x: -RUDDER_STRIP_HALF - 8,
+        y: -7,
+        width: 2 * RUDDER_STRIP_HALF + 16,
+        height: 14,
+        rx: 3,
+        class: 'strip-face',
+      },
+      strip,
+    );
+    svg(
+      'line',
+      { x1: -RUDDER_STRIP_HALF, y1: 0, x2: RUDDER_STRIP_HALF, y2: 0, class: 'tick' },
+      strip,
+    );
+    for (let i = -RUDDER_STRIP_TICKS; i <= RUDDER_STRIP_TICKS; i++) {
+      const x = (i / RUDDER_STRIP_TICKS) * RUDDER_STRIP_HALF;
+      const len = i === 0 ? 4 : 2.2;
+      svg(
+        'line',
+        { x1: x, y1: -len, x2: x, y2: len, class: i === 0 ? 'tick tick-major' : 'tick' },
+        strip,
+      );
+    }
+    const sideLabel = (x: number, text: string): void => {
+      const label = svg('text', { x, y: 0.5, class: 'dial-text dial-text-small' }, strip);
+      label.textContent = text;
+    };
+    sideLabel(-RUDDER_STRIP_HALF - 5, tr('instr.rudderPort'));
+    sideLabel(RUDDER_STRIP_HALF + 5, tr('instr.rudderStbd'));
+    this.#rudderOrder = svg('g', { class: 'order-marker' }, strip);
+    svg('path', { d: 'M0 -2L-2.6 -6.5L2.6 -6.5Z' }, this.#rudderOrder);
+    this.#rudderPointer = svg('g', { class: 'needle' }, strip);
+    svg('path', { d: 'M0 -1.5L2.6 6.5L-2.6 6.5Z' }, this.#rudderPointer);
+    this.#rudderStrip = strip;
+
     this.#readout = createReadout(tr('instr.courseTag'));
-    root.append(this.#readout.root);
+    root.append(strip, this.#readout.root);
 
     bindDialDrag(
       dial,
@@ -258,6 +311,39 @@ export class CompassInstrument {
     this.#lastValue = value;
     this.#lastOrder = order;
   }
+
+  /** Actual and ordered rudder angles in display units (half degrees), + = starboard. */
+  updateRudder(actual: number, order: number, maxDeg: number): void {
+    if (actual === this.#lastRudder && order === this.#lastRudderOrder) return;
+    const x = (deg: number): number =>
+      (Math.max(-maxDeg, Math.min(maxDeg, deg)) / maxDeg) * RUDDER_STRIP_HALF;
+    if (actual !== this.#lastRudder) {
+      this.#rudderPointer.style.transform = `translateX(${x(actual).toFixed(2)}px)`;
+    }
+    if (order !== this.#lastRudderOrder) {
+      this.#rudderOrder.style.transform = `translateX(${x(order).toFixed(2)}px)`;
+    }
+    this.#rudderStrip.setAttribute(
+      'aria-label',
+      tr('instr.rudderValue', { actual: formatRudder(actual), order: formatRudder(order) }),
+    );
+    this.#lastRudder = actual;
+    this.#lastRudderOrder = order;
+  }
+}
+
+const RUDDER_STRIP_HALF = 44;
+/** Ticks each side of amidships (one per 10° of a 35° rudder, roughly). */
+const RUDDER_STRIP_TICKS = 4;
+
+/** Rudder angle display units: half degrees. */
+export function rudderDisplayUnits(deg: number): number {
+  return Math.round(deg * 2) / 2 || 0;
+}
+
+export function formatRudder(deg: number): string {
+  if (Math.abs(deg) < 0.5) return tr('instr.rudderAmidships');
+  return `${Math.round(Math.abs(deg))}° ${tr(deg > 0 ? 'instr.rudderStbd' : 'instr.rudderPort')}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -328,7 +414,7 @@ export class TelegraphInstrument {
         {
           x: p.x,
           y: p.y,
-          class: `dial-text dial-text-tiny ${order.fraction < 0 ? 'sector-astern-text' : 'sector-ahead-text'}`,
+          class: `dial-text dial-text-tiny ${order.id.startsWith('back') ? 'sector-astern-text' : 'sector-ahead-text'}`,
         },
         dial,
       );
@@ -389,23 +475,29 @@ export class TelegraphInstrument {
   }
 
   /**
-   * `valueUnits`/`orderUnits` are tenths of a knot (display quantization); the speeds in m/s
-   * place the lever and reply pointer.
+   * `valueUnits`/`orderUnits` are tenths of a knot (display quantization). The lever shows the
+   * engine order (a speed order sits between notches); the reply pointer the speed made good,
+   * both on the scale of the drive in use.
    */
   update(
     valueUnits: number,
     orderUnits: number,
-    actualMps: number,
-    orderedMps: number,
+    sub: SubmarineState,
     format: (units: number) => string,
   ): void {
-    if (valueUnits === this.#lastValue && orderUnits === this.#lastOrder) return;
+    const mode = sub.propulsion?.mode ?? 'diesel';
+    const engineOrder = sub.propulsion?.engineOrder;
+    const leverPosition = engineOrder
+      ? ENGINE_ORDER_IDS.indexOf(engineOrder)
+      : engineOrderPosition(sub.targetSpeedMps, this.#config, mode);
+    const leverMoved = leverPosition !== this.#orderPosition;
+    if (valueUnits === this.#lastValue && orderUnits === this.#lastOrder && !leverMoved) return;
     if (valueUnits !== this.#lastValue) {
-      rotate(this.#reply, telegraphAngleDeg(engineOrderPosition(actualMps, this.#config)));
+      rotate(this.#reply, telegraphAngleDeg(engineOrderPosition(sub.speedMps, this.#config, mode)));
       setText(this.#readout.value, format(valueUnits));
     }
-    if (orderUnits !== this.#lastOrder) {
-      this.#orderPosition = engineOrderPosition(orderedMps, this.#config);
+    if (orderUnits !== this.#lastOrder || leverMoved) {
+      this.#orderPosition = leverPosition;
       rotate(this.#lever, telegraphAngleDeg(this.#orderPosition));
       setText(this.#readout.orderValue, format(orderUnits));
       const nearest = ENGINE_ORDERS[Math.round(this.#orderPosition)];

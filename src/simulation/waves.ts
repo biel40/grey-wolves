@@ -42,34 +42,62 @@ export interface SeaMotionState {
   readonly pitchRad: number;
   /** Wave-induced hull roll, radians (Babylon convention: + = starboard up). */
   readonly rollRad: number;
+  /** Rates of the three modes (the hull's momentum in the sea). */
+  readonly heaveRateMps: number;
+  readonly pitchRateRadPerS: number;
+  readonly rollRateRadPerS: number;
 }
 
 export const ZERO_SEA_MOTION: SeaMotionState = Object.freeze({
   heaveM: 0,
   pitchRad: 0,
   rollRad: 0,
+  heaveRateMps: 0,
+  pitchRateRadPerS: 0,
+  rollRateRadPerS: 0,
 });
 
 /** Configurable buoyancy coupling parameters shared between simulation and submarine rendering. */
 export interface SubmarineWaveConfig {
+  /** Half the span of the sampling stations along the hull, m. */
   readonly buoyancyHalfLengthM: number;
+  /** Sampling stations from bow to stern (>= 2). */
+  readonly hullStations: number;
+  /** Athwartships offset of the side samples, m. */
   readonly waveRollArmM: number;
   readonly maxWavePitchDeg: number;
   readonly maxWaveRollDeg: number;
-  readonly waveDecayDepthM: number;
-  readonly waveHeaveResponsePerS: number;
-  readonly waveAttitudeResponsePerS: number;
+  /** Orbital decay of the longest wave below which the sea is no longer sampled. */
+  readonly waveCouplingCutoff: number;
+  /** Natural periods (s) and damping ratios of the hull modes while surfaced. */
+  readonly heavePeriodS: number;
+  readonly pitchPeriodS: number;
+  readonly rollPeriodS: number;
+  readonly heaveDampingRatio: number;
+  readonly pitchDampingRatio: number;
+  readonly rollDampingRatio: number;
+  /** Damping ratio of every mode once fully submerged (no waterplane, steadier ride). */
+  readonly submergedDampingRatio: number;
+  /** Submergence over which damping blends from surfaced to submerged, m. */
+  readonly submergedBlendDepthM: number;
   readonly surfacedDraughtM: number;
 }
 
 export const DEFAULT_SUBMARINE_WAVE_CONFIG: SubmarineWaveConfig = Object.freeze({
   buoyancyHalfLengthM: 25,
+  hullStations: 5,
   waveRollArmM: 8.5,
   maxWavePitchDeg: 3.4,
   maxWaveRollDeg: 5.8,
-  waveDecayDepthM: 9.5,
-  waveHeaveResponsePerS: 3.4,
-  waveAttitudeResponsePerS: 2.8,
+  waveCouplingCutoff: 0.01,
+  heavePeriodS: 4.3,
+  pitchPeriodS: 4,
+  rollPeriodS: 8,
+  heaveDampingRatio: 0.35,
+  pitchDampingRatio: 0.4,
+  rollDampingRatio: 0.12,
+  submergedDampingRatio: 0.8,
+  submergedBlendDepthM: 5,
   surfacedDraughtM: 4.74,
 });
 
@@ -146,6 +174,8 @@ export function sampleWaveHeight(
   z: number,
   timeS: number,
   components: readonly WaveComponent[] = DEFAULT_WAVE_COMPONENTS,
+  /** Below the surface each component's orbital motion decays as exp(-k * depth). */
+  depthM = 0,
 ): number {
   let y = 0;
   for (let i = 0; i < components.length; i++) {
@@ -154,7 +184,8 @@ export function sampleWaveHeight(
     const k = TWO_PI / c.wavelengthM;
     const omega = Math.sqrt(GRAVITY_MPS2 * k) * c.speedScale;
     const phase = k * (c.dirX * x + c.dirZ * z) - omega * timeS + c.phaseRad;
-    y += c.amplitudeM * Math.sin(phase);
+    const decay = depthM > 0 ? Math.exp(-k * depthM) : 1;
+    y += c.amplitudeM * decay * Math.sin(phase);
   }
   return y;
 }
@@ -200,9 +231,16 @@ export function sampleWave(
 }
 
 /**
- * Deterministic submarine surface buoyancy step (heave, pitch, roll).
- * Matches the 4-point footprint sampling previously done in `Uboat.ts`, now authoritative
- * in simulation so rendering, gun barrel, gunner camera and ballistic muzzles are locked.
+ * Deterministic hull response to the sea (heave, pitch, roll), authoritative in simulation so
+ * rendering, deck gun, gunner camera and ballistic muzzles agree.
+ *
+ * The same wave field as the ocean is sampled at `hullStations` stations from bow to stern, on
+ * both sides. Heave follows the mean elevation, pitch the least-squares slope along the hull and
+ * roll the athwartships slope, so waves shorter than the hull average out. Each mode is a damped
+ * mass-spring oscillator (natural period and damping ratio per mode) integrated implicitly, so
+ * the boat lags, overshoots a little and carries its motion through the surface instead of
+ * snapping to the waves. Below the surface each component's orbital motion decays with
+ * exp(-k·depth): short chop dies within metres, the long swell is still felt at periscope depth.
  */
 export function stepSubmarineSeaMotion(
   prev: SeaMotionState,
@@ -215,45 +253,144 @@ export function stepSubmarineSeaMotion(
   cfg: SubmarineWaveConfig = DEFAULT_SUBMARINE_WAVE_CONFIG,
   components: readonly WaveComponent[] = DEFAULT_WAVE_COMPONENTS,
 ): SeaMotionState {
-  const submergence = Math.max(0, keelDepthM - cfg.surfacedDraughtM);
-  const rawCoupling = Math.exp(-submergence / cfg.waveDecayDepthM);
-  const coupling = rawCoupling < 0.01 ? 0 : rawCoupling;
+  const submergenceM = Math.max(0, keelDepthM - cfg.surfacedDraughtM);
+  const target = hullWaveTarget(x, z, headingDeg, submergenceM, timeS, cfg, components);
+  const blend = clamp(submergenceM / cfg.submergedBlendDepthM, 0, 1);
+  const damping = (surfaced: number): number =>
+    surfaced + (cfg.submergedDampingRatio - surfaced) * blend;
 
-  let targetHeave = 0;
-  let targetPitch = 0;
-  let targetRoll = 0;
+  const heave = spring(
+    prev.heaveM,
+    prev.heaveRateMps,
+    target.heaveM,
+    cfg.heavePeriodS,
+    damping(cfg.heaveDampingRatio),
+    dtS,
+  );
+  const pitch = spring(
+    prev.pitchRad,
+    prev.pitchRateRadPerS,
+    target.pitchRad,
+    cfg.pitchPeriodS,
+    damping(cfg.pitchDampingRatio),
+    dtS,
+  );
+  const roll = spring(
+    prev.rollRad,
+    prev.rollRateRadPerS,
+    target.rollRad,
+    cfg.rollPeriodS,
+    damping(cfg.rollDampingRatio),
+    dtS,
+  );
 
-  if (coupling > 0) {
-    const headingRad = headingDeg * DEG_TO_RAD;
-    const sinH = Math.sin(headingRad);
-    const cosH = Math.cos(headingRad);
-    const halfLen = cfg.buoyancyHalfLengthM;
-    const rollArm = cfg.waveRollArmM;
+  return Object.freeze({
+    heaveM: heave.value,
+    pitchRad: pitch.value,
+    rollRad: roll.value,
+    heaveRateMps: heave.rate,
+    pitchRateRadPerS: pitch.rate,
+    rollRateRadPerS: roll.rate,
+  });
+}
 
-    const hBow = sampleWaveHeight(x + sinH * halfLen, z + cosH * halfLen, timeS, components);
-    const hStern = sampleWaveHeight(x - sinH * halfLen, z - cosH * halfLen, timeS, components);
-    const hStbd = sampleWaveHeight(x + cosH * rollArm, z - sinH * rollArm, timeS, components);
-    const hPort = sampleWaveHeight(x - cosH * rollArm, z + sinH * rollArm, timeS, components);
+interface HullWaveTarget {
+  readonly heaveM: number;
+  readonly pitchRad: number;
+  readonly rollRad: number;
+}
 
-    const maxPitch = cfg.maxWavePitchDeg * DEG_TO_RAD;
-    const maxRoll = cfg.maxWaveRollDeg * DEG_TO_RAD;
+const CALM: HullWaveTarget = Object.freeze({ heaveM: 0, pitchRad: 0, rollRad: 0 });
 
-    targetHeave = (hBow + hStern + hStbd + hPort) * 0.25 * coupling;
-    // Positive rx pitches bow (+Z) downward in Babylon left-handed Y-up.
-    targetPitch = clamp(Math.atan2(hStern - hBow, halfLen * 2), -maxPitch, maxPitch) * coupling;
-    // Positive rz lifts starboard (+X) toward +Y in Babylon left-handed Y-up.
-    targetRoll = clamp(Math.atan2(hStbd - hPort, rollArm * 2), -maxRoll, maxRoll) * coupling;
+/** Number of hull stations sampled along the keel (at least bow and stern). */
+export function hullStationCount(cfg: SubmarineWaveConfig): number {
+  return Math.max(2, Math.round(cfg.hullStations));
+}
+
+/** Distance of station `index` from amidships along the keel, m (+ = toward the bow). */
+export function hullStationOffsetM(index: number, cfg: SubmarineWaveConfig): number {
+  return cfg.buoyancyHalfLengthM * (-1 + (2 * index) / (hullStationCount(cfg) - 1));
+}
+
+/**
+ * Quasi-static attitude the sea would impose on the hull right now (spring targets), from the
+ * surface sampled at each station and `waveRollArmM` to either side.
+ */
+export function hullWaveTarget(
+  x: number,
+  z: number,
+  headingDeg: number,
+  submergenceM: number,
+  timeS: number,
+  cfg: SubmarineWaveConfig = DEFAULT_SUBMARINE_WAVE_CONFIG,
+  components: readonly WaveComponent[] = DEFAULT_WAVE_COMPONENTS,
+): HullWaveTarget {
+  if (longestWaveDecay(submergenceM, components) < cfg.waveCouplingCutoff) return CALM;
+  const headingRad = headingDeg * DEG_TO_RAD;
+  const sinH = Math.sin(headingRad);
+  const cosH = Math.cos(headingRad);
+  const arm = cfg.waveRollArmM;
+  const stations = hullStationCount(cfg);
+  let sum = 0;
+  let slopeNum = 0;
+  let slopeDen = 0;
+  let side = 0;
+  for (let i = 0; i < stations; i++) {
+    const s = hullStationOffsetM(i, cfg);
+    const sx = x + sinH * s;
+    const sz = z + cosH * s;
+    const stbd = sampleWaveHeight(
+      sx + cosH * arm,
+      sz - sinH * arm,
+      timeS,
+      components,
+      submergenceM,
+    );
+    const port = sampleWaveHeight(
+      sx - cosH * arm,
+      sz + sinH * arm,
+      timeS,
+      components,
+      submergenceM,
+    );
+    const mid = (stbd + port) * 0.5;
+    sum += mid;
+    slopeNum += s * mid;
+    slopeDen += s * s;
+    side += stbd - port;
   }
+  const maxPitch = cfg.maxWavePitchDeg * DEG_TO_RAD;
+  const maxRoll = cfg.maxWaveRollDeg * DEG_TO_RAD;
+  return {
+    heaveM: sum / stations,
+    // Positive rx pitches the bow (+Z) down in Babylon: a sea rising toward the bow lifts it.
+    pitchRad: clamp(-Math.atan(slopeNum / slopeDen), -maxPitch, maxPitch),
+    // Positive rz lifts starboard (+X).
+    rollRad: clamp(Math.atan(side / stations / (2 * arm)), -maxRoll, maxRoll),
+  };
+}
 
-  const dt = Math.max(0, dtS);
-  const heaveBlend = dt > 0 ? 1 - Math.exp(-dt * cfg.waveHeaveResponsePerS) : 1;
-  const rotBlend = dt > 0 ? 1 - Math.exp(-dt * cfg.waveAttitudeResponsePerS) : 1;
+/** Orbital decay of the longest component at `depthM` (the strongest motion left there). */
+function longestWaveDecay(depthM: number, components: readonly WaveComponent[]): number {
+  let longest = 0;
+  for (const c of components) longest = Math.max(longest, c.wavelengthM);
+  return longest > 0 ? Math.exp(-waveNumber(longest) * depthM) : 0;
+}
 
-  const heaveM = prev.heaveM + (targetHeave - prev.heaveM) * heaveBlend;
-  const pitchRad = prev.pitchRad + (targetPitch - prev.pitchRad) * rotBlend;
-  const rollRad = prev.rollRad + (targetRoll - prev.rollRad) * rotBlend;
-
-  return Object.freeze({ heaveM, pitchRad, rollRad });
+/** Damped oscillator toward `target`, backward Euler (stable for any step). */
+function spring(
+  value: number,
+  rate: number,
+  target: number,
+  periodS: number,
+  dampingRatio: number,
+  dtS: number,
+): { readonly value: number; readonly rate: number } {
+  if (!(dtS > 0)) return { value, rate };
+  const w = TWO_PI / periodS;
+  const nextRate =
+    (rate + dtS * w * w * (target - value)) / (1 + 2 * dampingRatio * w * dtS + w * w * dtS * dtS);
+  return { value: value + nextRate * dtS, rate: nextRate };
 }
 
 /**

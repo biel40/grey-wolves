@@ -43,6 +43,10 @@ superseded context in [changes](changes/), not here.
 - **Performance guard rails.** DPR capped by quality profile (max 1.5), no real-time shadow maps
   or GPU particle systems, cached procedural geometry/textures, allocation-free render loop.
   Targets are not results until [measured](PERFORMANCE.md).
+- **Navigation is a light-sim force model, not interpolation (owner, 2026-12-03).** Engine orders
+  set shaft regimes; thrust ∝ rpm², resistance linear + quadratic, first-order Nomoto yaw with
+  rudder flow from speed and screw wash. Calibrated from documented `TYPE_VIIC` power and speeds;
+  everything else is gameplay tuning in `config.ts`. Rejected: CFD and per-frame speed lerps.
 - **Encounters react to domain events, not to each other (owner, 2026-12-01).** Ship loss is
   detected once in `Simulation.step` as a `shipFoundering` gameplay event; scenario encounters
   map events to responders and hand them abstract, imprecise `distressReport` intel through the

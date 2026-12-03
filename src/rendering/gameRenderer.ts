@@ -13,6 +13,12 @@ import { DEFAULT_BATHYMETRY_CONFIG, type BathymetryConfig } from '../simulation/
 import { SUBMARINE_TARGET_ID, type ArtilleryEvent } from '../simulation/navalArtillery.ts';
 import type { SimulationSnapshot, TorpedoDoorState } from '../simulation/types.ts';
 import { CameraRig, type CameraMode } from './cameraRig.ts';
+import {
+  CameraWetnessController,
+  type CameraWetnessConfig,
+  type CameraWetnessState,
+} from './cameraWetness.ts';
+import { CameraWetnessPass } from './cameraWetnessPass.ts';
 import { createPose, interpolatePose } from './coordinates.ts';
 import { Environment } from './environment.ts';
 import { ImplosionEffects } from './implosionFx.ts';
@@ -45,6 +51,7 @@ import {
 } from './uboat/torpedoTubeStateMachine.ts';
 import { Uboat } from './uboat/uboat.ts';
 import { UnderwaterAtmospherePass } from './underwaterAtmospherePass.ts';
+import { NavigationGizmos } from './debug/navigationGizmos.ts';
 import { DiveEffects } from './diveEffects.ts';
 import {
   computeUnderwaterBlend,
@@ -65,6 +72,7 @@ export interface GameRendererOptions {
   readonly bathymetry?: BathymetryConfig;
   readonly torpedoTubeConfig?: Partial<TorpedoTubeAnimConfig>;
   readonly torpedoLaunchFxConfig?: TorpedoLaunchFxConfig;
+  readonly cameraWetnessConfig?: CameraWetnessConfig;
 }
 
 /** Synchronized spatial audio event emitted by an individual torpedo tube's state machine. */
@@ -114,8 +122,11 @@ export class GameRenderer implements Disposable {
   readonly #submarine: Uboat;
   readonly #wake: SurfaceWake;
   readonly #diveEffects: DiveEffects;
+  readonly #navigationGizmos: NavigationGizmos;
   readonly #underwaterParticles: UnderwaterParticles;
   readonly #underwaterPass: UnderwaterAtmospherePass;
+  readonly #cameraWetness: CameraWetnessController;
+  readonly #cameraWetnessPass: CameraWetnessPass;
   readonly #implosionFx: ImplosionEffects;
   readonly #waterBlend: UnderwaterBlend = { water: 0, light: 1, deep: 0 };
   readonly #depthLight = createDepthLightSample();
@@ -183,9 +194,12 @@ export class GameRenderer implements Disposable {
     );
     this.#wake = new SurfaceWake(scene, profile, lighting);
     this.#diveEffects = new DiveEffects(scene, this.#submarine.mesh, profile, lighting);
+    this.#navigationGizmos = new NavigationGizmos(scene);
     this.#underwaterParticles = new UnderwaterParticles(scene, profile, lighting);
     this.#underwaterPass = new UnderwaterAtmospherePass(this.#isHeadless);
     this.#underwaterPass.syncFromOptics(this.#ocean.optics, lighting, this.#ocean.opticalConfig);
+    this.#cameraWetness = new CameraWetnessController(options.cameraWetnessConfig);
+    this.#cameraWetnessPass = new CameraWetnessPass(this.#isHeadless, profile, lighting);
     this.#implosionFx = new ImplosionEffects(scene, profile, lighting);
     this.#naval = new NavalEffects(scene, this.#ocean, profile, lighting);
     this.#artillery = new ArtilleryEffects(scene, this.#naval, profile, lighting);
@@ -245,6 +259,11 @@ export class GameRenderer implements Disposable {
   /** Active camera depth below the dynamic local wave surface (m; negative = above water). */
   get cameraDepthM(): number {
     return this.#cameraDepthM;
+  }
+
+  /** Live camera lens water-crossing animation state (droplets, runoff sheet, entry surge). */
+  get cameraWetness(): CameraWetnessState {
+    return this.#cameraWetness.state;
   }
 
   /** Active resolved North Atlantic ocean optical configuration. */
@@ -520,6 +539,15 @@ export class GameRenderer implements Disposable {
     );
   };
 
+  /** Debug vectors (velocity, thrust, wave sampling points); developer tool only. */
+  setNavigationVectors(on: boolean): void {
+    this.#navigationGizmos.setEnabled(on);
+  }
+
+  get navigationVectors(): boolean {
+    return this.#navigationGizmos.enabled;
+  }
+
   setQuality(quality: GraphicsQuality): void {
     if (this.#disposed || this.#quality === quality) return;
     this.#quality = quality;
@@ -532,6 +560,7 @@ export class GameRenderer implements Disposable {
       getLightingConfig(this.#lighting),
       this.#ocean.opticalConfig,
     );
+    this.#cameraWetnessPass.setQuality(profile);
     this.#seabed.setQuality(profile);
     this.#wake.setQuality(profile);
     this.#diveEffects.setQuality(profile);
@@ -550,6 +579,7 @@ export class GameRenderer implements Disposable {
     this.#environment.applyLighting(lighting);
     this.#ocean.applyLighting(lighting);
     this.#underwaterPass.syncFromOptics(this.#ocean.optics, lighting, this.#ocean.opticalConfig);
+    this.#cameraWetnessPass.applyLighting(lighting);
     this.#seabed.applyLighting(lighting);
     this.#submarine.applyLighting(lighting);
     this.#wake.applyLighting(lighting);
@@ -693,9 +723,23 @@ export class GameRenderer implements Disposable {
       timeS,
       this.#cameraRig.mode === 'periscope',
     );
+    const camMode = this.#cameraRig.mode;
+    const camKey = camMode === 'orbit' || camMode === 'chase' ? 'external' : camMode;
+    const wetnessState = this.#cameraWetness.update(
+      cameraDepthM,
+      current.paused ? 0 : frameDtS,
+      camKey,
+    );
+    this.#cameraWetnessPass.update(
+      this.scene.activeCamera,
+      wetnessState,
+      timeS,
+      this.#underwaterPass.attached ? 1 : 0,
+    );
     this.#seabed.update(focusX, focusZ, timeS, camPos, depthLight.scalar);
     this.#wake.update(pose, this.#submarine.surfaceFactor, timeS, simDt);
     this.#diveEffects.update(pose, timeS, simDt);
+    this.#navigationGizmos.update(pose, current.submarine, timeS);
     this.#underwaterParticles.update(
       camPos,
       blend.water,
@@ -813,9 +857,11 @@ export class GameRenderer implements Disposable {
     if (this.#disposed) return;
     this.#disposed = true;
     this.#implosionFx.dispose();
+    this.#cameraWetnessPass.dispose();
     this.#underwaterPass.dispose();
     this.#underwaterParticles.dispose();
     this.#diveEffects.dispose();
+    this.#navigationGizmos.dispose();
     this.#torpedoes.dispose();
     this.#fleet.dispose();
     this.#artillery.dispose();

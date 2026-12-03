@@ -12,6 +12,7 @@ import type { Scene } from '@babylonjs/core/scene';
 import type { Disposable } from '../core/lifecycle.ts';
 import type { InterpolatedPose } from './coordinates.ts';
 import {
+  bowSprayLevel,
   computeDiveEffectLevels,
   createDiveEffectLevels,
   DEFAULT_DIVE_VISUAL_CONFIG,
@@ -19,14 +20,27 @@ import {
   stepCasingWater,
   type DiveEffectLevels,
   type DiveVisualConfig,
+  wakeFactor,
 } from './diveVisuals.ts';
 import type { LightingConfig } from './lighting.ts';
 import type { QualityProfile } from './quality.ts';
-import { deckHalfWidthAtZ, deckYAt, hullHalfWidth, TOWER, vents } from './uboat/typeVIIC.ts';
+import {
+  BOW_TIP_Z,
+  deckHalfWidthAtZ,
+  deckYAt,
+  hullHalfWidth,
+  PROPELLERS,
+  TOWER,
+  vents,
+} from './uboat/typeVIIC.ts';
 import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight, type WaveComponent } from './waves.ts';
 
 /** Particle budgets per system (pools are allocated once; emission scales with quality). */
-const CAPACITY = Object.freeze({ foam: 700, bubbles: 600, spray: 420, runoff: 520 });
+const CAPACITY = Object.freeze({ foam: 700, bubbles: 600, spray: 420, runoff: 520, bowSpray: 260 });
+/** Stem waterline point watched for slamming (model space), m. */
+const STEM_Z = BOW_TIP_Z - 1.5;
+/** Cavitation bubbles are a faint share of the bubble budget. */
+const CAVITATION_SHARE = 0.35;
 const HULL_STATION_STEP_M = 1.4;
 const HULL_FORE_Z = 31;
 const HULL_AFT_Z = -30;
@@ -49,6 +63,8 @@ export class DiveEffects implements Disposable {
   readonly #bubbles: ParticleSystem;
   readonly #spray: ParticleSystem;
   readonly #runoff: ParticleSystem;
+  readonly #bowSpray: ParticleSystem;
+  readonly #emitter: AbstractMesh;
   readonly #textures: Texture[] = [];
   readonly #levels = createDiveEffectLevels();
   /** Hull stations: z, waterline half-breadth, deck half-breadth, deck height (model space). */
@@ -61,6 +77,10 @@ export class DiveEffects implements Disposable {
   #timeS = 0;
   #submergence = 0;
   #casingWater = 0;
+  /** Share of new bubbles that come from the screws (cavitation) rather than the vents. */
+  #screwBubbleShare = 0;
+  #stemFreeboardM = Number.NaN;
+  #stemTimeS = 0;
   #disposed = false;
 
   constructor(
@@ -73,6 +93,7 @@ export class DiveEffects implements Disposable {
   ) {
     this.#cfg = cfg;
     this.#waves = waves;
+    this.#emitter = emitter;
     this.#hull = buildHullStations();
     this.#vents = buildVentPoints();
 
@@ -113,6 +134,16 @@ export class DiveEffects implements Disposable {
     this.#runoff.gravity.set(0, -9.81, 0);
     this.#runoff.startPositionFunction = this.#spawnRunoff;
 
+    this.#bowSpray = this.#system(scene, 'diveBowSpray', CAPACITY.bowSpray, emitter, disc);
+    this.#bowSpray.minLifeTime = 0.6;
+    this.#bowSpray.maxLifeTime = 1.3;
+    this.#bowSpray.minSize = 0.3;
+    this.#bowSpray.maxSize = 1.1;
+    this.#bowSpray.addSizeGradient(0, 0.5);
+    this.#bowSpray.addSizeGradient(1, 2.4);
+    this.#bowSpray.gravity.set(0, -9.81, 0);
+    this.#bowSpray.startPositionFunction = this.#spawnBowSpray;
+
     this.setQuality(profile);
     this.applyLighting(lighting);
   }
@@ -140,6 +171,7 @@ export class DiveEffects implements Disposable {
     const water = lighting.underwaterFog;
     setFade(this.#foam, foam.r, foam.g, foam.b, 0.55);
     setFade(this.#spray, foam.r, foam.g, foam.b, 0.5);
+    setFade(this.#bowSpray, foam.r, foam.g, foam.b, 0.55);
     setFade(this.#runoff, foam.r * 0.92, foam.g * 0.95, foam.b, 0.65);
     setFade(this.#bubbles, 0.55 + water.r, 0.65 + water.g, 0.7 + water.b, 0.6);
   }
@@ -151,6 +183,7 @@ export class DiveEffects implements Disposable {
       system.reset();
     }
     this.#casingWater = 0;
+    this.#stemFreeboardM = Number.NaN;
   }
 
   update(pose: InterpolatedPose, timeS: number, simDtS: number): void {
@@ -163,11 +196,35 @@ export class DiveEffects implements Disposable {
     this.#submergence = hullSubmergenceM(pose.depthM);
     this.#casingWater = stepCasingWater(this.#casingWater, this.#submergence, simDtS, this.#cfg);
     const levels = computeDiveEffectLevels(pose, this.#casingWater, this.#levels, this.#cfg);
+    levels.bowSpray = this.#stemSlam(pose, timeS);
     const scale = simDtS > 0 ? this.#scale : 0;
+    const cavitation = levels.cavitation * CAVITATION_SHARE;
+    const bubbleLevel = levels.bubbles + cavitation;
+    this.#screwBubbleShare = bubbleLevel > 0 ? cavitation / bubbleLevel : 0;
     this.#foam.emitRate = this.#cfg.foamRatePerS * levels.foam * scale;
-    this.#bubbles.emitRate = this.#cfg.bubbleRatePerS * levels.bubbles * scale;
+    this.#bubbles.emitRate = this.#cfg.bubbleRatePerS * bubbleLevel * scale;
+    this.#bowSpray.emitRate = this.#cfg.bowSprayRatePerS * levels.bowSpray * scale;
     this.#spray.emitRate = this.#cfg.sprayRatePerS * levels.spray * scale;
     this.#runoff.emitRate = this.#cfg.runoffRatePerS * levels.runoff * scale;
+  }
+
+  /** Bow spray level from the stem's height above the local sea and how fast it closes. */
+  #stemSlam(pose: InterpolatedPose, timeS: number): number {
+    const world = this.#emitter.computeWorldMatrix();
+    Vector3.TransformCoordinatesFromFloatsToRef(0, 0, STEM_Z, world, this.#tmp);
+    const freeboard = this.#tmp.y - sampleWaveHeight(this.#tmp.x, this.#tmp.z, timeS, this.#waves);
+    const dt = timeS - this.#stemTimeS;
+    const plunge =
+      Number.isFinite(this.#stemFreeboardM) && dt > 0 ? (this.#stemFreeboardM - freeboard) / dt : 0;
+    this.#stemFreeboardM = freeboard;
+    this.#stemTimeS = timeS;
+    return bowSprayLevel(
+      freeboard,
+      plunge,
+      pose.speedMps,
+      wakeFactor(this.#submergence, this.#cfg),
+      this.#cfg,
+    );
   }
 
   dispose(): void {
@@ -212,8 +269,12 @@ export class DiveEffects implements Disposable {
     particle.direction.set(this.#tmp.x, 0.05, this.#tmp.z);
   };
 
-  /** Air bubbles from the casing vents and flood ports, rising to the surface. */
+  /** Air bubbles from the casing vents and flood ports (or the cavitating screws), rising. */
   readonly #spawnBubble = (world: Matrix, out: Vector3, particle: Particle): void => {
+    if (Math.random() < this.#screwBubbleShare) {
+      this.#spawnScrewBubble(world, out, particle);
+      return;
+    }
     const v = this.#vent();
     const keel = Math.random() < 0.35;
     Vector3.TransformCoordinatesFromFloatsToRef(
@@ -229,6 +290,54 @@ export class DiveEffects implements Disposable {
     // Dies on reaching the surface (or at once if spawned in the air).
     particle.lifeTime = depth > 0.1 ? Math.min(particle.lifeTime, depth / rise) : 0;
     particle.direction.set((Math.random() - 0.5) * 0.25, rise, (Math.random() - 0.5) * 0.25);
+  };
+
+  /** Small cavitation bubbles shed from a screw's blade tips, carried aft in its race. */
+  #spawnScrewBubble(world: Matrix, out: Vector3, particle: Particle): void {
+    const side = Math.random() < 0.5 ? -1 : 1;
+    const a = Math.random() * Math.PI * 2;
+    const r = PROPELLERS.radius * (0.85 + Math.random() * 0.15);
+    Vector3.TransformCoordinatesFromFloatsToRef(
+      side * PROPELLERS.x + Math.cos(a) * r,
+      PROPELLERS.y + Math.sin(a) * r,
+      PROPELLERS.z - 0.2,
+      world,
+      out,
+    );
+    const surface = sampleWaveHeight(out.x, out.z, this.#timeS, this.#waves);
+    if (surface - out.y < 0.2) particle.lifeTime = 0;
+    else particle.lifeTime = Math.min(particle.lifeTime, 1.6);
+    particle.size *= 0.45;
+    Vector3.TransformNormalFromFloatsToRef(
+      (Math.random() - 0.5) * 0.3,
+      0.15 + Math.random() * 0.2,
+      -(1.2 + Math.random() * 1.2),
+      world,
+      this.#tmp,
+    );
+    particle.direction.copyFrom(this.#tmp);
+  }
+
+  /** Sea thrown up and outward from the stem as it slams into a wave. */
+  readonly #spawnBowSpray = (world: Matrix, out: Vector3, particle: Particle): void => {
+    const side = Math.random() < 0.5 ? -1 : 1;
+    const z = STEM_Z - Math.random() * 6;
+    Vector3.TransformCoordinatesFromFloatsToRef(
+      side * (hullHalfWidth(z, 0) + 0.1),
+      0,
+      z,
+      world,
+      out,
+    );
+    out.y = sampleWaveHeight(out.x, out.z, this.#timeS, this.#waves) + 0.1;
+    Vector3.TransformNormalFromFloatsToRef(
+      side * (1 + Math.random() * 2),
+      0,
+      0.4 + Math.random() * 1.2,
+      world,
+      this.#tmp,
+    );
+    particle.direction.set(this.#tmp.x, 2.5 + Math.random() * 3.5, this.#tmp.z);
   };
 
   /** Air and spray blasting up from the casing vents while the tanks vent near the surface. */

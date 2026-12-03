@@ -2,7 +2,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AUDIO_MIX } from '../../src/audio/audioConfig.ts';
-import { GameAudio, listenerCutoffHz } from '../../src/audio/gameAudio.ts';
+import { engineMix, GameAudio, listenerCutoffHz } from '../../src/audio/gameAudio.ts';
+import { isSubmergedPhase } from '../../src/simulation/diving.ts';
 import { DEFAULT_SUBMARINE_CONFIG } from '../../src/simulation/config.ts';
 import type { DiveState, SimulationSnapshot } from '../../src/simulation/types.ts';
 
@@ -112,6 +113,8 @@ function snapshot(
   ballast = 0,
   timeS = 0,
   stressLevel: 'none' | 'warning' | 'dangerous' | 'critical' = 'none',
+  /** Shaft revolutions; by default the shafts drive the boat at `speedMps`. */
+  rpm = speedMps * RPM_PER_MPS,
 ): SimulationSnapshot {
   return {
     diveState,
@@ -119,6 +122,7 @@ function snapshot(
       depthM,
       speedMps,
       targetSpeedMps: speedMps,
+      propulsion: { rpm, mode: isSubmergedPhase(diveState) ? 'electric' : 'diesel' },
       dive: { ballast },
       pressure: { stressLevel, structuralStress: 0.6 },
     },
@@ -126,6 +130,8 @@ function snapshot(
     timeS,
   } as SimulationSnapshot;
 }
+
+const RPM_PER_MPS = 26;
 
 const settle = async (): Promise<void> => {
   for (let step = 0; step < 8; step++) await Promise.resolve();
@@ -342,6 +348,56 @@ describe('GameAudio', () => {
     expect(voiceFor('hull-deform')?.stop).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps the engines silent at all stop, even while coasting, on the surface and submerged', async () => {
+    audio.beginSession(snapshot('surfaced'), DEFAULT_SUBMARINE_CONFIG);
+    audio.unlock();
+    await settle();
+    // Stopped engines: no engine or shaft loop is ever started.
+    audio.update(snapshot('surfaced', surfacedDraughtM, 0, false, 0, 1));
+    // Coasting with the shafts at rest is still silent.
+    audio.update(snapshot('surfaced', surfacedDraughtM, 3, false, 0, 2, 'none', 0));
+    audio.update(snapshot('submerged', 40, 2, false, 1, 3, 'none', 0));
+    for (const file of ['diesel', 'electric', 'propeller', 'motor-start']) {
+      expect(voiceFor(file)).toBeUndefined();
+    }
+    expect(voiceFor('surface')?.start).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts, follows and stops the diesel with the shafts without restarting the loop', async () => {
+    audio.beginSession(snapshot('surfaced'), DEFAULT_SUBMARINE_CONFIG);
+    audio.unlock();
+    await settle();
+    audio.update(snapshot('surfaced', surfacedDraughtM, 0, false, 0, 1, 'none', 20));
+    const diesel = voiceFor('diesel');
+    const starting = targetGain(diesel) ?? 0;
+    expect(starting).toBeGreaterThan(0);
+    audio.update(snapshot('surfaced', surfacedDraughtM, 2, false, 0, 2, 'none', 300));
+    const running = targetGain(diesel)!;
+    expect(running).toBeGreaterThan(starting);
+    expect(diesel?.playbackRate.setTargetAtTime.mock.lastCall?.[0]).toBeGreaterThan(
+      diesel!.playbackRate.value,
+    );
+    // All stop: the shafts spin down and the engine fades out with them.
+    audio.update(snapshot('surfaced', surfacedDraughtM, 5, false, 0, 3, 'none', 10));
+    expect(targetGain(diesel)).toBeLessThan(running);
+    audio.update(snapshot('surfaced', surfacedDraughtM, 5, false, 0, 4, 'none', 0));
+    expect(targetGain(diesel)).toBe(0);
+    expect(context.voices.filter((v) => v.buffer?.endsWith('/diesel.mp3'))).toHaveLength(1);
+  });
+
+  it('plays the electric motor start only when the submerged shafts begin to turn', async () => {
+    audio.beginSession(snapshot('submerged', 40, 0, false, 1), DEFAULT_SUBMARINE_CONFIG);
+    audio.unlock();
+    await settle();
+    audio.update(snapshot('submerged', 40, 0, false, 1, 1, 'none', 0));
+    expect(voiceFor('motor-start')).toBeUndefined();
+    audio.update(snapshot('submerged', 40, 0, false, 1, 2, 'none', 30));
+    await settle();
+    expect(voiceFor('motor-start')?.start).toHaveBeenCalledTimes(1);
+    expect(targetGain(voiceFor('electric'))).toBeGreaterThan(0);
+    expect(voiceFor('diesel')).toBeUndefined();
+  });
+
   it('discards the alarm and hatch when the dive is canceled before audio unlock', async () => {
     audio.beginSession(snapshot('surfaced'), DEFAULT_SUBMARINE_CONFIG);
     audio.update(snapshot('preparingDive', surfacedDraughtM, 0, false, 0, 1));
@@ -373,5 +429,32 @@ describe('GameAudio', () => {
       ambienceVolume: 1,
       muted: false,
     });
+  });
+});
+
+describe('engineMix', () => {
+  const cfg = DEFAULT_SUBMARINE_CONFIG;
+  it('is silent with the shafts at rest whatever the speed', () => {
+    for (const mode of ['diesel', 'electric'] as const) {
+      const mix = engineMix(0, mode, 5, 1, cfg);
+      expect(mix.diesel + mix.electric + mix.propeller).toBe(0);
+    }
+  });
+
+  it('grows in level and pitch with revolutions, on the right drive only', () => {
+    const slow = engineMix(60, 'diesel', 3, 0, cfg);
+    const fast = engineMix(470, 'diesel', 9, 0, cfg);
+    expect(fast.diesel).toBeGreaterThan(slow.diesel);
+    expect(fast.dieselRate).toBeGreaterThan(slow.dieselRate);
+    expect(fast.electric).toBe(0);
+    expect(engineMix(200, 'electric', 3, 1, cfg).diesel).toBe(0);
+    expect(engineMix(200, 'electric', 3, 1, cfg).electric).toBeGreaterThan(0);
+  });
+
+  it('needs water around the screws for shaft wash and adds flow noise with speed', () => {
+    expect(engineMix(200, 'diesel', 5, 0, cfg).propeller).toBe(0);
+    expect(engineMix(200, 'electric', 3, 1, cfg).propeller).toBeGreaterThan(0);
+    expect(engineMix(0, 'diesel', 0, 0, cfg).flow).toBe(1);
+    expect(engineMix(0, 'diesel', 8, 0, cfg).flow).toBeGreaterThan(1);
   });
 });

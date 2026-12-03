@@ -12,7 +12,10 @@ import type {
 } from './navalArtillery.ts';
 import type { NavalGroupState } from './navalGroups.ts';
 import type { SubmarinePressureState } from './pressure.ts';
+import type { EngineOrderId, PropulsionState } from './propulsion.ts';
 import type { SeabedContactState } from './seabedCollision.ts';
+import type { RouteState } from './route.ts';
+import type { SteeringState } from './steering.ts';
 import type {
   VesselAiState,
   VesselAiStateData,
@@ -53,6 +56,7 @@ export interface SubmarineState {
   readonly speedMps: number;
   readonly depthM: number;
   readonly targetHeadingDeg: number;
+  /** Speed the current engine or speed order is expected to settle at, in the current drive, m/s. */
   readonly targetSpeedMps: number;
   readonly targetDepthM: number;
   readonly periscopeRaised: boolean;
@@ -78,6 +82,12 @@ export interface SubmarineState {
   readonly seaMotion?: SeaMotionState;
   /** Articulated 8.8 cm SK C/35 deck gun mount state (ammo, FSM, aim, condition). */
   readonly deckGun?: ArtilleryMountState;
+  /** Engine order, shaft revolutions and surge forces (defaults from `sanitizeState`). */
+  readonly propulsion?: PropulsionState;
+  /** Rudder, yaw rate and sway (defaults from `sanitizeState`). */
+  readonly steering?: SteeringState;
+  /** Waypoint route and whether the route pilot is steering it (defaults to no route). */
+  readonly route?: RouteState;
 }
 
 /**
@@ -113,6 +123,9 @@ export interface DiveDynamics {
   readonly rollRateDegPerS: number;
   /** Normalized hydroplane order in [-1, 1] (positive = planes to dive). */
   readonly planeAngle: number;
+  /** Actual bow / stern plane deflection in [-1, 1] (positive = to dive), slewing toward the order. */
+  readonly bowPlaneAngle: number;
+  readonly sternPlaneAngle: number;
 }
 
 /** Reusable ship archetypes for merchant traffic and hostile naval warships. */
@@ -241,7 +254,20 @@ export interface ImpactEvent {
 
 export type Command =
   | { readonly type: 'setHeading'; readonly headingDeg: number }
+  /** Speed order in m/s: the engine room sets the revolutions for it. */
   | { readonly type: 'setSpeed'; readonly speedMps: number }
+  /** Telegraph order: sets a propulsion regime, never a speed. */
+  | { readonly type: 'setEngineOrder'; readonly order: EngineOrderId }
+  /** Direct rudder order, degrees (+ = starboard); cancels steering to an ordered course. */
+  | { readonly type: 'setRudder'; readonly rudderDeg: number }
+  /** Replaces the waypoint route (chart edits); keeps following it if it was engaged. */
+  | {
+      readonly type: 'setRoute';
+      readonly waypoints: readonly Vec2[];
+      readonly activeIndex?: number;
+    }
+  /** Engages / resumes (true) or cancels (false) steering along the route. */
+  | { readonly type: 'followRoute'; readonly following: boolean }
   /** `emergency` orders an alarm (crash) dive: no preparation delay, fast flooding, steep angle. */
   | { readonly type: 'setDepth'; readonly depthM: number; readonly emergency?: boolean }
   | { readonly type: 'setPeriscope'; readonly raised: boolean }

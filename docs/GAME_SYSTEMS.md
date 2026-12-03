@@ -6,9 +6,10 @@ Observable behaviour per system. Numbers live in code: simulation limits and rat
 
 ## Navigation
 
-- The player orders heading, speed and depth; the boat eases toward each order (sense of weight),
-  never jumps, and never exceeds configured limits.
-- Submerged top speed (electric) applies in every phase except `surfaced`.
+- Engine orders set a shaft regime, not a speed (`propulsion.ts`): shafts spin up/down at finite
+  rates and rest before reversing; screw thrust against hull resistance moves the full mass, so
+  the boat gathers way over minutes and coasts after all stop. Calibrated on `TYPE_VIIC` (17.7 /
+  7.6 kn); diesels only while `surfaced`, electric motors otherwise. `W`/`S` speed orders set rpm.
 - **Depth is keel depth**, as on the boat's depth gauge: surfaced at trim reads the draught
   (`dive.surfacedDraughtM`, equal to the model's). Depth orders are 0 (surface) or at least
   periscope depth (`dive.minSubmergedDepthM`); `Q`/`E` step 0 → periscope depth → the 5 m grid.
@@ -16,18 +17,19 @@ Observable behaviour per system. Numbers live in code: simulation limits and rat
   raised attack periscope head out.
 - Diving is physical, not an animation (`src/simulation/diving.ts`, tuning in `DiveConfig`):
   main ballast floods/blows at finite rates against the reserve buoyancy of casing and tower;
-  once awash the hydroplanes (authority grows with speed, trim pumps at rest) drive depth along
-  a braking curve, so the boat accelerates, brakes before the ordered depth and holds it within
-  ±0.3 m without oscillating. Surfacing rises on the planes to `blowStartDepthM`, then blows.
+  once awash the hydroplanes (slewing actuators, authority grows with speed; trim pumps at rest)
+  drive depth on a braking curve: the boat accelerates, brakes and holds the order within ±0.3 m. Surfacing rises on the planes to `blowStartDepthM`, then blows.
 - `X` (touch `ALM`) orders an alarm dive: no preparation, fast flooding, steeper bow-down trim,
   to at least `crashDiveDepthM`.
 - Phases (`DiveState`): surfaced → preparingDive → diving / crashDiving → levelingOff →
   submerged, plus ascending (between submerged depths) and surfacing. Any order can interrupt or
   reverse a manoeuvre without jumps in depth, speed or attitude.
 - Trim follows vertical vs. forward speed and the planes; heel follows turns (outward surfaced,
-  inward deep). Both are second-order smoothed and part of the simulated state.
-- Measured durations (6 kn, 1×) are asserted in `tests/unit/diving.test.ts`.
-- The helm always answers, even at very low speed (accessibility aid).
+  inward deep), both smoothed simulated state. Durations (6 kn): `tests/unit/diving.test.ts`.
+- Steering (`steering.ts`): the helmsman meets an ordered course on a braking curve (no
+  overshoot) or the rudder is ordered directly. Authority comes from flow past the rudders (speed
+  plus screw wash): no pivoting at rest, reversed astern, outward drift and speed loss in turns.
+- Route (`route.ts`): only orders the course to each waypoint; a course or rudder order cancels it.
 - The periscope mast is raised and lowered manually (`P`, HUD toggle chip, or touch `PER`) and
   eases smoothly at the configured rate (`periscopeExtendRatePerS`).
 - Each of the five torpedo tubes (bow I–IV, stern V) runs an independent deterministic visual
@@ -57,7 +59,8 @@ fallback; defaults in `src/core/input/keyBindings.ts`). Player-facing table: [RE
 - Conflict resolution: WASD/QE stay the helm; the suggested S/D/A/P depth orders are Shift chords
   (`⇧S` surface, `⇧D` dive, `⇧A` hold, `⇧P` periscope depth); `P` keeps raising the periscope;
   `C` stays the free camera; `F12` is left to the browser (HUD toggle is `I`); `M` mirrors `F5`
-  (reload). Telegraph: `0`–`5` stop…flank, `6`–`9` astern slow…full. `Backspace` pauses
+  (reload). Telegraph: `0`–`5` stop…flank, `6`–`9` back slow…emergency; `,`/`.` direct rudder
+  port/starboard, `Z` amidships (`A`/`D` return to steering a course). `Backspace` pauses
   without the menu; `+`/`−` time compression; `Esc` closes the open station first, then the menu.
 - Every key has an on-screen equivalent (stations, instruments, presets, context row).
 - Held helm keys repeat after a delay, deterministically per tick.
@@ -81,6 +84,11 @@ fallback; defaults in `src/core/input/keyBindings.ts`). Player-facing table: [RE
   boat's heave, pitch and roll. The attack periscope uses the unified UBOAT-inspired optical system
   (`src/core/periscopeConfig.ts`, `src/rendering/periscopeOpticsPass.ts`, `src/ui/periscopeOptics.ts`),
   shared directly with the main menu intro periscope.
+- Camera lens water exit (`src/rendering/cameraWetness.ts`, `src/rendering/cameraWetnessPass.ts`):
+  exiting the ocean to the surface triggers a downward-draining water sheet and gravity-sliding
+  refractive droplets with rivulets that evaporate cleanly (framed inside the eyepiece in periscope
+  view); entering the water does not trigger an entry animation. The pass detaches when dry,
+  re-baselines on camera cuts without false splashes, and scales detail across quality tiers.
 
 ## Title screen
 
@@ -109,9 +117,10 @@ Naval command interface (Silent Hunter III art direction, SH IV ergonomics; orig
   weapons, crew, damage, log, free camera) with tooltips, key caps and disabled state; a
   contextual row per station; three functional SVG instruments — engine telegraph (lever = order,
   red pointer = actual speed), compass (needle = heading, brass marker = ordered course, drag to
-  order) and depth gauge (periscope band, amber/red bands from `maxDepthM`, drag to order, presets
-  Surf/Peri/Hold/Dive/Alarm); status lamps (drive, ballast, trim, alarm, depth limit); periscope and
-  tube-door toggles with torpedo counts; time controls (pause, ×1/×2/×4/×8, elapsed time).
+  order; rudder strip below: needle = actual, marker = ordered) and depth gauge (periscope band,
+  amber/red bands from `maxDepthM`, drag to order, presets Surf/Peri/Hold/Dive/Alarm); status
+  lamps (drive, ballast, trim, helm: course/direct rudder/route leg, alarm, depth limit);
+  periscope and tube-door toggles with torpedo counts; time controls (pause, ×1/×2/×4/×8).
 - Ordered and actual values are always separate (`ORD` readout, marker vs needle).
 - Not simulated, and shown as such rather than faked: hull, battery, fuel, compressed air, air
   quality, silent running, contacts/detection, hydrophone data, crew, damage, radio, date.
@@ -119,9 +128,8 @@ Naval command interface (Silent Hunter III art direction, SH IV ergonomics; orig
   (`src/ui/reports.ts`); order confirmations wait until the order settles; repeats fold to ×n;
   collapsible, opacity slider, history (`F9`). The captain's log keeps the full journal.
 - Stations: periscope/bridge optics (mask, reticle, bearing ring, notepad, firing panel), chart
-  (own track, waypoints, ruler, notes, steer-to-waypoint, no contacts), weapons (tube schematic,
-  doors, firing interval), crew & damage (compartment schematic), hydrophone (shell), log (orders,
-  journal, patrol summary, radio), help (`F1`).
+  (track, route with next leg, distance to go, ETA and Follow toggle, ruler, notes), weapons,
+  crew & damage, hydrophone (shell), log (orders, journal, patrol summary, radio), help (`F1`).
 - Illumination: standard, red night (`L` or pause menu, persisted) and emergency (automatic while
   the simulation reports an alarm dive; steady, no flashing).
 - Modes: full, minimal (free camera), hidden (`I`). Responsive: desktop and landscape tablet
@@ -130,7 +138,7 @@ Naval command interface (Silent Hunter III art direction, SH IV ergonomics; orig
 - Writes to the DOM only when a displayed value changes; needles move by CSS transform.
 - Pause menu: compact navigation dialog (resume, shared two-column settings, controls reference,
   dedicated scenario configuration for environmental lighting, restart scenario and return to main
-  menu with confirmation). Debug overlay with `` ` `` or `?debug`.
+  menu with confirmation). Developer overlay: `` ` `` cycles readouts / navigation vectors.
 
 ## Art direction
 
@@ -147,15 +155,17 @@ into the far-field water colour (`OceanOpticsUniforms.setFarField`: the refracti
 the surface, the scene clear colour underwater), so it never draws a silhouette darker than empty
 water.
 
-Dive visuals (`src/rendering/diveVisuals.ts` tuning, `diveEffects.ts` pools) react only to the
-simulated depth, vertical speed and ballast rate plus the local wave height:
+Dive visuals (`diveVisuals.ts` tuning, `diveEffects.ts` pools) follow only the simulated state:
 
-- Wave heave/pitch/roll decay with depth (orbital motion); trim and heel come from the simulation.
-- Vent spray from the casing while the tanks flood near the surface; waterline foam where the
-  casing or tower cuts the surface; rising bubbles from vents and flood ports underwater; runoff
-  from the casing holes and deck edge after surfacing. Emission scales with the graphics profile.
-- The stern wake and bow foam fade out as casing and tower go under; hydroplanes follow the
-  simulated planesman.
+- Heave/pitch/roll in the sea are damped oscillators driven by the ocean field sampled along the
+  hull (`stepSubmarineSeaMotion`); below the surface each wave decays as exp(-k·depth).
+- Vent spray while flooding near the surface; waterline foam where casing or tower cut it;
+  bubbles only with an air source (venting, blowing, screw cavitation at high rpm in shallow
+  water); spray where the stem slams into a sea; runoff after surfacing. Scales with quality.
+- The stern wake stays where it was laid, spreads and fades; way or screw wash raise it (`wake.ts`).
+  Wake and bow foam fade out as casing and tower go under; hydroplanes and rudders show
+  the simulated actuator angles; screws turn at the simulated shaft rpm (outward, reversed astern)
+  with a per-frame step cap and a local blur disc (off on low quality) against strobing.
 - Air/underwater transitions follow the dynamic local wave height at the camera without collapsing
   global scene lighting; every submerged surface attenuates by its own water-column depth.
 

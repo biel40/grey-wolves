@@ -1,7 +1,8 @@
 import { DisposableBag, type Disposable } from '../core/lifecycle.ts';
 import type { SubmarineConfig } from '../simulation/config.ts';
-import { isSubmergedPhase, reserveImmersion } from '../simulation/diving.ts';
+import { reserveImmersion } from '../simulation/diving.ts';
 import { clamp } from '../simulation/math.ts';
+import { maxRpm, type PropulsionMode } from '../simulation/propulsion.ts';
 import type { DiveState, SimulationSnapshot } from '../simulation/types.ts';
 import { ARTILLERY_AUDIO_LAYERS, isArtillerySoundKind } from './artilleryAudio.ts';
 import {
@@ -179,8 +180,11 @@ export class GameAudio implements Disposable {
   #navigation: SubmarineConfig | null = null;
   #phase: DiveState = 'surfaced';
   #immersion = 0;
-  #shaftSpeedMps = 0;
-  #powerOrdered = false;
+  /** Shaft revolutions (absolute) and the drive turning them; engines are silent at rest. */
+  #shaftRpm = 0;
+  #driveMode: PropulsionMode = 'diesel';
+  #speedMps = 0;
+  readonly #engineMix = createEngineMix();
   #electricRunning = false;
   #ballast = 0;
   #ballastTimeS = 0;
@@ -266,7 +270,9 @@ export class GameAudio implements Disposable {
     this.#flood = 0;
     this.#blow = 0;
     this.#immersion = clamp(reserveImmersion(sub.depthM, navigation.dive), 0, 1);
-    this.#electricRunning = this.#electricEngaged(this.#phase, sub.targetSpeedMps);
+    this.#electricRunning =
+      sub.propulsion?.mode === 'electric' &&
+      Math.abs(sub.propulsion.rpm) >= SUBMARINE_AUDIO.runningRpm;
     this.#listenerBlend = this.#immersion;
     this.#perspective = this.#immersion >= 0.5 ? 'underwater' : 'aboveWater';
     this.#periscope = false;
@@ -330,14 +336,6 @@ export class GameAudio implements Disposable {
     if (wasPaused !== this.#paused) this.#syncTransport();
   }
 
-  #electricEngaged(phase: DiveState, orderMps: number): boolean {
-    return (
-      isSubmergedPhase(phase) &&
-      phase !== 'preparingDive' &&
-      Math.abs(orderMps) >= SUBMARINE_AUDIO.minShaftSpeedMps
-    );
-  }
-
   #updateSubmarine(snapshot: SimulationSnapshot, navigation: SubmarineConfig): void {
     const sub = snapshot.submarine;
     const phase = snapshot.diveState;
@@ -345,9 +343,11 @@ export class GameAudio implements Disposable {
     const previousPhase = this.#phase;
     this.#phase = phase;
     this.#immersion = clamp(reserveImmersion(sub.depthM, navigation.dive), 0, 1);
-    this.#shaftSpeedMps = imploded ? 0 : Math.abs(sub.speedMps);
-    this.#powerOrdered =
-      !imploded && Math.abs(sub.targetSpeedMps) >= SUBMARINE_AUDIO.minShaftSpeedMps;
+    // Engines and shafts sound only while the shafts actually turn: silent at all stop, fading
+    // in as they spin up (start) and out as they spin down (stop), never from speed alone.
+    this.#shaftRpm = imploded ? 0 : Math.abs(sub.propulsion?.rpm ?? 0);
+    this.#driveMode = sub.propulsion?.mode ?? 'diesel';
+    this.#speedMps = imploded ? 0 : Math.abs(sub.speedMps);
 
     // Normal and crash dives leave the surface once. Depth changes with filled tanks and
     // reversals from surfacing use the vent cue only if water actually enters the tanks.
@@ -362,7 +362,7 @@ export class GameAudio implements Disposable {
       this.#cancelSubmarineEffect('hatch');
     }
 
-    const electric = !imploded && this.#electricEngaged(phase, sub.targetSpeedMps);
+    const electric = this.#driveMode === 'electric' && this.#shaftRpm >= SUBMARINE_AUDIO.runningRpm;
     if (electric && !this.#electricRunning) this.#queueSubmarineEffect('motorStart');
     if (!electric && this.#electricRunning) this.#cancelSubmarineEffect('motorStart');
     this.#electricRunning = electric;
@@ -1222,39 +1222,24 @@ export class GameAudio implements Disposable {
       filter.frequency.setTargetAtTime(cutoff, now, AUDIO_MIX.cutoffTimeS);
     }
 
-    const surfaced = !isSubmergedPhase(this.#phase);
-    const surfaceShaft = clamp(this.#shaftSpeedMps / navigation.maxSpeedSurfacedMps, 0, 1);
-    const submergedShaft = clamp(this.#shaftSpeedMps / navigation.maxSpeedSubmergedMps, 0, 1);
-    const [minRate, maxRate] = config.propulsionRate;
-    const diesel = surfaced
-      ? Number(this.#powerOrdered)
-      : this.#phase === 'surfacing' || this.#shaftSpeedMps < config.minShaftSpeedMps
-        ? 0
-        : config.dieselCoastShare * (1 - immersion);
-    const electric = this.#electricRunning
-      ? config.electricNearSurfaceShare + (1 - config.electricNearSurfaceShare) * immersion
-      : 0;
-    const idle = config.propulsionIdleShare;
+    const engines = engineMix(
+      this.#shaftRpm,
+      this.#driveMode,
+      this.#speedMps,
+      immersion,
+      navigation,
+      this.#engineMix,
+    );
 
-    this.#syncSubmarineLoop(context, 'surface', mix.surface * (1 - wet));
-    this.#syncSubmarineLoop(context, 'submerged', mix.water * wet);
-    this.#syncSubmarineLoop(
-      context,
-      'diesel',
-      mix.hull * diesel * (idle + (1 - idle) * surfaceShaft),
-      minRate + (maxRate - minRate) * surfaceShaft,
-    );
-    this.#syncSubmarineLoop(
-      context,
-      'electric',
-      mix.hull * electric * (idle + (1 - idle) * submergedShaft),
-      minRate + (maxRate - minRate) * submergedShaft,
-    );
+    this.#syncSubmarineLoop(context, 'surface', mix.surface * (1 - wet) * engines.flow);
+    this.#syncSubmarineLoop(context, 'submerged', mix.water * wet * engines.flow);
+    this.#syncSubmarineLoop(context, 'diesel', mix.hull * engines.diesel, engines.dieselRate);
+    this.#syncSubmarineLoop(context, 'electric', mix.hull * engines.electric, engines.electricRate);
     this.#syncSubmarineLoop(
       context,
       'propeller',
-      mix.propeller * submergedShaft * immersion,
-      minRate + (maxRate - minRate) * submergedShaft,
+      mix.propeller * engines.propeller,
+      engines.propellerRate,
     );
     this.#syncSubmarineLoop(context, 'flood', mix.hull * this.#flood);
     this.#syncSubmarineLoop(context, 'blow', mix.hull * this.#blow);
@@ -1572,4 +1557,63 @@ function setPannerPosition(panner: PannerNode, x: number, y: number, z: number):
   } else {
     panner.setPosition(x, y, z);
   }
+}
+
+export interface EngineMix {
+  /** Loop levels in [0, 1] before the perspective mix. */
+  diesel: number;
+  electric: number;
+  propeller: number;
+  dieselRate: number;
+  electricRate: number;
+  propellerRate: number;
+  /** Gain on the water ambience for flow past the hull (1 at rest). */
+  flow: number;
+}
+
+export function createEngineMix(): EngineMix {
+  return {
+    diesel: 0,
+    electric: 0,
+    propeller: 0,
+    dieselRate: 1,
+    electricRate: 1,
+    propellerRate: 1,
+    flow: 1,
+  };
+}
+
+/**
+ * Engine, shaft and flow mix from the simulated shafts (pure). Each drive is audible only while
+ * its shafts turn: zero at rest, ramping in over the first `engagedRpm` revolutions; level and
+ * pitch follow revolutions as a share of that drive's maximum. Shaft wash needs water around the
+ * screws (immersion); flow noise grows with speed through the water.
+ */
+export function engineMix(
+  shaftRpm: number,
+  mode: PropulsionMode,
+  speedMps: number,
+  immersion: number,
+  navigation: SubmarineConfig,
+  out: EngineMix = createEngineMix(),
+): EngineMix {
+  const config = SUBMARINE_AUDIO;
+  const rpm = Math.abs(shaftRpm);
+  const engaged = rpm < config.runningRpm ? 0 : clamp(rpm / config.engagedRpm, 0, 1);
+  const fraction = clamp(rpm / maxRpm(mode, navigation.propulsion), 0, 1);
+  const [minRate, maxRate] = config.propulsionRate;
+  const rate = minRate + (maxRate - minRate) * fraction;
+  const level =
+    engaged * (config.propulsionIdleShare + (1 - config.propulsionIdleShare) * fraction);
+  const electricShare =
+    config.electricNearSurfaceShare + (1 - config.electricNearSurfaceShare) * immersion;
+  const wash = clamp(rpm / maxRpm('electric', navigation.propulsion), 0, 1);
+  out.diesel = mode === 'diesel' ? level : 0;
+  out.electric = mode === 'electric' ? level * electricShare : 0;
+  out.propeller = engaged * wash * immersion;
+  out.dieselRate = rate;
+  out.electricRate = rate;
+  out.propellerRate = minRate + (maxRate - minRate) * wash;
+  out.flow = 1 + config.flowNoiseGain * clamp(speedMps / navigation.maxSpeedSurfacedMps, 0, 1);
+  return out;
 }

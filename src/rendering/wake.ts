@@ -27,10 +27,17 @@ export interface SurfaceWakeConfig {
   readonly bowHalfBeamM: number;
   readonly bowBandWidthM: number;
   readonly sternStartHalfW: number;
+  /** Widest the stern wake spreads (extra half-width beyond the start), m. */
   readonly sternEndHalfW: number;
+  /** Rate at which a wake node spreads sideways as it ages, m/s (it stays where it was laid). */
+  readonly wakeSpreadMps: number;
   readonly minSpeedMps: number;
   readonly fullEffectSpeedMps: number;
   readonly wakeDecayPerS: number;
+  /** Shaft rpm whose screw wash churns a full stern wake even before the hull gathers way (0 = none). */
+  readonly washFullRpm: number;
+  /** Share of a full stern wake the screw wash alone can raise. */
+  readonly washShare: number;
 }
 
 export const DEFAULT_UBOAT_WAKE_CONFIG: SurfaceWakeConfig = Object.freeze({
@@ -43,9 +50,12 @@ export const DEFAULT_UBOAT_WAKE_CONFIG: SurfaceWakeConfig = Object.freeze({
   bowBandWidthM: 2.4,
   sternStartHalfW: 1.9,
   sternEndHalfW: 8.5,
+  wakeSpreadMps: 0.35,
   minSpeedMps: 0.2,
   fullEffectSpeedMps: 6.5,
   wakeDecayPerS: 0.045,
+  washFullRpm: 300,
+  washShare: 0.6,
 });
 
 export interface WakePose {
@@ -53,6 +63,33 @@ export interface WakePose {
   readonly z: number;
   readonly headingRad: number;
   readonly speedMps: number;
+  /** Shaft revolutions, when the vessel reports them (screw wash). */
+  readonly shaftRpm?: number;
+}
+
+/**
+ * Stern wake strength in [0, 1]: way through the water, or the screws churning it (accelerating
+ * from rest, backing), whichever is stronger; scaled by how much of the hull still cuts the surface.
+ */
+export function sternWakeIntensity(
+  speedMps: number,
+  shaftRpm: number,
+  surfaceFactor: number,
+  cfg: SurfaceWakeConfig,
+): number {
+  const way = clamp(
+    (Math.abs(speedMps) - cfg.minSpeedMps) /
+      Math.max(0.1, cfg.fullEffectSpeedMps - cfg.minSpeedMps),
+    0,
+    1,
+  );
+  const wash = cfg.washFullRpm > 0 ? clamp(Math.abs(shaftRpm) / cfg.washFullRpm, 0, 1) : 0;
+  return clamp(surfaceFactor, 0, 1) * Math.max(way, wash * cfg.washShare);
+}
+
+/** Half-width of a stern wake node of the given age (spreads in place, then holds). */
+export function wakeHalfWidth(ageS: number, cfg: SurfaceWakeConfig): number {
+  return cfg.sternStartHalfW + Math.min(cfg.sternEndHalfW, Math.max(0, ageS) * cfg.wakeSpreadMps);
 }
 
 interface TrailNode {
@@ -220,6 +257,12 @@ export class SurfaceWake {
       1,
     );
     const intensity = clamp(surfaceFactor, 0, 1) * speedFactor;
+    const sternIntensity = sternWakeIntensity(
+      pose.speedMps,
+      pose.shaftRpm ?? 0,
+      surfaceFactor,
+      cfg,
+    );
 
     const sinH = Math.sin(pose.headingRad);
     const cosH = Math.cos(pose.headingRad);
@@ -268,9 +311,9 @@ export class SurfaceWake {
       head.z = sternZ;
       head.rightX = rightX;
       head.rightZ = rightZ;
-      head.strength = intensity;
+      head.strength = sternIntensity;
       head.ageS = 0;
-      if (intensity > 0.01) anyWakeVisible = true;
+      if (sternIntensity > 0.01) anyWakeVisible = true;
     }
 
     // 1. Update bow foam collar.
@@ -359,7 +402,7 @@ export class SurfaceWake {
       const node = this.#trail[(this.#headIndex + i) % WAKE_NODES];
       if (!node) continue;
       const t = i / (WAKE_NODES - 1);
-      const halfW = cfg.sternStartHalfW + t * cfg.sternEndHalfW;
+      const halfW = wakeHalfWidth(node.ageS, cfg);
       const fadeAlong = Math.sin(Math.min(1, t * 8) * (Math.PI / 2)) * Math.pow(1 - t, 1.35);
       const alpha = clamp(node.strength * fadeAlong * 0.72, 0, 1);
 

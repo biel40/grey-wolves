@@ -35,6 +35,8 @@ export interface QualityProfile {
   readonly seabedNearSubdivisions: number;
   /** Emission scale for suspended underwater particles and seabed sediment clouds. */
   readonly underwaterParticlesScale: number;
+  /** Detail tier for camera lens water-crossing droplets & sheet runoff (0 = low, 1 = medium, 2 = high). */
+  readonly cameraWetnessTier: 0 | 1 | 2;
 }
 
 export const QUALITY_PROFILES: Readonly<Record<GraphicsQuality, QualityProfile>> = Object.freeze({
@@ -54,6 +56,7 @@ export const QUALITY_PROFILES: Readonly<Record<GraphicsQuality, QualityProfile>>
     seabedChunkRadius: 2,
     seabedNearSubdivisions: 16,
     underwaterParticlesScale: 0.35,
+    cameraWetnessTier: 0,
   }),
   medium: Object.freeze({
     id: 'medium',
@@ -71,6 +74,7 @@ export const QUALITY_PROFILES: Readonly<Record<GraphicsQuality, QualityProfile>>
     seabedChunkRadius: 3,
     seabedNearSubdivisions: 24,
     underwaterParticlesScale: 0.65,
+    cameraWetnessTier: 1,
   }),
   high: Object.freeze({
     id: 'high',
@@ -88,6 +92,7 @@ export const QUALITY_PROFILES: Readonly<Record<GraphicsQuality, QualityProfile>>
     seabedChunkRadius: 3,
     seabedNearSubdivisions: 32,
     underwaterParticlesScale: 1,
+    cameraWetnessTier: 2,
   }),
 });
 

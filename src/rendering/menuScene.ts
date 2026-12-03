@@ -17,7 +17,9 @@ import { Scene } from '@babylonjs/core/scene';
 import { browserFrameScheduler, type FrameScheduler } from '../core/gameLoop.ts';
 import type { Disposable } from '../core/lifecycle.ts';
 import { DEFAULT_GRAPHICS_QUALITY, type GraphicsQuality } from '../core/visualSettings.ts';
+import { DEFAULT_PROPULSION_CONFIG } from '../simulation/config.ts';
 import { clamp, DEG_TO_RAD } from '../simulation/math.ts';
+import { rpmForSteadySpeed } from '../simulation/propulsion.ts';
 import { createMerchantShip } from '../simulation/ships.ts';
 import type { NavalShipState } from '../simulation/types.ts';
 import { createPose } from './coordinates.ts';
@@ -1035,7 +1037,10 @@ export class MenuScene implements Disposable {
     this.#pose.headingRad = 0;
     this.#pose.speedMps = dive.speedMps;
     this.#pose.pitchRad = dive.pitchRad;
-    this.#pose.planeAngle = dive.planeAngle;
+    // Cinematic: the screws turn at the revolutions that hold this speed in the hull model.
+    this.#pose.shaftRpm = rpmForSteadySpeed(dive.speedMps, 0, DEFAULT_PROPULSION_CONFIG);
+    this.#pose.bowPlaneAngle = dive.planeAngle;
+    this.#pose.sternPlaneAngle = dive.planeAngle;
     this.#pose.periscopeExtension = dive.periscopeExtension;
 
     this.#uboat.update(this.#pose, t, dtS, this.#camera.position);

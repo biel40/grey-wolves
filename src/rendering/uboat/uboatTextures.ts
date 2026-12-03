@@ -8,7 +8,7 @@ import {
   TOWER_UV_HEIGHT_M,
   type AtlasRegion,
 } from './atlas.ts';
-import { halfSection } from './hullGeometry.ts';
+import { halfSection, surfacePoint } from './hullGeometry.ts';
 import { planPoint, TOWER_LEVELS, BULWARK_LEVELS, type PlanShape } from './towerGeometry.ts';
 import {
   ANCHOR,
@@ -72,92 +72,6 @@ const HATCH = srgb(PAINT.hatchBlack);
 function smooth01(t: number): number {
   const x = Math.min(1, Math.max(0, t));
   return x * x * (3 - 2 * x);
-}
-
-const SAWFISH_GREEN = srgb(PAINT.sawfishGreen);
-const SAWFISH_INK = srgb(PAINT.sawfishInk);
-const SAWFISH_WHITE = srgb(PAINT.sawfishWhite);
-
-/** U 96 laughing sawfish on both tower sides (after the 3rd patrol): centre and size, metres. */
-export const SAWFISH_EMBLEM = Object.freeze({ z: 2.75, y: 3.98, lengthM: 1.7, tiltRad: 0.36 });
-
-const sdEllipse = (u: number, v: number, a: number, b: number): number =>
-  (Math.hypot(u / a, v / b) - 1) * Math.min(a, b);
-/** Signed distance to triangle abc (negative inside). */
-function sdTri(
-  px: number,
-  py: number,
-  ax: number,
-  ay: number,
-  bx: number,
-  by: number,
-  cx: number,
-  cy: number,
-): number {
-  const edge = (x0: number, y0: number, x1: number, y1: number): [number, number] => {
-    const ex = x1 - x0;
-    const ey = y1 - y0;
-    const wx = px - x0;
-    const wy = py - y0;
-    const t = Math.min(1, Math.max(0, (wx * ex + wy * ey) / (ex * ex + ey * ey)));
-    const dx = wx - ex * t;
-    const dy = wy - ey * t;
-    return [dx * dx + dy * dy, ex * wy - ey * wx];
-  };
-  const [d0, s0] = edge(ax, ay, bx, by);
-  const [d1, s1] = edge(bx, by, cx, cy);
-  const [d2, s2] = edge(cx, cy, ax, ay);
-  const inside = (s0 >= 0 && s1 >= 0 && s2 >= 0) || (s0 <= 0 && s1 <= 0 && s2 <= 0);
-  return Math.sqrt(Math.min(d0, d1, d2)) * (inside ? -1 : 1);
-}
-
-/**
- * Laughing sawfish emblem in emblem space (metres, +u towards the bow, +v up): returns
- * coverage of the green body, the dark outline/mouth and the white eye/teeth (0..1).
- * Drawn from simple shapes after the owner's reference; not traced from any artwork.
- */
-export function sawfishEmblem(
-  u0: number,
-  v0: number,
-): { fill: number; ink: number; white: number } {
-  const { tiltRad } = SAWFISH_EMBLEM;
-  const cs = Math.cos(tiltRad);
-  const sn = Math.sin(tiltRad);
-  const u = u0 * cs + v0 * sn;
-  const v = -u0 * sn + v0 * cs;
-  const out = { fill: 0, ink: 0, white: 0 };
-  if (Math.abs(u) > 1.05 || Math.abs(v) > 0.6) return out;
-  // Body, head, forked tail, dorsal and pectoral fins.
-  let d = sdEllipse(u + 0.12, v, 0.42, 0.17);
-  d = Math.min(d, sdEllipse(u - 0.18, v + 0.01, 0.2, 0.15));
-  d = Math.min(d, sdTri(u, v, -0.48, 0.02, -0.78, 0.26, -0.68, 0.0));
-  d = Math.min(d, sdTri(u, v, -0.48, -0.02, -0.74, -0.2, -0.66, 0.0));
-  d = Math.min(d, sdTri(u, v, -0.22, 0.12, -0.02, 0.13, -0.24, 0.34));
-  d = Math.min(d, sdTri(u, v, -0.04, -0.1, 0.1, -0.12, -0.1, -0.3));
-  // Saw: tapering blade with alternating teeth above and below.
-  const k = (u - 0.4) / 0.07;
-  const tooth = u > 0.4 ? 0.032 * (1 - 2 * Math.abs(k - Math.floor(k) - 0.5)) : 0;
-  const bladeHalf = 0.045 - Math.max(0, u - 0.36) * 0.02 + tooth;
-  d = Math.min(d, Math.max(Math.abs(v) - bladeHalf, Math.abs(u - 0.66) - 0.32));
-  const aa = 0.012;
-  const body = smooth01(0.5 - d / aa);
-  const edge = smooth01(0.5 - (Math.abs(d) - 0.014) / aa);
-  // Grinning mouth (dark arc with white teeth) and eye.
-  const mouthR = Math.hypot(u - 0.2, v - 0.06);
-  const mouth = v < 0.02 && u > 0.06 && u < 0.36 ? Math.abs(mouthR - 0.13) : 1;
-  const teeth = v < 0.0 && u > 0.1 && u < 0.33 && mouthR > 0.095 && mouthR < 0.125;
-  const eye = Math.hypot(u - 0.17, v - 0.06);
-  out.fill = body;
-  out.ink = Math.max(
-    edge,
-    smooth01(0.5 - (mouth - 0.012) / aa),
-    smooth01(0.5 - (eye - 0.022) / aa),
-  );
-  out.white = Math.max(
-    teeth ? body * 0.9 : 0,
-    smooth01(0.5 - (eye - 0.048) / aa) * (1 - smooth01(0.5 - (eye - 0.022) / aa)),
-  );
-  return out;
 }
 
 /** Float working buffers for one atlas. */
@@ -441,13 +355,27 @@ function plateHash(row: number, col: number): number {
   return h - Math.floor(h);
 }
 
-/** Superellipse distance (<1 inside); cheap early-out far from the vent. */
-function insideVent(v: Vent, z: number, y: number): number {
-  const dz = Math.abs((z - v.z) / (v.length / 2));
-  const dy = Math.abs((y - v.y) / (v.height / 2));
-  if (dz > 1.3 || dy > 1.3) return 9;
-  if (v.shape === 'round') return dz * dz + dy * dy;
-  return Math.pow(dz, 3.2) + Math.pow(dy, 3.2);
+interface ProjectedVent extends Vent {
+  /** Local |n.x| so surface arc-height stays true on curved upper casing shoulders. */
+  readonly cosSlope: number;
+}
+
+/**
+ * Signed distance (metres on hull surface) to a Type VIIC stamped horizontal stadium/oval
+ * or circular flood slot (< 0 inside the opening, 0 on the cut steel edge).
+ */
+function ventSignedDistance(v: ProjectedVent, z: number, y: number): number {
+  const halfL = v.length * 0.5;
+  const halfH = v.height * 0.5;
+  const dz = Math.abs(z - v.z);
+  const dy = Math.abs(y - v.y) / v.cosSlope;
+  if (dz > halfL + 0.04 || dy > halfH + 0.04) return 9;
+  if (v.shape === 'round' || halfL <= halfH) {
+    return Math.hypot(dz, dy) - halfH;
+  }
+  const flatHalf = halfL - halfH;
+  const qz = Math.max(0, dz - flatHalf);
+  return Math.hypot(qz, dy) - halfH;
 }
 
 const PLATE_SEAMS_Y = [-3.2, -1.9, -0.55, 0.78];
@@ -457,20 +385,28 @@ function paintHullBand(c: Canvas, side: Side, region: AtlasRegion, seed: number)
   const rows = y1 - y0;
   const rng = createRng(seed);
   const { low, mid, fine } = noise();
-  const sideVents = vents().filter((v) => v.side === side);
+  const projectVent = (v: Vent): ProjectedVent => ({
+    ...v,
+    cosSlope: Math.max(0.5, Math.abs(surfacePoint(v.side, v.z, v.y).n.x)),
+  });
+  const sideVents = vents()
+    .filter((v) => v.side === side)
+    .map(projectVent);
   const streaks = hullStreaks(side, rng);
   const exhaustY = deckYAt(EXHAUST_Z) - EXHAUST.offsetBelowDeck;
-  const exhaust: Vent = {
+  const exhaust: ProjectedVent = projectVent({
     side,
     z: EXHAUST_Z,
     y: exhaustY,
     length: EXHAUST.length,
     height: EXHAUST.height,
     shape: 'oval',
-  };
-  const extras: Vent[] = [exhaust];
+  });
+  const extras: ProjectedVent[] = [exhaust];
   if (side === ANCHOR.side)
-    extras.push({ side, z: ANCHOR.z, y: ANCHOR.y, length: 0.95, height: 0.75, shape: 'oval' });
+    extras.push(
+      projectVent({ side, z: ANCHOR.z, y: ANCHOR.y, length: 0.95, height: 0.75, shape: 'oval' }),
+    );
   const doors = BOW_TORPEDO_ROWS.map((row) => ({
     aftZ: row.aftZ,
     foreZ: row.foreZ,
@@ -638,22 +574,26 @@ function paintHullBand(c: Canvas, side: Side, region: AtlasRegion, seed: number)
         c.rough[i] = 0.85;
         h -= 1.5;
       }
-      // Vents, outlets, anchor pocket: dark holes with a slightly raised lip.
+      // Stamped Type VIIC free-flooding slots: deep interior opening with a crisp inward steel bevel.
       for (const v of nearVents) {
-        const d = insideVent(v, zc, y);
-        if (d < 1) {
-          c.set(i, [0.025, 0.027, 0.028]);
-          c.ao[i] = 0.15;
-          c.rough[i] = 0.9;
-          h -= 2;
-        } else if (d < 1.6) h += 0.6 * (1.6 - d);
+        const sd = ventSignedDistance(v, zc, y);
+        if (sd <= 0) {
+          c.set(i, [0.028, 0.031, 0.034]);
+          c.ao[i] = 0.14;
+          c.rough[i] = 0.92;
+          h -= 2.1;
+        } else if (sd < 0.018) {
+          const edgeT = 1 - sd / 0.018;
+          h -= 0.85 * edgeT;
+          c.ao[i] = Math.min(c.ao[i]!, 1 - 0.38 * edgeT);
+        }
       }
       for (const v of nearExtras) {
-        const d = insideVent(v, zc, y);
-        if (d < 1) {
+        const sd = ventSignedDistance(v, zc, y);
+        if (sd <= 0) {
           c.set(i, v === exhaust ? [0.02, 0.02, 0.02] : [0.06, 0.065, 0.068]);
-          c.ao[i] = 0.25;
-          h -= 2;
+          c.ao[i] = 0.22;
+          h -= 2.1;
         } else if (v === exhaust && zc < v.z + 0.2 && zc > v.z - 2.6 && Math.abs(y - v.y) < 0.45) {
           // Soot staining around and aft of the exhaust outlet.
           const t = 1 - (v.z - zc) / 2.6;
@@ -822,17 +762,6 @@ function paintTower(c: Canvas, seed: number): void {
       const nFine = sample(fine, NOISE_N, nx * 5, ny * 5);
       c.set(i, UPPER);
       c.rough[i] = 0.58 + (nMid - 0.5) * 0.12;
-      // Laughing sawfish on both sides of the bridge, painted on the plain grey steel.
-      if (Math.abs(y - SAWFISH_EMBLEM.y) < 0.6 && Math.abs(Math.sin(phi)) > 0.5) {
-        const shape = y < TOWER_LEVELS[4]!.y ? TOWER_LEVELS[3]! : TOWER_LEVELS[4]!;
-        const zSkin = planPoint(shape, phi).z;
-        const e = sawfishEmblem(zSkin - SAWFISH_EMBLEM.z, y - SAWFISH_EMBLEM.y);
-        const worn = 0.82 + 0.18 * nLow;
-        c.mix(i, SAWFISH_GREEN, e.fill * worn);
-        c.mix(i, SAWFISH_WHITE, e.white * worn);
-        c.mix(i, SAWFISH_INK, e.ink * worn);
-        c.rough[i] = c.rough[i]! - 0.06 * e.fill;
-      }
       // Vertical rain/sea-spray streaks & weathered steel patina across the tower skin.
       const tStreak = sample(mid, NOISE_N, a * 175, y * 1.15);
       const tFine = sample(fine, NOISE_N, a * 420, y * 2.8);

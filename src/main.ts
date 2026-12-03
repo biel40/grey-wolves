@@ -53,7 +53,12 @@ function start(): () => void {
   const canvas = byId('scene', HTMLCanvasElement);
   const uiRoot = byId('ui', HTMLElement);
   const params = new URLSearchParams(location.search);
-  const debugVisible = params.has('debug');
+  // `?debug` shows the developer readouts; `?debug=vectors` also draws the navigation vectors.
+  const debugMode = !params.has('debug')
+    ? 'off'
+    : params.get('debug') === 'vectors'
+      ? 'vectors'
+      : 'panel';
   // Dev builds: `?navalfx`, `?depthtest`, `?oceantest`, `?destroyer`, `?convoy` and `?encounter` show dev panels (compiled out of production).
   const navalSandbox = import.meta.env.DEV && params.has('navalfx');
   const depthTestPanel = import.meta.env.DEV && params.has('depthtest');
@@ -109,7 +114,7 @@ function start(): () => void {
       onRenderScaleChange: (nextScale) => {
         renderEngine.setRenderScale(nextScale);
       },
-      debugVisible,
+      debugMode,
       navalSandbox,
       depthTestPanel,
       oceanTestPanel,

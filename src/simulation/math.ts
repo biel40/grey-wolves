@@ -2,6 +2,8 @@
 
 export const DEG_TO_RAD = Math.PI / 180;
 export const RAD_TO_DEG = 180 / Math.PI;
+export const MPS_PER_KNOT = 1852 / 3600;
+export const WATTS_PER_HP = 745.7;
 
 export function clamp(value: number, min: number, max: number): number {
   return value < min ? min : value > max ? max : value;

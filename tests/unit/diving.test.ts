@@ -293,3 +293,38 @@ describe('timestep independence', () => {
     expect(maxOf(coarse, depth)).toBeLessThanOrEqual(50.3);
   });
 });
+
+describe('dive plane actuators', () => {
+  const bow = (s: SimulationSnapshot): number => s.submarine.dive.bowPlaneAngle;
+  const stern = (s: SimulationSnapshot): number => s.submarine.dive.sternPlaneAngle;
+
+  it('slew toward the planesman order at a bounded rate (no instant deflection)', () => {
+    const trace = maneuver(boat(30, 5), [dive(80)], 60);
+    expect(maxStep(trace, bow)).toBeLessThanOrEqual(CFG.dive.bowPlaneSlewPerS * DT + 1e-9);
+    expect(maxStep(trace, stern)).toBeLessThanOrEqual(CFG.dive.sternPlaneSlewPerS * DT + 1e-9);
+    expect(maxOf(trace, bow)).toBeGreaterThan(0.3);
+    for (const s of trace.snapshots) {
+      expect(Math.abs(bow(s))).toBeLessThanOrEqual(1);
+      expect(Math.abs(stern(s))).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it('track the order once it holds steady and return amidships when level at depth', () => {
+    const trace = maneuver(boat(30, 5), [dive(40)], 240);
+    const lastDive = trace.last.submarine.dive;
+    expect(Math.abs(lastDive.bowPlaneAngle - lastDive.planeAngle)).toBeLessThan(0.05);
+    expect(Math.abs(lastDive.sternPlaneAngle - lastDive.planeAngle)).toBeLessThan(0.05);
+  });
+
+  it('stern planes damp the pitch rate the bow planes leave alone', () => {
+    const start = boat(40, 5);
+    const pitching = {
+      ...start,
+      dive: { ...start.dive, pitchRateDegPerS: 1.5, bowPlaneAngle: 0, sternPlaneAngle: 0 },
+    };
+    const trace = maneuver(pitching, [], 1);
+    expect(trace.snapshots[0]!.submarine.dive.sternPlaneAngle).toBeLessThan(
+      trace.snapshots[0]!.submarine.dive.bowPlaneAngle,
+    );
+  });
+});

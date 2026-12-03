@@ -19,7 +19,7 @@ export interface InterpolatedPose {
   /** Keel depth (m, positive down), as in the simulation. */
   depthM: number;
   headingRad: number;
-  /** Forward speed in m/s (used for propellers, wake and bow spray). */
+  /** Forward speed in m/s (wake, bow spray, wetness; never the propellers). */
   speedMps: number;
   /** Vertical speed in m/s, positive when diving (from the simulation). */
   verticalSpeedMps: number;
@@ -31,10 +31,13 @@ export interface InterpolatedPose {
   ballast: number;
   /** Ballast change rate, 1/s (positive = flooding / venting, negative = blowing). */
   ballastRatePerS: number;
-  /** Normalized hydroplane order in [-1, 1] (positive = dive). */
-  planeAngle: number;
-  /** Signed heading order delta in degrees (positive = turning starboard). */
-  turnDeltaDeg: number;
+  /** Simulated shaft revolutions (both screws), signed: negative astern. */
+  shaftRpm: number;
+  /** Simulated rudder angle, radians (+ = starboard rudder). */
+  rudderAngleRad: number;
+  /** Simulated bow / stern plane deflection in [-1, 1] (positive = to dive). */
+  bowPlaneAngle: number;
+  sternPlaneAngle: number;
   /** Signed depth order delta in metres (positive = diving deeper). */
   depthDeltaM: number;
   /** Interpolated periscope extension in [0, 1] (0 = retracted, 1 = raised). */
@@ -63,8 +66,10 @@ export function createPose(): InterpolatedPose {
     rollRad: 0,
     ballast: 0,
     ballastRatePerS: 0,
-    planeAngle: 0,
-    turnDeltaDeg: 0,
+    shaftRpm: 0,
+    rudderAngleRad: 0,
+    bowPlaneAngle: 0,
+    sternPlaneAngle: 0,
     depthDeltaM: 0,
     periscopeExtension: 0,
     torpedoDoorProgress: 0,
@@ -102,8 +107,12 @@ export function interpolatePose(
   out.rollRad = -lerp(a.rollDeg, b.rollDeg, alpha) * DEG_TO_RAD; // sim: + = starboard down
   out.ballast = lerp(a.ballast, b.ballast, alpha);
   out.ballastRatePerS = clamp((b.ballast - a.ballast) / fixedDtS, -1, 1);
-  out.planeAngle = lerp(a.planeAngle, b.planeAngle, alpha);
-  out.turnDeltaDeg = shortestHeadingDeltaDeg(headingDeg, current.targetHeadingDeg);
+  out.shaftRpm = lerp(previous.propulsion?.rpm ?? 0, current.propulsion?.rpm ?? 0, alpha);
+  out.rudderAngleRad =
+    lerp(previous.steering?.rudderAngleDeg ?? 0, current.steering?.rudderAngleDeg ?? 0, alpha) *
+    DEG_TO_RAD;
+  out.bowPlaneAngle = lerp(a.bowPlaneAngle, b.bowPlaneAngle, alpha);
+  out.sternPlaneAngle = lerp(a.sternPlaneAngle, b.sternPlaneAngle, alpha);
   out.depthDeltaM = current.targetDepthM - out.depthM;
   out.periscopeExtension = lerp(previous.periscopeExtension, current.periscopeExtension, alpha);
   out.torpedoDoorProgress = lerp(previous.torpedoDoorProgress, current.torpedoDoorProgress, alpha);

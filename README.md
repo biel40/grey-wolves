@@ -31,6 +31,8 @@ npm run preview    # http://localhost:4173, offline-capable after the first visi
 | ---------------- | --------------------------------------------------------------------- |
 | `W` / `S`        | Ordered speed up / down (or Free Roam forward / back)                 |
 | `A` / `D`        | Ordered heading port / starboard (or Free Roam strafe left / right)   |
+| `,` / `.` / `Z`  | Direct rudder port / starboard (5° steps) / amidships                 |
+| `0`–`5`, `6`–`9` | Telegraph: all stop … ahead flank, back slow … back emergency         |
 | `Q` / `E`        | Ordered depth shallower / deeper (or Free Roam descend / ascend)      |
 | `X`              | Alarm (crash) dive                                                    |
 | `P`              | Raise / lower periscope                                               |

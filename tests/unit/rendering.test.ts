@@ -71,6 +71,8 @@ describe('coordinates', () => {
         pitchDeg: 2,
         rollDeg: 1,
         ballast: 0.5,
+        bowPlaneAngle: 0.2,
+        sternPlaneAngle: -0.2,
       },
     });
     const b = sub({
@@ -88,6 +90,8 @@ describe('coordinates', () => {
         pitchDeg: 4,
         rollDeg: 3,
         ballast: 0.6,
+        bowPlaneAngle: 0.6,
+        sternPlaneAngle: 0.2,
       },
     });
     const result = interpolatePose(a, b, 0.5, 1 / 30, out);
@@ -102,7 +106,11 @@ describe('coordinates', () => {
     expect(out.rollRad).toBeCloseTo((-2 * Math.PI) / 180, 9); // starboard down -> -rz
     expect(out.ballast).toBeCloseTo(0.55, 9);
     expect(out.ballastRatePerS).toBeCloseTo(1, 9); // clamped 0.1 / (1/30)
-    expect(out.turnDeltaDeg).toBeCloseTo(25, 9);
+    expect(out.bowPlaneAngle).toBeCloseTo(0.4, 9);
+    expect(out.sternPlaneAngle).toBeCloseTo(0, 9);
+    // Without propulsion/steering state (old snapshots) the screws and rudders rest.
+    expect(out.shaftRpm).toBe(0);
+    expect(out.rudderAngleRad).toBe(0);
     expect(out.depthDeltaM).toBeCloseTo(9.5, 9);
     expect(out.periscopeExtension).toBeCloseTo(0.4, 9);
   });

@@ -51,10 +51,6 @@ export const BRIDGE_TOP_Y = TYPE_VIIC_DIMENSIONS.heightM - TYPE_VIIC_DIMENSIONS.
 export const PAINT = Object.freeze({
   /** Upper hull and tower: plain Dunkelgrau 51 (AMP colours, U 96 1941). */
   dunkelgrau51: [142, 151, 157] as const,
-  /** U 96 laughing sawfish emblem; green as on the owner's reference (colour is disputed). */
-  sawfishGreen: [52, 120, 72] as const,
-  sawfishInk: [24, 28, 26] as const,
-  sawfishWhite: [206, 208, 200] as const,
   /** Chipped shipyard zinc-lead primer exposed along high-wear edges and lips. */
   primerGrey: [168, 170, 164] as const,
   /** Lower anti-fouling hull below design waterline (Schiffsbodenfarbe III Grau). */
@@ -570,8 +566,8 @@ export interface Vent {
 }
 
 const VENT_SPACING_M = 0.62;
-const MAIN_VENT = { length: 0.42, height: 0.15 };
-const MEDIUM_VENT = { length: 0.26, height: 0.12 };
+const MAIN_VENT = { length: 0.42, height: 0.095 };
+const MEDIUM_VENT = { length: 0.34, height: 0.082 };
 
 function row(
   side: Side,
@@ -627,12 +623,12 @@ function sideVents(side: Side): Vent[] {
   const top = side === 'port' ? 20 : 21;
   const bottom = side === 'port' ? 16 : 14;
   const lastZ = drain.foreZ + 0.35;
-  vents.push(...row(side, top, lastZ, VENT_SPACING_M, belowDeck(0.24), MAIN_VENT));
-  vents.push(...row(side, bottom, lastZ, VENT_SPACING_M, belowDeck(0.47), MAIN_VENT));
+  vents.push(...row(side, top, lastZ, VENT_SPACING_M, belowDeck(0.21), MAIN_VENT));
+  vents.push(...row(side, bottom, lastZ, VENT_SPACING_M, belowDeck(0.39), MAIN_VENT));
   if (side === 'starboard') {
     // "Vent X": single vent above the top row, over the 12th vent from the front.
     const z12 = lastZ + (top - 12) * VENT_SPACING_M;
-    vents.push({ side, z: z12, y: deckYAt(z12) - 0.06, ...MAIN_VENT, height: 0.09, shape: 'oval' });
+    vents.push({ side, z: z12, y: deckYAt(z12) - 0.07, ...MAIN_VENT, height: 0.07, shape: 'oval' });
   }
   // Curved line of 26 small round vents that replaced the breakwaters (U 96: unpaired),
   // above the forward part of the drainage area, outboard of the deck gun.
@@ -643,56 +639,59 @@ function sideVents(side: Side): Vent[] {
     const d = 0.065 + 0.03 * Math.sin(t * Math.PI);
     vents.push({ side, z, y, length: d, height: d, shape: 'round' });
   }
-  // Medium vents above the drainage area, early paired style (U 93/U 94: T16/B10).
-  vents.push(...pairs(side, 16, DECK_GUN_Z - 3.4, drain.aftZ + 0.6, belowDeck(0.2), MEDIUM_VENT));
-  vents.push(...pairs(side, 10, DECK_GUN_Z - 4.4, drain.aftZ + 1.4, belowDeck(0.38), MEDIUM_VENT));
+  // Evenly spaced horizontal medium flood slots along the upper casing above the drainage area,
+  // matching the 0.62 m frame rhythm so they read as authentic continuous Type VIIC Flutschlitze.
+  const midForeZ = DECK_GUN_Z - 3.35;
+  const midAftZ = drain.aftZ + 0.5;
+  const midCount = Math.floor((midForeZ - midAftZ) / VENT_SPACING_M) + 1;
+  vents.push(...row(side, midCount, midForeZ, -VENT_SPACING_M, belowDeck(0.2), MEDIUM_VENT));
   // Three elongated vents just above the rear of the saddle tanks.
   vents.push(
-    ...row(side, 3, SADDLE_TANK.aftZ + 0.2, 0.75, at(0.38), { length: 0.55, height: 0.12 }),
+    ...row(side, 3, SADDLE_TANK.aftZ + 0.2, 0.75, at(0.38), { length: 0.54, height: 0.095 }),
   );
   // Rear main group: unbroken line of 25 (earliest VIICs); rearmost almost circular.
-  const rear = row(side, 25, -14.9, -0.6, belowDeck(0.42), MAIN_VENT);
+  const rear = row(side, 25, -14.9, -0.6, belowDeck(0.35), MAIN_VENT);
   const last = rear.pop()!;
-  rear.push({ ...last, length: 0.16 });
+  rear.push({ ...last, length: 0.14 });
   vents.push(...rear);
   // Single vent above the line just forward of the exhaust outlet.
   vents.push({
     side,
     z: EXHAUST_Z + 0.75,
-    y: deckYAt(EXHAUST_Z + 0.75) - 0.2,
+    y: deckYAt(EXHAUST_Z + 0.75) - 0.19,
     ...MAIN_VENT,
     shape: 'oval',
   });
   // Bow pattern B: 8 paired medium vents between the torpedo doors, ten double rows of
   // paired elongated vents above the upper doors.
-  vents.push(...pairs(side, 8, 28.75, 31.0, at(-1.95), { length: 0.2, height: 0.11 }));
-  vents.push(...pairs(side, 10, 28.35, 31.15, at(-0.86), { length: 0.17, height: 0.055 }));
-  vents.push(...pairs(side, 10, 28.35, 31.15, at(-0.72), { length: 0.17, height: 0.055 }));
+  vents.push(...pairs(side, 8, 28.75, 31.0, at(-1.95), { length: 0.22, height: 0.075 }));
+  vents.push(...pairs(side, 10, 28.35, 31.15, at(-0.86), { length: 0.18, height: 0.055 }));
+  vents.push(...pairs(side, 10, 28.35, 31.15, at(-0.72), { length: 0.18, height: 0.055 }));
   // Twelve small circular vents well above the upper torpedo door (Germaniawerft: unpaired).
   vents.push(...row(side, 12, 28.2, 0.27, at(0.32), { length: 0.075, height: 0.075 }, 'round'));
   // Vents next to the stem: three to port (third offset), two to starboard.
-  vents.push({ side, z: 32.0, y: -0.48, length: 0.2, height: 0.1, shape: 'oval' });
-  vents.push({ side, z: 31.72, y: -0.48, length: 0.2, height: 0.1, shape: 'oval' });
+  vents.push({ side, z: 32.0, y: -0.48, length: 0.22, height: 0.08, shape: 'oval' });
+  vents.push({ side, z: 31.72, y: -0.48, length: 0.22, height: 0.08, shape: 'oval' });
   if (side === 'port')
-    vents.push({ side, z: 31.44, y: -0.4, length: 0.2, height: 0.1, shape: 'oval' });
+    vents.push({ side, z: 31.44, y: -0.4, length: 0.22, height: 0.08, shape: 'oval' });
   // Behind the bow planes and along the stern quarters / overhang (matched to U-995 stern photos).
-  vents.push(...row(side, 7, 26.45, -0.24, at(-2.35), { length: 0.18, height: 0.08 }));
-  vents.push(...row(side, 7, 26.45, -0.24, at(-2.6), { length: 0.18, height: 0.08 }));
+  vents.push(...row(side, 7, 26.45, -0.24, at(-2.35), { length: 0.19, height: 0.07 }));
+  vents.push(...row(side, 7, 26.45, -0.24, at(-2.6), { length: 0.19, height: 0.07 }));
   // Lower aft bilge limber vents above the shaft bossings & forward of the propellers.
-  vents.push(...row(side, 6, -27.55, -0.28, at(-1.62), { length: 0.18, height: 0.075 }));
-  vents.push(...row(side, 6, -27.55, -0.28, at(-1.88), { length: 0.18, height: 0.075 }));
+  vents.push(...row(side, 6, -27.55, -0.28, at(-1.62), { length: 0.19, height: 0.07 }));
+  vents.push(...row(side, 6, -27.55, -0.28, at(-1.88), { length: 0.19, height: 0.07 }));
   // Upper light-grey stern casing vents (3 slots aft of rear main line) and lower rudder-bossing vents.
-  vents.push(...row(side, 3, -29.85, -0.24, at(0.24), { length: 0.17, height: 0.085 }));
+  vents.push(...row(side, 3, -29.85, -0.24, at(0.24), { length: 0.19, height: 0.07 }));
   // Clustered limber slots tucked directly above the rudder stock bossing in the dark stern curve.
-  vents.push({ side, z: -31.82, y: -0.92, length: 0.2, height: 0.085, shape: 'oval' });
-  vents.push({ side, z: -32.12, y: -0.92, length: 0.19, height: 0.085, shape: 'oval' });
-  vents.push({ side, z: -31.95, y: -1.1, length: 0.2, height: 0.085, shape: 'oval' });
+  vents.push({ side, z: -31.82, y: -0.92, length: 0.21, height: 0.075, shape: 'oval' });
+  vents.push({ side, z: -32.12, y: -0.92, length: 0.2, height: 0.075, shape: 'oval' });
+  vents.push({ side, z: -31.95, y: -1.1, length: 0.21, height: 0.075, shape: 'oval' });
   return vents;
 }
 
 /** Diesel exhaust outlet (style 2), one per side above the rear vent line. */
 export const EXHAUST_Z = -21.6;
-export const EXHAUST = Object.freeze({ length: 0.55, height: 0.2, offsetBelowDeck: 0.17 });
+export const EXHAUST = Object.freeze({ length: 0.55, height: 0.16, offsetBelowDeck: 0.18 });
 
 let ventCache: readonly Vent[] | null = null;
 

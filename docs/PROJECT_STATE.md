@@ -5,13 +5,14 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
 
 ## Milestones
 
-| Milestone            | Status                                | Detail                          |
-| -------------------- | ------------------------------------- | ------------------------------- |
-| M0 Foundation        | Done                                  | [roadmap](ROADMAP.md#m0)        |
-| M1 Basic navigation  | Implemented, **pending owner review** | [M1 evidence](milestones/M1.md) |
-| M2 Ocean & periscope | Next — **not authorized**             | [roadmap](ROADMAP.md#m2)        |
-| M3, M5–M6            | Not started                           | [roadmap](ROADMAP.md)           |
-| M4 HUD, sound & PWA  | Audio implemented                     | [audio](GAME_SYSTEMS.md#audio)  |
+| Milestone            | Status                                                                                      | Detail                                                                                                                                                                                                                                                                                                                          |
+| -------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| M0 Foundation        | Done                                                                                        | [roadmap](ROADMAP.md#m0)                                                                                                                                                                                                                                                                                                        |
+| M1 Basic navigation  | Implemented, **pending owner review**                                                       | [M1 evidence](milestones/M1.md)                                                                                                                                                                                                                                                                                                 |
+| M2 Ocean & periscope | Next — **not authorized**                                                                   | [roadmap](ROADMAP.md#m2)                                                                                                                                                                                                                                                                                                        |
+| M3, M5–M6            | Not started                                                                                 | [roadmap](ROADMAP.md)                                                                                                                                                                                                                                                                                                           |
+| M4 HUD, sound & PWA  | Audio implemented                                                                           | [audio](GAME_SYSTEMS.md#audio)                                                                                                                                                                                                                                                                                                  |
+| Navigation overhaul  | Phases 1–6 done ([acceptance](milestones/navigation-overhaul.md)), **pending owner review** | [1](changes/2026-12-03-navigation-physics-core.md), [2](changes/2026-12-03-navigation-mechanical-animation.md), [3](changes/2026-12-03-navigation-sea-interaction.md), [4](changes/2026-12-03-navigation-wakes-audio.md), [5](changes/2026-12-03-navigation-hud-waypoints.md), [6](changes/2026-12-03-navigation-validation.md) |
 
 ## Working
 
@@ -87,7 +88,9 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
 - Four lighting presets (`day`, `overcast`, `sunset`, `night`) with procedural PBR IBL cubemap
   and dusk/night vessel navigation lights; three graphics quality profiles (`low`, `medium`, `high`)
   switchable live in the pause menu or via `?quality=` / `?lighting=`.
-- Gradual helm: ordered/actual heading, speed and depth. Physical diving and surfacing (ballast,
+- Physical navigation: SH III-style engine orders setting shaft regimes, thrust/resistance with
+  inertia and coasting, rudder, course or chart-route steering on curved paths, no pivoting at rest (see
+  [navigation](GAME_SYSTEMS.md#navigation)). Ordered/actual heading, speed and depth. Physical diving and surfacing (ballast,
   buoyancy, hydroplanes, braking, trim/heel, alarm dive `X`) with dive-state HUD and
   simulation-driven foam, bubbles, vent spray and runoff. See [navigation](GAME_SYSTEMS.md#navigation).
 - Procedural seabed, hydrostatic pressure & submarine implosion: deterministic shared bathymetry
@@ -102,7 +105,8 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
 - External camera (`V` orbit / chase) plus independent 3D Free Roam observation camera (`C`,
   `WASD`, `Q/E`, `Shift`/`Ctrl`, pointer-lock mouse look, wheel speed, above/below water),
   keyboard and touch helm, contextual HUD, pause menu, restart.
-- Dev perf overlay (`?debug`), production PWA build with offline precache and prompt-to-update.
+- Developer overlay (`?debug`, `?debug=vectors`: performance, navigation readouts and vectors),
+  production PWA build with offline precache and prompt-to-update.
 - Main menu: two-shot Silent Hunter–inspired intro (`PERISCOPE_IDLE` → `CINEMATIC_TRANSITION` →
   `SUBMARINE_REVEAL` → `MAIN_MENU_IDLE`) in one preloaded overcast North Atlantic 3D scene reusing
   the canonical WWII merchant cargo ship (with funnel smoke and minimal etched periscope reticle),
@@ -153,6 +157,9 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   need the owner's check in a visible browser. The gun report is a recorded modern 5-inch shot
   (U.S. Navy, CC BY 3.0) standing in for the 4.7-inch; shell splashes and hull hits still layer
   the torpedo-impact recordings.
+- Navigation overhaul: no touch rudder buttons yet; real FPS unmeasured; waves do not
+  push the boat sideways or yaw it; hull natural periods are estimates (no Type VIIC source);
+  the propulsion, steering and sea-motion tuning needs the owner's feel check in a visible browser.
 - PWA installability not verified (needs a real HTTPS deployment).
 - Real-device performance not measured in a visible browser yet; see [PERFORMANCE](PERFORMANCE.md).
 - Not a Git repository yet (owner decision pending).

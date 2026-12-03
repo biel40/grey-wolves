@@ -19,6 +19,8 @@ import {
   depthAngleDeg,
   depthFromAngle,
   depthScaleMaxM,
+  formatRudder,
+  rudderDisplayUnits,
   telegraphAngleDeg,
 } from '../../src/ui/instruments.ts';
 import { ReportGenerator, type Report } from '../../src/ui/reports.ts';
@@ -51,11 +53,23 @@ describe('needle maths', () => {
     expect(
       engineOrderPosition(engineOrderSpeedMps(ENGINE_ORDERS[standard]!, CONFIG), CONFIG),
     ).toBeCloseTo(standard, 9);
-    expect(engineOrderSpeedMps(ENGINE_ORDERS[0]!, CONFIG)).toBe(-CONFIG.maxReverseSpeedMps);
+    expect(engineOrderSpeedMps(ENGINE_ORDERS[0]!, CONFIG)).toBeCloseTo(
+      CONFIG.propulsion.diesel.orderSpeedKn.backEmergency * (1852 / 3600),
+      9,
+    );
     expect(engineOrderPosition(99, CONFIG)).toBe(ENGINE_ORDERS.length - 1);
     const between = engineOrderPosition(0.1 * CONFIG.maxSpeedSurfacedMps, CONFIG);
     expect(between).toBeGreaterThan(stopIndex);
     expect(between).toBeLessThan(stopIndex + 1);
+  });
+
+  it('reads the rudder in half degrees, port negative, amidships within half a degree', () => {
+    expect(rudderDisplayUnits(12.26)).toBe(12.5);
+    expect(rudderDisplayUnits(-0.2)).toBe(0);
+    expect(Object.is(rudderDisplayUnits(-0.2), -0)).toBe(false);
+    expect(formatRudder(0.3)).toBe('amidships');
+    expect(formatRudder(15)).toBe('15° S');
+    expect(formatRudder(-35)).toBe('35° P');
   });
 
   it('converts depth-gauge angles to orders the dive officer accepts', () => {
@@ -176,6 +190,42 @@ describe('crew reports', () => {
     );
     expect(reports.some((r) => r.category === 'alert' && r.message.includes('ALARM'))).toBe(true);
     expect(reports.filter((r) => r.message.includes('ALARM'))).toHaveLength(1);
+  });
+
+  it('reports the route by its events, never as a stream of course orders', () => {
+    const reports = collect((s, out, gen) => {
+      run(s, gen, out, 1, [
+        { type: 'setEngineOrder', order: 'aheadFull' },
+        {
+          type: 'setRoute',
+          waypoints: [
+            { x: 600, z: 0 },
+            { x: 1200, z: 300 },
+          ],
+        },
+        { type: 'followRoute', following: true },
+      ]);
+      run(s, gen, out, 600);
+    });
+    const helm = reports.filter((r) => r.source === 'Helm').map((r) => r.message);
+    expect(helm[0]).toBe('Following the route, steering for WP1.');
+    expect(helm).toContain('WP1 reached, steering for WP2.');
+    expect(helm.at(-1)).toMatch(/^Route complete\. Holding course \d{3}°\.$/);
+    expect(helm.some((m) => m.startsWith('Come to'))).toBe(false);
+  });
+
+  it('reports a cancelled route once and does not echo the course it leaves', () => {
+    const reports = collect((s, out, gen) => {
+      run(s, gen, out, 1, [
+        { type: 'setEngineOrder', order: 'aheadStandard' },
+        { type: 'setRoute', waypoints: [{ x: 0, z: 4000 }] },
+        { type: 'followRoute', following: true },
+      ]);
+      run(s, gen, out, 20);
+      run(s, gen, out, 5, [{ type: 'followRoute', following: false }]);
+    });
+    const helm = reports.filter((r) => r.source === 'Helm').map((r) => r.message);
+    expect(helm).toEqual(['Following the route, steering for WP1.', 'Route navigation cancelled.']);
   });
 
   it('stays silent when nothing changes', () => {

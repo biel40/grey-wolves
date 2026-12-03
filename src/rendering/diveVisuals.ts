@@ -1,6 +1,6 @@
 import { clamp } from '../simulation/math.ts';
 import type { InterpolatedPose } from './coordinates.ts';
-import { BRIDGE_TOP_Y, KEEL_Y, smoothstep } from './uboat/typeVIIC.ts';
+import { BRIDGE_TOP_Y, KEEL_Y, PROPELLERS, smoothstep } from './uboat/typeVIIC.ts';
 
 /**
  * Visual response of the hull and the water to the simulated dive (pure, no Babylon).
@@ -40,6 +40,18 @@ export interface DiveVisualConfig {
   /** Casing water: fills while the deck is awash, drains (1/s) once it is clear. */
   readonly casingFillPerS: number;
   readonly casingDrainPerS: number;
+  /**
+   * Screw cavitation: onset shaft rpm with the screws at the surface; deeper water raises it
+   * with the square root of the absolute pressure. Full bubbling at cavitationFullFactor x onset.
+   */
+  readonly cavitationOnsetRpm: number;
+  readonly cavitationFullFactor: number;
+  /** Bow spray: emission at full level, plunge speed of the stem into the sea (onset / full,
+   * m/s) and how far above the local surface the stem waterline may be for the sea to reach it. */
+  readonly bowSprayRatePerS: number;
+  readonly sprayPlungeOnsetMps: number;
+  readonly sprayPlungeFullMps: number;
+  readonly sprayFreeboardM: number;
 
   /** Camera band around the local surface over which air/underwater atmosphere blends, m. */
   readonly waterlineBlendM: number;
@@ -75,6 +87,12 @@ export const DEFAULT_DIVE_VISUAL_CONFIG: DiveVisualConfig = Object.freeze({
   fullTurbulenceSpeedMps: 8,
   casingFillPerS: 0.5,
   casingDrainPerS: 0.09,
+  cavitationOnsetRpm: 190,
+  cavitationFullFactor: 1.4,
+  bowSprayRatePerS: 160,
+  sprayPlungeOnsetMps: 0.55,
+  sprayPlungeFullMps: 1.6,
+  sprayFreeboardM: 1.2,
 
   waterlineBlendM: 0.35,
   underwaterLightDepthM: 75,
@@ -130,10 +148,14 @@ export interface DiveEffectLevels {
   spray: number;
   /** Water streaming off the casing and tower once they clear the surface. */
   runoff: number;
+  /** Cavitation bubbles at the screw tips (high rpm, shallow water). */
+  cavitation: number;
+  /** Spray thrown up where the stem slams into a sea. */
+  bowSpray: number;
 }
 
 export function createDiveEffectLevels(): DiveEffectLevels {
-  return { foam: 0, bubbles: 0, spray: 0, runoff: 0 };
+  return { foam: 0, bubbles: 0, spray: 0, runoff: 0, cavitation: 0, bowSpray: 0 };
 }
 
 /** Advances the water held in the free-flooding casing, in [0, 1]. */
@@ -168,7 +190,8 @@ export function computeDiveEffectLevels(
   // Vents below water release air as bubbles; blown air spills from the flood ports.
   const ventsUnder = smoothstep(DECK_EDGE_Y - 0.2, DECK_TOP_Y + 0.6, h);
   const deep = smoothstep(0.5, 2.5, h);
-  out.bubbles = clamp(venting * ventsUnder + blowing * deep * 0.8 + vertical * deep * 0.15, 0, 1);
+  // No air source, no bubbles: depth changes alone never release any.
+  out.bubbles = clamp(venting * ventsUnder + blowing * deep * 0.8, 0, 1);
   // Vent plumes only while the vent outlets are near or above the surface.
   out.spray = venting * (1 - smoothstep(DECK_EDGE_Y - 0.4, DECK_TOP_Y + 0.4, h));
   // Runoff: held casing water pours out once the deck is clear, faster while rising.
@@ -180,7 +203,40 @@ export function computeDiveEffectLevels(
   out.bubbles = quiet(out.bubbles);
   out.spray = quiet(out.spray);
   out.runoff = quiet(out.runoff);
+  out.cavitation = quiet(cavitationLevel(pose.shaftRpm, h, cfg));
   return out;
+}
+
+const ATMOSPHERE_HEAD_M = 10.3;
+
+/** Cavitation at the screws for the shaft rpm and design-waterline submergence (pure). */
+export function cavitationLevel(
+  shaftRpm: number,
+  submergenceM: number,
+  cfg = DEFAULT_DIVE_VISUAL_CONFIG,
+): number {
+  const screwDepthM = Math.max(0, submergenceM - PROPELLERS.y);
+  const onset = cfg.cavitationOnsetRpm * Math.sqrt(1 + screwDepthM / ATMOSPHERE_HEAD_M);
+  return smoothstep(onset, onset * cfg.cavitationFullFactor, Math.abs(shaftRpm));
+}
+
+/**
+ * Bow spray from the stem slamming into a sea (pure): needs the stem plunging relative to the
+ * water faster than the onset, with the sea up to the stem, and grows with way on.
+ * @param freeboardM stem waterline height above the local surface (negative = buried).
+ * @param plungeMps downward speed of the stem relative to the water surface.
+ */
+export function bowSprayLevel(
+  freeboardM: number,
+  plungeMps: number,
+  speedMps: number,
+  surfaceFactor: number,
+  cfg = DEFAULT_DIVE_VISUAL_CONFIG,
+): number {
+  const slam = smoothstep(cfg.sprayPlungeOnsetMps, cfg.sprayPlungeFullMps, plungeMps);
+  const reach = 1 - smoothstep(cfg.sprayFreeboardM * 0.25, cfg.sprayFreeboardM, freeboardM);
+  const way = 0.4 + 0.6 * clamp(Math.abs(speedMps) / cfg.fullTurbulenceSpeedMps, 0, 1);
+  return quiet(clamp(slam * reach * way * surfaceFactor, 0, 1));
 }
 
 const quiet = (level: number): number => (level < 0.01 ? 0 : level);

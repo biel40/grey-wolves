@@ -5,9 +5,12 @@
   can begin on the planes, with the separate compressed-air bed entering as the tanks empty.
   Reversals fade the previous maneuver's sounds.
 - Hull immersion and camera water blend crossfade wind and waves into submerged ambience. Exterior,
-  interior and periscope stations shape the level and low-pass differently. The engine order
-  controls propulsion engagement, and actual speed drives playback rate using the same speed input
-  as the visible propellers. Electric motor and shaft wash enter as the hull immerses.
+  interior and periscope stations shape the level and low-pass differently. Diesel and electric
+  loops sound only while their shafts turn (silent at all stop and while coasting): they fade in
+  as the shafts spin up, follow the revolutions in level and pitch, and fade out as they spin
+  down, without restarting (`engineMix`). The motor-start cue plays when submerged shafts begin to
+  turn; shaft wash needs immersion; flow past the hull lifts the water ambience with speed.
+  No recorded diesel start/stop, rudder gear or wave-slap assets exist yet (fades stand in).
 - Recorded hull creaks begin at the pressure simulation's warning band and become heavier and more
   frequent in higher bands. A surface waterline crossing alone does not trigger a creak.
   Source and license details are in the [submarine audio credits](../public/AUDIO_CREDITS.md).

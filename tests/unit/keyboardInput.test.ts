@@ -36,7 +36,7 @@ describe('KeyboardInput', () => {
     key('keyup', 'KeyW');
     expect(actions.isHeld('speedUp')).toBe(false);
 
-    const unbound = key('keydown', 'KeyZ');
+    const unbound = key('keydown', 'KeyJ');
     expect(unbound.defaultPrevented).toBe(false);
   });
 

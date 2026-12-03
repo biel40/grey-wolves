@@ -111,8 +111,9 @@ describe('abstract enemy perception — awareness buildup, uncertainty & FSM int
     ]);
 
     // Advance until active signal breaks (`activeChannel === 'none'`) while datum is still remembered.
+    // The boat carries its way after the stop order, so silence takes a couple of minutes.
     let brokenSnap = sim.snapshot.ships[0]!;
-    for (let i = 0; i < 30 * 50; i++) {
+    for (let i = 0; i < 30 * 180; i++) {
       sim.step(DT);
       brokenSnap = sim.snapshot.ships[0]!;
       if (

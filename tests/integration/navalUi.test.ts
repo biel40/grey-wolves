@@ -173,6 +173,92 @@ describe('naval command interface (NullEngine)', () => {
     expect(session().snapshot.submarine.targetDepthM).toBe(0);
   });
 
+  it('shows the rudder and helm from the simulation and follows a route plotted on the chart', () => {
+    const needle = document.querySelector<SVGGElement>('[data-hud="rudder"] .needle')!;
+    expect(needle).not.toBeNull();
+    const helm = document.querySelector<HTMLElement>('[data-hud="helm"]')!;
+    expect(helm.dataset['mode']).toBe('course');
+    expect(helm.textContent).toContain('090°');
+    tap('Period');
+    scheduler.frames(60, FRAME_MS);
+    expect(session().snapshot.submarine.steering?.rudderAngleDeg).toBeGreaterThan(0);
+    expect(needle.style.transform).toMatch(/translateX\(\d/);
+    expect(helm.dataset['mode']).toBe('manual');
+
+    tap('Digit3');
+    tap('F5');
+    const button = (label: string): HTMLButtonElement =>
+      [...document.querySelectorAll<HTMLButtonElement>('.chart-tools button')].find((b) =>
+        b.textContent?.includes(label),
+      )!;
+    const follow = button('Follow route');
+    expect(follow.disabled).toBe(true);
+    button('Waypoint').click();
+    const chart = document.querySelector<SVGSVGElement>('.chart-svg')!;
+    // happy-dom gives SVG elements no layout: give the chart a size.
+    Object.defineProperty(chart, 'clientWidth', { value: 400 });
+    Object.defineProperty(chart, 'clientHeight', { value: 300 });
+    scheduler.frames(1, FRAME_MS);
+    for (const [x, y] of [
+      [40, 0],
+      [80, -40],
+    ]) {
+      chart.dispatchEvent(
+        new PointerEvent('pointerdown', { clientX: x, clientY: y, bubbles: true, button: 0 }),
+      );
+      chart.dispatchEvent(new PointerEvent('pointerup', { clientX: x, clientY: y, bubbles: true }));
+    }
+    scheduler.frames(2, FRAME_MS);
+    expect(session().snapshot.submarine.route?.waypoints).toHaveLength(2);
+    expect(session().snapshot.submarine.route?.engaged).toBe(false);
+
+    follow.click();
+    scheduler.frames(30, FRAME_MS);
+    expect(session().snapshot.submarine.route).toMatchObject({ engaged: true, activeIndex: 0 });
+    expect(follow.getAttribute('aria-pressed')).toBe('true');
+    expect(helm.dataset['mode']).toBe('route');
+    expect(helm.textContent).toContain('WP1/2');
+    expect(document.querySelector('.chart-legend')!.textContent).toMatch(
+      /WP1 \d{3}° · .* to go · ETA/,
+    );
+
+    follow.click();
+    scheduler.frames(2, FRAME_MS);
+    expect(session().snapshot.submarine.route?.engaged).toBe(false);
+    expect(helm.dataset['mode']).toBe('course');
+  });
+
+  it('` cycles the developer readouts and the navigation vectors, hidden by default', () => {
+    const overlay = document.querySelector<HTMLElement>('.debug-overlay')!;
+    expect(overlay.hidden).toBe(true);
+    const gizmos = () => engine.scenes[0]!.getMeshByName('navigationGizmos');
+    expect(gizmos()).toBeNull(); // nothing is built until asked for
+    tap('Digit5');
+    tap('Backquote');
+    scheduler.frames(60, FRAME_MS);
+    expect(overlay.hidden).toBe(false);
+    expect(overlay.textContent).toContain('— navigation —');
+    expect(overlay.textContent).toMatch(/thrust {5}\d+\.\d kN/);
+    expect(gizmos()).toBeNull();
+
+    tap('Backquote');
+    scheduler.frames(30, FRAME_MS);
+    const mesh = gizmos()!;
+    expect(mesh.isEnabled()).toBe(true);
+    const sub = session().snapshot.submarine;
+    const p = mesh.getVerticesData('position')!;
+    expect(p.every(Number.isFinite)).toBe(true);
+    // Velocity arrow starts on the boat and points along its heading (90° = +X).
+    expect(p[0]).toBeCloseTo(sub.positionM.x, 0);
+    expect(p[3]! - p[0]!).toBeGreaterThan(0);
+    // Thrust arrow starts at the screws, astern of the boat.
+    expect(p[6]!).toBeLessThan(sub.positionM.x);
+
+    tap('Backquote');
+    expect(overlay.hidden).toBe(true);
+    expect(mesh.isEnabled()).toBe(false);
+  });
+
   it('Backspace pauses without the menu; time compression runs more simulated time', () => {
     tap('Backspace');
     expect(session().snapshot.paused).toBe(true);
@@ -227,7 +313,7 @@ describe('naval command interface (NullEngine)', () => {
     )!;
     sector.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     scheduler.frames(2, FRAME_MS);
-    expect(session().snapshot.submarine.targetSpeedMps).toBeCloseTo(9.1, 6);
+    expect(session().snapshot.submarine.propulsion?.engineOrder).toBe('aheadFlank');
   });
 
   it('separates Free Roam camera toolbar, station nav and hints, and supports cinematic exit', () => {

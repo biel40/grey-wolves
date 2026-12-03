@@ -3,6 +3,8 @@ import { GameLoop } from '../../src/core/gameLoop.ts';
 import { TRAINING_SCENARIO } from '../../src/gameplay/trainingScenario.ts';
 import { createPose } from '../../src/rendering/coordinates.ts';
 import {
+  bowSprayLevel,
+  cavitationLevel,
   computeDiveEffectLevels,
   computeUnderwaterBlend,
   createDiveEffectLevels,
@@ -23,7 +25,7 @@ import type { SimulationSnapshot } from '../../src/simulation/types.ts';
 import { FakeScheduler } from '../helpers/fakeScheduler.ts';
 
 const DRAUGHT = CFG.dive.surfacedDraughtM;
-const NONE = { foam: 0, bubbles: 0, spray: 0, runoff: 0 };
+const NONE = { foam: 0, bubbles: 0, spray: 0, runoff: 0, cavitation: 0, bowSpray: 0 };
 
 describe('depth reference', () => {
   it('the simulation draught is the model draught (keel depth reference)', () => {
@@ -177,5 +179,34 @@ describe('frame-rate independence through the game loop', () => {
         expect(other[i]!.submarine.dive).toEqual(a[i]!.submarine.dive);
       }
     }
+  });
+});
+
+describe('hydrodynamic effects from the physical state', () => {
+  it('never releases bubbles from a depth change alone (no air source)', () => {
+    const pose = createPose();
+    const levels = createDiveEffectLevels();
+    pose.depthM = 60;
+    pose.verticalSpeedMps = 1.2;
+    pose.speedMps = 3;
+    expect(computeDiveEffectLevels(pose, 0, levels).bubbles).toBe(0);
+  });
+
+  it('cavitates only at high rpm in shallow water, and later the deeper the screws run', () => {
+    expect(cavitationLevel(0, 0)).toBe(0);
+    expect(cavitationLevel(120, 0)).toBe(0);
+    expect(cavitationLevel(470, 0)).toBe(1); // surfaced flank on the diesels
+    expect(cavitationLevel(-470, 0)).toBe(1); // backing churns just as hard
+    expect(cavitationLevel(283, 8)).toBeGreaterThan(0); // full electric at periscope depth
+    expect(cavitationLevel(283, 8)).toBeLessThan(cavitationLevel(283, 0));
+    expect(cavitationLevel(283, 30)).toBe(0); // deep running is quiet
+  });
+
+  it('throws bow spray only when the stem slams into a sea it reaches', () => {
+    expect(bowSprayLevel(0.2, 0, 8, 1)).toBe(0); // steady, no slam
+    expect(bowSprayLevel(0.2, 2, 8, 1)).toBeGreaterThan(0.8);
+    expect(bowSprayLevel(3, 2, 8, 1)).toBe(0); // stem clear of the water
+    expect(bowSprayLevel(0.2, 2, 8, 0)).toBe(0); // hull under
+    expect(bowSprayLevel(0.2, 2, 0, 1)).toBeLessThan(bowSprayLevel(0.2, 2, 8, 1));
   });
 });

@@ -7,6 +7,8 @@ export const HELM_ACTIONS = [
   'speedDown',
   'turnPort',
   'turnStarboard',
+  'rudderPort',
+  'rudderStarboard',
   'depthUp',
   'depthDown',
 ] as const;
@@ -17,6 +19,7 @@ export const BOAT_ACTIONS = [
   'launchTorpedo',
   'launchSternTorpedo',
   'crashDive',
+  'rudderAmidships',
 ] as const;
 
 /** Engine-telegraph positions, astern full to ahead flank (see `ENGINE_ORDERS`). */

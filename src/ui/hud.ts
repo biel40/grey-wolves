@@ -30,6 +30,7 @@ import {
   CompassInstrument,
   DEFAULT_DEPTH_GAUGE_ZONES,
   DepthGaugeInstrument,
+  rudderDisplayUnits,
   TelegraphInstrument,
   type DepthGaugeZones,
 } from './instruments.ts';
@@ -459,9 +460,15 @@ export class Hud implements Disposable {
     const heading = headingDisplayUnits(sub.headingDeg);
     const headingOrder = headingDisplayUnits(sub.targetHeadingDeg);
     this.#compass.update(heading, headingOrder, formatHeading);
+    // Rudder: the simulated blade angle, and what the helmsman (or autopilot) is ordering.
+    this.#compass.updateRudder(
+      rudderDisplayUnits(sub.steering?.rudderAngleDeg ?? 0),
+      rudderDisplayUnits(sub.steering?.rudderOrderDeg ?? 0),
+      this.#options.config.steering.maxRudderDeg,
+    );
     const speed = speedDisplayUnits(sub.speedMps);
     const speedOrder = speedDisplayUnits(sub.targetSpeedMps);
-    this.#telegraph.update(speed, speedOrder, sub.speedMps, sub.targetSpeedMps, formatSpeed);
+    this.#telegraph.update(speed, speedOrder, sub, formatSpeed);
     const depth = depthDisplayUnits(sub.depthM);
     // Keel depth: a boat surfaced at trim reads its draught, which satisfies a surface order.
     const depthOrder =

@@ -31,6 +31,9 @@ export const DEFAULT_KEY_BINDINGS: KeyBindings = Object.freeze({
   'Shift+KeyP': 'orderPeriscopeDepth',
   'Shift+KeyA': 'orderHoldDepth',
   KeyX: 'crashDive',
+  Comma: 'rudderPort',
+  Period: 'rudderStarboard',
+  KeyZ: 'rudderAmidships',
   // Engine telegraph
   Digit0: 'engineStop',
   Digit1: 'engineAheadSlow',
@@ -117,6 +120,8 @@ const KEY_LABELS: Readonly<Record<string, string>> = {
   NumpadAdd: 'Num+',
   NumpadSubtract: 'Num−',
   Slash: '?',
+  Comma: ',',
+  Period: '.',
 };
 
 /** Human-readable labels for help screens. */

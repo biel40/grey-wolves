@@ -592,7 +592,39 @@ export function arcLengthAt(side: Side, z: number, y: number): number {
   return section[section.length - 1]!.s;
 }
 
-/** Dark vent and outlet decals laid 1.5 cm proud of the hull (LOD0 only). */
+/** Horizontal stadium (pill slot) or circular outline offsets in `(dz, dySurface)` metres. */
+function ventOutline(
+  length: number,
+  height: number,
+  round: boolean,
+): Array<readonly [number, number]> {
+  const halfL = length * 0.5;
+  const halfH = height * 0.5;
+  const pts: Array<readonly [number, number]> = [];
+  if (round || halfL <= halfH) {
+    const k = 10;
+    for (let i = 0; i < k; i++) {
+      const a = (i / k) * Math.PI * 2;
+      pts.push([Math.cos(a) * halfL, Math.sin(a) * halfH]);
+    }
+    return pts;
+  }
+  const r = halfH;
+  const flatHalf = halfL - r;
+  const halfSegs = 6;
+  // Counter-clockwise in (z, y): fore semicircle (-PI/2 -> +PI/2), then aft (+PI/2 -> +3PI/2).
+  for (let i = 0; i <= halfSegs; i++) {
+    const theta = -Math.PI * 0.5 + (i / halfSegs) * Math.PI;
+    pts.push([flatHalf + Math.cos(theta) * r, Math.sin(theta) * r]);
+  }
+  for (let i = 0; i <= halfSegs; i++) {
+    const theta = Math.PI * 0.5 + (i / halfSegs) * Math.PI;
+    pts.push([-flatHalf + Math.cos(theta) * r, Math.sin(theta) * r]);
+  }
+  return pts;
+}
+
+/** Flush dark vent and outlet cutouts laid just proud of the hull (LOD0 only). */
 function buildVentDecals(paint: MeshBuilder): void {
   const decals: Array<{
     side: Side;
@@ -602,8 +634,11 @@ function buildVentDecals(paint: MeshBuilder): void {
     height: number;
     round: boolean;
     shade: number;
+    offset: number;
   }> = [];
-  for (const v of vents()) decals.push({ ...v, round: v.shape === 'round', shade: 0.12 });
+  for (const v of vents()) {
+    decals.push({ ...v, round: v.shape === 'round', shade: 0.14, offset: 0.005 });
+  }
   for (const side of ['starboard', 'port'] as const) {
     decals.push({
       side,
@@ -612,7 +647,8 @@ function buildVentDecals(paint: MeshBuilder): void {
       length: EXHAUST.length,
       height: EXHAUST.height,
       round: false,
-      shade: 0.08,
+      shade: 0.09,
+      offset: 0.006,
     });
     if (side === ANCHOR.side)
       decals.push({
@@ -623,40 +659,43 @@ function buildVentDecals(paint: MeshBuilder): void {
         height: 0.75,
         round: false,
         shade: 0.35,
+        offset: 0.008,
       });
   }
   for (const d of decals) {
-    const k = d.round ? 10 : 14;
-    const ring: Array<{ p: Vec3; s: number }> = [];
+    const centre = surfacePoint(d.side, d.z, d.y);
+    const cosSlope = Math.max(0.5, Math.abs(centre.n.x));
+    const outline = ventOutline(d.length, d.height, d.round);
+    const k = outline.length;
+    const ring: Array<{ p: Vec3; n: Vec3; s: number; z: number }> = [];
     for (let i = 0; i < k; i++) {
-      const a = (i / k) * Math.PI * 2;
-      // Superellipse: rounded slot for oval vents, circle for round ones.
-      const e = d.round ? 2 : 3.2;
-      const c = Math.cos(a);
-      const s = Math.sin(a);
-      const dz = (Math.sign(c) * Math.pow(Math.abs(c), 2 / e) * d.length) / 2;
-      const dy = (Math.sign(s) * Math.pow(Math.abs(s), 2 / e) * d.height) / 2;
-      const { p, n } = surfacePoint(d.side, d.z + dz, d.y + dy);
+      const [dz, dySurf] = outline[i]!;
+      const vz = d.z + dz;
+      const vy = d.y + dySurf * cosSlope;
+      const { p, n } = surfacePoint(d.side, vz, vy);
       ring.push({
-        p: vec3(p.x + n.x * 0.015, p.y + n.y * 0.015, p.z + n.z * 0.015),
-        s: arcLengthAt(d.side, d.z + dz, d.y + dy),
+        p: vec3(p.x + n.x * d.offset, p.y + n.y * d.offset, p.z + n.z * d.offset),
+        n,
+        s: arcLengthAt(d.side, vz, vy),
+        z: vz,
       });
     }
-    const centre = surfacePoint(d.side, d.z, d.y);
     const first = paint.vertexCount;
     const [cu, cv] = hullUv(d.side, d.z, arcLengthAt(d.side, d.z, d.y));
     const c0 = paint.vertex(
-      centre.p.x + centre.n.x * 0.015,
-      centre.p.y + centre.n.y * 0.015,
-      centre.p.z + centre.n.z * 0.015,
+      centre.p.x + centre.n.x * d.offset,
+      centre.p.y + centre.n.y * d.offset,
+      centre.p.z + centre.n.z * d.offset,
       cu,
       cv,
       d.shade,
     );
+    paint.setNormal(c0, centre.n.x, centre.n.y, centre.n.z);
     for (let i = 0; i < k; i++) {
       const r = ring[i]!;
-      const [u, v] = hullUv(d.side, d.z, r.s);
-      paint.vertex(r.p.x, r.p.y, r.p.z, u, v, Math.min(1, d.shade * 1.6));
+      const [u, v] = hullUv(d.side, r.z, r.s);
+      const vi = paint.vertex(r.p.x, r.p.y, r.p.z, u, v, Math.min(1, d.shade * 1.75));
+      paint.setNormal(vi, r.n.x, r.n.y, r.n.z);
     }
     for (let i = 0; i < k; i++) {
       const a = first + 1 + i;
@@ -665,24 +704,20 @@ function buildVentDecals(paint: MeshBuilder): void {
       if (d.side === 'starboard') paint.triangle(c0, a, b);
       else paint.triangle(c0, b, a);
     }
-    for (let i = 0; i <= k; i++) paint.setNormal(first + i, centre.n.x, centre.n.y, centre.n.z);
   }
   // 3D raised oval steel exhaust cowling flange on both flanks at EXHAUST_Z.
   const darkUv = boxUv(ATLAS.darkPaint, 1.5, 0.4);
+  const exhaustOutline = ventOutline(EXHAUST.length + 0.05, EXHAUST.height + 0.04, false);
   for (const side of ['starboard', 'port'] as const) {
     const ey = deckYAt(EXHAUST_Z) - EXHAUST.offsetBelowDeck;
+    const cosSlope = Math.max(0.5, Math.abs(surfacePoint(side, EXHAUST_Z, ey).n.x));
     const flangePts: Vec3[] = [];
-    const segs = 16;
-    for (let i = 0; i <= segs; i++) {
-      const a = (i / segs) * Math.PI * 2;
-      const c = Math.cos(a);
-      const s = Math.sin(a);
-      const dz = (Math.sign(c) * Math.pow(Math.abs(c), 2 / 3.2) * (EXHAUST.length + 0.05)) / 2;
-      const dy = (Math.sign(s) * Math.pow(Math.abs(s), 2 / 3.2) * (EXHAUST.height + 0.04)) / 2;
-      const { p, n } = surfacePoint(side, EXHAUST_Z + dz, ey + dy);
-      flangePts.push(vec3(p.x + n.x * 0.025, p.y + n.y * 0.025, p.z + n.z * 0.025));
+    for (let i = 0; i <= exhaustOutline.length; i++) {
+      const [dz, dySurf] = exhaustOutline[i % exhaustOutline.length]!;
+      const { p, n } = surfacePoint(side, EXHAUST_Z + dz, ey + dySurf * cosSlope);
+      flangePts.push(vec3(p.x + n.x * 0.02, p.y + n.y * 0.02, p.z + n.z * 0.02));
     }
-    const f = tube(paint, flangePts, 0.022, 6, false);
+    const f = tube(paint, flangePts, 0.02, 6, false);
     paint.mapUvs(darkUv, f);
   }
 }

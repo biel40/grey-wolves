@@ -43,11 +43,7 @@ import {
 import { DEFAULT_DECK_GUN_CONFIG } from '../../src/simulation/artilleryMount.ts';
 import { DEFAULT_SUBMARINE_CONFIG } from '../../src/simulation/config.ts';
 import { buildUboatModel, MATERIAL_SLOTS } from '../../src/rendering/uboat/uboatModel.ts';
-import {
-  generateUboatTextures,
-  SAWFISH_EMBLEM,
-  sawfishEmblem,
-} from '../../src/rendering/uboat/uboatTextures.ts';
+import { generateUboatTextures } from '../../src/rendering/uboat/uboatTextures.ts';
 
 /**
  * For a convex closed shape centred at `center`: counts triangles whose Babylon
@@ -236,9 +232,23 @@ describe('Type VIIC (U 96) model assembly', () => {
     const flakTrav = animated.find((a) => a.name === 'flakTraverse')!;
     expect(flakTrav.restRotationY).toBeCloseTo(Math.PI, 6);
     const allVents = vents();
-    expect(allVents.filter((v) => v.side === 'port').length).toBe(192);
-    expect(allVents.filter((v) => v.side === 'starboard').length).toBe(191);
-    expect(allVents.length).toBe(383);
+    expect(allVents.filter((v) => v.side === 'port').length).toBe(193);
+    expect(allVents.filter((v) => v.side === 'starboard').length).toBe(193);
+    expect(allVents.length).toBe(386);
+    // Every oval hull casing flood vent (except the rearmost near-circular tail vent) is a
+    // genuinely elongated horizontal slot rather than a chunky square.
+    const ovalCasingVents = allVents.filter((v) => v.shape === 'oval' && v.z > -29.0);
+    for (const v of ovalCasingVents) {
+      expect(v.length / v.height).toBeGreaterThanOrEqual(2.5);
+    }
+    // Midship casing vents above the central drainage area form a uniform horizontal row.
+    const portMidVents = allVents
+      .filter((v) => v.side === 'port' && v.shape === 'oval' && v.z <= 5 && v.z >= -12)
+      .sort((a, b) => b.z - a.z);
+    expect(portMidVents.length).toBe(27);
+    for (let i = 1; i < portMidVents.length; i++) {
+      expect(portMidVents[i - 1]!.z - portMidVents[i]!.z).toBeCloseTo(0.62, 5);
+    }
   });
 
   it('keeps Turm 0 bridge wooden wall slats strictly inside the outer bulwark skin', () => {
@@ -374,19 +384,25 @@ describe('Type VIIC (U 96) model assembly', () => {
     expect(towerMax - towerMin).toBeLessThan(30);
   });
 
-  it('draws the laughing sawfish emblem with a forward-pointing saw', () => {
-    const body = sawfishEmblem(-0.1, -0.04);
-    expect(body.fill).toBeGreaterThan(0.9);
-    expect(sawfishEmblem(0, 0.55).fill).toBe(0);
-    // The saw runs towards the bow (+u, rotated by the emblem tilt), never aft.
-    const c = Math.cos(SAWFISH_EMBLEM.tiltRad);
-    const s = Math.sin(SAWFISH_EMBLEM.tiltRad);
-    expect(sawfishEmblem(0.7 * c, 0.7 * s).fill).toBeGreaterThan(0.5);
-    expect(sawfishEmblem(-0.95 * c, -0.95 * s).fill).toBe(0);
-    // An eye with a white ring and dark pupil.
-    const eyeU = 0.17 * c - 0.06 * s;
-    const eyeV = 0.17 * s + 0.06 * c;
-    expect(sawfishEmblem(eyeU, eyeV).ink).toBeGreaterThan(0.5);
+  it('keeps the conning tower exterior plain Dunkelgrau 51 without any green sawfish emblem', () => {
+    const tex = generateUboatTextures(256, false);
+    const { size, albedo } = tex.paint;
+    const x0 = Math.floor(ATLAS.tower.u0 * size);
+    const x1 = Math.ceil(ATLAS.tower.u1 * size);
+    const y0 = Math.floor(ATLAS.tower.v0 * size);
+    const y1 = Math.ceil(ATLAS.tower.v1 * size);
+    // No saturated green emblem pixels anywhere on the upper tower skin.
+    let greenPixels = 0;
+    for (let py = y0; py < y1; py++) {
+      for (let px = x0; px < x1; px++) {
+        const o = (py * size + px) * 4;
+        const r = albedo[o]!;
+        const g = albedo[o + 1]!;
+        const b = albedo[o + 2]!;
+        if (g - r > 20 && g - b > 15) greenPixels++;
+      }
+    }
+    expect(greenPixels).toBe(0);
   });
 
   it('staggers hydraulic torpedo shutters through unlatch, sweep and seated endpoints', () => {

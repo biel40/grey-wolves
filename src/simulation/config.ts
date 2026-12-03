@@ -6,6 +6,11 @@ import {
   type PressureHullConfig,
   type PressurePhysicsConfig,
 } from './pressure.ts';
+import { MPS_PER_KNOT } from './math.ts';
+import type { PropulsionConfig } from './propulsion.ts';
+import type { RouteConfig } from './route.ts';
+import type { SteeringConfig } from './steering.ts';
+import { TYPE_VIIC } from './typeVIIC.ts';
 import { DEFAULT_SEABED_COLLISION_CONFIG, type SeabedCollisionConfig } from './seabedCollision.ts';
 import type { ShipClass } from './types.ts';
 import { DEFAULT_SUBMARINE_WAVE_CONFIG, type SubmarineWaveConfig } from './waves.ts';
@@ -16,30 +21,18 @@ import { DEFAULT_SUBMARINE_WAVE_CONFIG, type SubmarineWaveConfig } from './waves
  * but tuned for an accessible prototype, not for historical accuracy.
  */
 export interface SubmarineConfig {
-  /** Hard top speed (surfaced, diesel). ~17.7 kn. */
+  /** Largest speed order while surfaced (diesel): the documented top speed. */
   readonly maxSpeedSurfacedMps: number;
-  /** Soft top speed while submerged (electric). Speed decays toward it gradually. ~7.6 kn. */
+  /** Largest speed order while submerged (electric): the documented top speed. */
   readonly maxSpeedSubmergedMps: number;
-  /** Hard astern limit, expressed as a positive magnitude. ~4 kn. */
+  /** Largest astern speed order, as a positive magnitude. */
   readonly maxReverseSpeedMps: number;
-  /** Rate at which speed magnitude increases. */
-  readonly accelerationMps2: number;
-  /** Rate at which speed magnitude decreases (water drag helps, so it is faster). */
-  readonly decelerationMps2: number;
-
-  /** Turn rate available at or above `fullRudderSpeedMps`. */
-  readonly maxTurnRateDegPerS: number;
-  /** Speed at which the full turn rate becomes available. */
-  readonly fullRudderSpeedMps: number;
-  /**
-   * Fraction of the turn rate available at zero speed. Unrealistic on purpose: an
-   * accessibility aid so the boat always answers the helm, if slowly.
-   */
-  readonly minTurnFactor: number;
-  /** Proportional gain used to ease into the ordered heading. */
-  readonly headingGainPerS: number;
-  /** Minimum turn rate while a heading error remains (guarantees convergence). */
-  readonly minTurnRateDegPerS: number;
+  /** Engine orders, shafts and longitudinal hull model (see `propulsion.ts`). */
+  readonly propulsion: PropulsionConfig;
+  /** Rudders, yaw, sway and the helmsman steering to a course (see `steering.ts`). */
+  readonly steering: SteeringConfig;
+  /** Waypoint route pilot (see `route.ts`). */
+  readonly route: RouteConfig;
 
   /** Hard orderable keel-depth ceiling on the depth gauge (covers overdepth / collapse testing). */
   readonly maxDepthM: number;
@@ -164,6 +157,11 @@ export interface DiveConfig {
   readonly fullPlaneSpeedMps: number;
   /** Fraction of hydroplane authority while the casing is still above water. */
   readonly surfacePlaneFactor: number;
+  /** Plane actuator slew, fraction of full deflection per second (bow / stern planes). */
+  readonly bowPlaneSlewPerS: number;
+  readonly sternPlaneSlewPerS: number;
+  /** Stern planes check the trim swing: order reduced by this × pitch rate (deg/s). */
+  readonly sternPlanePitchDampingPerDegPerS: number;
 
   /** Vertical speed limits, m/s (dive / alarm dive / rise). */
   readonly maxDiveRateMps: number;
@@ -226,6 +224,9 @@ export const DEFAULT_DIVE_CONFIG: DiveConfig = Object.freeze({
   trimAccelMps2: 0.015,
   fullPlaneSpeedMps: 2.5,
   surfacePlaneFactor: 0.25,
+  bowPlaneSlewPerS: 0.4,
+  sternPlaneSlewPerS: 0.35,
+  sternPlanePitchDampingPerDegPerS: 0.3,
 
   maxDiveRateMps: 0.75,
   maxCrashDiveRateMps: 1.3,
@@ -255,18 +256,88 @@ export const DEFAULT_DIVE_CONFIG: DiveConfig = Object.freeze({
   rollResponseRadPerS: 0.8,
 });
 
-export const DEFAULT_SUBMARINE_CONFIG: SubmarineConfig = Object.freeze({
-  maxSpeedSurfacedMps: 9.1,
-  maxSpeedSubmergedMps: 3.9,
-  maxReverseSpeedMps: 2.0,
-  accelerationMps2: 0.12,
-  decelerationMps2: 0.2,
+/**
+ * Type VIIC propulsion. Masses, installed power and top speeds come from `TYPE_VIIC`
+ * (documented); everything below is gameplay tuning. Order speeds follow Silent Hunter III's
+ * idea of regimes, not linear fractions, and differ between diesel and electric drive.
+ */
+export const DEFAULT_PROPULSION_CONFIG: PropulsionConfig = Object.freeze({
+  boat: TYPE_VIIC,
+  dieselMaxRpm: 470,
+  propulsiveEfficiency: 0.5,
+  asternThrustFactor: 0.65,
+  reversalDwellS: 2,
+  diesel: Object.freeze({
+    spinUpRpmPerS: 22,
+    spinDownRpmPerS: 35,
+    orderSpeedKn: Object.freeze({
+      backEmergency: -3.8,
+      backStandard: -3.2,
+      backOneThird: -2.5,
+      backSlow: -1.5,
+      allStop: 0,
+      aheadSlow: 5,
+      aheadOneThird: 8,
+      aheadStandard: 11,
+      aheadFull: 14.5,
+      aheadFlank: TYPE_VIIC.maxSpeedSurfacedKn,
+    }),
+  }),
+  electric: Object.freeze({
+    spinUpRpmPerS: 30,
+    spinDownRpmPerS: 45,
+    orderSpeedKn: Object.freeze({
+      backEmergency: -3.5,
+      backStandard: -2.5,
+      backOneThird: -1.8,
+      backSlow: -1,
+      allStop: 0,
+      aheadSlow: 2,
+      aheadOneThird: 3.5,
+      aheadStandard: 5,
+      aheadFull: 6.5,
+      aheadFlank: TYPE_VIIC.maxSpeedSubmergedKn,
+    }),
+  }),
+  linearDragNPerMps: 6000,
+  asternDragFactor: 1.3,
+  addedMassFraction: 0.1,
+  turnDragFactor: 0.17,
+  restSpeedMps: 0.05,
+  implodedBrakeMps2: 0.9,
+});
 
-  maxTurnRateDegPerS: 3,
-  fullRudderSpeedMps: 4,
-  minTurnFactor: 0.25,
-  headingGainPerS: 0.6,
-  minTurnRateDegPerS: 0.2,
+/** Waypoints count as reached within 200 m: more than the largest turning radius (180 m). */
+export const DEFAULT_ROUTE_CONFIG: RouteConfig = Object.freeze({
+  arrivalRadiusM: 200,
+  maxWaypoints: 32,
+});
+
+/** Type VIIC steering (gameplay tuning: the sources give no turning data). */
+export const DEFAULT_STEERING_CONFIG: SteeringConfig = Object.freeze({
+  maxRudderDeg: 35,
+  rudderRateDegPerS: 5,
+  turningDiameterSurfacedM: 320,
+  turningDiameterSubmergedM: 360,
+  yawResponseLengths: 1,
+  minYawResponseS: 4,
+  maxYawResponseS: 30,
+  propWashSpeedMps: 2,
+  fullRudderDriftDeg: 6,
+  swayResponseS: 5,
+  autopilotMaxRudderDeg: 30,
+  autopilotHeadingGainPerS: 0.12,
+  autopilotBrakeFraction: 0.35,
+  autopilotRateGainPerS: 0.5,
+});
+
+export const DEFAULT_SUBMARINE_CONFIG: SubmarineConfig = Object.freeze({
+  maxSpeedSurfacedMps: TYPE_VIIC.maxSpeedSurfacedKn * MPS_PER_KNOT,
+  maxSpeedSubmergedMps: TYPE_VIIC.maxSpeedSubmergedKn * MPS_PER_KNOT,
+  maxReverseSpeedMps: 2.0,
+  propulsion: DEFAULT_PROPULSION_CONFIG,
+  steering: DEFAULT_STEERING_CONFIG,
+  route: DEFAULT_ROUTE_CONFIG,
 
   maxDepthM: 220,
   dive: DEFAULT_DIVE_CONFIG,

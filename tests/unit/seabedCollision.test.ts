@@ -48,7 +48,7 @@ describe('seabed physical interaction', () => {
     sim.step(DT, [{ type: 'setDepth', depthM: 120, emergency: true }]);
 
     let groundedTicks = 0;
-    for (let i = 0; i < 30 * 90; i++) {
+    for (let i = 0; i < 30 * 120; i++) {
       const snap = sim.step(DT);
       const sub = snap.submarine;
       if (sub.seabedContact?.grounded) groundedTicks++;
@@ -171,9 +171,10 @@ describe('seabed physical interaction', () => {
     for (let i = 0; i < 30 * 15; i++) sim.step(DT);
     expect(sim.snapshot.submarine.seabedContact?.grounded).toBe(true);
 
-    // Now order ascent to 20 m -> submarine lifts off cleanly using hydroplanes & buoyancy.
+    // Now order ascent to 20 m -> submarine lifts off cleanly using hydroplanes & buoyancy
+    // (bottom friction stopped it: it regains way slowly, with its full mass).
     sim.step(DT, [{ type: 'setDepth', depthM: 20 }]);
-    for (let i = 0; i < 30 * 60; i++) sim.step(DT);
+    for (let i = 0; i < 30 * 90; i++) sim.step(DT);
     expect(sim.snapshot.submarine.seabedContact?.grounded).toBe(false);
     expect(sim.snapshot.submarine.depthM).toBeLessThan(25);
   });

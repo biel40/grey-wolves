@@ -42,6 +42,8 @@ export function createDiveDynamics(depthM: number, cfg: DiveConfig): DiveDynamic
     rollDeg: 0,
     rollRateDegPerS: 0,
     planeAngle: 0,
+    bowPlaneAngle: 0,
+    sternPlaneAngle: 0,
   };
 }
 
@@ -171,6 +173,9 @@ export function stepDive(
         rollDeg: roll.value,
         rollRateDegPerS: roll.rate,
         planeAngle: 0,
+        // Hydraulics lost with the hull: the planes stay where they were.
+        bowPlaneAngle: dive.bowPlaneAngle,
+        sternPlaneAngle: dive.sternPlaneAngle,
       },
     };
   }
@@ -227,9 +232,15 @@ export function stepDive(
     authority,
   );
   const planeAngle = authority > 0 ? control / authority : 0;
+  // The planes act through their actuators (slewing toward the order); the trim pumps act on
+  // the order directly. Both trim and depth follow what the planes actually do.
+  const actuators = stepPlanes(dive, planeAngle, cfg, dtS);
+  const actualPlanes = (actuators.bowPlaneAngle + actuators.sternPlaneAngle) / 2;
+  const planeShare = planes + cfg.trimAccelMps2 > 0 ? planes / (planes + cfg.trimAccelMps2) : 0;
+  const delivered = authority * (planeAngle * (1 - planeShare) + actualPlanes * planeShare);
 
   // 5. Integrate (semi-implicit Euler).
-  let verticalSpeedMps = w + (buoyancy + control - drag) * dtS;
+  let verticalSpeedMps = w + (buoyancy + delivered - drag) * dtS;
   let nextDepthM = depthM + verticalSpeedMps * dtS;
   if (extraSink <= 0 && nextDepthM > maxDepthM) {
     nextDepthM = maxDepthM;
@@ -243,7 +254,7 @@ export function stepDive(
   const pitchSpeed = Math.max(Math.abs(speedMps), cfg.minPitchSpeedMps);
   const pitchTarget = clamp(
     cfg.pitchCouplingGain * Math.atan2(verticalSpeedMps, pitchSpeed) * RAD_TO_DEG +
-      cfg.planePitchDeg * planeAngle * immersion +
+      cfg.planePitchDeg * actualPlanes * immersion +
       (phase === 'crashDiving' ? cfg.crashTrimDeg : 0),
     -cfg.maxRisePitchDeg,
     emergency ? cfg.maxCrashPitchDeg : cfg.maxDivePitchDeg,
@@ -283,7 +294,29 @@ export function stepDive(
       rollDeg: roll.value,
       rollRateDegPerS: roll.rate,
       planeAngle,
+      ...actuators,
     },
+  };
+}
+
+/**
+ * Plane actuators: the bow planes slew toward the planesman's order; the stern planesman
+ * follows the same order but also checks the swing in trim (bow pitching down -> rise).
+ */
+function stepPlanes(
+  dive: DiveDynamics,
+  order: number,
+  cfg: DiveConfig,
+  dtS: number,
+): { readonly bowPlaneAngle: number; readonly sternPlaneAngle: number } {
+  const sternOrder = clamp(
+    order - cfg.sternPlanePitchDampingPerDegPerS * dive.pitchRateDegPerS,
+    -1,
+    1,
+  );
+  return {
+    bowPlaneAngle: moveToward(dive.bowPlaneAngle, order, cfg.bowPlaneSlewPerS * dtS),
+    sternPlaneAngle: moveToward(dive.sternPlaneAngle, sternOrder, cfg.sternPlaneSlewPerS * dtS),
   };
 }
 

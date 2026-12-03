@@ -25,6 +25,7 @@ export function helpReference(
   return [
     [helm, k('speedUp', 'speedDown'), t('help.speed')],
     [helm, k('turnPort', 'turnStarboard'), t('help.course')],
+    [helm, k('rudderPort', 'rudderStarboard', 'rudderAmidships'), t('help.rudder')],
     [helm, k('depthUp', 'depthDown'), t('help.depth')],
     [
       helm,
