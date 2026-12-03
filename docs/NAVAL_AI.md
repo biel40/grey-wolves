@@ -36,7 +36,9 @@ graphics quality:
 5. **Six-state destroyer FSM & tactics** (`src/simulation/vesselFsm.ts`, `vesselAi.ts`,
    `vesselEvents.ts`): `PATROL`, `SUSPICIOUS`, `INVESTIGATING`, `ENGAGING`, `SEARCHING`,
    `RETURNING_TO_PATROL` (plus `IDLE` and damage interrupts `DISABLED`, `SINKING`, `DESTROYED`),
-   with dwell hysteresis, cooldowns and perception-driven transitions. In `ENGAGING`, surface
+   with dwell hysteresis, cooldowns and perception-driven transitions. Structural damage feeds in:
+   an immobilized hull goes `DISABLED`, a badly damaged one withdraws (`damageWithdraw`) from
+   fresh threats at its reduced speed ([naval damage](NAVAL_DAMAGE.md)). In `ENGAGING`, surface
    targets drive a broadside standoff orbit (`encounterStandoffM` > gun `minRangeM`) while
    submerged targets drive ASW depth-charge runs.
 6. **Combat integration** (`src/simulation/navalArtillery.ts`, `depthCharges.ts`):

@@ -248,7 +248,8 @@ export const SHIP_CLASS_PROFILES: Readonly<Record<ShipProfileId, ShipClassProfil
         shudderTauS: 0.62,
         coastS: 40,
       },
-      explosion: { scale: 1.05, debris: 30, woodRatio: 0.2 },
+      // A 21-inch warhead against a 1,350 t hull: oversized column, heavy steel fragments.
+      explosion: { scale: 1.35, debris: 44, woodRatio: 0.15 },
       smoke: { rate: 2.8, oily: true, sizeM: 5.5, fireRate: 9, fireSizeM: 2.8 },
       foam: 0.9,
       bubbleRate: 60,

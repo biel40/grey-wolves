@@ -399,6 +399,140 @@ export const DEFAULT_SHIP_DAMAGE_CONFIG: ShipDamageConfig = Object.freeze({
   wreckRetentionS: 90,
 });
 
+/**
+ * Balance of the sectional structural damage model (`structuralDamage.ts`). Hull layouts
+ * (sections, joints, components) live per class in `vesselClasses.ts`; these values set how
+ * hits, flooding, fire and girder fatigue play out. All provisional.
+ */
+export interface StructuralDamageConfig {
+  /** Integrity a nominal full-power torpedo removes from the struck section (before strength). */
+  readonly torpedoSectionDamage: number;
+  /** Same for a nominal 1.0-power shell hit (much smaller, mostly topside). */
+  readonly shellSectionDamage: number;
+  /** Blast radius along the hull within which neighbouring sections share the damage, m. */
+  readonly blastRadiusM: number;
+  /** Share of the struck-section damage a neighbour takes at zero distance. */
+  readonly neighbourDamageShare: number;
+  /** Hull girder strength a full-power torpedo removes from a joint right at the hit. */
+  readonly torpedoGirderDamage: number;
+  /** Distance from the hit over which joints feel the girder blow, m. */
+  readonly girderRadiusM: number;
+  /** Girder blow multiplier for a detonation under the keel (depth >= draught x this ratio). */
+  readonly underKeelGirderFactor: number;
+  readonly underKeelDepthRatio: number;
+  /** Flooding rate (fraction of section capacity per second) of a full-power torpedo breach. */
+  readonly torpedoFloodRatePerS: number;
+  /** Flooding rate of a shell waterline hole. */
+  readonly shellFloodRatePerS: number;
+  /** Highest flooding rate a section can reach, 1/s. */
+  readonly maxFloodRatePerS: number;
+  /** Damage control: flooding-rate decay per second, scaled by the section's remaining integrity. */
+  readonly shoringPerS: number;
+  /** Sections below this integrity no longer hold their bulkheads (water spills onward). */
+  readonly bulkheadFailIntegrity: number;
+  /** Flooding level above which water spills over failed bulkheads. */
+  readonly spillThreshold: number;
+  /** Spill flow per second per unit of flooding difference across a failed bulkhead. */
+  readonly spillRatePerS: number;
+  /** Flooding rate of sections open to the sea after the hull breaks. */
+  readonly brokenFloodRatePerS: number;
+  /** Fire added by a torpedo in a fuel/machinery section and elsewhere. */
+  readonly torpedoFireFuel: number;
+  readonly torpedoFireOther: number;
+  /** Fire added per shell hit (scaled by power). */
+  readonly shellFire: number;
+  /** Natural fire decay and integrity burned per second at full fire. */
+  readonly fireDecayPerS: number;
+  readonly fireDamagePerS: number;
+  /** Fire above this level spreads to neighbours at `fireSpreadPerS`. */
+  readonly fireSpreadThreshold: number;
+  readonly fireSpreadPerS: number;
+  /** Flooding above this level drowns a section's fire. */
+  readonly fireDrownFlooding: number;
+  /** Joints weaker than this fatigue under uneven flooding loads. */
+  readonly fatigueBelow: number;
+  /** Girder strength lost per second per unit of bending load on a weakened joint. */
+  readonly fatigueRatePerS: number;
+  /** Component health lost per unit of section damage. */
+  readonly componentVulnerability: number;
+  /** Component health below which it is `damaged` / `destroyed`. */
+  readonly componentDamagedBelow: number;
+  readonly componentDestroyedBelow: number;
+  /** Health a torpedo in a machinery section knocks off every propulsion component (shock). */
+  readonly machineryShock: number;
+  /** Propulsion components in a section flooded above this level stop working. */
+  readonly machineryDrownFlooding: number;
+  /** Propulsion factor below which the ship is dead in the water. */
+  readonly immobilizedBelow: number;
+  /** Steering factor of a ship whose steering gear is destroyed (jammed rudder, screws only). */
+  readonly jammedSteeringFactor: number;
+  /** Bow flooding speed penalty at a fully flooded bow (drag of a trimmed, holed bow). */
+  readonly bowFloodDragPenalty: number;
+  /** Peak trim and list from flooding (before capsizing), degrees. */
+  readonly maxTrimDeg: number;
+  readonly maxListDeg: number;
+  /** List at which the ship capsizes (loss of stability), degrees. */
+  readonly capsizeListDeg: number;
+  /** Below this buoyancy margin, list grows (free surface, loss of stability). */
+  readonly stabilityLossMargin: number;
+  /** The crew breaks off and withdraws below these buoyancy margin / combat effectiveness levels. */
+  readonly withdrawMargin: number;
+  readonly withdrawEffectiveness: number;
+  /** Section integrity below which the weapons sited in it are knocked out. */
+  readonly weaponLostIntegrity: number;
+  /** Afloat-time factors (x the class founder time) by cause of loss. */
+  readonly founderFactorBroken: number;
+  readonly founderFactorFlooded: number;
+  readonly founderFactorCapsize: number;
+}
+
+export const DEFAULT_STRUCTURAL_DAMAGE_CONFIG: StructuralDamageConfig = Object.freeze({
+  torpedoSectionDamage: 0.92,
+  shellSectionDamage: 0.07,
+  blastRadiusM: 14,
+  neighbourDamageShare: 0.6,
+  torpedoGirderDamage: 0.7,
+  girderRadiusM: 14,
+  underKeelGirderFactor: 1.6,
+  underKeelDepthRatio: 0.95,
+  torpedoFloodRatePerS: 0.028,
+  shellFloodRatePerS: 0.0035,
+  maxFloodRatePerS: 0.06,
+  shoringPerS: 0.012,
+  bulkheadFailIntegrity: 0.3,
+  spillThreshold: 0.8,
+  spillRatePerS: 0.02,
+  brokenFloodRatePerS: 0.05,
+  torpedoFireFuel: 0.75,
+  torpedoFireOther: 0.35,
+  shellFire: 0.18,
+  fireDecayPerS: 0.004,
+  fireDamagePerS: 0.0025,
+  fireSpreadThreshold: 0.6,
+  fireSpreadPerS: 0.006,
+  fireDrownFlooding: 0.75,
+  fatigueBelow: 0.6,
+  fatigueRatePerS: 0.01,
+  componentVulnerability: 1.15,
+  componentDamagedBelow: 0.6,
+  componentDestroyedBelow: 0.18,
+  machineryShock: 0.3,
+  machineryDrownFlooding: 0.55,
+  immobilizedBelow: 0.15,
+  jammedSteeringFactor: 0.12,
+  bowFloodDragPenalty: 0.55,
+  maxTrimDeg: 9,
+  maxListDeg: 14,
+  capsizeListDeg: 38,
+  stabilityLossMargin: 0.25,
+  withdrawMargin: 0.45,
+  withdrawEffectiveness: 0.45,
+  weaponLostIntegrity: 0.3,
+  founderFactorBroken: 0.6,
+  founderFactorFlooded: 1,
+  founderFactorCapsize: 0.8,
+});
+
 /** Shared tuning for enemy encounters (`encounters.ts`); scenarios override per encounter. */
 export interface EncounterTuning {
   /** Simulated delay between the incident and the report reaching responders, s. */

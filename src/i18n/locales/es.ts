@@ -87,6 +87,10 @@ export const es = {
   'settings.showHints': 'Mostrar ayuda de controles',
   'settings.showHintsDesc':
     'Muestra los atajos contextuales de teclado en la parte inferior de la pantalla.',
+  'settings.submarinePositionIndicator': 'Indicador de posición del submarino',
+  'settings.submarinePositionIndicatorDesc':
+    'Muestra un marcador discreto sobre el submarino por debajo de los 30 m en cámaras exteriores.',
+  'hud.submarineIndicator.label': 'U-BOAT',
   'settings.appliedNotice': 'Cambios aplicados.',
   'settings.defaultsRestoredNotice':
     'Valores predeterminados cargados. Pulsa Aplicar cambios para guardar.',
@@ -297,33 +301,67 @@ export const es = {
 
   // --- Instruments ---
   'instr.course': 'Rumbo',
+  'instr.coursePlate': 'KURS',
+  'instr.courseModeLabel': 'Compás / Timón',
   'instr.courseTag': 'RBO',
   'instr.courseAria': 'Rumbo ordenado (arrastra o usa las flechas)',
   'instr.courseTip':
-    'Compás: aguja = rumbo real, marca de latón = rumbo ordenado. Arrastra para ordenar un rumbo.',
+    'Compás giroscópico: aguja negra = rumbo real, marcador de latón = rumbo ordenado. Haz clic o arrastra sobre la esfera para ordenar un rumbo.',
   'instr.courseValue': 'Ordenado {order}, rumbo {value}',
   'instr.rudder': 'Timón',
+  'instr.rudderPlate': 'RUDER',
+  'instr.rudderTag': 'TIM',
+  'instr.rudderAria': 'Ángulo de timón manual (arrastra o usa las flechas)',
   'instr.rudderTip':
-    'Ángulo real del timón (aguja) y ordenado (marca de latón). B babor, E estribor.',
+    'Indicador y control manual del timón: aguja = ángulo real, marcador de latón = orden. Haz clic o arrastra para gobernar el timón (centro = a la vía).',
   'instr.rudderPort': 'B',
   'instr.rudderStbd': 'E',
   'instr.rudderAmidships': 'a la vía',
+  'instr.rudderCenterTip': 'Timón a la vía (0°)',
   'instr.rudderValue': 'Timón {actual}, ordenado {order}',
   'instr.telegraph': 'Telégrafo de máquinas',
-  'instr.speedTag': 'KN',
+  'instr.telegraphPlate': 'MASCHINEN',
+  'instr.telegraphModeLabel': 'Telégrafo / Velocidad',
+  'instr.speedometer': 'Velocímetro',
+  'instr.speedometerPlate': 'FAHRTMESSER',
+  'instr.speedTag': 'VEL',
+  'instr.speedUnit': 'NUDOS',
   'instr.telegraphAria': 'Orden de máquinas (haz clic en un sector o usa las flechas)',
   'instr.telegraphTip':
-    'Telégrafo de máquinas: palanca de latón = orden, aguja roja = velocidad real. Teclas 0-5 avante, 6-9 atrás.',
+    'Telégrafo de máquinas: aguja principal = orden de máquinas, indicador rojo = respuesta real. Teclas 0-5 avante, 6-9 atrás.',
+  'instr.speedometerAria':
+    'Velocímetro en nudos (arrastra o usa las flechas para ordenar velocidad)',
+  'instr.speedometerTip':
+    'Velocímetro analógico: aguja principal = velocidad real en nudos, marcador de latón = velocidad ordenada. Arrastra para ordenar velocidad.',
+  'instr.speedValue': 'Ordenada {order}, velocidad {value}',
+  'instr.driveDiesel': 'DIESEL',
+  'instr.driveElectric': 'E-MOT.',
+  'instr.telegraphUnit': 'U/min',
   'instr.astern': 'ATRÁS',
   'instr.ahead': 'AVANTE',
   'instr.ordered': 'Ordenado',
-  'instr.depth': 'Profundidad · m',
+  'instr.depth': 'Profundímetro',
+  'instr.depthPlate': 'TIEFE',
+  'instr.depthModeLabel': 'Profundímetro',
   'instr.depthTag': 'PROF',
-  'instr.depthUnit': 'METROS',
+  'instr.depthUnit': 'Meter Wasser',
+  'instr.depthScalePrecision': '0–25 m',
+  'instr.depthScaleDeep': '0–200 m',
+  'instr.depthScaleTip':
+    'Alternar entre escala de precisión (0–25 m) y navegación profunda (0–200 m)',
+  'instr.depthOutOfRange': '> {max} m',
+  'instr.depthOutOfRangeTip':
+    'Profundidad fuera de la escala de precisión. Haz clic para cambiar a la escala profunda (0–200 m).',
+  'instr.depthOverLimitTip': 'Profundidad superior al límite de la escala de 200 m.',
   'instr.depthAria': 'Profundidad ordenada (arrastra, o usa las flechas para ajustar)',
   'instr.depthTip':
-    'Profundímetro (profundidad de quilla): aguja = real, marca de latón = ordenada. Verde = cota periscópica, ámbar/rojo = cerca de la profundidad de prueba.',
+    'Tiefenmesser (profundidad de quilla): aguja = profundidad real, marcador de latón = ordenada. Verde = cota periscópica, ámbar/rojo = presión crítica.',
   'instr.depthValue': 'Ordenada {order}, profundidad {value}',
+  'instr.switchToSpeedometer': 'Cambiar a velocímetro en nudos',
+  'instr.switchToTelegraph': 'Cambiar a telégrafo de máquinas',
+  'instr.switchToRudder': 'Cambiar a indicador y control de timón',
+  'instr.switchToCompass': 'Cambiar a compás giroscópico',
+  'instr.diveControls': 'Controles de inmersión',
 
   // --- HUD ---
   'hud.paused': 'En pausa',

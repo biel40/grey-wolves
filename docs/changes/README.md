@@ -65,3 +65,6 @@ Template:
 - [2026-12-03 Navigation overhaul phase 5: helm instruments and waypoint routes](2026-12-03-navigation-hud-waypoints.md)
 - [2026-12-03 Navigation overhaul phase 6: validation, profiling and debug panel](2026-12-03-navigation-validation.md)
 - [2026-12-03 Naval AI, detection, target acquisition and depth charges](2026-12-03-naval-ai-detection-targeting.md)
+- [2026-12-03 Ocean stability in the free camera](2026-12-03-ocean-free-camera-stability.md)
+- [2026-12-03 Submarine Position Indicator](2026-12-03-submarine-position-indicator.md)
+- [2026-12-03 Destroyer structural damage, breakup and funnel smoke](2026-12-03-destroyer-structural-damage.md)

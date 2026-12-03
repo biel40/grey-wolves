@@ -4,6 +4,10 @@ import { Scene } from '@babylonjs/core/scene';
 import type { ActionSource } from '../core/input/actions.ts';
 import type { Disposable } from '../core/lifecycle.ts';
 import {
+  createSubmarineScreenProjection,
+  type SubmarineScreenProjection,
+} from '../core/submarineProjection.ts';
+import {
   DEFAULT_GRAPHICS_QUALITY,
   DEFAULT_LIGHTING_PRESET,
   type GraphicsQuality,
@@ -142,6 +146,8 @@ export class GameRenderer implements Disposable {
   readonly #listener: ListenerPose = { x: 0, y: 0, z: 0, forwardX: 0, forwardY: 0, forwardZ: 1 };
   readonly #forward = new Vector3();
   readonly #muzzlePos = new Vector3();
+  readonly #subCenter = new Vector3();
+  readonly #submarineProjection: SubmarineScreenProjection = createSubmarineScreenProjection();
   readonly #tubeAudioEvents: Array<{
     kind: TorpedoTubeEventKind;
     tube: TorpedoTubeIndex;
@@ -296,6 +302,11 @@ export class GameRenderer implements Disposable {
     return this.#listener;
   }
 
+  /** Latest World -> Clip/NDC projection of the submarine's 3D center for the active camera. */
+  get submarineProjection(): Readonly<SubmarineScreenProjection> {
+    return this.#submarineProjection;
+  }
+
   /** Strongest fire and bubble sources for ambience audio. */
   get navalAmbience(): Readonly<NavalAmbience> {
     return this.#naval.ambience;
@@ -309,6 +320,11 @@ export class GameRenderer implements Disposable {
   /** Live naval explosions (diagnostics and tests). */
   get navalExplosions(): number {
     return this.#naval.activeExplosions;
+  }
+
+  /** Dev inspection: funnel smoke emitter markers on every ship. */
+  setShipDebugMarkers(visible: boolean): void {
+    this.#fleet.setDebugMarkersVisible(visible);
   }
 
   /** Sinking presentation phase of a ship (null if unknown). */
@@ -872,6 +888,44 @@ export class GameRenderer implements Disposable {
     this.#engine.beginFrame();
     this.scene.render();
     this.#engine.endFrame();
+    this.#updateSubmarineProjection(pose.depthM);
+  }
+
+  /** Projects the submarine's 3D world center through the active camera (allocation-free). */
+  #updateSubmarineProjection(depthM: number): void {
+    const proj = this.#submarineProjection;
+    proj.depthM = depthM;
+    const cam = this.scene.activeCamera;
+    if (!cam) {
+      proj.valid = false;
+      proj.inFront = false;
+      return;
+    }
+    const center = this.#submarine.getCenterWorldPosition(this.#subCenter);
+    const m = this.scene.getTransformMatrix().m;
+    const x = center.x;
+    const y = center.y;
+    const z = center.z;
+    const clipX = x * (m[0] ?? 0) + y * (m[4] ?? 0) + z * (m[8] ?? 0) + (m[12] ?? 0);
+    const clipY = x * (m[1] ?? 0) + y * (m[5] ?? 0) + z * (m[9] ?? 0) + (m[13] ?? 0);
+    const clipW = x * (m[3] ?? 0) + y * (m[7] ?? 0) + z * (m[11] ?? 0) + (m[15] ?? 0);
+    if (!Number.isFinite(clipX) || !Number.isFinite(clipY) || !Number.isFinite(clipW)) {
+      proj.valid = false;
+      proj.inFront = false;
+      return;
+    }
+    proj.valid = true;
+    proj.clipX = clipX;
+    proj.clipY = clipY;
+    if (clipW > 1e-4) {
+      proj.inFront = true;
+      proj.ndcX = clipX / clipW;
+      proj.ndcY = clipY / clipW;
+    } else {
+      proj.inFront = false;
+      proj.ndcX = 0;
+      proj.ndcY = 0;
+    }
   }
 
   getStats(): RenderStats {

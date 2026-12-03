@@ -1,3 +1,4 @@
+import type { HullStructureLayout } from './structuralDamage.ts';
 import type { ShipClass, ShipCollisionHull } from './types.ts';
 import { DEFAULT_VESSEL_FSM_CONFIG, type VesselFsmConfig } from './vesselFsm.ts';
 
@@ -115,6 +116,11 @@ export interface VesselClassConfig {
   readonly artillery?: ArtilleryLayout;
   /** Stern depth-charge chutes, when the class is an ASW escort (`depthCharges.ts`). */
   readonly depthCharges?: DepthChargeLayout;
+  /**
+   * Watertight sections, girder joints and components for sectional structural damage
+   * (`structuralDamage.ts`). Classes without one keep the global hit-count damage model.
+   */
+  readonly structure?: HullStructureLayout;
 }
 
 /**
@@ -163,6 +169,107 @@ export const G_CLASS_DESTROYER_ARTILLERY: ArtilleryLayout = Object.freeze({
 export const G_CLASS_DESTROYER_DEPTH_CHARGES: DepthChargeLayout = Object.freeze({
   chuteLocalZ: -46.5,
   maxAmmo: 24,
+});
+
+/**
+ * H/I-class fleet destroyer watertight subdivision (stern -> bow): steering flat & depth-charge
+ * store, aft magazines & X gun, engine room with No. 3 boiler room, No. 1-2 boiler rooms under
+ * the fore funnel, bridge & B magazine, forepeak & A gun. The two machinery joints are the weak
+ * points of the girder (long open spaces), as on the real ships.
+ */
+export const G_CLASS_DESTROYER_STRUCTURE: HullStructureLayout = Object.freeze({
+  sections: Object.freeze([
+    Object.freeze({
+      id: 'stern',
+      zMinM: -49.25,
+      zMaxM: -36.5,
+      buoyancyShare: 0.09,
+      strength: 0.95,
+      components: Object.freeze([
+        Object.freeze({ id: 'steeringGear', role: 'steering', weight: 1 } as const),
+        Object.freeze({ id: 'shafts', role: 'propulsion', weight: 0.4, chain: 'drive' } as const),
+        Object.freeze({ id: 'depthChargeRacks', role: 'asw', weight: 1 } as const),
+        Object.freeze({ id: 'gunY', role: 'gunnery', weight: 0.25 } as const),
+      ]),
+    }),
+    Object.freeze({
+      id: 'aft',
+      zMinM: -36.5,
+      zMaxM: -17,
+      buoyancyShare: 0.2,
+      strength: 1,
+      components: Object.freeze([
+        Object.freeze({ id: 'gunX', role: 'gunnery', weight: 0.25 } as const),
+        Object.freeze({ id: 'torpedoTubesAft', role: 'torpedo', weight: 0.5 } as const),
+      ]),
+    }),
+    Object.freeze({
+      id: 'engineRoom',
+      zMinM: -17,
+      zMaxM: -1,
+      buoyancyShare: 0.24,
+      strength: 0.95,
+      components: Object.freeze([
+        Object.freeze({
+          id: 'turbines',
+          role: 'propulsion',
+          weight: 0.6,
+          chain: 'drive',
+          fuel: true,
+        } as const),
+        Object.freeze({
+          id: 'boilerRoom3',
+          role: 'propulsion',
+          weight: 0.33,
+          chain: 'steam',
+          fuel: true,
+        } as const),
+      ]),
+    }),
+    Object.freeze({
+      id: 'boilerRooms',
+      zMinM: -1,
+      zMaxM: 14.5,
+      buoyancyShare: 0.24,
+      strength: 0.95,
+      components: Object.freeze([
+        Object.freeze({
+          id: 'boilerRooms12',
+          role: 'propulsion',
+          weight: 0.67,
+          chain: 'steam',
+          fuel: true,
+        } as const),
+        Object.freeze({ id: 'torpedoTubesFwd', role: 'torpedo', weight: 0.5 } as const),
+      ]),
+    }),
+    Object.freeze({
+      id: 'forward',
+      zMinM: 14.5,
+      zMaxM: 31,
+      buoyancyShare: 0.16,
+      strength: 1.05,
+      components: Object.freeze([
+        Object.freeze({ id: 'bridge', role: 'command', weight: 1 } as const),
+        Object.freeze({ id: 'gunB', role: 'gunnery', weight: 0.25 } as const),
+      ]),
+    }),
+    Object.freeze({
+      id: 'bow',
+      zMinM: 31,
+      zMaxM: 49.25,
+      buoyancyShare: 0.07,
+      strength: 1.1,
+      components: Object.freeze([
+        Object.freeze({ id: 'gunA', role: 'gunnery', weight: 0.25 } as const),
+      ]),
+    }),
+  ]),
+  jointStrength: Object.freeze([1.15, 1, 0.92, 1, 1.15]),
+  floodCapacityScale: 1.6,
+  reserveBuoyancy: 0.6,
+  draughtM: 3.8,
+  halfLengthM: 49.25,
 });
 
 /** Standard WWII ~5,500 GRT Atlantic merchant freighter collision envelope. */
@@ -267,6 +374,7 @@ export const VESSEL_CLASS_REGISTRY: Readonly<Record<ShipClass, VesselClassConfig
     fsm: DEFAULT_VESSEL_FSM_CONFIG,
     artillery: G_CLASS_DESTROYER_ARTILLERY,
     depthCharges: G_CLASS_DESTROYER_DEPTH_CHARGES,
+    structure: G_CLASS_DESTROYER_STRUCTURE,
   }),
 });
 

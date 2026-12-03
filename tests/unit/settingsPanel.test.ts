@@ -144,6 +144,7 @@ describe('SettingsPanel', () => {
     logOpacity.dispatchEvent(new Event('input'));
     panel.element.querySelector<HTMLButtonElement>('#settings-log-collapsed')!.click();
     panel.element.querySelector<HTMLButtonElement>('#settings-show-hints')!.click();
+    panel.element.querySelector<HTMLButtonElement>('#settings-submarine-indicator')!.click();
 
     applyBtn.click();
 
@@ -164,6 +165,7 @@ describe('SettingsPanel', () => {
         logOpacity: 0.6,
         logCollapsed: true,
         showHints: false,
+        submarinePositionIndicator: false,
       },
     });
     expect(applyBtn.disabled).toBe(true);

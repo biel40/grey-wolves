@@ -41,6 +41,10 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   4.7-inch gunfire integration (surface-only) and stern depth-charge ASW runs (`depthCharges.ts`),
   3-LOD procedural G-class hull, and dev-only inspectors (`?aidebug`, `?destroyer`, `?encounter`).
   See [naval AI](NAVAL_AI.md).
+- Sectional structural damage for the destroyer (sections, components, girder joints): localized
+  hits, progressive flooding, fires, lost propulsion/steering/weapons, AI disable/withdrawal,
+  break-in-two with independently sinking halves, section-driven sinking attitudes, and funnel
+  smoke emitted from the funnel mouths. See [naval damage](NAVAL_DAMAGE.md).
 - Modular convoy & escort system (`navalGroups.ts`, `formationSteering.ts`): configurable
   data-driven naval groups (`spawnNavalGroup`), moving formation station-keeping through turns,
   pairwise CPA collision avoidance, persistent vessel damage with damaged-ship convoy speed pacing,
@@ -141,6 +145,10 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
 - Only the merchant freighter and Royal Navy G-class destroyer models exist; the remaining five ship
   profiles are presentation-only (sandbox). The G-class destroyer visual silhouette and ocean wake
   still need the owner's inspection in a visible browser (`?destroyer`).
+- Destroyer damage: the requested H/I-class model redesign (new silhouette, details, wear
+  materials) is not done; the model is still the G-class hull with open funnel mouths. Only the
+  destroyer has a structural layout. Funnel smoke, fractures and halves sinking still need the
+  owner's look at 60 FPS from the periscope and free camera.
   Remaining naval ambient loops (fire, bubbles, steam, plunge) use synthesized fallbacks while
   torpedo launch and impact cues use licensed Wikimedia Commons recordings.
 - The sandbox encounter was verified by deterministic tests; in the browser only the `?encounter`

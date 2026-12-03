@@ -53,6 +53,7 @@ export type VesselTransitionReason =
   | 'searchExpired'
   | 'patrolResumed'
   | 'damageDisabled'
+  | 'damageWithdraw'
   | 'damageSinking'
   | 'vesselDestroyed'
   | 'allClear'

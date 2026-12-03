@@ -24,6 +24,7 @@ import {
 import { DEFAULT_NAVAL_ARTILLERY_CONFIG, type NavalArtilleryConfig } from './config.ts';
 import type { EncounterState } from './encounters.ts';
 import { DEG_TO_RAD, RAD_TO_DEG, clamp, moveToward, shortestHeadingDeltaDeg } from './math.ts';
+import { structuralWeaponLost } from './shipStructure.ts';
 import type { WeaponFireBlockReason } from './targetingSystem.ts';
 import type { ImpactEvent, NavalShipState, SubmarineState, Vec2 } from './types.ts';
 import {
@@ -597,7 +598,8 @@ function stepBattery(
     }
     const disabled =
       prev.disabled ||
-      hits.some((h) => Math.abs(h.localZ - mLayout.localZ) <= cfg.mountDisableRadiusM);
+      hits.some((h) => Math.abs(h.localZ - mLayout.localZ) <= cfg.mountDisableRadiusM) ||
+      structuralWeaponLost(ship, mLayout.localZ, 'gunnery');
     let cooldownS = Math.max(0, prev.cooldownS - dtS);
     if (engaged && !battery.engaged) {
       // Stagger the battery so mounts do not fire in lockstep.

@@ -117,7 +117,7 @@ describe('GameApp title screen (NullEngine)', () => {
     // Only the patrol scene exists; the menu scene was disposed before patrol creation.
     expect(engine.scenes.length).toBe(1);
     expect(app!.mainMenu?.phase).toBe('lifting');
-    vi.advanceTimersByTime(TITLE_TIMING.liftS * 1000);
+    vi.advanceTimersByTime((TITLE_TIMING.liftHoldS + TITLE_TIMING.liftS) * 1000);
     expect(document.querySelector('.title-screen')).toBeNull();
     expect(onFatalError).not.toHaveBeenCalled();
   });
@@ -150,7 +150,7 @@ describe('GameApp title screen (NullEngine)', () => {
     const baseline = tracker.active().length;
     for (let i = 0; i < 3; i++) {
       beginPatrol();
-      vi.advanceTimersByTime(TITLE_TIMING.liftS * 1000);
+      vi.advanceTimersByTime((TITLE_TIMING.liftHoldS + TITLE_TIMING.liftS) * 1000);
       for (const type of ['keydown', 'keyup'] as const) {
         document.body.dispatchEvent(new KeyboardEvent(type, { code: 'Escape', bubbles: true }));
         scheduler.frames(2, FRAME_MS);

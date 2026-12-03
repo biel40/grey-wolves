@@ -300,6 +300,12 @@ export class Uboat {
     outDir.normalize();
   }
 
+  /** Copies the submarine's 3D world-space center into `out` (allocation-free). */
+  getCenterWorldPosition(out: Vector3): Vector3 {
+    out.copyFrom(this.mesh.position);
+    return out;
+  }
+
   /** Copies the bow torpedo compartment world position into `out` (allocation-free). */
   getBowWorldPosition(out: Vector3): Vector3 {
     this.mesh.computeWorldMatrix(true);

@@ -193,6 +193,9 @@ describe('main menu', () => {
     menu.lift();
     expect(menu.phase).toBe('lifting');
     expect(document.body.contains(menu.element)).toBe(true);
+    // Holds on black while the patrol warms up, then fades off.
+    vi.advanceTimersByTime(TITLE_TIMING.liftHoldS * 1000);
+    expect(document.body.contains(menu.element)).toBe(true);
     vi.advanceTimersByTime(TITLE_TIMING.liftS * 1000);
     expect(document.body.contains(menu.element)).toBe(false);
   });

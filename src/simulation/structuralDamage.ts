@@ -1,0 +1,729 @@
+import { DEFAULT_STRUCTURAL_DAMAGE_CONFIG, type StructuralDamageConfig } from './config.ts';
+import { clamp } from './math.ts';
+
+/**
+ * Sectional structural damage model for surface vessels (pure TypeScript, deterministic).
+ *
+ * The hull is split into watertight sections along its length (`HullStructureLayout`, data per
+ * class in `vesselClasses.ts`). Each section keeps its own integrity, flooding, fire, visual
+ * damage and the health of the components sited in it; adjacent sections are tied by hull girder
+ * joints. A hit (torpedo or shell) is resolved at its ship-local position: it wrecks the struck
+ * section, shares damage with neighbours, weakens nearby joints (far more when detonating under
+ * the keel), opens a breach and may start a fire. `stepShipStructure` then floods, spills water
+ * over failed bulkheads, burns, fatigues weakened joints under uneven flooding loads and may
+ * break the hull in two.
+ *
+ * Everything gameplay needs is derived (`deriveStructuralMetrics`): buoyancy margin, trim, list,
+ * propulsion, steering, weapons, combat effectiveness and the cause of loss. Rendering reads the
+ * same state for persistent damage, fires, the break and the sinking attitude.
+ */
+
+/** What a hull component contributes to the ship. */
+export type HullComponentRole =
+  'propulsion' | 'steering' | 'command' | 'gunnery' | 'torpedo' | 'asw';
+
+export interface HullComponentLayout {
+  readonly id: string;
+  readonly role: HullComponentRole;
+  /** Share of its role the component provides (weights of one role sum to 1 per ship). */
+  readonly weight: number;
+  /** Fuel or boilers: torpedo hits here start larger fires. */
+  readonly fuel?: boolean;
+  /**
+   * Propulsion chain: steam raising (`steam`) and turbines/shafts (`drive`). Propulsion is the
+   * product of the chains, so losing either one stops the ship.
+   */
+  readonly chain?: 'steam' | 'drive';
+}
+
+export interface HullSectionLayout {
+  readonly id: string;
+  /** Section span along the hull (+Z bow), m. Sections are ordered stern -> bow and contiguous. */
+  readonly zMinM: number;
+  readonly zMaxM: number;
+  /** Share of the intact displacement this section's buoyancy provides (sums to 1). */
+  readonly buoyancyShare: number;
+  /** Resistance of the section's plating and framing (1 = nominal). */
+  readonly strength: number;
+  readonly components: readonly HullComponentLayout[];
+}
+
+export interface HullStructureLayout {
+  readonly sections: readonly HullSectionLayout[];
+  /** Girder strength of each joint between section i and i + 1 (length = sections - 1). */
+  readonly jointStrength: readonly number[];
+  /** Hull volume / displacement: a flooded section takes `share x this` of displacement in water. */
+  readonly floodCapacityScale: number;
+  /** Water weight (fraction of displacement) the hull can carry before it loses all buoyancy. */
+  readonly reserveBuoyancy: number;
+  /** Design draught, m (decides whether a detonation is under the keel). */
+  readonly draughtM: number;
+  readonly halfLengthM: number;
+}
+
+export type ComponentStatus = 'ok' | 'damaged' | 'destroyed';
+
+export interface HullSectionState {
+  /** Structural integrity of the section's plating and frames in [0, 1]. */
+  readonly integrity: number;
+  /** Flooded share of the section's capacity in [0, 1]. */
+  readonly flooding: number;
+  /** Current inflow, capacity fraction per second. */
+  readonly floodRate: number;
+  /** Which side the water sits on in [-1, 1] (-1 port, +1 starboard). */
+  readonly floodSide: number;
+  /** Fire intensity in [0, 1]. */
+  readonly fire: number;
+  /** Accumulated (never repaired) visual damage in [0, 1]. */
+  readonly visualDamage: number;
+  /** Number of hull breaches opened in this section. */
+  readonly breaches: number;
+  /** Health in [0, 1] of each component, aligned with the layout section's `components`. */
+  readonly components: readonly number[];
+}
+
+/** Gameplay outcomes a hit (or the following progression) produced, mildest first. */
+export const STRUCTURAL_OUTCOMES = [
+  'localized',
+  'severe',
+  'functionLoss',
+  'progressiveFlooding',
+  'stabilityLoss',
+  'structuralCollapse',
+  'sectionSeparation',
+  'sinking',
+] as const;
+export type StructuralOutcome = (typeof STRUCTURAL_OUTCOMES)[number];
+
+/** Why a ship was lost (`none` while it still floats). */
+export type StructuralLossCause = 'none' | 'flooded' | 'broken' | 'capsized';
+
+export interface ShipStructureState {
+  readonly sections: readonly HullSectionState[];
+  /** Girder strength of each joint in [0, 1] (0 = failed). */
+  readonly joints: readonly number[];
+  /** Failed joint the hull broke at (-1 while in one piece). */
+  readonly brokenJoint: number;
+  /** Simulated time of the break (null while in one piece). */
+  readonly brokenAtS: number | null;
+  readonly hits: number;
+  /** Section struck last (-1 before any hit). */
+  readonly lastHitSection: number;
+  /** Outcomes of the last hit, plus any reached later by progression (deduplicated). */
+  readonly outcomes: readonly StructuralOutcome[];
+  readonly lossCause: StructuralLossCause;
+}
+
+/** A hit resolved against the structure, in ship-local metres. */
+export interface StructuralHit {
+  readonly kind: 'torpedo' | 'shell';
+  readonly localX: number;
+  readonly localZ: number;
+  /** Detonation depth below the waterline (negative = above), m. */
+  readonly depthM: number;
+  /** Warhead / shell power multiplier (1 = nominal). */
+  readonly power: number;
+  readonly timeS: number;
+}
+
+export interface StructuralMetrics {
+  /** Water weight carried, fraction of displacement. */
+  readonly floodWeight: number;
+  /** 1 = intact reserve buoyancy, <= 0 = no buoyancy left. */
+  readonly buoyancyMargin: number;
+  /** Displacement-weighted section integrity in [0, 1]. */
+  readonly hullIntegrity: number;
+  /** Positive = bow down, degrees. */
+  readonly trimDeg: number;
+  /** Positive = starboard down, degrees. */
+  readonly listDeg: number;
+  readonly propulsion: number;
+  readonly steering: number;
+  readonly gunnery: number;
+  readonly asw: number;
+  readonly command: number;
+  readonly combatEffectiveness: number;
+  readonly immobilized: boolean;
+  readonly withdrawing: boolean;
+  readonly mortal: boolean;
+  readonly lossCause: StructuralLossCause;
+}
+
+const sumShares = (layout: HullStructureLayout): number =>
+  layout.sections.reduce((acc, s) => acc + s.buoyancyShare, 0) || 1;
+
+/** Fresh, undamaged structure for a layout. */
+export function createShipStructure(layout: HullStructureLayout): ShipStructureState {
+  return Object.freeze({
+    sections: Object.freeze(
+      layout.sections.map((s) =>
+        Object.freeze({
+          integrity: 1,
+          flooding: 0,
+          floodRate: 0,
+          floodSide: 0,
+          fire: 0,
+          visualDamage: 0,
+          breaches: 0,
+          components: Object.freeze(s.components.map(() => 1)),
+        }),
+      ),
+    ),
+    joints: Object.freeze(layout.jointStrength.map(() => 1)),
+    brokenJoint: -1,
+    brokenAtS: null,
+    hits: 0,
+    lastHitSection: -1,
+    outcomes: Object.freeze([]),
+    lossCause: 'none',
+  });
+}
+
+/** Index of the section containing a ship-local Z (clamped to the ends). */
+export function sectionIndexAt(layout: HullStructureLayout, localZ: number): number {
+  const sections = layout.sections;
+  for (let i = 0; i < sections.length; i++) {
+    if (localZ < sections[i]!.zMaxM) return i;
+  }
+  return sections.length - 1;
+}
+
+/** Ship-local Z of joint `j` (between section j and j + 1). */
+export function jointZ(layout: HullStructureLayout, j: number): number {
+  return layout.sections[j]?.zMaxM ?? 0;
+}
+
+/** Status of a component from its health. */
+export function componentStatus(
+  health: number,
+  config: StructuralDamageConfig = DEFAULT_STRUCTURAL_DAMAGE_CONFIG,
+): ComponentStatus {
+  if (health < config.componentDestroyedBelow) return 'destroyed';
+  if (health < config.componentDamagedBelow) return 'damaged';
+  return 'ok';
+}
+
+/** Effective output of a component in [0, 1] (health, and drowned machinery). */
+function componentOutput(
+  health: number,
+  role: HullComponentRole,
+  sectionFlooding: number,
+  config: StructuralDamageConfig,
+): number {
+  if (health < config.componentDestroyedBelow) return 0;
+  if (role === 'propulsion' && sectionFlooding >= config.machineryDrownFlooding) return 0;
+  // Damaged components keep working at reduced output.
+  return clamp(0.35 + 0.65 * health, 0, 1);
+}
+
+/** Distance from a Z position to a section's span (0 inside), m. */
+function distanceToSection(section: HullSectionLayout, z: number): number {
+  if (z < section.zMinM) return section.zMinM - z;
+  if (z > section.zMaxM) return z - section.zMaxM;
+  return 0;
+}
+
+/**
+ * Resolves one hit against the structure. Returns the next state; `outcomes` lists what this
+ * hit caused (the caller derives gameplay consequences with `deriveStructuralMetrics`).
+ */
+export function applyStructuralHit(
+  layout: HullStructureLayout,
+  state: ShipStructureState,
+  hit: StructuralHit,
+  config: StructuralDamageConfig = DEFAULT_STRUCTURAL_DAMAGE_CONFIG,
+): ShipStructureState {
+  const power = clamp(Number.isFinite(hit.power) ? hit.power : 1, 0.1, 3);
+  const torpedo = hit.kind === 'torpedo';
+  const struck = sectionIndexAt(layout, hit.localZ);
+  const side = hit.localX >= 0 ? 1 : -1;
+  const before = deriveStructuralMetrics(layout, state, config);
+  const baseDamage = (torpedo ? config.torpedoSectionDamage : config.shellSectionDamage) * power;
+  // A torpedo in the machinery spaces shocks the whole plant (ruptured steam lines, tripped turbines).
+  const shock =
+    torpedo && layout.sections[struck]!.components.some((c) => c.role === 'propulsion')
+      ? config.machineryShock * power
+      : 0;
+
+  let functionLost = false;
+  let severe = false;
+  const sections = state.sections.map((sec, i) => {
+    const lay = layout.sections[i]!;
+    const dist = distanceToSection(lay, hit.localZ);
+    const share =
+      i === struck ? 1 : config.neighbourDamageShare * clamp(1 - dist / config.blastRadiusM, 0, 1);
+    const shocked = shock > 0 && lay.components.some((c) => c.role === 'propulsion');
+    if (share <= 0 && !shocked) return sec;
+    const damage = (baseDamage * share) / Math.max(0.2, lay.strength);
+    const integrity = clamp(sec.integrity - damage, 0, 1);
+    if (integrity < 0.4 && sec.integrity >= 0.4) severe = true;
+
+    // A breach floods the section; shells only hole it near the waterline.
+    const holed = torpedo || hit.depthM > -0.6;
+    const breachRate = holed
+      ? (torpedo ? config.torpedoFloodRatePerS : config.shellFloodRatePerS) *
+        power *
+        share *
+        (1.2 - integrity)
+      : 0;
+    const floodRate = clamp(sec.floodRate + breachRate, 0, config.maxFloodRatePerS);
+    const floodSide =
+      breachRate > 0
+        ? clamp(sec.floodSide * 0.6 + side * Math.min(1, share), -1, 1)
+        : sec.floodSide;
+
+    const fuel = lay.components.some((c) => c.fuel === true);
+    const fireAdd = torpedo
+      ? (fuel ? config.torpedoFireFuel : config.torpedoFireOther) * power * share
+      : i === struck
+        ? config.shellFire * power
+        : 0;
+    const fire = clamp(sec.fire + fireAdd, 0, 1);
+
+    const components = sec.components.map((health, c) => {
+      const extra = shocked && lay.components[c]!.role === 'propulsion' ? shock : 0;
+      const next = clamp(health - damage * config.componentVulnerability - extra, 0, 1);
+      if (next < config.componentDestroyedBelow && health >= config.componentDestroyedBelow) {
+        functionLost = true;
+      }
+      return next;
+    });
+
+    return Object.freeze({
+      integrity,
+      flooding: sec.flooding,
+      floodRate,
+      floodSide,
+      fire,
+      visualDamage: Math.max(sec.visualDamage, 1 - integrity, i === struck ? 0.25 * power : 0),
+      breaches: sec.breaches + (i === struck && holed ? 1 : 0),
+      components: Object.freeze(components),
+    });
+  });
+
+  // Girder blow: strongest at the joints next to the hit, much stronger under the keel.
+  const underKeel = torpedo && hit.depthM >= layout.draughtM * config.underKeelDepthRatio;
+  const depthFactor = torpedo
+    ? underKeel
+      ? config.underKeelGirderFactor
+      : 0.8 + 0.2 * clamp(hit.depthM / Math.max(0.5, layout.draughtM), 0, 1)
+    : 0.12;
+  let collapsed = false;
+  let brokenJoint = state.brokenJoint;
+  let brokenAtS = state.brokenAtS;
+  const joints = state.joints.map((strength, j) => {
+    const d = Math.abs(jointZ(layout, j) - hit.localZ);
+    const proximity = Math.pow(clamp(1 - d / config.girderRadiusM, 0, 1), 0.7);
+    if (proximity <= 0 || strength <= 0) return strength;
+    const blow =
+      (config.torpedoGirderDamage * (torpedo ? 1 : 0.1) * power * depthFactor * proximity) /
+      Math.max(0.2, layout.jointStrength[j] ?? 1);
+    const next = clamp(strength - blow, 0, 1);
+    if (next <= 0 && brokenJoint < 0) {
+      brokenJoint = j;
+      brokenAtS = hit.timeS;
+      collapsed = true;
+    }
+    return next;
+  });
+
+  let next: ShipStructureState = Object.freeze({
+    sections: Object.freeze(sections),
+    joints: Object.freeze(joints),
+    brokenJoint,
+    brokenAtS,
+    hits: state.hits + 1,
+    lastHitSection: struck,
+    outcomes: Object.freeze([]),
+    lossCause: state.lossCause,
+  });
+  if (collapsed) next = openBrokenEnds(next, config);
+
+  const after = deriveStructuralMetrics(layout, next, config);
+  const outcomes: StructuralOutcome[] = ['localized'];
+  if (severe) outcomes.push('severe');
+  if (functionLost || (after.immobilized && !before.immobilized)) outcomes.push('functionLoss');
+  if (next.sections.some((s) => s.floodRate > 0)) outcomes.push('progressiveFlooding');
+  if (after.buoyancyMargin < config.stabilityLossMargin || Math.abs(after.listDeg) > 10) {
+    outcomes.push('stabilityLoss');
+  }
+  if (collapsed) outcomes.push('structuralCollapse', 'sectionSeparation');
+  if (after.mortal) outcomes.push('sinking');
+  return Object.freeze({
+    ...next,
+    outcomes: Object.freeze(outcomes),
+    lossCause: after.lossCause,
+  });
+}
+
+/** After a break, the two sections either side of the failed joint are open to the sea. */
+function openBrokenEnds(
+  state: ShipStructureState,
+  config: StructuralDamageConfig,
+): ShipStructureState {
+  const j = state.brokenJoint;
+  if (j < 0) return state;
+  const sections = state.sections.map((sec, i) =>
+    i === j || i === j + 1
+      ? Object.freeze({
+          ...sec,
+          integrity: Math.min(sec.integrity, 0.15),
+          floodRate: Math.max(sec.floodRate, config.brokenFloodRatePerS),
+          visualDamage: 1,
+          components: Object.freeze(sec.components.map((h) => Math.min(h, 0.1))),
+        })
+      : sec,
+  );
+  return Object.freeze({ ...state, sections: Object.freeze(sections) });
+}
+
+/**
+ * Advances flooding, spills over failed bulkheads, fires and girder fatigue by `dtS`.
+ * Returns the input unchanged (no allocation) when nothing is in progress.
+ */
+export function stepShipStructure(
+  layout: HullStructureLayout,
+  state: ShipStructureState,
+  dtS: number,
+  timeS: number,
+  config: StructuralDamageConfig = DEFAULT_STRUCTURAL_DAMAGE_CONFIG,
+): ShipStructureState {
+  const dt = Math.max(0, dtS);
+  if (dt <= 0) return state;
+  const secs = state.sections;
+  let active = false;
+  for (let i = 0; i < secs.length; i++) {
+    const s = secs[i]!;
+    if (
+      (s.floodRate > 0 && s.flooding < 1) ||
+      s.fire > 0 ||
+      (s.flooding > config.spillThreshold && s.integrity < config.bulkheadFailIntegrity)
+    ) {
+      active = true;
+      break;
+    }
+  }
+  if (!active) {
+    for (let j = 0; j < state.joints.length; j++) {
+      if (state.joints[j]! > 0 && state.joints[j]! < config.fatigueBelow) {
+        active = true;
+        break;
+      }
+    }
+  }
+  if (!active) return state;
+
+  const n = secs.length;
+  const flooding = secs.map((s) => s.flooding);
+  const floodRate = secs.map((s) => s.floodRate);
+  const fire = secs.map((s) => s.fire);
+  const integrity = secs.map((s) => s.integrity);
+
+  for (let i = 0; i < n; i++) {
+    const s = secs[i]!;
+    // Inflow, slowed by damage control while the section's structure still holds.
+    flooding[i] = clamp(flooding[i]! + floodRate[i]! * dt, 0, 1);
+    const open = state.brokenJoint >= 0 && (i === state.brokenJoint || i === state.brokenJoint + 1);
+    if (!open) floodRate[i] = floodRate[i]! * Math.exp(-config.shoringPerS * s.integrity * dt);
+    if (flooding[i]! >= 1) floodRate[i] = 0;
+
+    // Fire burns the structure, decays, drowns under flooding.
+    if (fire[i]! > 0) {
+      integrity[i] = clamp(integrity[i]! - fire[i]! * config.fireDamagePerS * dt, 0, 1);
+      const drown = flooding[i]! >= config.fireDrownFlooding ? 0.08 : 0;
+      fire[i] = Math.max(0, fire[i]! - (config.fireDecayPerS + drown) * dt);
+    }
+  }
+
+  // Water spills over failed bulkheads; fire spreads to neighbours.
+  for (let i = 0; i < n - 1; i++) {
+    const a = i;
+    const b = i + 1;
+    // The shared bulkhead gives way once the frames either side are wrecked on average.
+    const weak = (integrity[a]! + integrity[b]!) * 0.5 < config.bulkheadFailIntegrity;
+    const jointOpen = (state.joints[i] ?? 1) <= 0;
+    if (weak || jointOpen) {
+      const hi = flooding[a]! >= flooding[b]! ? a : b;
+      const lo = hi === a ? b : a;
+      if (flooding[hi]! > config.spillThreshold) {
+        const flow = config.spillRatePerS * (flooding[hi]! - flooding[lo]!) * dt;
+        flooding[lo] = clamp(flooding[lo]! + flow, 0, 1);
+      }
+    }
+    if (fire[a]! > config.fireSpreadThreshold) {
+      fire[b] = clamp(fire[b]! + config.fireSpreadPerS * dt, 0, 1);
+    }
+    if (fire[b]! > config.fireSpreadThreshold) {
+      fire[a] = clamp(fire[a]! + config.fireSpreadPerS * dt, 0, 1);
+    }
+  }
+
+  // Girder fatigue: weakened joints yield under the bending load of uneven flooding.
+  let brokenJoint = state.brokenJoint;
+  let brokenAtS = state.brokenAtS;
+  let collapsed = false;
+  const joints = state.joints.map((strength, j) => {
+    if (strength <= 0 || strength >= config.fatigueBelow || brokenJoint >= 0) return strength;
+    let fore = 0;
+    let aft = 0;
+    for (let i = 0; i < n; i++) {
+      const w = flooding[i]! * (layout.sections[i]!.buoyancyShare ?? 0);
+      if (i <= j) aft += w;
+      else fore += w;
+    }
+    const load = Math.abs(fore - aft) + 0.5 * Math.min(fore, aft);
+    const next = clamp(strength - config.fatigueRatePerS * load * dt, 0, 1);
+    if (next <= 0) {
+      brokenJoint = j;
+      brokenAtS = timeS;
+      collapsed = true;
+    }
+    return next;
+  });
+
+  const sections = secs.map((s, i) => {
+    const comps =
+      integrity[i] !== s.integrity
+        ? s.components.map((h) =>
+            clamp(h - (s.integrity - integrity[i]!) * config.componentVulnerability, 0, 1),
+          )
+        : s.components;
+    return Object.freeze({
+      ...s,
+      integrity: integrity[i]!,
+      flooding: flooding[i]!,
+      floodRate: floodRate[i]!,
+      fire: fire[i]!,
+      visualDamage: Math.max(s.visualDamage, 1 - integrity[i]!, fire[i]! * 0.5),
+      components: comps === s.components ? comps : Object.freeze(comps),
+    });
+  });
+
+  let next: ShipStructureState = Object.freeze({
+    ...state,
+    sections: Object.freeze(sections),
+    joints: Object.freeze(joints),
+    brokenJoint,
+    brokenAtS,
+  });
+  if (collapsed) {
+    next = openBrokenEnds(next, config);
+  }
+
+  const metrics = deriveStructuralMetrics(layout, next, config);
+  if (collapsed || (metrics.mortal && state.lossCause === 'none')) {
+    const outcomes = new Set<StructuralOutcome>(state.outcomes);
+    if (collapsed) {
+      outcomes.add('structuralCollapse');
+      outcomes.add('sectionSeparation');
+    }
+    if (metrics.mortal) outcomes.add('sinking');
+    next = Object.freeze({
+      ...next,
+      outcomes: Object.freeze(STRUCTURAL_OUTCOMES.filter((o) => outcomes.has(o))),
+      lossCause: metrics.lossCause,
+    });
+  }
+  return next;
+}
+
+/** Gameplay figures derived from the structure (allocation-free apart from the result). */
+export function deriveStructuralMetrics(
+  layout: HullStructureLayout,
+  state: ShipStructureState,
+  config: StructuralDamageConfig = DEFAULT_STRUCTURAL_DAMAGE_CONFIG,
+): StructuralMetrics {
+  const totalShare = sumShares(layout);
+  let floodWeight = 0;
+  let trimMoment = 0;
+  let listMoment = 0;
+  let hullIntegrity = 0;
+  let bowFlood = 0;
+  const roleSum = { propulsion: 0, steering: 0, command: 0, gunnery: 0, torpedo: 0, asw: 0 };
+  const roleOut = { propulsion: 0, steering: 0, command: 0, gunnery: 0, torpedo: 0, asw: 0 };
+  let steamSum = 0;
+  let steamOut = 0;
+  let driveSum = 0;
+  let driveOut = 0;
+
+  for (let i = 0; i < layout.sections.length; i++) {
+    const lay = layout.sections[i]!;
+    const sec = state.sections[i];
+    if (!sec) continue;
+    const w = sec.flooding * lay.buoyancyShare * layout.floodCapacityScale;
+    floodWeight += w;
+    const zc = (lay.zMinM + lay.zMaxM) * 0.5;
+    trimMoment += w * (zc / Math.max(1, layout.halfLengthM));
+    listMoment += w * sec.floodSide;
+    hullIntegrity += (sec.integrity * lay.buoyancyShare) / totalShare;
+    if (zc > layout.halfLengthM * 0.45) bowFlood = Math.max(bowFlood, sec.flooding);
+    for (let c = 0; c < lay.components.length; c++) {
+      const comp = lay.components[c]!;
+      const out =
+        comp.weight * componentOutput(sec.components[c] ?? 1, comp.role, sec.flooding, config);
+      roleSum[comp.role] += comp.weight;
+      roleOut[comp.role] += out;
+      if (comp.chain === 'steam') {
+        steamSum += comp.weight;
+        steamOut += out;
+      } else if (comp.chain === 'drive') {
+        driveSum += comp.weight;
+        driveOut += out;
+      }
+    }
+  }
+
+  const reserve = Math.max(0.05, layout.reserveBuoyancy);
+  const buoyancyMargin = 1 - floodWeight / reserve;
+  const role = (r: HullComponentRole): number =>
+    roleSum[r] > 0 ? clamp(roleOut[r] / roleSum[r], 0, 1) : 1;
+
+  // Propulsion needs both steam (boilers) and drive (turbines, shafts): the product of the two
+  // chains (unchained components average in). A heavily flooded bow adds drag.
+  const propulsionRaw =
+    steamSum > 0 || driveSum > 0
+      ? (steamSum > 0 ? steamOut / steamSum : 1) * (driveSum > 0 ? driveOut / driveSum : 1)
+      : role('propulsion');
+  const propulsion = clamp(propulsionRaw * (1 - config.bowFloodDragPenalty * bowFlood), 0, 1);
+  const steeringRaw = role('steering');
+  const steering = steeringRaw <= 0 ? config.jammedSteeringFactor : steeringRaw;
+
+  const trimDeg = clamp((trimMoment / reserve) * config.maxTrimDeg * 1.6, -25, 25);
+  // Loss of stability: as reserve buoyancy runs out, free-surface water amplifies the list.
+  const stabilityGain =
+    buoyancyMargin < config.stabilityLossMargin
+      ? 1 + 2.5 * clamp((config.stabilityLossMargin - buoyancyMargin) / 0.25, 0, 1)
+      : 1;
+  const listDeg = clamp((listMoment / reserve) * config.maxListDeg * 2 * stabilityGain, -60, 60);
+
+  const broken = state.brokenJoint >= 0;
+  const capsized = Math.abs(listDeg) >= config.capsizeListDeg;
+  const lossCause: StructuralLossCause = broken
+    ? 'broken'
+    : buoyancyMargin <= 0
+      ? 'flooded'
+      : capsized
+        ? 'capsized'
+        : 'none';
+  const mortal = lossCause !== 'none';
+  const gunnery = role('gunnery');
+  const asw = role('asw');
+  const command = role('command');
+  const combatEffectiveness = clamp(
+    0.35 * propulsion + 0.25 * gunnery + 0.15 * asw + 0.1 * command + 0.15 * hullIntegrity,
+    0,
+    1,
+  );
+  const immobilized = propulsion < config.immobilizedBelow;
+  const withdrawing =
+    !mortal &&
+    !immobilized &&
+    state.hits > 0 &&
+    (buoyancyMargin < config.withdrawMargin || combatEffectiveness < config.withdrawEffectiveness);
+
+  return {
+    floodWeight,
+    buoyancyMargin,
+    hullIntegrity: clamp(hullIntegrity, 0, 1),
+    trimDeg,
+    listDeg,
+    propulsion: mortal ? 0 : propulsion,
+    steering: mortal ? 0 : steering,
+    gunnery: mortal ? 0 : gunnery,
+    asw: mortal ? 0 : asw,
+    command,
+    combatEffectiveness: mortal ? 0 : combatEffectiveness,
+    immobilized: mortal || immobilized,
+    withdrawing,
+    mortal,
+    lossCause,
+  };
+}
+
+/** True when the weapon sited at `localZ` has been knocked out with its section. */
+export function weaponLostAt(
+  layout: HullStructureLayout,
+  state: ShipStructureState,
+  localZ: number,
+  role: 'gunnery' | 'asw' | 'torpedo',
+  config: StructuralDamageConfig = DEFAULT_STRUCTURAL_DAMAGE_CONFIG,
+): boolean {
+  const i = sectionIndexAt(layout, localZ);
+  const sec = state.sections[i];
+  const lay = layout.sections[i];
+  if (!sec || !lay) return false;
+  if (sec.integrity < config.weaponLostIntegrity) return true;
+  for (let c = 0; c < lay.components.length; c++) {
+    const comp = lay.components[c]!;
+    if (comp.role === role && (sec.components[c] ?? 1) < config.componentDestroyedBelow) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Debug: floods a section by `amount` of its capacity (sandbox only). */
+export function debugFloodSection(
+  state: ShipStructureState,
+  index: number,
+  amount: number,
+  side = 1,
+): ShipStructureState {
+  return patchSection(state, index, (s) => ({
+    ...s,
+    flooding: clamp(s.flooding + amount, 0, 1),
+    floodRate: Math.max(s.floodRate, 0.01),
+    floodSide: clamp(s.floodSide * 0.5 + side * 0.6, -1, 1),
+    visualDamage: Math.max(s.visualDamage, 0.15),
+  }));
+}
+
+/** Debug: sets a section on fire (sandbox only). */
+export function debugIgniteSection(
+  state: ShipStructureState,
+  index: number,
+  intensity = 0.9,
+): ShipStructureState {
+  return patchSection(state, index, (s) => ({
+    ...s,
+    fire: clamp(Math.max(s.fire, intensity), 0, 1),
+    visualDamage: Math.max(s.visualDamage, 0.35),
+  }));
+}
+
+/** Debug: fails the girder at joint `j` immediately (sandbox only). */
+export function debugCollapseJoint(
+  layout: HullStructureLayout,
+  state: ShipStructureState,
+  j: number,
+  timeS: number,
+  config: StructuralDamageConfig = DEFAULT_STRUCTURAL_DAMAGE_CONFIG,
+): ShipStructureState {
+  if (state.brokenJoint >= 0 || j < 0 || j >= state.joints.length) return state;
+  const joints = state.joints.map((s, k) => (k === j ? 0 : s));
+  const next = openBrokenEnds(
+    Object.freeze({
+      ...state,
+      joints: Object.freeze(joints),
+      brokenJoint: j,
+      brokenAtS: timeS,
+    }),
+    config,
+  );
+  const metrics = deriveStructuralMetrics(layout, next, config);
+  return Object.freeze({
+    ...next,
+    outcomes: Object.freeze(['structuralCollapse', 'sectionSeparation', 'sinking'] as const),
+    lossCause: metrics.lossCause,
+  });
+}
+
+function patchSection(
+  state: ShipStructureState,
+  index: number,
+  patch: (s: HullSectionState) => HullSectionState,
+): ShipStructureState {
+  if (index < 0 || index >= state.sections.length) return state;
+  const sections = state.sections.map((s, i) => (i === index ? Object.freeze(patch(s)) : s));
+  return Object.freeze({ ...state, sections: Object.freeze(sections) });
+}

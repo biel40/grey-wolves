@@ -96,6 +96,10 @@ export interface VesselAiContext {
   readonly speedMps: number;
   readonly damageState: ShipDamageState;
   readonly integrity: number;
+  /** Structural damage left the ship dead in the water (`DISABLED`). */
+  readonly immobilized?: boolean;
+  /** Structural damage made the crew break off and steam away from the last known threat. */
+  readonly withdrawing?: boolean;
   readonly ai: VesselAiStateData;
   readonly classConfig: VesselClassConfig;
   readonly timeS: number;
@@ -189,12 +193,14 @@ export function resolveDamageAiState(
   integrity: number,
   disabledThreshold: number,
   currentState: VesselAiState,
+  immobilized = false,
 ): VesselAiState {
   const override = resolveDamageOverrideState(
     damageState,
     integrity,
     disabledThreshold,
     currentState,
+    immobilized,
   );
   return override ? override.state : currentState;
 }
@@ -367,6 +373,8 @@ export const DEFAULT_VESSEL_AI_CONTROLLER: VesselAiController = Object.freeze({
       damageState: ctx.damageState,
       integrity: ctx.integrity,
       disabledIntegrityThreshold: dmg.disabledIntegrityThreshold,
+      ...(ctx.immobilized ? { immobilized: true } : {}),
+      ...(ctx.withdrawing ? { withdrawing: true } : {}),
       hasPatrolRoute,
       patrolCompleted,
       searchCompleted,
@@ -531,6 +539,18 @@ export const DEFAULT_VESSEL_AI_CONTROLLER: VesselAiController = Object.freeze({
           targetSpeedMps = 0;
         }
         break;
+      }
+    }
+
+    // Withdrawing: steam away from the last known threat while it is still fresh.
+    if (ctx.withdrawing && steeringEnabled && nextFsm.state !== 'IDLE') {
+      const threat = nextFsm.knowledge.lastKnownPositionM ?? nextFsm.knowledge.datumPositionM;
+      const fresh =
+        nextFsm.knowledge.lastIntelTimeS !== null &&
+        timeS - nextFsm.knowledge.lastIntelTimeS <= fsmCfg.withdrawMemoryS;
+      if (threat && fresh) {
+        targetHeadingDeg = normalizeHeadingDeg(bearingToWaypointDeg(threat, ctx.positionM));
+        targetSpeedMps = nav.maxSpeedMps;
       }
     }
 

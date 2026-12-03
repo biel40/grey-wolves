@@ -1,7 +1,12 @@
 import { NAVAL_FX_CONFIG } from './naval/navalFxConfig.ts';
+import { OCEAN_GRID_OUTER_EXPONENT, OCEAN_WAVE_LOD } from './oceanGrid.ts';
 import { WAVE_COUNT } from './waves.ts';
 
-// Both shaders supply the same focus, time and packed wave uniforms.
+const glslFloat = (value: number): string => (Number.isInteger(value) ? `${value}.0` : `${value}`);
+const LOD = OCEAN_WAVE_LOD;
+
+// Hosts declare uTime, uFocusPos, uOceanGrid and the packed wave uniforms.
+// uOceanGrid = (innerRadiusM, cellSizeM, linearOuterM, extraOuterM) from `computeOceanGridLayout`.
 export const OCEAN_WAVE_GLSL = /* glsl */ `
 struct OceanWaveSample {
   vec3 displacement;
@@ -11,19 +16,39 @@ struct OceanWaveSample {
   float fadedAmplitude;
 };
 
-float oceanWaveGlobalFade(float radialDistance) {
-  return 1.0 - smoothstep(1400.0, 3800.0, radialDistance);
+float oceanGridSpacingAt(float offsetM) {
+  const float p = ${glslFloat(OCEAN_GRID_OUTER_EXPONENT)};
+  float c = offsetM - uOceanGrid.x;
+  if (c <= 0.0) return uOceanGrid.y;
+  float lin = uOceanGrid.z;
+  float extra = max(uOceanGrid.w, 0.0001);
+  float u = min(1.0, min(c / lin, pow(c / extra, 1.0 / p)));
+  for (int i = 0; i < 3; i++) {
+    float up = pow(u, p - 1.0);
+    u = max(0.0, u - (lin * u + extra * up * u - c) / (lin + p * extra * up));
+  }
+  u = min(u, 1.0);
+  return uOceanGrid.y * (1.0 + p * extra / lin * pow(u, p - 1.0));
 }
 
-OceanWaveSample sampleOceanWave(
-  vec4 dirAmp, vec4 freq, vec2 restXZ, float radialDistance, float globalFade
-) {
+// Mirrors oceanGridCellSizeM: conservative local grid spacing at an offset from the grid centre.
+float oceanGridCellSize(vec2 offsetXZ) {
+  float c = max(abs(offsetXZ.x), abs(offsetXZ.y));
+  return oceanGridSpacingAt(c + oceanGridSpacingAt(c));
+}
+
+// Mirrors oceanGeometryWaveWeight: drop a wave before the grid aliases it.
+float oceanGeometryWaveWeight(float wavelength, float cellSize) {
+  return smoothstep(
+    ${glslFloat(LOD.geometryMinSamples)}, ${glslFloat(LOD.geometryFullSamples)}, wavelength / cellSize
+  );
+}
+
+OceanWaveSample sampleOceanWave(vec4 dirAmp, vec4 freq, vec2 restXZ, float cellSize) {
   if (freq.w <= 0.0 || dirAmp.z == 0.0) {
     return OceanWaveSample(vec3(0.0), vec2(0.0), 0.0, 0.0, 0.0);
   }
-  // Fade short waves before the ocean grid can no longer resolve them.
-  float waveFade = 1.0 - smoothstep(freq.w * 10.0, freq.w * 26.0, radialDistance);
-  float amplitude = dirAmp.z * (waveFade * globalFade);
+  float amplitude = dirAmp.z * oceanGeometryWaveWeight(freq.w, cellSize);
   float horizontalAmplitude = dirAmp.w * amplitude;
   float phase = freq.x * dot(dirAmp.xy, restXZ) - freq.y * uTime + freq.z;
   float s = sin(phase);
@@ -31,20 +56,37 @@ OceanWaveSample sampleOceanWave(
   vec2 horizontal = dirAmp.xy * horizontalAmplitude * c;
   return OceanWaveSample(
     vec3(horizontal.x, amplitude * s, horizontal.y), dirAmp.xy,
-    freq.x * amplitude * c, freq.x * horizontalAmplitude * s, dirAmp.z * waveFade
+    freq.x * amplitude * c, freq.x * horizontalAmplitude * s, amplitude
   );
+}
+`;
+
+// Height slope of the waves the grid could not displace, shaded per pixel and faded by the
+// pixel footprint so the far field converges instead of shimmering.
+export const OCEAN_RESIDUAL_WAVE_GLSL = /* glsl */ `
+vec2 oceanResidualWaveSlope(vec2 restXZ, float cellSize, float footprint) {
+  vec2 slope = vec2(0.0);
+  for (int i = 0; i < ${WAVE_COUNT}; i++) {
+    vec4 dirAmp = uWaveDirAmp[i];
+    vec4 freq = uWaveFreq[i];
+    if (freq.w <= 0.0) continue;
+    float w = (1.0 - oceanGeometryWaveWeight(freq.w, cellSize)) * smoothstep(
+      ${glslFloat(LOD.pixelMinSamples)}, ${glslFloat(LOD.pixelFullSamples)}, freq.w / footprint
+    );
+    if (w <= 0.001) continue;
+    float phase = freq.x * dot(dirAmp.xy, restXZ) - freq.y * uTime + freq.z;
+    slope += dirAmp.xy * (freq.x * dirAmp.z * cos(phase) * w);
+  }
+  return slope;
 }
 `;
 
 export const OCEAN_WAVE_HEIGHT_GLSL = /* glsl */ `
 vec3 oceanWaveDisplacement(vec2 restXZ) {
-  float radialDistance = length(restXZ - uFocusPos);
-  float globalFade = oceanWaveGlobalFade(radialDistance);
+  float cellSize = oceanGridCellSize(restXZ - uFocusPos);
   vec3 displacement = vec3(0.0);
   for (int i = 0; i < ${WAVE_COUNT}; i++) {
-    OceanWaveSample wave = sampleOceanWave(
-      uWaveDirAmp[i], uWaveFreq[i], restXZ, radialDistance, globalFade
-    );
+    OceanWaveSample wave = sampleOceanWave(uWaveDirAmp[i], uWaveFreq[i], restXZ, cellSize);
     displacement += wave.displacement;
   }
   return displacement;

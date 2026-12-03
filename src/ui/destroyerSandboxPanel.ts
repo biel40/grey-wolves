@@ -14,7 +14,13 @@ import {
 } from '../gameplay/perceptionScenarios.ts';
 import type { Scenario } from '../gameplay/trainingScenario.ts';
 import { RAD_TO_DEG, clamp, normalizeHeadingDeg } from '../simulation/math.ts';
+import {
+  componentStatus,
+  deriveStructuralMetrics,
+  jointZ,
+} from '../simulation/structuralDamage.ts';
 import type { Command, NavalShipState, SimulationSnapshot } from '../simulation/types.ts';
+import { getVesselClassConfig } from '../simulation/vesselClasses.ts';
 import {
   isVesselAiState,
   VESSEL_AI_STATES,
@@ -43,6 +49,8 @@ export interface DestroyerSandboxHost {
   readonly loadScenario?: (scenario: Scenario) => void;
   readonly setPerceptionVizVisible?: (visible: boolean) => void;
   readonly isPerceptionVizVisible?: () => boolean;
+  /** Shows markers at every ship's funnel smoke emitters (rendering inspection). */
+  readonly setFunnelMarkersVisible?: (visible: boolean) => void;
 }
 
 /**
@@ -71,11 +79,15 @@ export class DestroyerSandboxPanel implements Disposable {
   readonly #presetSelect: HTMLSelectElement;
   readonly #loopCheck: HTMLInputElement;
   readonly #waypointsArea: HTMLTextAreaElement;
+  readonly #sectionSelect: HTMLSelectElement;
+  readonly #intensityInput: HTMLInputElement;
+  #sectionKey = '';
 
   #activePreset: DestroyerRoutePresetId = 'patrolBox';
   #elapsedS = OVERLAY_REFRESH_S;
   #syncing = false;
   #lastTelemetryKey = '';
+  #lastShips: readonly NavalShipState[] = [];
 
   constructor(
     container: HTMLElement,
@@ -401,6 +413,116 @@ export class DestroyerSandboxPanel implements Disposable {
     );
     panel.append(dmgRow);
 
+    // --- Sectional structure (dev): targeted hits, flooding, fire, girder collapse ---
+    const structHeader = document.createElement('div');
+    structHeader.style.cssText =
+      'font-size:0.66rem;letter-spacing:0.1em;color:var(--amber, #f0a34b);margin-top:0.3rem;';
+    structHeader.textContent = 'Hull Sections & Structural Damage';
+    panel.append(structHeader);
+    this.#sectionSelect = makeSelect();
+    this.#sectionSelect.dataset['testid'] = 'structure-section';
+    this.#intensityInput = makeNumberInput(0.25, 2, 0.25, 1);
+    this.#intensityInput.dataset['testid'] = 'structure-intensity';
+    const structParams = document.createElement('div');
+    structParams.style.cssText = 'display:grid;grid-template-columns:1.4fr 1fr;gap:0.26rem;';
+    structParams.append(field('Section', this.#sectionSelect));
+    structParams.append(field('Intensity (x)', this.#intensityInput));
+    panel.append(structParams);
+    const sectionIndex = (): number => Math.max(0, Number(this.#sectionSelect.value) || 0);
+    const intensity = (): number => clamp(Number(this.#intensityInput.value) || 1, 0.25, 2);
+    const sectionMidZ = (): number => {
+      const ship = this.#lastShips.find((sh) => sh.id === this.#shipId);
+      const layout = ship ? getVesselClassConfig(ship.shipClass).structure : undefined;
+      const sec = layout?.sections[sectionIndex()];
+      return sec ? (sec.zMinM + sec.zMaxM) / 2 : 0;
+    };
+    const structRow = document.createElement('div');
+    structRow.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:0.26rem;';
+    addBtn(
+      structRow,
+      'Torpedo @ Section',
+      () =>
+        this.#host.issue({
+          type: 'debugDamageVessel',
+          shipId: this.#shipId,
+          localX: 5.05,
+          localZ: sectionMidZ(),
+          depthM: 3.2,
+          powerFraction: intensity(),
+        }),
+      'structure-torpedo',
+    );
+    addBtn(
+      structRow,
+      'Under-Keel @ Section',
+      () =>
+        this.#host.issue({
+          type: 'debugDamageVessel',
+          shipId: this.#shipId,
+          localX: 0.4,
+          localZ: sectionMidZ(),
+          depthM: 4.4,
+          powerFraction: intensity(),
+        }),
+      'structure-keel',
+    );
+    addBtn(
+      structRow,
+      'Flood Section',
+      () =>
+        this.#host.issue({
+          type: 'debugStructureVessel',
+          shipId: this.#shipId,
+          action: 'flood',
+          index: sectionIndex(),
+          amount: clamp(0.3 * intensity(), 0, 1),
+        }),
+      'structure-flood',
+    );
+    addBtn(
+      structRow,
+      'Ignite Section',
+      () =>
+        this.#host.issue({
+          type: 'debugStructureVessel',
+          shipId: this.#shipId,
+          action: 'fire',
+          index: sectionIndex(),
+          amount: clamp(0.45 * intensity(), 0, 1),
+        }),
+      'structure-fire',
+    );
+    addBtn(
+      structRow,
+      'Collapse Joint (fwd)',
+      () =>
+        this.#host.issue({
+          type: 'debugStructureVessel',
+          shipId: this.#shipId,
+          action: 'collapse',
+          index: sectionIndex(),
+        }),
+      'structure-collapse',
+    );
+    addBtn(
+      structRow,
+      'Reset Destroyer',
+      () => this.#host.issue({ type: 'debugSetVessel', shipId: this.#shipId, integrity: 1 }),
+      'structure-reset',
+    );
+    panel.append(structRow);
+    if (host.setFunnelMarkersVisible) {
+      const setMarkers = host.setFunnelMarkersVisible;
+      const markerRow = document.createElement('label');
+      markerRow.style.cssText = 'display:flex;gap:0.3rem;align-items:center;font-size:0.66rem;';
+      const markerCheck = document.createElement('input');
+      markerCheck.type = 'checkbox';
+      markerCheck.dataset['testid'] = 'structure-funnel-markers';
+      this.#bag.listen(markerCheck, 'change', () => setMarkers(markerCheck.checked));
+      markerRow.append(markerCheck, document.createTextNode('Show funnel smoke emitters'));
+      panel.append(markerRow);
+    }
+
     // --- Patrol Waypoints ---
     this.#presetSelect = makeSelect();
     for (const id of DESTROYER_ROUTE_PRESET_IDS) {
@@ -496,7 +618,9 @@ export class DestroyerSandboxPanel implements Disposable {
     this.#elapsedS = 0;
 
     this.#syncVesselList(snapshot.ships);
+    this.#lastShips = snapshot.ships;
     const ship = snapshot.ships.find((s) => s.id === this.#shipId) ?? snapshot.ships[0];
+    if (ship) this.#syncSections(ship);
     const groupLines = formatGroupLines(snapshot);
     if (!ship) {
       const emptyText =
@@ -604,6 +728,7 @@ export class DestroyerSandboxPanel implements Disposable {
       `Integrity ${integrityPct}% · hits ${ship.hitCount}/${ship.maxHits} · ${ship.damageState} (${phase})`,
       `Pos / Sub (${Math.round(ship.positionM.x)}, ${Math.round(ship.positionM.z)}) m · ${Math.round(rangeM)} m @ ${bearingDeg.toFixed(0)}°`,
       routeLine,
+      ...formatStructureLines(ship),
       `Transitions (${history.length} total):`,
       ...historyLines,
     ].join('\n');
@@ -616,6 +741,24 @@ export class DestroyerSandboxPanel implements Disposable {
 
   dispose(): void {
     this.#bag.dispose();
+  }
+
+  /** Fills the section selector from the selected ship's class layout (on class change only). */
+  #syncSections(ship: NavalShipState): void {
+    const layout = getVesselClassConfig(ship.shipClass).structure;
+    const key = layout ? ship.shipClass : '';
+    if (key === this.#sectionKey) return;
+    this.#sectionKey = key;
+    const keep = this.#sectionSelect.value;
+    this.#sectionSelect.replaceChildren();
+    layout?.sections.forEach((sec, i) => {
+      const opt = document.createElement('option');
+      opt.value = String(i);
+      opt.textContent = `${i} · ${sec.id} (${sec.zMinM.toFixed(0)}..${sec.zMaxM.toFixed(0)} m)`;
+      this.#sectionSelect.append(opt);
+    });
+    this.#sectionSelect.disabled = !layout;
+    if (keep && layout && Number(keep) < layout.sections.length) this.#sectionSelect.value = keep;
   }
 
   #syncVesselList(ships: readonly NavalShipState[]): void {
@@ -729,4 +872,44 @@ function parseWaypoints(text: string): VesselWaypoint[] {
     }
   }
   return out;
+}
+
+const pct = (v: number): string => `${Math.round(v * 100)}`.padStart(3);
+
+/** Per-section structural readout for the dev overlay (empty for classes without sections). */
+export function formatStructureLines(ship: NavalShipState): string[] {
+  const layout = getVesselClassConfig(ship.shipClass).structure;
+  const st = ship.structure;
+  if (!layout || !st) return [];
+  const m = deriveStructuralMetrics(layout, st);
+  const lines = [
+    `Structure buoy ${pct(m.buoyancyMargin)}% · hull ${pct(m.hullIntegrity)}% · trim ${m.trimDeg.toFixed(1)}° · list ${m.listDeg.toFixed(1)}° · loss ${m.lossCause}`,
+    `Systems   prop ${pct(m.propulsion)}% · steer ${pct(m.steering)}% · guns ${pct(m.gunnery)}% · asw ${pct(m.asw)}% · cmd ${pct(m.command)}%${m.immobilized ? ' · IMMOBILIZED' : ''}${m.withdrawing ? ' · WITHDRAWING' : ''}`,
+  ];
+  for (let i = layout.sections.length - 1; i >= 0; i--) {
+    const lay = layout.sections[i]!;
+    const sec = st.sections[i];
+    if (!sec) continue;
+    const lost = lay.components
+      .map((c, k) => {
+        const status = componentStatus(sec.components[k] ?? 1);
+        return status === 'ok' ? '' : `${c.id}:${status === 'destroyed' ? 'X' : '~'}`;
+      })
+      .filter((x) => x !== '')
+      .join(' ');
+    lines.push(
+      `  ${lay.id.padEnd(11)} int ${pct(sec.integrity)} flood ${pct(sec.flooding)}${sec.floodRate > 0.0005 ? '↑' : ' '} fire ${pct(sec.fire)} brch ${sec.breaches}${lost ? ` · ${lost}` : ''}`,
+    );
+    if (i > 0) {
+      const j = i - 1;
+      const broken = st.brokenJoint === j;
+      lines.push(
+        `  ── joint ${j} @ ${jointZ(layout, j).toFixed(1)} m · girder ${broken ? 'BROKEN' : `${pct(st.joints[j] ?? 1)}%`}`,
+      );
+    }
+  }
+  lines.push(
+    `Outcomes  ${st.outcomes.length > 0 ? st.outcomes.join(', ') : 'none'} · hits ${st.hits}`,
+  );
+  return lines;
 }

@@ -96,6 +96,8 @@ export interface NavalEntityView {
   setPreviewDamage(damage: PreviewDamage): void;
   setTimeScale(scale: number): void;
   resetPresentation(): void;
+  /** Dev inspection: markers at the funnel smoke emitters (views without funnels ignore it). */
+  setDebugMarkers?(visible: boolean): void;
   dispose(): void;
 }
 

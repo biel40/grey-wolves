@@ -106,7 +106,7 @@ export const DEFAULT_MENU_SCENE_CONFIG: MenuSceneConfig = Object.freeze({
   gateFovRad: 0.48,
   rightShiftFraction: 0.26,
   revealDurationS: 2.35,
-  departDurationS: 3.0,
+  departDurationS: 5.9,
   patrolSpeedMps: 3.8,
   trimDepthM: 4.74,
   periscopeExtension: 0.52,

@@ -73,6 +73,8 @@ export interface VesselFsmConfig {
   readonly encounterStandoffM: number;
   /** Distance to the patrol resumption waypoint that completes `RETURNING_TO_PATROL`, m. */
   readonly returnArrivalRadiusM: number;
+  /** A withdrawing (badly damaged) ship steers away from threat intel at most this old, s. */
+  readonly withdrawMemoryS: number;
 
   /** Speed multipliers relative to class `cruiseSpeedMps` (clamped to `maxSpeedMps`). */
   readonly suspiciousSpeedFactor: number;
@@ -118,6 +120,7 @@ export const DEFAULT_VESSEL_FSM_CONFIG: VesselFsmConfig = Object.freeze({
   searchMaxLegs: 6,
   encounterStandoffM: 420,
   returnArrivalRadiusM: 65,
+  withdrawMemoryS: 180,
   suspiciousSpeedFactor: 0.96,
   alertSpeedFactor: 1.25,
   encounterSpeedFactor: 1.5,
@@ -169,6 +172,10 @@ export interface VesselFsmStepInput {
   readonly damageState: ShipDamageState;
   readonly integrity: number;
   readonly disabledIntegrityThreshold: number;
+  /** Structural damage left the ship dead in the water (forces `DISABLED`). */
+  readonly immobilized?: boolean;
+  /** Structural damage made the crew break off: no escalation, tactical states stand down. */
+  readonly withdrawing?: boolean;
   readonly hasPatrolRoute: boolean;
   readonly patrolCompleted: boolean;
   readonly searchCompleted: boolean;
@@ -257,6 +264,7 @@ export function resolveDamageOverrideState(
   integrity: number,
   disabledThreshold: number,
   currentState: VesselAiState,
+  immobilized = false,
 ): { readonly state: VesselAiState; readonly reason: VesselTransitionReason } | null {
   if (damageState === 'sunk' || currentState === 'DESTROYED') {
     return currentState === 'DESTROYED' ? null : { state: 'DESTROYED', reason: 'vesselDestroyed' };
@@ -264,7 +272,7 @@ export function resolveDamageOverrideState(
   if (damageState === 'heavilyDamaged' || integrity <= 0 || currentState === 'SINKING') {
     return currentState === 'SINKING' ? null : { state: 'SINKING', reason: 'damageSinking' };
   }
-  if (disabledThreshold > 0 && integrity <= disabledThreshold) {
+  if (immobilized || (disabledThreshold > 0 && integrity <= disabledThreshold)) {
     return currentState === 'DISABLED' ? null : { state: 'DISABLED', reason: 'damageDisabled' };
   }
   return null;
@@ -347,6 +355,7 @@ export function stepVesselFsm(input: VesselFsmStepInput): VesselFsmStepOutput {
     input.integrity,
     input.disabledIntegrityThreshold,
     from,
+    input.immobilized ?? false,
   );
 
   const canEngageNow =
@@ -360,6 +369,18 @@ export function stepVesselFsm(input: VesselFsmStepInput): VesselFsmStepOutput {
   } else if (from === 'DISABLED' || from === 'SINKING' || from === 'DESTROYED') {
     // Terminal / incapacitated states ignore tactical events until repaired/respawned.
     targetState = from;
+  } else if (input.withdrawing) {
+    // A badly damaged crew breaks off the action and never escalates again.
+    if (
+      from === 'SUSPICIOUS' ||
+      from === 'INVESTIGATING' ||
+      from === 'ENGAGING' ||
+      from === 'SEARCHING'
+    ) {
+      targetState = input.hasPatrolRoute ? 'RETURNING_TO_PATROL' : 'IDLE';
+      reason = 'damageWithdraw';
+      triggerKind = undefined;
+    }
   } else if (
     hasAllClear &&
     (from === 'SUSPICIOUS' ||

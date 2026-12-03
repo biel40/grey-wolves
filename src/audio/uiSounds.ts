@@ -55,8 +55,11 @@ export class UiSounds implements Disposable {
           this.#tick(ctx, out, now, 4200, 0.01, 0.3);
           break;
         case 'lever':
-          this.#thump(ctx, out, now, 95, 0.09, 0.45);
-          this.#tick(ctx, out, now + 0.04, 900, 0.03, 0.35);
+          this.#thump(ctx, out, now, 92, 0.09, 0.42);
+          this.#tick(ctx, out, now + 0.032, 980, 0.028, 0.36);
+          // Subtle metallic Maschinentelegraf detent chime
+          this.#chime(ctx, out, now + 0.036, 1240, 0.16, 0.14);
+          this.#chime(ctx, out, now + 0.038, 2510, 0.09, 0.06);
           break;
       }
       setTimeout(() => out.disconnect(), 400);
@@ -118,6 +121,25 @@ export class UiSounds implements Disposable {
     osc.type = 'sine';
     osc.frequency.setValueAtTime(freq * 1.6, at);
     osc.frequency.exponentialRampToValueAtTime(freq, at + length);
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(level, at);
+    env.gain.exponentialRampToValueAtTime(0.0001, at + length);
+    osc.connect(env).connect(out);
+    osc.start(at);
+    osc.stop(at + length + 0.01);
+  }
+
+  #chime(
+    ctx: AudioContext,
+    out: AudioNode,
+    at: number,
+    freq: number,
+    length: number,
+    level: number,
+  ): void {
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, at);
     const env = ctx.createGain();
     env.gain.setValueAtTime(level, at);
     env.gain.exponentialRampToValueAtTime(0.0001, at + length);

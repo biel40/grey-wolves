@@ -10,6 +10,8 @@ export interface UiPreferences {
   readonly logCollapsed: boolean;
   /** Show contextual keyboard shortcut hints along the bottom of the HUD. */
   readonly showHints: boolean;
+  /** Show a subtle external marker locating the submarine below 30 m depth. */
+  readonly submarinePositionIndicator: boolean;
 }
 
 export const UI_STORAGE_KEY = 'grey-wolves.ui.v1';
@@ -20,6 +22,7 @@ export const DEFAULT_UI_PREFERENCES: UiPreferences = Object.freeze({
   logOpacity: 0.88,
   logCollapsed: false,
   showHints: true,
+  submarinePositionIndicator: true,
 });
 
 function clamp(value: unknown, min: number, max: number, fallback: number): number {
@@ -40,6 +43,10 @@ export function readUiPreferences(storage: Storage | null): UiPreferences {
       logOpacity: clamp(raw?.logOpacity, 0.3, 1, d.logOpacity),
       logCollapsed: typeof raw?.logCollapsed === 'boolean' ? raw.logCollapsed : d.logCollapsed,
       showHints: typeof raw?.showHints === 'boolean' ? raw.showHints : d.showHints,
+      submarinePositionIndicator:
+        typeof raw?.submarinePositionIndicator === 'boolean'
+          ? raw.submarinePositionIndicator
+          : d.submarinePositionIndicator,
     };
   } catch {
     return DEFAULT_UI_PREFERENCES;
@@ -82,6 +89,10 @@ export class UiPreferenceStore {
           : d.logOpacity,
       logCollapsed: patch.logCollapsed !== undefined ? Boolean(patch.logCollapsed) : d.logCollapsed,
       showHints: patch.showHints !== undefined ? Boolean(patch.showHints) : d.showHints,
+      submarinePositionIndicator:
+        patch.submarinePositionIndicator !== undefined
+          ? Boolean(patch.submarinePositionIndicator)
+          : d.submarinePositionIndicator,
     };
     this.#value = next;
     if (options?.persist ?? true) {

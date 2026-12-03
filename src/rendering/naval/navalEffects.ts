@@ -107,7 +107,9 @@ export interface ExplosionOptions {
   readonly deep?: boolean;
 }
 
-const MAX_DAMAGE_POINTS = 3;
+const MAX_DAMAGE_POINTS = 6;
+/** Funnels per ship emitter (queue index packs ship * MAX_FUNNELS + funnel into one byte). */
+export const MAX_FUNNELS = 4;
 const PARTICLE_STEP_S = 1 / 60;
 const SOUND_QUEUE = 32;
 const QUEUE_SLOTS = 96;
@@ -120,6 +122,7 @@ const K_SHIP = 2;
 const K_STEAM = 3;
 const K_PLUNGE = 4;
 const K_BURST = 5;
+const K_FUNNEL = 6;
 const MAX_BURSTS = 12;
 
 export type StructuralBurstKind = 'crack' | 'snap' | 'boilerSteam';
@@ -249,6 +252,23 @@ export class ShipEffectsEmitter {
   plunges = 0;
   readonly points = new Float32Array(MAX_DAMAGE_POINTS * 3);
   pointCount = 0;
+  /** Per-point intensity multiplier in [0, 1] (section fire level; 1 for impact points). */
+  readonly pointLevel = new Float32Array(MAX_DAMAGE_POINTS).fill(1);
+  /** Which body a point rides on: 0 = `world`, 1 = `worldB` (detached half after a break). */
+  readonly pointBody = new Uint8Array(MAX_DAMAGE_POINTS);
+  /** World matrix of the second hull body once the ship has broken in two. */
+  readonly worldB = new Matrix();
+  /** Funnel mouths (model space), their body, exhaust level and soot (0 haze -> 1 black). */
+  readonly funnels = new Float32Array(MAX_FUNNELS * 3);
+  readonly funnelBody = new Uint8Array(MAX_FUNNELS);
+  readonly funnelExhaust = new Float32Array(MAX_FUNNELS);
+  readonly funnelSoot = new Float32Array(MAX_FUNNELS);
+  funnelCount = 0;
+  /** Funnel mouth radius, metres (puffs scatter over part of it). */
+  funnelRadiusM = 1;
+  /** Ship velocity in world space, m/s (exhaust inherits part of it). */
+  velX = 0;
+  velZ = 0;
 
   // Owned by NavalEffects.
   active = true;
@@ -263,20 +283,50 @@ export class ShipEffectsEmitter {
   seenPlunges = 0;
   steamPoint = 0;
   foamSlot = -1;
+  readonly funnelCarry = new Float32Array(MAX_FUNNELS);
+  readonly funnelWorld = new Float32Array(MAX_FUNNELS * 3);
+  readonly funnelAbove = new Uint8Array(MAX_FUNNELS);
   #nextPoint = 0;
 
   constructor(profile: ShipClassProfile) {
     this.profile = profile;
   }
 
-  /** Adds a fire/smoke source (model space); the oldest of three is replaced. */
-  addDamagePoint(localX: number, localY: number, localZ: number): void {
+  /** Adds a fire/smoke source (model space); the oldest one is replaced when full. */
+  addDamagePoint(localX: number, localY: number, localZ: number, level = 1, body = 0): void {
     const i = this.#nextPoint % MAX_DAMAGE_POINTS;
     this.#nextPoint++;
     this.points[i * 3] = localX;
     this.points[i * 3 + 1] = localY;
     this.points[i * 3 + 2] = localZ;
+    this.pointLevel[i] = clamp(level, 0, 1);
+    this.pointBody[i] = body;
     this.pointCount = Math.min(MAX_DAMAGE_POINTS, this.pointCount + 1);
+  }
+
+  /**
+   * Restarts the point list for a view that rebuilds its sources every frame in a stable
+   * order (section fires): indices keep their above/burning history.
+   */
+  beginPoints(): void {
+    this.pointCount = 0;
+    this.#nextPoint = 0;
+  }
+
+  /** Sets the funnel mouths (model space) and their mouth radius. */
+  setFunnels(mouths: readonly (readonly [number, number, number])[], radiusM: number): void {
+    const n = Math.min(MAX_FUNNELS, mouths.length);
+    for (let i = 0; i < n; i++) {
+      const m = mouths[i]!;
+      this.funnels[i * 3] = m[0];
+      this.funnels[i * 3 + 1] = m[1];
+      this.funnels[i * 3 + 2] = m[2];
+      this.funnelBody[i] = 0;
+      this.funnelExhaust[i] = 0;
+      this.funnelSoot[i] = 0;
+    }
+    this.funnelCount = n;
+    this.funnelRadiusM = Math.max(0.2, radiusM);
   }
 
   /** Forgets damage points and counters (dev reset of a vessel). */
@@ -288,6 +338,12 @@ export class ShipEffectsEmitter {
     this.smokeCarry = this.fireCarry = this.bubbleCarry = 0;
     this.above.fill(0);
     this.burning.fill(0);
+    this.pointLevel.fill(1);
+    this.pointBody.fill(0);
+    this.funnelCarry.fill(0);
+    this.funnelSoot.fill(0);
+    this.funnelBody.fill(0);
+    this.worldB.copyFrom(this.world);
   }
 }
 
@@ -315,6 +371,7 @@ export class NavalEffects implements Disposable {
   readonly #fire: ParticleSystem;
   readonly #bubbles: ParticleSystem;
   readonly #debris: ParticleSystem;
+  readonly #funnelSmoke: ParticleSystem;
   readonly #queues = new Map<ParticleSystem, SpawnQueue>();
   readonly ambience: NavalAmbience = {
     fire: 0,
@@ -355,6 +412,7 @@ export class NavalEffects implements Disposable {
   readonly #mistTint = [new Color4(), new Color4(), new Color4(), new Color4()];
   readonly #smokeTint = [new Color4(), new Color4(), new Color4(), new Color4()];
   readonly #oilTint = [new Color4(), new Color4(), new Color4(), new Color4()];
+  readonly #funnelTint = [new Color4(), new Color4(), new Color4(), new Color4()];
   readonly #bubbleTint = [new Color4(), new Color4(), new Color4()];
   readonly #debrisTint = [new Color4(), new Color4(), new Color4()];
   #soundCount = 0;
@@ -429,6 +487,23 @@ export class NavalEffects implements Disposable {
       this.#fade(system, tint, [0, 0.07, 0.45, 1], [0, 0.82, 0.55, 0]);
       system.startPositionFunction = this.#spawnSmoke;
     }
+
+    // Normal steaming exhaust: thin, light haze that billows out of the funnel mouths.
+    this.#funnelSmoke = this.#system(
+      scene,
+      'navalFunnelSmoke',
+      cfg.capacity.funnelSmoke,
+      cloud,
+      64,
+    );
+    this.#funnelSmoke.gravity.set(0, -0.12, 0);
+    this.#funnelSmoke.minAngularSpeed = -0.2;
+    this.#funnelSmoke.maxAngularSpeed = 0.2;
+    this.#funnelSmoke.addSizeGradient(0, 0.55, 0.75);
+    this.#funnelSmoke.addSizeGradient(0.2, 1.3, 1.7);
+    this.#funnelSmoke.addSizeGradient(1, 3.6, 4.8);
+    this.#fade(this.#funnelSmoke, this.#funnelTint, [0, 0.05, 0.4, 1], [0, 0.46, 0.3, 0]);
+    this.#funnelSmoke.startPositionFunction = this.#spawnSmoke;
 
     this.#fire = this.#system(scene, 'navalFire', cfg.capacity.fire, flame, 64);
     this.#fire.blendMode = ParticleSystem.BLENDMODE_ADD;
@@ -556,6 +631,12 @@ export class NavalEffects implements Disposable {
       [0.16 * tone * warm, 0.15 * tone, 0.14 * tone],
       [0.36 * tone * warm, 0.35 * tone, 0.34 * tone],
       [0.46 * tone * warm, 0.46 * tone, 0.46 * tone],
+    ]);
+    setGradientColors(this.#funnelTint, [
+      [0.42 * tone * warm, 0.4 * tone, 0.37 * tone],
+      [0.4 * tone * warm, 0.38 * tone, 0.36 * tone],
+      [0.52 * tone * warm, 0.51 * tone, 0.5 * tone],
+      [0.62 * tone * warm, 0.62 * tone, 0.62 * tone],
     ]);
     setGradientColors(this.#oilTint, [
       [0.04 * tone, 0.035 * tone, 0.03 * tone],
@@ -944,12 +1025,13 @@ export class NavalEffects implements Disposable {
 
       // Damage points: smoke and fire only above water; a burning point going under steams.
       e.aboveCount = 0;
+      let aboveLevel = 0;
       for (let k = 0; k < e.pointCount; k++) {
         Vector3.TransformCoordinatesFromFloatsToRef(
           e.points[k * 3] ?? 0,
           e.points[k * 3 + 1] ?? 0,
           e.points[k * 3 + 2] ?? 0,
-          e.world,
+          e.pointBody[k] === 1 ? e.worldB : e.world,
           this.#tmp,
         );
         e.worldPoints[k * 3] = this.#tmp.x;
@@ -962,13 +1044,17 @@ export class NavalEffects implements Disposable {
           if (this.#layers.mist) this.#queue(this.#mist).push(K_STEAM, s, 10 * this.#quality + 2);
           this.#cue('steam', this.#tmp.x, surface, this.#tmp.z, 0.8);
         }
-        e.above[k] = above;
-        e.burning[k] = above && e.fire > 0.2 ? 1 : 0;
-        if (above) e.aboveCount++;
+        const level = e.pointLevel[k] ?? 1;
+        e.above[k] = above && level > 0.04 ? 1 : 0;
+        e.burning[k] = above && e.fire * level > 0.2 ? 1 : 0;
+        if (e.above[k] === 1) {
+          e.aboveCount++;
+          aboveLevel += level;
+        }
       }
       if (e.aboveCount > 0) {
-        e.smokeCarry += p.smoke.rate * e.smoke * e.aboveCount * q * dtS;
-        e.fireCarry += p.smoke.fireRate * e.fire * e.aboveCount * q * dtS;
+        e.smokeCarry += p.smoke.rate * e.smoke * aboveLevel * q * dtS;
+        e.fireCarry += p.smoke.fireRate * e.fire * aboveLevel * q * dtS;
         const smokeN = Math.floor(e.smokeCarry);
         const fireN = Math.floor(e.fireCarry);
         e.smokeCarry -= smokeN;
@@ -980,6 +1066,8 @@ export class NavalEffects implements Disposable {
       } else {
         e.smokeCarry = e.fireCarry = 0;
       }
+
+      if (s < 64) this.#emitFunnels(e, s, q, dtS);
 
       if (e.aboveCount > 0 && e.fire > amb.fire) {
         amb.fire = e.fire;
@@ -1031,6 +1119,42 @@ export class NavalEffects implements Disposable {
           this.#releaseFoam(e.foamSlot);
           e.foamSlot = -1;
         }
+      }
+    }
+  }
+
+  /** Funnel exhaust: haze from every mouth above water; damaged funnels belch dark smoke. */
+  #emitFunnels(e: ShipEffectsEmitter, s: number, q: number, dtS: number): void {
+    const f = this.#cfg.funnel;
+    for (let i = 0; i < e.funnelCount; i++) {
+      Vector3.TransformCoordinatesFromFloatsToRef(
+        e.funnels[i * 3] ?? 0,
+        e.funnels[i * 3 + 1] ?? 0,
+        e.funnels[i * 3 + 2] ?? 0,
+        e.funnelBody[i] === 1 ? e.worldB : e.world,
+        this.#tmp,
+      );
+      e.funnelWorld[i * 3] = this.#tmp.x;
+      e.funnelWorld[i * 3 + 1] = this.#tmp.y;
+      e.funnelWorld[i * 3 + 2] = this.#tmp.z;
+      const surface = sampleWaveHeight(this.#tmp.x, this.#tmp.z, this.#timeS, this.#waves);
+      const above = this.#tmp.y > surface + 0.3;
+      e.funnelAbove[i] = above ? 1 : 0;
+      const exhaust = e.funnelExhaust[i] ?? 0;
+      if (!above || exhaust <= 0.01) {
+        e.funnelCarry[i] = 0;
+        continue;
+      }
+      const carry = (e.funnelCarry[i] ?? 0) + f.rate * exhaust * q * dtS;
+      const n = Math.floor(carry);
+      e.funnelCarry[i] = carry - n;
+      if (n <= 0 || !this.#layers.smoke) continue;
+      const soot = e.funnelSoot[i] ?? 0;
+      const dark = Math.round(n * soot);
+      const slot = s * MAX_FUNNELS + i;
+      if (n - dark > 0) this.#queue(this.#funnelSmoke).push(K_FUNNEL, slot, n - dark);
+      if (dark > 0) {
+        this.#queue(e.profile.smoke.oily ? this.#oilSmoke : this.#smoke).push(K_FUNNEL, slot, dark);
       }
     }
   }
@@ -1412,12 +1536,47 @@ export class NavalEffects implements Disposable {
   };
 
   readonly #spawnSmoke = (_world: Matrix, out: Vector3, p: Particle): void => {
-    // Both smoke systems share this function; the particle knows which one emitted it.
-    const system = p.particleSystem === this.#oilSmoke ? this.#oilSmoke : this.#smoke;
+    // All smoke systems share this function; the particle knows which one emitted it.
+    const system =
+      p.particleSystem === this.#oilSmoke
+        ? this.#oilSmoke
+        : p.particleSystem === this.#funnelSmoke
+          ? this.#funnelSmoke
+          : this.#smoke;
     const queue = this.#queue(system);
     const kind = queue.next();
     const cfg = this.#cfg;
     const wind = 0.5 + Math.random() * 0.5;
+    if (kind === K_FUNNEL) {
+      const e = this.#ships[Math.floor(queue.index / MAX_FUNNELS)];
+      const i = queue.index % MAX_FUNNELS;
+      if (!e?.active || i >= e.funnelCount || e.funnelAbove[i] !== 1) {
+        kill(p, out);
+        return;
+      }
+      const f = cfg.funnel;
+      const exhaust = e.funnelExhaust[i] ?? 0;
+      const soot = e.funnelSoot[i] ?? 0;
+      // Scatter over the open mouth, slightly above the rim so puffs never start inside the cowl.
+      const r = e.funnelRadiusM * f.mouthSpread * Math.sqrt(Math.random());
+      const a = Math.random() * Math.PI * 2;
+      out.set(
+        (e.funnelWorld[i * 3] ?? 0) + Math.cos(a) * r,
+        (e.funnelWorld[i * 3 + 1] ?? 0) + 0.15 + Math.random() * 0.25,
+        (e.funnelWorld[i * 3 + 2] ?? 0) + Math.sin(a) * r,
+      );
+      const rise = f.idleRiseMps + (f.riseMps - f.idleRiseMps) * exhaust;
+      const jitter = 0.35 + 0.4 * soot;
+      p.direction.set(
+        cfg.windXMps * wind + e.velX * f.inheritVelocity + (Math.random() - 0.5) * jitter * 2,
+        rise * (0.8 + Math.random() * 0.4),
+        cfg.windZMps * wind + e.velZ * f.inheritVelocity + (Math.random() - 0.5) * jitter * 2,
+      );
+      p.lifeTime = f.lifeS[0] + (f.lifeS[1] - f.lifeS[0]) * Math.random();
+      const size = f.sizeM * (0.8 + Math.random() * 0.4) * (0.75 + 0.25 * exhaust) * (1 + soot);
+      this.#scaleParticle(system, system === this.#funnelSmoke ? size : size * 0.55);
+      return;
+    }
     if (kind === K_EXPLOSION) {
       const ex = this.#explosions[queue.index];
       if (!ex) {

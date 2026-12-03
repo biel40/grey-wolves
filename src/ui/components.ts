@@ -117,15 +117,113 @@ export function pointerAngleDeg(element: Element, clientX: number, clientY: numb
   return (deg + 360) % 360;
 }
 
-/** Shared SVG gradients (brass bezel) referenced by every dial; mounted once per HUD. */
+/** Shared SVG material gradients (blued steel, aged brass, ivory face, glass) mounted once per HUD. */
 export function sharedDefs(): SVGSVGElement {
   const root = svg('svg', { width: 0, height: 0, 'aria-hidden': 'true', focusable: 'false' });
   root.style.position = 'absolute';
   const defs = svg('defs', {}, root);
-  const brass = svg('linearGradient', { id: 'gw-brass', x1: 0, y1: 0, x2: 1, y2: 1 }, defs);
-  svg('stop', { offset: '0', 'stop-color': '#d2b97f' }, brass);
-  svg('stop', { offset: '0.45', 'stop-color': '#a18a57' }, brass);
-  svg('stop', { offset: '1', 'stop-color': '#5e4f2f' }, brass);
+
+  const addLinear = (
+    id: string,
+    coords: readonly [number, number, number, number],
+    stops: ReadonlyArray<readonly [string, string, number?]>,
+  ): void => {
+    const grad = svg(
+      'linearGradient',
+      { id, x1: coords[0], y1: coords[1], x2: coords[2], y2: coords[3] },
+      defs,
+    );
+    for (const [offset, color, opacity] of stops) {
+      const stop = svg('stop', { offset }, grad);
+      stop.style.stopColor = color;
+      if (opacity !== undefined) stop.style.stopOpacity = String(opacity);
+    }
+  };
+
+  const addRadial = (
+    id: string,
+    attrs: Readonly<Record<string, string | number>>,
+    stops: ReadonlyArray<readonly [string, string, number?]>,
+  ): void => {
+    const grad = svg('radialGradient', { id, ...attrs }, defs);
+    for (const [offset, color, opacity] of stops) {
+      const stop = svg('stop', { offset }, grad);
+      stop.style.stopColor = color;
+      if (opacity !== undefined) stop.style.stopOpacity = String(opacity);
+    }
+  };
+
+  // Aged brass (markers, retaining cap, fine hardware)
+  addLinear(
+    'gw-brass',
+    [0, 0, 1, 1],
+    [
+      ['0', 'var(--inst-brass-hi, #cbb279)'],
+      ['0.48', 'var(--inst-brass-mid, #967e4c)'],
+      ['1', 'var(--inst-brass-lo, #554629)'],
+    ],
+  );
+
+  // Outer blued-steel / gunmetal housing bezel
+  addLinear(
+    'gw-bezel-outer',
+    [0.14, 0.08, 0.86, 0.92],
+    [
+      ['0', 'var(--inst-bezel-hi, #565d58)'],
+      ['0.35', 'var(--inst-bezel-mid, #2c312e)'],
+      ['0.72', 'var(--inst-bezel-lo, #161a18)'],
+      ['1', 'var(--inst-bezel-edge, #343a36)'],
+    ],
+  );
+
+  // Recessed inner chamfer ring (lit from bottom-right to read as deeply inset)
+  addLinear(
+    'gw-bezel-inner',
+    [0.18, 0.14, 0.82, 0.86],
+    [
+      ['0', '#090b0a'],
+      ['0.45', '#171b19'],
+      ['0.82', 'var(--inst-bezel-mid, #2e3430)'],
+      ['1', 'var(--inst-bezel-hi, #4e5550)'],
+    ],
+  );
+
+  // Warm aged ivory dial face with subtle off-centre studio lighting & perimeter darkening
+  addRadial('gw-face', { cx: '44%', cy: '38%', r: '62%', fx: '40%', fy: '34%' }, [
+    ['0', 'var(--inst-face-hi, #dfd4b4)'],
+    ['0.58', 'var(--inst-face-mid, #d0c39d)'],
+    ['0.86', 'var(--inst-face-lo, #b3a47d)'],
+    ['1', 'var(--inst-face-rim, #8a7c5b)'],
+  ]);
+
+  // Deep bezel-to-face contact shadow (recessed dial under thick glass)
+  addRadial('gw-face-shadow', { cx: '50%', cy: '50%', r: '50%' }, [
+    ['0.76', '#000000', 0],
+    ['0.90', '#000000', 0.16],
+    ['0.97', '#000000', 0.42],
+    ['1', '#000000', 0.62],
+  ]);
+
+  // Static subtle diagonal glass reflection (never animated)
+  addLinear(
+    'gw-glass',
+    [0.12, 0.06, 0.78, 0.88],
+    [
+      ['0', 'var(--inst-glass-hi, #ffffff)', 0.14],
+      ['0.28', 'var(--inst-glass-hi, #ffffff)', 0.05],
+      ['0.46', 'var(--inst-glass-hi, #ffffff)', 0],
+      ['0.82', '#000000', 0],
+      ['1', '#000000', 0.12],
+    ],
+  );
+
+  // Blued-steel pivot hub cap
+  addRadial('gw-hub', { cx: '36%', cy: '32%', r: '68%' }, [
+    ['0', 'var(--inst-hub-hi, #8a836e)'],
+    ['0.45', 'var(--inst-hub-mid, #3c3a32)'],
+    ['1', '#141513'],
+  ]);
+
   return root;
 }
 

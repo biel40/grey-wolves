@@ -89,6 +89,11 @@ superseded context in [changes](changes/), not here.
   the browser language; the player picks another in Options. Own typed catalogs (`src/i18n/`) instead
   of an i18n library: no new dependency, missing keys fail `typecheck`. Languages switch on the title
   screen only, because a patrol is rebuilt on start anyway. Dev panels stay in English.
+- **Sectional ship damage, prepared fracture geometry.** Classes with a `structure` layout take
+  damage per section (no single hit-point bar); the hull breaks only when a girder joint fails.
+  The view clips its prepared LODs once at the failed joint (cached per joint) instead of runtime
+  CSG, and sinks each body from its sections' flooding instead of a canned variant. Other classes
+  keep `integrity` + `SinkingController` until they get a layout.
 - **Docs and code in English (owner).** Matches the codebase and costs fewer tokens; the brief PDF
   stays in Spanish.
 - **No Git yet.** The folder is not a repository; creating one or any remote is the owner's call.

@@ -1,6 +1,7 @@
 import { getSeabedDepthAt, type BathymetryConfig } from './bathymetry.ts';
 import { DEG_TO_RAD, clamp } from './math.ts';
 import { DEFAULT_DEPTH_CHARGE_CONFIG, type DepthChargeConfig } from './navalAiConfig.ts';
+import { structuralWeaponLost } from './shipStructure.ts';
 import { TARGET_SUBMARINE_ENTITY_ID, type WeaponFireBlockReason } from './targetingSystem.ts';
 import type { NavalShipState, SubmarineState, Vec2 } from './types.ts';
 import { getVesselClassConfig, type DepthChargeLayout } from './vesselClasses.ts';
@@ -224,7 +225,7 @@ export function stepDepthCharges(
       continue;
     }
 
-    if (!shipOperational(ship)) {
+    if (!shipOperational(ship) || structuralWeaponLost(ship, layout.chuteLocalZ, 'asw')) {
       nextRacks.push(
         Object.freeze({
           ...rack,

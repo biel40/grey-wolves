@@ -15,6 +15,7 @@ const WATERLINE_FEATHER_M = 0.04;
 const fragmentDefinitions = /* glsl */ `
 uniform float uTime;
 uniform vec2 uFocusPos;
+uniform vec4 uOceanGrid;
 uniform vec4 uWaveDirAmp[${WAVE_COUNT}];
 uniform vec4 uWaveFreq[${WAVE_COUNT}];
 uniform float uDetailLevel;
@@ -65,6 +66,7 @@ export class ScorchWaterline extends MaterialPluginBase {
       externalUniforms: [
         'uTime',
         'uFocusPos',
+        'uOceanGrid',
         'uWaveDirAmp',
         'uWaveFreq',
         'uDetailLevel',

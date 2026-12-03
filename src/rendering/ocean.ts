@@ -19,7 +19,13 @@ import {
   type OceanOpticalOverrides,
 } from './oceanOptics.ts';
 import { OCEAN_OPTICS_GLSL, OCEAN_OPTICS_UNIFORM_NAMES } from './oceanOpticsGlsl.ts';
-import { OCEAN_BLAST_GLSL, OCEAN_WAVE_GLSL } from './oceanWaveGlsl.ts';
+import {
+  computeOceanGridLayout,
+  oceanGridAxisOffsetM,
+  OCEAN_WAVE_LOD,
+  type OceanGridLayout,
+} from './oceanGrid.ts';
+import { OCEAN_BLAST_GLSL, OCEAN_RESIDUAL_WAVE_GLSL, OCEAN_WAVE_GLSL } from './oceanWaveGlsl.ts';
 import { generateTileableHeightField, heightFieldToNormalMap } from './proceduralTextures.ts';
 import type { QualityProfile } from './quality.ts';
 import { OceanOpticsUniforms } from './underwaterOpticsPlugin.ts';
@@ -70,9 +76,13 @@ uniform vec4 uNavalA[${NAVAL_PATCHES}];
 uniform vec4 uNavalB[${NAVAL_PATCHES}];
 uniform vec4 uNavalD[${NAVAL_PATCHES}];
 
+uniform vec4 uOceanGrid;
+
 varying vec3 vWorldPos;
 varying vec3 vNormal;
 varying float vCrest;
+varying vec2 vRestXZ;
+varying float vCellSize;
 
 ${OCEAN_WAVE_GLSL}
 ${OCEAN_BLAST_GLSL}
@@ -80,9 +90,11 @@ ${OCEAN_BLAST_GLSL}
 void main(void) {
   vec4 wp = world * vec4(position, 1.0);
 
-  // World-space distance from focus point so snapping never shifts attenuation.
-  float radialDist = length(wp.xz - uFocusPos);
-  float globalAtten = oceanWaveGlobalFade(radialDist);
+  // Local grid spacing from the continuous (unsnapped) focus: each wave keeps only the height
+  // this spacing can sample, so re-centring the grid never makes the surface swim or alias.
+  float cellSize = oceanGridCellSize(wp.xz - uFocusPos);
+  vRestXZ = wp.xz;
+  vCellSize = cellSize;
 
   vec3 displacement = vec3(0.0);
   float maxAmp = 0.0;
@@ -93,7 +105,7 @@ void main(void) {
 
   for (int i = 0; i < ${WAVE_COUNT}; i++) {
     OceanWaveSample wave = sampleOceanWave(
-      uWaveDirAmp[i], uWaveFreq[i], wp.xz, radialDist, globalAtten
+      uWaveDirAmp[i], uWaveFreq[i], wp.xz, cellSize
     );
     displacement += wave.displacement;
     maxAmp += wave.fadedAmplitude;
@@ -120,7 +132,7 @@ void main(void) {
   vNormal = normalize(cross(tangent, binormal));
   float normH = maxAmp > 0.001 ? (wp.y / maxAmp + 1.0) * 0.5 : 0.5;
   float slopeSteep = clamp(1.0 - vNormal.y, 0.0, 1.0);
-  vCrest = clamp((normH - 0.55) / 0.45 + slopeSteep * 1.4 + blast.crest, 0.0, 1.0) * globalAtten;
+  vCrest = clamp((normH - 0.55) / 0.45 + slopeSteep * 1.4 + blast.crest, 0.0, 1.0);
 
   gl_Position = viewProjection * wp;
 }
@@ -157,12 +169,21 @@ uniform vec4 uNavalD[${NAVAL_PATCHES}];
 // Explosion flash lighting the sea: (x, y, z, intensity).
 uniform vec4 uNavalFlash;
 uniform vec3 uFlashColor;
+uniform vec4 uOceanGrid;
+uniform vec4 uWaveDirAmp[${WAVE_COUNT}];
+uniform vec4 uWaveFreq[${WAVE_COUNT}];
+// Vertical angle (rad) one screen pixel spans: footprint = distance * uPixelAngle.
+uniform float uPixelAngle;
 
 ${OCEAN_OPTICS_GLSL}
+${OCEAN_WAVE_GLSL}
+${OCEAN_RESIDUAL_WAVE_GLSL}
 
 varying vec3 vWorldPos;
 varying vec3 vNormal;
 varying float vCrest;
+varying vec2 vRestXZ;
+varying float vCellSize;
 
 vec2 rot2(vec2 p, float ca, float sa) {
   return vec2(ca * p.x - sa * p.y, sa * p.x + ca * p.y);
@@ -211,8 +232,18 @@ void main(void) {
     n4 = s4.xy * 2.0 - 1.0;
   }
 
-  vec3 N = normalize(vNormal);
-  vec2 rippleSlope = (n1 * 0.20 + n2 * 0.16) * midFade + (n3 * 0.12 + n4 * 0.08) * nearFade;
+  // Waves the grid cannot displace here are shaded per pixel from the same world-anchored
+  // spectrum; the pixel footprint (stretched at grazing angles) fades them before they alias.
+  float footprint = dist * uPixelAngle * inversesqrt(max(abs(V.y), ${OCEAN_WAVE_LOD.minGrazingSin.toFixed(4)}));
+  vec2 residualSlope = oceanResidualWaveSlope(vRestXZ, vCellSize, footprint);
+  vec3 N = normalize(vec3(vNormal.x - residualSlope.x, vNormal.y, vNormal.z - residualSlope.y));
+
+  // Anti-tiling: a slow, rotated, non-harmonic macro mask trades weight between the two ripple
+  // layers so their 37 m / 14.5 m periods never line up into a visible repeat.
+  float macro = texture2D(uRippleNormal, rot2(vWorldPos.xz / 263.0, 0.454, 0.891)).a;
+  float w1 = mix(0.13, 0.27, macro);
+  float w2 = mix(0.21, 0.11, macro);
+  vec2 rippleSlope = (n1 * w1 + n2 * w2) * midFade + (n3 * 0.12 + n4 * 0.08) * nearFade;
   N = normalize(vec3(N.x + rippleSlope.x, N.y, N.z + rippleSlope.y));
 
   // Explosion irregular foam, shockwave rings, concentric capillary ripples, and falling-water
@@ -431,6 +462,8 @@ export class Ocean {
   readonly #focusPos = new Vector2();
   readonly #viewportSize = new Vector2(1280, 720);
   readonly #flash = new Vector4(0, 0, 0, 0);
+  /** (innerRadiusM, cellSizeM, linearOuterM, extraOuterM) of the live grid, see `oceanGrid.ts`. */
+  readonly #gridParams = new Vector4(0, 1, 1, 0);
   readonly #rttClearColor = new Color4(0.04, 0.09, 0.12, 1);
   readonly #refractionMeshes: AbstractMesh[] = [];
   readonly #waveDirAmp: number[];
@@ -526,6 +559,8 @@ export class Ocean {
           'uNavalD',
           'uNavalFlash',
           'uFlashColor',
+          'uOceanGrid',
+          'uPixelAngle',
           ...OCEAN_OPTICS_UNIFORM_NAMES,
         ],
         samplers: ['uRippleNormal', 'uRefractionTex'],
@@ -566,6 +601,8 @@ export class Ocean {
     this.bindNavalPatches(noPatches, noPatches, noPatches, noPatches);
     mat.setVector4('uNavalFlash', this.#flash);
     mat.setColor3('uFlashColor', new Color3(1, 0.56, 0.24));
+    mat.setVector4('uOceanGrid', this.#gridParams);
+    mat.setFloat('uPixelAngle', 0.001);
 
     this.mesh = this.#buildGrid(this.#subdivisions);
     this.applyLighting(lighting);
@@ -684,6 +721,9 @@ export class Ocean {
     const rh = Math.max(1, engine.getRenderHeight());
     this.#viewportSize.set(rw, rh);
     this.#material.setVector2('uViewportSize', this.#viewportSize);
+    // Pixel footprint follows the live camera, so periscope zoom keeps detail it can resolve.
+    const fov = this.#scene.activeCamera?.fov ?? 0.9;
+    this.#material.setFloat('uPixelAngle', (2 * Math.tan(fov * 0.5)) / rh);
 
     if (cameraPos) {
       this.#cameraPos.copyFrom(cameraPos);
@@ -706,6 +746,7 @@ export class Ocean {
   bindScorchWaterline(effect: Effect): void {
     effect.setFloat('uTime', this.#timeS);
     effect.setVector2('uFocusPos', this.#focusPos);
+    effect.setVector4('uOceanGrid', this.#gridParams);
     effect.setArray4('uWaveDirAmp', this.#waveDirAmp);
     effect.setArray4('uWaveFreq', this.#waveFreq);
 
@@ -846,37 +887,29 @@ export class Ocean {
   #buildGrid(subdivisions: number): Mesh {
     const mesh = new Mesh('ocean', this.#scene);
     const n = subdivisions + 1;
-    const halfSize = this.#options.sizeM * 0.5;
-    const inner = this.#options.innerRadiusM;
-    const outerSpan = Math.max(0, halfSize - inner);
-
     const positions = new Float32Array(n * n * 3);
     const indices = new Uint32Array(subdivisions * subdivisions * 6);
 
     const halfSubdivs = subdivisions / 2;
-    const innerSteps = Math.max(8, Math.round(halfSubdivs * 0.72));
-    const outerSteps = Math.max(1, halfSubdivs - innerSteps);
-    const cellSizeM = inner / innerSteps;
+    const layout: OceanGridLayout = computeOceanGridLayout(
+      this.#options.sizeM,
+      this.#options.innerRadiusM,
+      subdivisions,
+    );
     // Snapping by the exact inner cell size guarantees zero vertex movement in the inner zone.
-    this.#snapStepM = cellSizeM;
-
-    const linearOuter = outerSteps * cellSizeM;
-    const extraOuter = Math.max(0, outerSpan - linearOuter);
-
-    const mapAxis = (stepFromCenter: number): number => {
-      const a = Math.abs(stepFromCenter);
-      if (a <= innerSteps) {
-        return stepFromCenter * cellSizeM;
-      }
-      const u = (a - innerSteps) / outerSteps;
-      return Math.sign(stepFromCenter) * (inner + u * linearOuter + extraOuter * Math.pow(u, 3.2));
-    };
+    this.#snapStepM = layout.cellSizeM;
+    this.#gridParams.set(
+      layout.innerRadiusM,
+      layout.cellSizeM,
+      layout.linearOuterM,
+      layout.extraOuterM,
+    );
 
     let p = 0;
     for (let j = 0; j < n; j++) {
-      const z = mapAxis(j - halfSubdivs);
+      const z = oceanGridAxisOffsetM(layout, j - halfSubdivs);
       for (let i = 0; i < n; i++) {
-        positions[p++] = mapAxis(i - halfSubdivs);
+        positions[p++] = oceanGridAxisOffsetM(layout, i - halfSubdivs);
         positions[p++] = 0;
         positions[p++] = z;
       }

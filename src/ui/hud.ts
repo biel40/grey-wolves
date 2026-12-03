@@ -30,6 +30,7 @@ import {
   CompassInstrument,
   DEFAULT_DEPTH_GAUGE_ZONES,
   DepthGaugeInstrument,
+  DiveControlsBar,
   rudderDisplayUnits,
   TelegraphInstrument,
   type DepthGaugeZones,
@@ -49,6 +50,8 @@ import {
 } from './stationPanels.ts';
 import { StationNav } from './stationNav.ts';
 import { STATIONS, type StationId } from './stations.ts';
+import { isIndicatorCameraCompatible } from './submarineIndicatorModel.ts';
+import { SubmarinePositionIndicator } from './submarinePositionIndicator.ts';
 import { SubmarineStatusHud } from './submarineStatusHud.ts';
 import { TimeToolbar } from './timeToolbar.ts';
 import type { PanelIllumination, UiPreferenceStore } from './uiPreferences.ts';
@@ -117,6 +120,7 @@ export class Hud implements Disposable {
   readonly #compass: CompassInstrument;
   readonly #telegraph: TelegraphInstrument;
   readonly #depth: DepthGaugeInstrument;
+  readonly #diveControls: DiveControlsBar;
   readonly #strip: HTMLElement;
   readonly #stationLayer: HTMLElement;
   readonly #stationNav: StationNav;
@@ -126,6 +130,7 @@ export class Hud implements Disposable {
   readonly #paused: HTMLElement;
   readonly #statusHud: SubmarineStatusHud;
   readonly #timeToolbar: TimeToolbar;
+  readonly #submarineIndicator: SubmarinePositionIndicator;
   readonly #panels = new Map<string, StationPanel>();
   readonly #panelContext: PanelContext;
   #logPanel: LogPanel | null = null;
@@ -143,6 +148,7 @@ export class Hud implements Disposable {
   #lastPaused: boolean | null = null;
   #lastSpeedOrder = Number.NaN;
   #lastHeadingOrder = Number.NaN;
+  #lastRudderOrder = Number.NaN;
   #lastMagnification = -1;
   #lastBinoculars: boolean | null = null;
   #stripInsetPx = 0;
@@ -233,45 +239,33 @@ export class Hud implements Disposable {
       this.#hints.element,
     );
 
-    // Instruments
+    // Instruments console (Type VII-C navigation panel: dials row + physical dive push-buttons)
     const instruments = document.createElement('section');
     instruments.className = 'strip-instruments';
     instruments.setAttribute('aria-label', t('hud.instruments'));
+
+    const dialsRow = document.createElement('div');
+    dialsRow.className = 'instruments-row';
+
     this.#telegraph = new TelegraphInstrument(
       options.config,
-      { onEngineOrder: (i) => host.trigger(ENGINE_ORDERS[i]!.action) },
+      {
+        onEngineOrder: (i) => {
+          const order = ENGINE_ORDERS[i];
+          if (order) host.trigger(order.action);
+        },
+        onOrderSpeed: (speedMps) => host.issue({ type: 'setSpeed', speedMps }),
+      },
       signal,
     );
     this.#compass = new CompassInstrument(
-      { onOrderHeading: (deg) => host.issue({ type: 'setHeading', headingDeg: deg }) },
+      {
+        onOrderHeading: (deg) => host.issue({ type: 'setHeading', headingDeg: deg }),
+        onOrderRudder: (rudderDeg) => host.issue({ type: 'setRudder', rudderDeg }),
+      },
       signal,
+      options.config.steering.maxRudderDeg,
     );
-    const presets = document.createElement('div');
-    presets.className = 'instrument-presets';
-    const preset = (
-      label: MessageKey,
-      action: InputAction,
-      tip: MessageKey,
-      cls?: string,
-    ): HTMLButtonElement =>
-      mechButton(
-        {
-          label: t(label),
-          tip: t(tip),
-          keyHint: key(action),
-          onPress: () => host.trigger(action),
-          ...(cls ? { className: cls } : {}),
-        },
-        signal,
-      );
-    presets.append(
-      preset('preset.surface', 'orderSurface', 'order.surface'),
-      preset('preset.periscope', 'orderPeriscopeDepth', 'order.periscopeDepth'),
-      preset('preset.hold', 'orderHoldDepth', 'order.hold'),
-      preset('preset.dive', 'orderDive', 'order.dive'),
-      preset('preset.crashDive', 'crashDive', 'order.crashDive', 'mech-guarded'),
-    );
-    for (const b of presets.querySelectorAll('kbd')) b.remove();
     this.#depth = new DepthGaugeInstrument(
       options.config,
       zones,
@@ -279,10 +273,18 @@ export class Hud implements Disposable {
         onOrderDepth: (depthM) => host.issue({ type: 'setDepth', depthM }),
         onStep: (dir) => host.trigger(dir > 0 ? 'depthDown' : 'depthUp'),
       },
-      presets,
       signal,
     );
-    instruments.append(this.#telegraph.element, this.#compass.element, this.#depth.element);
+    dialsRow.append(this.#telegraph.element, this.#compass.element, this.#depth.element);
+
+    this.#diveControls = new DiveControlsBar({
+      config: options.config,
+      bindings: options.bindings,
+      onTrigger: (action) => host.trigger(action),
+      signal,
+    });
+
+    instruments.append(dialsRow, this.#diveControls.element);
     stopCameraPointerPropagation(instruments, signal);
 
     // Right column: independent time compression toolbar + compact submarine operational status HUD
@@ -334,7 +336,21 @@ export class Hud implements Disposable {
     orientation.className = 'orientation-hint paper';
     orientation.textContent = t('hud.orientation');
 
-    root.append(this.#stationLayer, this.log.element, placards, strip, restore, orientation);
+    this.#submarineIndicator = new SubmarinePositionIndicator({
+      prefs: options.prefs,
+      viewport: root,
+      signal,
+    });
+
+    root.append(
+      this.#submarineIndicator.element,
+      this.#stationLayer,
+      this.log.element,
+      placards,
+      strip,
+      restore,
+      orientation,
+    );
 
     this.#panelContext = {
       config: options.config,
@@ -456,32 +472,56 @@ export class Hud implements Disposable {
 
     if (view.station !== this.#lastStation) this.#applyStation(view.station);
 
-    // Instruments
+    // Instruments (continuous physical values drive damped needles; quantized values drive text)
+    const frameDtS = view.frameDtS ?? 0;
     const heading = headingDisplayUnits(sub.headingDeg);
     const headingOrder = headingDisplayUnits(sub.targetHeadingDeg);
-    this.#compass.update(heading, headingOrder, formatHeading);
+    this.#compass.update(
+      heading,
+      headingOrder,
+      formatHeading,
+      sub.headingDeg,
+      sub.targetHeadingDeg,
+      frameDtS,
+    );
     // Rudder: the simulated blade angle, and what the helmsman (or autopilot) is ordering.
+    const rawRudderActual = sub.steering?.rudderAngleDeg ?? 0;
+    const rawRudderOrder = sub.steering?.rudderOrderDeg ?? 0;
+    const rudderOrderUnits = rudderDisplayUnits(rawRudderOrder);
     this.#compass.updateRudder(
-      rudderDisplayUnits(sub.steering?.rudderAngleDeg ?? 0),
-      rudderDisplayUnits(sub.steering?.rudderOrderDeg ?? 0),
+      rudderDisplayUnits(rawRudderActual),
+      rudderOrderUnits,
       this.#options.config.steering.maxRudderDeg,
+      rawRudderActual,
+      rawRudderOrder,
+      frameDtS,
     );
     const speed = speedDisplayUnits(sub.speedMps);
     const speedOrder = speedDisplayUnits(sub.targetSpeedMps);
-    this.#telegraph.update(speed, speedOrder, sub, formatSpeed);
+    this.#telegraph.update(speed, speedOrder, sub, formatSpeed, frameDtS);
     const depth = depthDisplayUnits(sub.depthM);
     // Keel depth: a boat surfaced at trim reads its draught, which satisfies a surface order.
+    const rawDepthOrderM =
+      sub.targetDepthM === 0 && snapshot.diveState === 'surfaced' ? sub.depthM : sub.targetDepthM;
     const depthOrder =
       sub.targetDepthM === 0 && snapshot.diveState === 'surfaced'
         ? depth
         : depthDisplayUnits(sub.targetDepthM);
-    this.#depth.update(depth, depthOrder, formatDepth);
+    this.#depth.update(depth, depthOrder, formatDepth, sub.depthM, rawDepthOrderM, frameDtS);
+    this.#diveControls.update(snapshot);
     if (Number.isFinite(this.#lastSpeedOrder) && speedOrder !== this.#lastSpeedOrder)
       this.#host.playUi?.('lever');
     if (Number.isFinite(this.#lastHeadingOrder) && headingOrder !== this.#lastHeadingOrder)
       this.#host.playUi?.('rotary');
+    if (
+      sub.steering?.mode === 'manual' &&
+      Number.isFinite(this.#lastRudderOrder) &&
+      rudderOrderUnits !== this.#lastRudderOrder
+    )
+      this.#host.playUi?.('rotary');
     this.#lastSpeedOrder = speedOrder;
     this.#lastHeadingOrder = headingOrder;
+    this.#lastRudderOrder = rudderOrderUnits;
 
     const deckGunAvailKey = `${snapshot.diveState}:${sub.targetDepthM > 0}:${sub.deckGun?.state === 'DESTROYED'}`;
     if (
@@ -525,6 +565,21 @@ export class Hud implements Disposable {
     }
 
     this.#activePanel?.update(snapshot, view);
+
+    if (view.submarineProjection) {
+      this.#submarineIndicator.update(
+        view.submarineProjection,
+        isIndicatorCameraCompatible(
+          view.cameraMode,
+          view.station,
+          effectiveMode === 'hidden',
+          this.#helpOpen,
+          Boolean(view.cinematic),
+        ),
+        this.#stripInsetPx,
+        view.frameDtS ?? 0,
+      );
+    }
   }
 
   /** Time-compression buttons reflect the available range. */

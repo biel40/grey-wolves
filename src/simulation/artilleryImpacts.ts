@@ -1,4 +1,5 @@
 import { DEG_TO_RAD, clamp, normalizeHeadingDeg } from './math.ts';
+import { applyStructuralShipHit } from './shipStructure.ts';
 import type { NavalShipState, ShipDamageState } from './types.ts';
 import { recordDirectAiTransition, resolveDamageAiState } from './vesselAi.ts';
 import { getVesselClassConfig } from './vesselClasses.ts';
@@ -209,12 +210,23 @@ export function resolveShipShellImpact(
       fireIntensity: clamp(prevDmg.fireIntensity + config.zoneFireAdd[zone] * power * 0.5, 0, 1),
       lastZone: zone,
     });
+    const foundering: NavalShipState = {
+      ...ship,
+      founderingS: ship.founderingS + remaining * clamp(config.founderingHitCut * power, 0, 0.4),
+      artilleryDamage: nextArtilleryDamage,
+    };
+    const structural = applyStructuralShipHit(foundering, {
+      kind: 'shell',
+      localX,
+      localZ,
+      depthM: -localY,
+      power,
+      timeS,
+    });
     return {
-      ship: {
-        ...ship,
-        founderingS: ship.founderingS + remaining * clamp(config.founderingHitCut * power, 0, 0.4),
-        artilleryDamage: nextArtilleryDamage,
-      },
+      ship: structural
+        ? { ...structural, founderS: ship.founderS, founderingS: foundering.founderingS }
+        : foundering,
       zone,
       integrityLoss: 0,
       fireIgnited: config.zoneFireAdd[zone] > 0.15,
@@ -342,16 +354,26 @@ export function resolveShipShellImpact(
     }
   }
 
+  const zoned: NavalShipState = {
+    ...ship,
+    integrity,
+    damageState,
+    damageListDeg,
+    damageSinkM,
+    artilleryDamage,
+    ...(nextAi ? { ai: nextAi, targetSpeedMps: nextAi.targetSpeedMps } : {}),
+  };
+  // Sectional classes also take the shell on their structure (topside holes, fires, components).
+  const structural = applyStructuralShipHit(zoned, {
+    kind: 'shell',
+    localX,
+    localZ,
+    depthM: -localY,
+    power,
+    timeS,
+  });
   return {
-    ship: {
-      ...ship,
-      integrity,
-      damageState,
-      damageListDeg,
-      damageSinkM,
-      artilleryDamage,
-      ...(nextAi ? { ai: nextAi, targetSpeedMps: nextAi.targetSpeedMps } : {}),
-    },
+    ship: structural ?? zoned,
     zone,
     integrityLoss,
     fireIgnited: fireAdd > 0.15,

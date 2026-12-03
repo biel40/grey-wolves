@@ -352,6 +352,7 @@ export function applyHelmCommand(
     case 'pause':
     case 'debugSetVessel':
     case 'debugDamageVessel':
+    case 'debugStructureVessel':
     case 'debugRespawnVessel':
     case 'debugRemoveVessel':
     case 'injectVesselEvent':

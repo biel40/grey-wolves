@@ -72,6 +72,10 @@ Simulation.step(dtSeconds, commands) -> SimulationSnapshot  // { tick, timeS, pa
 - Commands apply in order at the start of a step; non-finite values are ignored; values are clamped.
 - Snapshots are immutable and new per tick. The render path reuses pose/vector objects.
 - Same commands + ticks → same state (AC-04), regardless of frame timing.
+- Ships with a class `structure` layout carry `NavalShipState.structure` (sections, joints,
+  components; `src/simulation/structuralDamage.ts`), projected onto integrity, damage state, list,
+  trim and navigation limits by `shipStructure.ts`; dev command `debugStructureVessel`. Their
+  views read it through `HullSinkingDynamics` ([naval damage](NAVAL_DAMAGE.md)).
 - Naval presentation reads gameplay damage only: `NavalShipState.damageState`/list/sinkage →
   `SinkingController` (pure, `src/rendering/naval/`) → pose and emitter intensities →
   `NavalEffects` (pooled particles, instanced water columns, ocean foam table, flash light).

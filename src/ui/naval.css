@@ -47,6 +47,42 @@
   --gw-status-alert-bg: rgb(255 90 71 / 0.22);
   --gw-status-electric: #d98f76;
   --gw-status-electric-bg: rgb(217 143 118 / 0.15);
+
+  /* Type VII-C navigation instruments — low-intensity red night illumination */
+  --inst-console-hi: #211413;
+  --inst-console-lo: #130b0b;
+  --inst-console-border: #4a2a25;
+  --inst-plate-bg: #110909;
+  --inst-plate-border: #3d211d;
+  --inst-plate-fg: #cc8676;
+  --inst-bezel-hi: #4f312c;
+  --inst-bezel-mid: #2c1917;
+  --inst-bezel-lo: #160c0b;
+  --inst-bezel-edge: #38201d;
+  --inst-brass-hi: #b56c58;
+  --inst-brass-mid: #824839;
+  --inst-brass-lo: #4a251d;
+  --inst-face-hi: #a45b4c;
+  --inst-face-mid: #89473a;
+  --inst-face-lo: #683329;
+  --inst-face-rim: #47211a;
+  --inst-ink: #1d0806;
+  --inst-ink-soft: rgb(29 8 6 / 0.62);
+  --inst-needle: #1b0a09;
+  --inst-needle-tail: #3d1814;
+  --inst-hub-hi: #7c493e;
+  --inst-hub-mid: #3a1f1b;
+  --inst-glass-hi: #ffb5a0;
+  --inst-zone-ahead: #6e4536;
+  --inst-zone-astern: #8c231c;
+  --inst-zone-stop: #361c19;
+  --inst-zone-warn: #a65732;
+  --inst-zone-danger: #9e2d20;
+  --inst-zone-alert: #7a1410;
+  --inst-readout-bg: #0f0707;
+  --inst-readout-border: #3e221e;
+  --inst-readout-fg: #e88e78;
+  --inst-readout-ord: #c9735d;
 }
 
 .ui-layer[data-illumination='emergency'] {
@@ -937,15 +973,103 @@
 }
 
 .strip-instruments {
-  display: flex;
-  align-items: end;
-  gap: calc(var(--gap) * 0.95);
-  padding: 0.44rem 0.65rem 0.48rem;
-  border: 1px solid var(--gw-border);
-  border-radius: 6px;
-  background: var(--gw-bg);
-  box-shadow: 0 6px 18px rgb(0 0 0 / 0.36);
+  /* Type VII-C console material tokens (standard warm control-room lighting) */
+  --inst-console-hi: #252b26;
+  --inst-console-lo: #161a17;
+  --inst-console-border: #39413b;
+  --inst-plate-bg: #121614;
+  --inst-plate-border: #353c37;
+  --inst-plate-fg: #c9bf9f;
+  --inst-bezel-hi: #59615c;
+  --inst-bezel-mid: #2d332f;
+  --inst-bezel-lo: #141816;
+  --inst-bezel-edge: #3a413d;
+  --inst-brass-hi: #d0b67a;
+  --inst-brass-mid: #9a824e;
+  --inst-brass-lo: #57482a;
+  --inst-face-hi: #e0d6b7;
+  --inst-face-mid: #d0c39d;
+  --inst-face-lo: #b3a47d;
+  --inst-face-rim: #877958;
+  --inst-ink: #1e1b15;
+  --inst-ink-soft: rgb(30 27 21 / 0.62);
+  --inst-needle: #181a19;
+  --inst-needle-tail: #342820;
+  --inst-hub-hi: #8a836e;
+  --inst-hub-mid: #3a3830;
+  --inst-glass-hi: #ffffff;
+  --inst-zone-ahead: #507049;
+  --inst-zone-astern: #943429;
+  --inst-zone-stop: #3d433e;
+  --inst-zone-warn: #c7983a;
+  --inst-zone-danger: #b54d2b;
+  --inst-zone-alert: #8e231b;
+  --inst-readout-bg: #0f1311;
+  --inst-readout-border: #2c332e;
+  --inst-readout-fg: #e2d5ad;
+  --inst-readout-ord: #c5a86b;
+
+  position: relative;
+  display: grid;
+  gap: 0.42rem;
+  padding: 0.48rem 0.68rem 0.48rem;
+  border: 1px solid #090b0a;
+  border-radius: 4px;
+  background-color: var(--inst-console-lo);
+  background-image:
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='120'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.08 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"),
+    linear-gradient(180deg, var(--inst-console-hi), var(--inst-console-lo));
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.09),
+    inset 0 0 0 1px var(--inst-console-border),
+    inset 0 -2px 5px rgb(0 0 0 / 0.55),
+    0 8px 22px rgb(0 0 0 / 0.52);
   pointer-events: auto;
+}
+
+/* Four corner countersunk slotted steel screws on the console plate */
+.strip-instruments::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: 3px;
+  background:
+    radial-gradient(
+      circle at 8px 8px,
+      #7c837d 0 1.4px,
+      #2b302c 2.6px,
+      rgb(0 0 0 / 0.72) 3.4px,
+      transparent 4px
+    ),
+    radial-gradient(
+      circle at calc(100% - 8px) 8px,
+      #7c837d 0 1.4px,
+      #2b302c 2.6px,
+      rgb(0 0 0 / 0.72) 3.4px,
+      transparent 4px
+    ),
+    radial-gradient(
+      circle at 8px calc(100% - 8px),
+      #7c837d 0 1.4px,
+      #2b302c 2.6px,
+      rgb(0 0 0 / 0.72) 3.4px,
+      transparent 4px
+    ),
+    radial-gradient(
+      circle at calc(100% - 8px) calc(100% - 8px),
+      #7c837d 0 1.4px,
+      #2b302c 2.6px,
+      rgb(0 0 0 / 0.72) 3.4px,
+      transparent 4px
+    );
+}
+
+.instruments-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: clamp(0.55rem, 1.1vw, 1rem);
 }
 
 .strip-right {
@@ -959,19 +1083,50 @@
   pointer-events: none;
 }
 
-/* ---------- Instruments ---------- */
+/* ---------- Type VII-C Navigation Instruments ---------- */
 
 .instrument {
   display: grid;
   justify-items: center;
-  gap: 0.15rem;
+  gap: 0.28rem;
+  min-width: 0;
 }
 
-.instrument-label {
-  font: 600 0.64rem/1 var(--font-instrument);
-  letter-spacing: 0.18em;
+/* Engraved dark metallic nameplate above each dial */
+.instrument-plate {
+  width: 100%;
+  display: grid;
+  place-items: center;
+  padding: 0.16rem 0.4rem;
+  border: 1px solid #090b0a;
+  border-bottom-color: var(--inst-plate-border);
+  border-radius: 2px;
+  background: linear-gradient(180deg, #0d100f, var(--inst-plate-bg));
+  box-shadow:
+    inset 0 1px 2px rgb(0 0 0 / 0.75),
+    0 1px 0 rgb(255 255 255 / 0.05);
+}
+
+.instrument-plate-text {
+  font: 700 0.68rem/1.1 var(--font-instrument);
+  letter-spacing: 0.26em;
+  text-indent: 0.26em;
   text-transform: uppercase;
-  color: var(--text-dim);
+  color: var(--inst-plate-fg);
+  text-shadow: 0 1px 0 rgb(0 0 0 / 0.85);
+  white-space: nowrap;
+}
+
+.dial-well {
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: 2px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgb(0 0 0 / 0.62) 60%, rgb(0 0 0 / 0.2) 100%);
+  box-shadow:
+    0 3px 10px rgb(0 0 0 / 0.58),
+    0 1px 0 rgb(255 255 255 / 0.06);
 }
 
 .dial {
@@ -985,201 +1140,447 @@
 }
 
 .dial:focus-visible {
-  outline-offset: 4px;
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
 }
 
-.dial .bezel {
-  fill: url(#gw-brass);
-  stroke: #2b2418;
-  stroke-width: 1;
+/* Multi-layered metallic bezel & aged ivory face */
+.dial .bezel-outer {
+  fill: url(#gw-bezel-outer);
+  stroke: #0a0c0b;
+  stroke-width: 1.2;
+}
+
+.dial .bezel-inner {
+  fill: url(#gw-bezel-inner);
+  stroke: rgb(0 0 0 / 0.65);
+  stroke-width: 0.7;
+}
+
+.dial .bezel-brass {
+  fill: none;
+  stroke: url(#gw-brass);
+  stroke-width: 1.45;
+  opacity: 0.82;
 }
 
 .dial .face {
-  fill: var(--face);
-  stroke: rgb(0 0 0 / 0.45);
+  fill: url(#gw-face);
+  stroke: rgb(0 0 0 / 0.55);
+  stroke-width: 0.7;
+}
+
+.dial .face-shadow {
+  fill: url(#gw-face-shadow);
+  pointer-events: none;
+}
+
+.dial .dial-glass {
+  fill: url(#gw-glass);
+  pointer-events: none;
+}
+
+.dial .dial-glass-rim {
+  fill: none;
+  stroke: var(--inst-glass-hi);
   stroke-width: 0.8;
+  stroke-linecap: round;
+  opacity: 0.16;
+  pointer-events: none;
+}
+
+/* Mode layers: mounted once, swapped cleanly without DOM rebuild */
+.dial .face-layer {
+  transition: opacity 130ms ease;
+}
+
+.instrument[data-mode='telegraph'] .face-secondary,
+.instrument[data-mode='compass'] .face-secondary,
+.instrument[data-mode='deep'] .face-secondary {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.instrument[data-mode='speedometer'] .face-primary,
+.instrument[data-mode='rudder'] .face-primary,
+.instrument[data-mode='precision'] .face-primary {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Calibration rings, ticks & engraved typography */
+.dial .dial-ring {
+  fill: none;
+  stroke: var(--inst-ink);
+  stroke-width: 0.75;
+  opacity: 0.55;
+}
+
+.dial .dial-ring-fine {
+  fill: none;
+  stroke: var(--inst-ink);
+  stroke-width: 0.45;
+  opacity: 0.35;
+}
+
+.dial .dial-ring-inner {
+  fill: none;
+  stroke: var(--inst-ink);
+  stroke-width: 0.4;
+  opacity: 0.25;
+}
+
+.dial .sector-divider {
+  stroke: var(--inst-ink);
+  stroke-width: 0.55;
+  opacity: 0.36;
+  pointer-events: none;
 }
 
 .dial .tick {
-  stroke: var(--face-ink);
-  stroke-width: 0.9;
+  stroke: var(--inst-ink);
+  stroke-width: 0.8;
+  stroke-linecap: butt;
+}
+
+.dial .tick-mid {
+  stroke-width: 1.15;
 }
 
 .dial .tick-major {
-  stroke-width: 1.8;
+  stroke-width: 1.85;
+}
+
+.dial .tick-limit {
+  stroke: var(--inst-zone-alert);
+  stroke-width: 2.6;
+}
+
+.dial .tick-reference {
+  stroke: var(--inst-brass-lo);
+  stroke-width: 1.4;
+  stroke-dasharray: 2 1.2;
+}
+
+.dial .stop-pin {
+  fill: url(#gw-brass);
+  stroke: #1b1710;
+  stroke-width: 0.5;
+}
+
+/* Engraved inner compass rose */
+.dial .compass-rose-main {
+  fill: var(--inst-ink);
+  opacity: 0.14;
+}
+
+.dial .compass-rose-sub {
+  fill: var(--inst-ink);
+  opacity: 0.08;
 }
 
 .dial .dial-text {
-  fill: var(--face-ink);
-  font: 700 9px/1 var(--font-instrument);
+  fill: var(--inst-ink);
+  font: 700 8.5px/1 var(--font-instrument);
   text-anchor: middle;
   dominant-baseline: central;
+  letter-spacing: 0.03em;
+  user-select: none;
+  pointer-events: none;
+}
+
+.dial .dial-text-cardinal {
+  font-size: 9.6px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.dial .dial-text-north {
+  fill: var(--inst-zone-astern);
+}
+
+.dial .dial-text-num {
+  font-size: 7.4px;
+  font-weight: 700;
+}
+
+.dial .dial-text-sector {
+  font-size: 5.7px;
+  font-weight: 700;
   letter-spacing: 0.04em;
 }
 
 .dial .dial-text-tiny {
-  font-size: 5.6px;
+  font-size: 6px;
   font-weight: 700;
-  letter-spacing: 0.02em;
 }
 
-.dial .dial-text-small {
-  font-size: 7px;
-  font-weight: 600;
+.dial .dial-text-engraved {
+  fill: var(--inst-ink-soft);
+  font: 600 6.2px/1 var(--font-ui);
+  letter-spacing: 0.06em;
 }
 
+.dial .dial-text-drive,
+.dial .dial-text-scale {
+  fill: var(--inst-ink-soft);
+  font: 700 5.4px/1 var(--font-instrument);
+  letter-spacing: 0.12em;
+}
+
+/* Mechanical needles & markers (interpolated smoothly by NeedleDamper — no CSS transform lag) */
 .dial .needle,
 .dial .order-marker,
 .dial .reply-needle,
-.dial .lever {
+.dial .drag-marker {
   transform-box: view-box;
   transform-origin: 0 0;
-  transition: transform var(--t-needle) linear;
+  pointer-events: none;
 }
 
-.dial .needle path {
-  fill: #191612;
-  stroke: #000;
-  stroke-width: 0.4;
+.dial .needle .needle-shadow path {
+  fill: rgb(0 0 0 / 0.34);
+  stroke: none;
+}
+
+.dial .needle .needle-blade {
+  fill: var(--inst-needle);
+  stroke: #070807;
+  stroke-width: 0.45;
 }
 
 .dial .needle .needle-tail {
-  fill: #5a3c2a;
+  fill: var(--inst-needle-tail);
+  stroke: #070807;
+  stroke-width: 0.45;
+}
+
+.dial .needle .needle-counterweight-hole {
+  fill: url(#gw-face);
+  stroke: #070807;
+  stroke-width: 0.45;
+}
+
+.dial .lever .needle-blade {
+  fill: #202321;
+  stroke: #050605;
+  stroke-width: 0.55;
+}
+
+.dial .lever .needle-tail {
+  fill: url(#gw-brass);
+  stroke: #261e11;
+  stroke-width: 0.55;
+}
+
+.dial .reply-needle path {
+  fill: var(--inst-zone-astern);
+  stroke: #2e0f0c;
+  stroke-width: 0.35;
+  opacity: 0.88;
 }
 
 .dial .hub {
-  fill: url(#gw-brass);
-  stroke: #2b2418;
-}
-
-.dial .order-marker path {
-  fill: var(--brass-hi);
-  stroke: #2b2418;
-  stroke-width: 0.8;
-}
-
-/* Rudder angle strip under the compass: pointer = actual, brass mark = ordered. */
-.rudder-strip {
-  display: block;
-  width: var(--dial);
-  height: calc(var(--dial) * 0.14);
-  overflow: visible;
-}
-
-.rudder-strip .strip-face {
-  fill: var(--face);
-  stroke: rgb(0 0 0 / 0.45);
-  stroke-width: 0.6;
-}
-
-.rudder-strip .tick {
-  stroke: var(--face-ink);
+  fill: url(#gw-hub);
+  stroke: #0a0c0b;
   stroke-width: 0.7;
+  pointer-events: none;
 }
 
-.rudder-strip .tick-major {
-  stroke-width: 1.3;
+.dial .hub-brass {
+  fill: url(#gw-brass);
+  stroke: #2b2314;
+  stroke-width: 0.45;
+  pointer-events: none;
 }
 
-.rudder-strip .dial-text {
-  fill: var(--face-ink);
-  font: 700 7px/1 var(--font-instrument);
-  text-anchor: middle;
-  dominant-baseline: central;
+.dial .hub-slot {
+  stroke: #1b1710;
+  stroke-width: 0.65;
+  stroke-linecap: round;
+  pointer-events: none;
 }
 
-.rudder-strip .needle,
-.rudder-strip .order-marker {
-  transform-box: view-box;
-  transform-origin: 0 0;
-  transition: transform var(--t-needle) linear;
+.dial .order-marker .order-bug-body {
+  fill: url(#gw-brass);
+  stroke: #1c160c;
+  stroke-width: 0.75;
 }
 
-.rudder-strip .needle path {
-  fill: #191612;
-}
-
-.rudder-strip .order-marker path {
-  fill: var(--brass-hi);
-  stroke: #2b2418;
-  stroke-width: 0.5;
+.dial .order-marker .order-bug-core {
+  fill: var(--inst-zone-astern);
+  opacity: 0.85;
 }
 
 .dial .drag-marker {
   fill: none;
-  stroke: var(--red);
-  stroke-width: 2;
+  stroke: var(--inst-zone-astern);
+  stroke-width: 1.6;
   stroke-dasharray: 3 2;
 }
 
+/* Dial regime & pressure zones */
+.dial .zone {
+  fill: none;
+  stroke-linecap: butt;
+}
+
+.dial .zone-ahead,
 .dial .zone-ok {
-  stroke: var(--green);
+  stroke: var(--inst-zone-ahead);
+  opacity: 0.82;
+}
+
+.dial .zone-astern {
+  stroke: var(--inst-zone-astern);
+  opacity: 0.84;
+}
+
+.dial .zone-stop {
+  stroke: var(--inst-zone-stop);
+  opacity: 0.65;
 }
 
 .dial .zone-warn {
-  stroke: var(--amber);
+  stroke: var(--inst-zone-warn);
+  opacity: 0.88;
+}
+
+.dial .zone-danger {
+  stroke: var(--inst-zone-danger);
+  opacity: 0.9;
 }
 
 .dial .zone-alert {
-  stroke: var(--red);
+  stroke: var(--inst-zone-alert);
+  opacity: 0.94;
 }
 
-.dial .zone {
-  fill: none;
-  stroke-width: 5;
-}
-
+/* Interactive telegraph sectors & rudder center amidships plate */
 .dial .sector {
   fill: transparent;
   cursor: pointer;
+  transition: fill 100ms ease;
 }
 
 .dial .sector:hover {
-  fill: rgb(161 138 87 / 0.22);
+  fill: rgb(161 138 87 / 0.24);
+}
+
+.dial .sector.is-active {
+  fill: rgb(161 138 87 / 0.16);
 }
 
 .dial .sector-ahead-text {
-  fill: var(--face-ink);
+  fill: var(--inst-ink);
+}
+
+.dial .sector-stop-text {
+  fill: var(--inst-ink);
+  font-weight: 800;
 }
 
 .dial .sector-astern-text {
-  fill: #6b241c;
+  fill: var(--inst-zone-astern);
 }
 
-.dial .lever path {
-  fill: url(#gw-brass);
-  stroke: #2b2418;
-  stroke-width: 0.8;
+.dial .rudder-center-hit {
+  cursor: pointer;
 }
 
-.dial .reply-needle path {
-  fill: #6b241c;
+.dial .rudder-center-plate {
+  fill: rgb(30 27 21 / 0.12);
+  stroke: var(--inst-ink);
+  stroke-width: 0.65;
+  transition: fill 100ms ease;
 }
 
+.dial .rudder-center-hit:hover .rudder-center-plate {
+  fill: rgb(161 138 87 / 0.34);
+}
+
+/* Out-of-range Tiefenmesser warning plate (clickable quick-switch to 0–200 m) */
+.depth-oor-badge {
+  position: absolute;
+  bottom: 0.28rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 4;
+  padding: 0.1rem 0.38rem;
+  border: 1px solid #2b0f0c;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #8b3326, #5f1d15);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.18),
+    0 2px 5px rgb(0 0 0 / 0.65);
+  color: #f4dcc8;
+  font: 700 0.64rem/1.15 var(--font-instrument);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.depth-oor-badge[data-severity='warn'] {
+  border-color: #3a2a0f;
+  background: linear-gradient(180deg, #8c6927, #5e4416);
+  color: #f7e6bf;
+}
+
+.depth-oor-badge:hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+
+.depth-oor-badge:disabled {
+  cursor: default;
+}
+
+/* Recessed mechanical readout strip below each dial */
 .readout {
+  width: 100%;
   display: grid;
-  grid-template-columns: auto auto;
-  gap: 0 0.4rem;
-  align-items: baseline;
-  padding: 0.12rem 0.4rem;
-  border: 1px solid #0b0d0c;
-  background: #161a18;
-  box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.7);
-  font: 600 0.82rem/1.2 var(--font-instrument);
+  grid-template-columns: auto auto 1fr;
+  gap: 0.05rem 0.38rem;
+  align-items: center;
+  padding: 0.2rem 0.45rem;
+  border: 1px solid #080a09;
+  border-bottom-color: var(--inst-readout-border);
+  border-radius: 2px;
+  background: var(--inst-readout-bg);
+  box-shadow:
+    inset 0 2px 4px rgb(0 0 0 / 0.82),
+    0 1px 0 rgb(255 255 255 / 0.05);
+  font: 600 0.84rem/1.15 var(--font-instrument);
   font-variant-numeric: tabular-nums;
-  color: var(--lamp-on);
-  min-width: 7.2rem;
+  color: var(--inst-readout-fg);
+  min-width: 7.4rem;
+}
+
+.readout .readout-lamp {
+  width: 0.46rem;
+  height: 0.46rem;
+}
+
+.readout .readout-tag {
+  font-size: 0.68em;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-dim);
 }
 
 .readout .gauge-value {
+  justify-self: end;
   font-size: 1em;
-  color: var(--lamp-on);
+  letter-spacing: 0.04em;
+  color: var(--inst-readout-fg);
 }
 
 .readout .gauge-order {
   grid-column: 1 / -1;
-  font-size: 0.78em;
-  color: var(--brass-hi);
+  justify-self: end;
+  font-size: 0.74em;
+  letter-spacing: 0.05em;
+  color: var(--inst-readout-ord);
 }
 
 .readout .gauge-order::before {
@@ -1187,22 +1588,212 @@
   color: var(--text-dim);
 }
 
-.readout-tag {
-  font-size: 0.68em;
-  letter-spacing: 0.12em;
-  color: var(--text-dim);
-}
-
-.instrument-presets {
+/* Footer caption + discrete machined mode/scale switcher */
+.instrument-footer {
+  width: 100%;
   display: flex;
-  gap: 0.2rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.3rem;
 }
 
-.instrument-presets .mech {
+.instrument-mode-label {
+  font: 600 0.6rem/1.1 var(--font-instrument);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mode-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+  min-height: 1.38rem;
+  padding: 0.1rem 0.34rem;
+  border: 1px solid #090b0a;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #3c433e, #242926);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.12),
+    inset 0 -1px 0 rgb(0 0 0 / 0.45),
+    0 1px 0 #090b0a;
+  color: var(--inst-plate-fg);
+  font: 700 0.58rem/1 var(--font-instrument);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  flex: none;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  transition:
+    transform var(--t-press) var(--ease-mech),
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.mode-toggle:hover {
+  background: linear-gradient(180deg, #49514c, #2d332f);
+  color: var(--brass-hi);
+}
+
+.mode-toggle:active {
+  transform: translateY(1px);
+  box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.65);
+}
+
+.mode-toggle-icon {
+  font-size: 0.72rem;
+  line-height: 1;
+  color: var(--brass-hi);
+}
+
+/* ---------- Physical Naval Console Dive Control Rail ---------- */
+
+.dive-controls {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.28rem;
+  padding: 0.32rem 0.22rem 0.08rem;
+  border-top: 1px solid var(--inst-console-border);
+  box-shadow: inset 0 1px 0 rgb(0 0 0 / 0.55);
+}
+
+.dive-btn {
+  --btn-top: #3e4540;
+  --btn-bot: #272c28;
+  --btn-fg: #d6cab0;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
   min-width: 0;
-  min-height: 1.6rem;
-  padding: 0.1rem 0.32rem;
-  font-size: 0.62rem;
+  min-height: 1.85rem;
+  padding: 0.2rem 0.35rem;
+  border: 1px solid #080a09;
+  border-radius: 2px;
+  background: linear-gradient(180deg, var(--btn-top), var(--btn-bot));
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.14),
+    inset 0 -2px 0 rgb(0 0 0 / 0.42),
+    0 2px 0 #080a09;
+  color: var(--btn-fg);
+  font: 700 0.68rem/1 var(--font-instrument);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  transition:
+    transform var(--t-press) var(--ease-mech),
+    box-shadow var(--t-press) var(--ease-mech),
+    filter 100ms ease;
+}
+
+.dive-btn:hover:not(:disabled) {
+  --btn-top: #4b534d;
+  --btn-bot: #303632;
+}
+
+.dive-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 2px 4px rgb(0 0 0 / 0.68),
+    0 0 0 #080a09;
+}
+
+.dive-btn-pip {
+  width: 0.36rem;
+  height: 0.36rem;
+  border-radius: 50%;
+  border: 1px solid #0a0c0b;
+  background: #1d211e;
+  box-shadow: inset 0 1px 1px rgb(0 0 0 / 0.7);
+  flex: none;
+}
+
+.dive-btn[aria-pressed='true'] {
+  --btn-top: #313a2d;
+  --btn-bot: #22281f;
+  --btn-fg: var(--brass-hi);
+  transform: translateY(1px);
+  box-shadow:
+    inset 0 2px 3px rgb(0 0 0 / 0.62),
+    inset 0 0 0 1px rgb(161 138 87 / 0.55),
+    0 1px 0 #080a09;
+}
+
+.dive-btn[aria-pressed='true'] .dive-btn-pip {
+  background: radial-gradient(circle at 35% 35%, #f5e2a8, var(--lamp-on) 60%, #745b25);
+  box-shadow: 0 0 4px rgb(228 200 121 / 0.65);
+}
+
+.dive-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+  --btn-top: #2d312e;
+  --btn-bot: #212422;
+}
+
+/* Emergency alarm dive: industrial dark crimson finish (restrained, zero neon) */
+.dive-btn-emergency {
+  --btn-top: #792921;
+  --btn-bot: #4d1712;
+  --btn-fg: #f0d7c7;
+  border-color: #210907;
+  box-shadow:
+    inset 0 1px 0 rgb(255 210 190 / 0.16),
+    inset 0 -2px 0 rgb(0 0 0 / 0.48),
+    inset 0 0 0 1px rgb(166 72 56 / 0.35),
+    0 2px 0 #080a09;
+}
+
+.dive-btn-emergency:hover:not(:disabled) {
+  --btn-top: #8b3128;
+  --btn-bot: #5b1d17;
+}
+
+.dive-btn-emergency[aria-pressed='true'] {
+  --btn-top: #651f19;
+  --btn-bot: #43130f;
+  --btn-fg: #fae2d2;
+  box-shadow:
+    inset 0 2px 4px rgb(0 0 0 / 0.68),
+    inset 0 0 0 1px rgb(208 112 88 / 0.62),
+    0 1px 0 #080a09;
+}
+
+.dive-btn-emergency[aria-pressed='true'] .dive-btn-pip {
+  background: radial-gradient(circle at 35% 35%, #ffd8c8, var(--lamp-alert) 60%, #631b14);
+  box-shadow: 0 0 4px rgb(224 99 79 / 0.65);
+}
+
+/* Night-mode overrides for mode toggles and dive buttons */
+.ui-layer[data-illumination='night'] .mode-toggle {
+  background: linear-gradient(180deg, #321d1a, #1d100e);
+}
+
+.ui-layer[data-illumination='night'] .dive-btn {
+  --btn-top: #341e1b;
+  --btn-bot: #211210;
+  --btn-fg: #d99b89;
+}
+
+.ui-layer[data-illumination='night'] .dive-btn[aria-pressed='true'] {
+  --btn-top: #45231e;
+  --btn-bot: #2b1512;
+  --btn-fg: #f0ab97;
+}
+
+.ui-layer[data-illumination='night'] .dive-btn-emergency {
+  --btn-top: #621c17;
+  --btn-bot: #3d100d;
+  --btn-fg: #edb7a6;
 }
 
 /* ---------- Legacy status row (used inside full-screen station cards) ---------- */
@@ -3065,7 +3656,37 @@
   }
 
   .strip-instruments {
-    padding: 0.3rem 0.4rem;
+    gap: 0.28rem;
+    padding: 0.3rem 0.42rem;
+  }
+
+  .instruments-row {
+    gap: 0.35rem;
+  }
+
+  .instrument-plate {
+    padding: 0.1rem 0.25rem;
+  }
+
+  .instrument-plate-text {
+    font-size: 0.58rem;
+    letter-spacing: 0.16em;
+    text-indent: 0.16em;
+  }
+
+  .instrument-mode-label {
+    display: none;
+  }
+
+  .instrument-footer {
+    justify-content: center;
+  }
+
+  .dive-btn {
+    min-height: 1.55rem;
+    padding: 0.14rem 0.2rem;
+    font-size: 0.6rem;
+    gap: 0.18rem;
   }
 
   .station-nav {
@@ -3197,8 +3818,14 @@
 
   .hud-action-btn,
   .hud-restore,
-  .equip-btn {
-    min-height: 2.6rem;
+  .equip-btn,
+  .dive-btn {
+    min-height: 2.4rem;
+  }
+
+  .mode-toggle {
+    min-height: 2rem;
+    padding: 0.18rem 0.48rem;
   }
 
   .time-btn-pause,
@@ -3216,12 +3843,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .rudder-strip .needle,
-  .rudder-strip .order-marker,
-  .dial .needle,
-  .dial .order-marker,
-  .dial .reply-needle,
-  .dial .lever {
+  .dial .face-layer,
+  .dial .sector,
+  .dial .rudder-center-plate,
+  .dive-btn,
+  .mode-toggle {
     transition: none;
   }
 
@@ -3355,4 +3981,73 @@
 .touch-button:disabled {
   opacity: 0.38;
   cursor: not-allowed;
+}
+
+/* ---------- Submarine position indicator (external submerged visual aid, > 30 m) ---------- */
+
+.sub-pos-indicator {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  color: var(--ivory);
+  will-change: transform, opacity;
+}
+
+.sub-pos-arrow {
+  position: absolute;
+  top: -15px;
+  left: -6px;
+  width: 12px;
+  height: 12px;
+  fill: currentColor;
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.78));
+  transform-origin: center center;
+}
+
+.sub-pos-indicator[data-offscreen='true'] .sub-pos-arrow {
+  top: -6px;
+  left: -6px;
+}
+
+.sub-pos-tag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform: translate(-50%, calc(-100% - 17px));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 2px 6px 3px;
+  border: 1px solid rgb(216 201 163 / 0.24);
+  border-radius: 2px;
+  background: rgb(13 20 24 / 0.62);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.5);
+  white-space: nowrap;
+}
+
+.sub-pos-label {
+  font: 600 9.5px/1.1 var(--font-instrument);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ivory);
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.75);
+}
+
+.sub-pos-depth {
+  font: 600 11px/1.1 var(--font-instrument);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  color: var(--gw-text);
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.75);
+}
+
+.ui-layer[data-illumination='night'] .sub-pos-tag {
+  border-color: rgb(224 160 142 / 0.28);
+  background: rgb(24 16 16 / 0.68);
 }

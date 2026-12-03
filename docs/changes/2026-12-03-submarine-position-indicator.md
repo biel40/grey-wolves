@@ -1,0 +1,6 @@
+# Submarine Position Indicator
+
+- What: Added a screen-space `SubmarinePositionIndicator` (`U-BOAT`, live depth in metres, minimalist chevron) that fades in smoothly below 30 m depth with anti-flicker hysteresis and clamps off-screen/behind-camera targets to HUD safe margins. Active in external follow and Free Roam cameras; disabled in periscope, bridge, deck gun, interior panels, cinematics and main menu. Added persistent **Submarine Position Indicator** toggle in Interface settings (enabled by default, translated in `es`/`en`/`ca`).
+- Why: Realistic North Atlantic underwater light absorption hides the submerged U-boat at depth from external cameras without altering ocean shaders or physics.
+- Where: `src/core/submarineProjection.ts`, `src/rendering/uboat/uboat.ts`, `src/rendering/gameRenderer.ts`, `src/ui/submarineIndicatorModel.ts`, `src/ui/submarinePositionIndicator.ts`, `src/ui/hud.ts`, `src/ui/stationPanels.ts`, `src/ui/uiPreferences.ts`, `src/ui/settingsPanel.ts`, `src/ui/naval.css`, `src/app/gameSession.ts`, `src/i18n/locales/{es,en,ca}.ts`.
+- Verified: Unit and `NullEngine` integration tests (`tests/unit/submarinePositionIndicator.test.ts`, `tests/integration/submarinePositionIndicator.test.ts`), `npm run check`, `npm run build`. Visual polish on live WebGL water/lighting left for manual inspection.

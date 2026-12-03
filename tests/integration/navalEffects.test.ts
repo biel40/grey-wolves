@@ -16,7 +16,8 @@ import { applyShipHit, createMerchantShip } from '../../src/simulation/ships.ts'
 import { FakeScheduler } from '../helpers/fakeScheduler.ts';
 
 const FRAME_MS = 1000 / 60;
-const NAVAL_SYSTEMS = 7;
+// spray, mist, smoke, oil smoke, fire, bubbles, debris + funnel exhaust haze.
+const NAVAL_SYSTEMS = 8;
 
 function key(type: 'keydown' | 'keyup', code: string): void {
   document.body.dispatchEvent(new KeyboardEvent(type, { code, bubbles: true, cancelable: true }));

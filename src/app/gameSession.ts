@@ -397,6 +397,7 @@ export class GameSession implements Disposable {
                 : {}),
               setPerceptionVizVisible: (visible) => this.#perceptionViz?.setVisible(visible),
               isPerceptionVizVisible: () => this.#perceptionViz?.visible ?? false,
+              setFunnelMarkersVisible: (visible) => this.#renderer.setShipDebugMarkers(visible),
             },
             this.#current.ships.find((s) => s.role !== 'merchant') ?? this.#current.ships[0],
             this.#current.perception,
@@ -741,7 +742,7 @@ export class GameSession implements Disposable {
     this.#destroyerPanel?.update(this.#current, frameDtS);
     this.#encounterPanel?.update(this.#current, frameDtS);
     this.#navalAiDebugPanel?.update(this.#current, frameDtS);
-    this.#updateHud();
+    this.#updateHud(frameDtS);
     this.#debug.update(
       frameDtS,
       () => this.#renderer.getStats(),
@@ -871,7 +872,7 @@ export class GameSession implements Disposable {
     this.#hud.setTimeScaleLimits(next > 0, next < TIME_COMPRESSION_RATES.length - 1);
   }
 
-  #updateHud(): void {
+  #updateHud(frameDtS = 0): void {
     const view = this.#view;
     const renderer = this.#renderer;
     view.cameraMode = renderer.cameraMode;
@@ -890,6 +891,9 @@ export class GameSession implements Disposable {
     view.quality = renderer.quality;
     view.stripInsetPx = this.#hud.stripInsetPx;
     view.timeScale = this.loop.timeScale;
+    view.submarineProjection = renderer.submarineProjection;
+    view.frameDtS = frameDtS;
+    view.cinematic = this.#implosionActive;
     const stressLevel = this.#current.submarine.pressure?.stressLevel;
     const emergencyLight =
       this.#current.submarine.dive.emergency ||

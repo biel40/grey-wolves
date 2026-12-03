@@ -661,13 +661,13 @@
 
 .title-screen[data-phase='lifting'] .title-blackout {
   opacity: 0;
-  transition: opacity var(--title-lift) ease-out;
+  transition: opacity var(--title-lift) ease-in-out var(--title-lift-hold);
 }
 
 .title-screen[data-phase='lifting'] .title-orders-alert,
 .title-screen[data-phase='lifting'] .title-orders-text {
   opacity: 0;
-  transition: opacity calc(var(--title-lift) * 0.45) ease;
+  transition: opacity calc(var(--title-lift) * 0.45) ease calc(var(--title-lift-hold) * 0.6);
 }
 
 /* ---------- Responsive adjustments ---------- */

@@ -11,6 +11,12 @@ import {
   type MeshData,
   type Vec3,
 } from '../uboat/meshBuilder.ts';
+import {
+  buildFractureFace,
+  splitMeshAtCut,
+  type FractureFace,
+  type HullSectionProfile,
+} from './hullFracture.ts';
 import { pchip, smoothstep } from '../uboat/typeVIIC.ts';
 import {
   G_CLASS_DESTROYER_ARTILLERY,
@@ -45,6 +51,41 @@ export const DESTROYER_DIMENSIONS = Object.freeze({
   foremastTopY: 22.8,
   mainmastTopY: 19.2,
 });
+
+/** Raked elliptical funnels: centre Z, base and top Y, semi-axes, rake (rad). */
+export interface DestroyerFunnelSpec {
+  readonly z: number;
+  readonly baseY: number;
+  readonly topY: number;
+  readonly rx: number;
+  readonly rz: number;
+  readonly rakeRad: number;
+}
+
+export const DESTROYER_FUNNELS: readonly DestroyerFunnelSpec[] = Object.freeze([
+  {
+    z: 8.6,
+    baseY: 3.8,
+    topY: DESTROYER_DIMENSIONS.foreFunnelTopY,
+    rx: 1.08,
+    rz: 1.82,
+    rakeRad: 0.105,
+  },
+  {
+    z: -3.8,
+    baseY: 3.45,
+    topY: DESTROYER_DIMENSIONS.aftFunnelTopY,
+    rx: 0.92,
+    rz: 1.4,
+    rakeRad: 0.105,
+  },
+]);
+
+/** Model-space centre of a funnel's top opening (follows the rake). */
+export function destroyerFunnelMouth(f: DestroyerFunnelSpec): readonly [number, number, number] {
+  const h = f.topY - f.baseY;
+  return [0, f.topY, f.z - Math.sin(f.rakeRad) * h];
+}
 
 export type DestroyerMaterialSlot = 'hull' | 'superstructure' | 'deck' | 'palette' | 'damage';
 
@@ -662,8 +703,16 @@ function buildRakedFunnel(
   const cowlV = loft(pal, cowlRings, { closed: true });
   paintSwatch(pal, cowlV, 'funnelBlack');
 
-  // Recessed dark interior flue cap.
-  const flueV = cap(pal, makeOvalRing(height - 0.18, 0.82, 0.82), vec3(0, 1, 0));
+  // Open mouth: a sooty inner wall drops from the lip to a deep dark flue, so the funnel reads
+  // as a hollow stack from above (periscope / free camera) and smoke rises out of an opening.
+  const lipRing = makeOvalRing(height, 0.9, 0.9);
+  const innerTop = makeOvalRing(height, 0.8, 0.8);
+  const innerBottom = makeOvalRing(height - (lod === 0 ? 1.6 : 0.9), 0.78, 0.78);
+  const lipV = loft(pal, [lipRing, innerTop], { closed: true });
+  paintSwatch(pal, lipV, 'funnelBlack');
+  const wallV = loft(pal, [innerTop, innerBottom], { closed: true });
+  paintSwatch(pal, wallV, 'flueInterior');
+  const flueV = cap(pal, innerBottom, vec3(0, 1, 0));
   paintSwatch(pal, flueV, 'flueInterior');
 
   // External vertical steam exhaust pipes & searchlight/funnel stay bands (LOD0).
@@ -1139,8 +1188,9 @@ function buildLod(lod: 0 | 1 | 2): DestroyerLodData {
   buildBridgeAndSuperstructure(slots, lod);
 
   // Twin signature G-class raked elliptical funnels (fore larger/taller, aft slimmer/slightly lower).
-  buildRakedFunnel(slots, 8.6, 3.8, DESTROYER_DIMENSIONS.foreFunnelTopY, 1.08, 1.82, 0.105, lod);
-  buildRakedFunnel(slots, -3.8, 3.45, DESTROYER_DIMENSIONS.aftFunnelTopY, 0.92, 1.4, 0.105, lod);
+  for (const f of DESTROYER_FUNNELS) {
+    buildRakedFunnel(slots, f.z, f.baseY, f.topY, f.rx, f.rz, f.rakeRad, lod);
+  }
 
   // Four 4.7-inch Mk IX single guns (A, B superfiring, X superfiring, Y): static pedestals here;
   // shields and barrels are separate trainable parts (`gunMounts`).
@@ -1182,4 +1232,72 @@ export function buildDestroyerModel(): DestroyerModelData {
     scorchQuadMesh: buildDestroyerScorchMesh(),
   };
   return cachedModel;
+}
+
+/** Analytic destroyer cross-section for fracture faces. */
+export const DESTROYER_SECTION_PROFILE: HullSectionProfile = Object.freeze({
+  halfWidth: destroyerHalfWidth,
+  deckY: destroyerDeckY,
+  keelY: (z: number) => keelYAt(z),
+});
+
+/** Ragged tear amplitude along the hull, m. */
+export const DESTROYER_FRACTURE_AMPLITUDE_M = 1.4;
+
+export interface DestroyerHalfLod {
+  readonly aft: DestroyerLodData;
+  readonly fore: DestroyerLodData;
+}
+
+export interface DestroyerBreakupModel {
+  readonly breakZ: number;
+  readonly lods: readonly [DestroyerHalfLod, DestroyerHalfLod, DestroyerHalfLod];
+  /** Fracture faces of the aft half (facing +Z) and the fore half (facing -Z). */
+  readonly aftFace: FractureFace;
+  readonly foreFace: FractureFace;
+}
+
+const breakupCache = new Map<string, DestroyerBreakupModel>();
+
+function splitLod(lod: DestroyerLodData, breakZ: number, seed: number): DestroyerHalfLod {
+  const aft: DestroyerModelMesh[] = [];
+  const fore: DestroyerModelMesh[] = [];
+  let aftTris = 0;
+  let foreTris = 0;
+  for (const sub of lod.meshes) {
+    const split = splitMeshAtCut(sub.data, breakZ, DESTROYER_FRACTURE_AMPLITUDE_M, seed);
+    if (split.aft) {
+      aft.push({ material: sub.material, data: split.aft });
+      aftTris += split.aft.indices.length / 3;
+    }
+    if (split.fore) {
+      fore.push({ material: sub.material, data: split.fore });
+      foreTris += split.fore.indices.length / 3;
+    }
+  }
+  return { aft: { meshes: aft, triangles: aftTris }, fore: { meshes: fore, triangles: foreTris } };
+}
+
+/**
+ * Splits the prepared LODs at a broken girder joint (cached per break position, so every
+ * destroyer breaking at the same joint shares the geometry). One-time cost, off the frame loop.
+ */
+export function buildDestroyerBreakup(breakZ: number, seed: number): DestroyerBreakupModel {
+  const key = `${breakZ.toFixed(2)}:${seed}`;
+  const cached = breakupCache.get(key);
+  if (cached) return cached;
+  const model = buildDestroyerModel();
+  const amp = DESTROYER_FRACTURE_AMPLITUDE_M;
+  const result: DestroyerBreakupModel = {
+    breakZ,
+    lods: [
+      splitLod(model.lods[0], breakZ, seed),
+      splitLod(model.lods[1], breakZ, seed),
+      splitLod(model.lods[2], breakZ, seed),
+    ],
+    aftFace: buildFractureFace(DESTROYER_SECTION_PROFILE, breakZ, 1, amp, seed),
+    foreFace: buildFractureFace(DESTROYER_SECTION_PROFILE, breakZ, -1, amp, seed),
+  };
+  breakupCache.set(key, result);
+  return result;
 }

@@ -165,7 +165,8 @@ export function snapshotsEqual(a: PlayerSettingsSnapshot, b: PlayerSettingsSnaps
     pctEqual(a.ui.uiVolume, b.ui.uiVolume) &&
     pctEqual(a.ui.logOpacity, b.ui.logOpacity) &&
     a.ui.logCollapsed === b.ui.logCollapsed &&
-    a.ui.showHints === b.ui.showHints
+    a.ui.showHints === b.ui.showHints &&
+    a.ui.submarinePositionIndicator === b.ui.submarinePositionIndicator
   );
 }
 
@@ -213,6 +214,7 @@ export class SettingsPanel implements Disposable {
   #logOpacity!: SliderControlHandle;
   #logCollapsedToggle!: ToggleControlHandle;
   #showHintsToggle!: ToggleControlHandle;
+  #submarineIndicatorToggle!: ToggleControlHandle;
   #controlsListHost!: HTMLElement;
 
   #open = false;
@@ -326,6 +328,7 @@ export class SettingsPanel implements Disposable {
     this.#logOpacity.refreshLabels();
     this.#logCollapsedToggle.refreshLabels();
     this.#showHintsToggle.refreshLabels();
+    this.#submarineIndicatorToggle.refreshLabels();
     this.#renderControlsReference();
   }
 
@@ -731,6 +734,28 @@ export class SettingsPanel implements Disposable {
       this.#bag.signal,
     );
 
+    const dividerD = document.createElement('hr');
+    dividerD.className = 'settings-divider';
+
+    this.#submarineIndicatorToggle = createToggleControl(
+      {
+        id: 'settings-submarine-indicator',
+        label: () => t('settings.submarinePositionIndicator'),
+        description: () => t('settings.submarinePositionIndicatorDesc'),
+        initial: this.#draft.ui.submarinePositionIndicator,
+        dataAttr: 'submarine-indicator',
+        onChange: (submarinePositionIndicator) => {
+          this.#draft = {
+            ...this.#draft,
+            ui: { ...this.#draft.ui, submarinePositionIndicator },
+          };
+          this.#options.playSound?.('click');
+          this.#onDraftChanged();
+        },
+      },
+      this.#bag.signal,
+    );
+
     group.append(
       this.#illuminationControl.element,
       dividerA,
@@ -739,6 +764,8 @@ export class SettingsPanel implements Disposable {
       this.#logCollapsedToggle.element,
       dividerC,
       this.#showHintsToggle.element,
+      dividerD,
+      this.#submarineIndicatorToggle.element,
     );
     pane.append(group);
   }
@@ -774,6 +801,7 @@ export class SettingsPanel implements Disposable {
     this.#logOpacity.setValue(Math.round(d.ui.logOpacity * 100));
     this.#logCollapsedToggle.setChecked(d.ui.logCollapsed);
     this.#showHintsToggle.setChecked(d.ui.showHints);
+    this.#submarineIndicatorToggle.setChecked(d.ui.submarinePositionIndicator);
   }
 
   #syncMutedDimming(): void {

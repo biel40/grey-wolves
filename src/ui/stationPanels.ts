@@ -1,4 +1,5 @@
 import type { InputAction } from '../core/input/actions.ts';
+import type { SubmarineScreenProjection } from '../core/submarineProjection.ts';
 import { formatInteger, t, type MessageKey } from '../i18n/index.ts';
 import type { GraphicsQuality } from '../core/visualSettings.ts';
 import { DEFAULT_SUBMARINE_CONFIG, type SubmarineConfig } from '../simulation/config.ts';
@@ -56,6 +57,12 @@ export interface HudView {
   quality: GraphicsQuality;
   stripInsetPx: number;
   timeScale: number;
+  /** Latest World -> Clip/NDC projection of the submarine center (reused renderer object). */
+  submarineProjection?: Readonly<SubmarineScreenProjection>;
+  /** Real elapsed frame duration in seconds (drives smooth UI indicator transitions). */
+  frameDtS?: number;
+  /** True during cinematic sequences where HUD aids must stay disabled. */
+  cinematic?: boolean;
 }
 
 export interface PanelContext {

@@ -19,6 +19,29 @@ export const NAVAL_FX_CONFIG = Object.freeze({
     fire: 2000,
     bubbles: 1500,
     debris: 520,
+    funnelSmoke: 900,
+  }),
+  /**
+   * Funnel exhaust (normal steaming smoke) emitted at each funnel mouth in world space.
+   * Particles inherit a share of the ship's velocity (momentum leaving the flue) and then
+   * drift with the wind, so the column trails naturally instead of being dragged with the hull.
+   */
+  funnel: Object.freeze({
+    /** Puffs per second per funnel at full exhaust, high quality. */
+    rate: 7,
+    /** Puff size at the mouth, metres (grows over its life through the size gradient). */
+    sizeM: 2.4,
+    /** Exhaust exit speed at full and idle exhaust, m/s. */
+    riseMps: 4.2,
+    idleRiseMps: 1.6,
+    /** Share of the ship velocity a puff keeps when it leaves the flue. */
+    inheritVelocity: 0.22,
+    /** Lifetime range, seconds. */
+    lifeS: [5.5, 9.5] as readonly [number, number],
+    /** Fraction of the mouth radius puffs are scattered over. */
+    mouthSpread: 0.55,
+    /** Exhaust of a ship at rest with steam up (fraction of full). */
+    idleExhaust: 0.22,
   }),
   /** Artistic gravity multiplier for thrown water (weighty, crisp rise and heavy fall). */
   waterGravityScale: 1.24,

@@ -46,6 +46,7 @@ import {
   sanitizeShip,
   stepShips,
 } from './ships.ts';
+import { applyStructureDebug } from './shipStructure.ts';
 import { withWeaponBlockReasons } from './targetingSystem.ts';
 import {
   canLaunchSternTorpedo,
@@ -266,7 +267,15 @@ export class Simulation {
           const cosH = Math.cos(rad);
           const worldX = struck.positionM.x + localX * cosH + localZ * sinH;
           const worldZ = struck.positionM.z - localX * sinH + localZ * cosH;
-          const updated = applyShipHit(struck, localX, undefined, power, eventTimeS);
+          const updated = applyShipHit(
+            struck,
+            localX,
+            undefined,
+            power,
+            eventTimeS,
+            localZ,
+            depthM,
+          );
           const nextShips = [...ships];
           nextShips[idx] = updated;
           ships = nextShips;
@@ -286,6 +295,19 @@ export class Simulation {
             powerFraction: power,
           });
         }
+      } else if (command.type === 'debugStructureVessel') {
+        const eventTimeS = paused ? previous.timeS : previous.timeS + dtS;
+        ships = ships.map((ship) =>
+          ship.id === command.shipId
+            ? applyStructureDebug(
+                ship,
+                command.action,
+                command.index,
+                command.amount ?? (command.action === 'fire' ? 0.9 : 0.5),
+                eventTimeS,
+              )
+            : ship,
+        );
       } else if (command.type === 'debugRespawnVessel') {
         const clean = sanitizeShip(command.ship);
         const idx = ships.findIndex((s) => s.id === clean.id);

@@ -115,12 +115,17 @@ Naval command interface (Silent Hunter III art direction, SH IV ergonomics; orig
 
 - Bottom command strip: ten station buttons (command room, bridge, periscope, chart, hydrophone,
   weapons, crew, damage, log, free camera) with tooltips, key caps and disabled state; a
-  contextual row per station; three functional SVG instruments — engine telegraph (lever = order,
-  red pointer = actual speed), compass (needle = heading, brass marker = ordered course, drag to
-  order; rudder strip below: needle = actual, marker = ordered) and depth gauge (periscope band,
-  amber/red bands from `maxDepthM`, drag to order, presets Surf/Peri/Hold/Dive/Alarm); status
-  lamps (drive, ballast, trim, helm: course/direct rudder/route leg, alarm, depth limit);
-  periscope and tube-door toggles with torpedo counts; time controls (pause, ×1/×2/×4/×8).
+  contextual row per station; Type VII-C painted-steel instrument console with three dual-mode
+  critically-damped SVG instruments — **MASCHINEN** (10-order engine telegraph lever + actual-speed
+  reply pointer, toggleable to an analog `-4..20 kn` speedometer), **KURS** (360° gyro-repeater
+  compass with shortest-arc 359°↔0° wrapping, toggleable to a port/starboard rudder indicator and
+  manual helm dial respecting `maxRudderDeg`), and **TIEFE** (dual-scale German _Tiefenmesser_
+  switching between `0–200 m` deep navigation with `pressureHull` warning/danger/critical bands and
+  `0–25 m` precision periscope scale with mechanical stop pin and clickable out-of-range
+  quick-switch); a five-button physical dive control rail (Surf/Peri/Hold/Dive/Alarm) with live
+  active/disabled states; status lamps (drive, ballast, trim, helm: course/direct rudder/route leg,
+  alarm, depth limit); periscope and tube-door toggles with torpedo counts; time controls (pause,
+  ×1/×2/×4/×8).
 - Ordered and actual values are always separate (`ORD` readout, marker vs needle).
 - Not simulated, and shown as such rather than faked: hull, battery, fuel, compressed air, air
   quality, silent running, contacts/detection, hydrophone data, crew, damage, radio, date.
@@ -135,10 +140,10 @@ Naval command interface (Silent Hunter III art direction, SH IV ergonomics; orig
 - Modes: full, minimal (free camera), hidden (`I`). Responsive: desktop and landscape tablet
   first; compact instruments and collapsible station row on short/narrow screens; portrait shows
   an orientation hint. `prefers-reduced-motion` removes needle and panel transitions.
-- Writes to the DOM only when a displayed value changes; needles move by CSS transform.
-- Pause menu: compact navigation dialog (resume, shared two-column settings, controls reference,
-  dedicated scenario configuration for environmental lighting, restart scenario and return to main
-  menu with confirmation). Developer overlay: `` ` `` cycles readouts / navigation vectors.
+- Writes to the DOM only on value changes; needles use CSS transforms. External Submarine Position
+  Indicator (`submarinePositionIndicator.ts`): `U-BOAT` + depth + edge arrow below 30 m (Interface setting).
+- Pause menu: compact navigation dialog (resume, shared settings, controls, scenario lighting,
+  restart and return to main menu with confirmation). Dev overlay: `` ` `` cycles readouts/vectors.
 
 ## Art direction
 
@@ -146,14 +151,14 @@ Sober Atlantic: grey-blue, dark steel, haze, wide horizon, natural light; period
 instruments without ornament. Lighting presets live in `src/rendering/lighting.ts` (`day`,
 `overcast`, `sunset`, `night`) and graphics profiles in `src/rendering/quality.ts`. Ocean and
 underwater optics are centralized in `src/rendering/oceanOptics.ts` / `oceanOpticsGlsl.ts` and
-shared across `ocean.ts`, `seabed.ts`, `underwaterAtmospherePass.ts` and all vessel/debris/torpedo
-materials via `UnderwaterOpticsPlugin` (per-fragment Beer-Lambert spectral transmittance, directional
-North Atlantic in-scattering, depth-dependent illumination, shallow caustics, Fresnel surface with
-quality-tiered refraction RTT, underside Snell's window + TIR, and wave-coupled waterline split /
-analytical sun rays; dev validation scene: `?oceantest`). Geometry too far or too deep to see fades
-into the far-field water colour (`OceanOpticsUniforms.setFarField`: the refraction clear colour above
-the surface, the scene clear colour underwater), so it never draws a silhouette darker than empty
-water.
+shared by `ocean.ts`, `seabed.ts`, `underwaterAtmospherePass.ts` and vessel/debris/torpedo materials
+via `UnderwaterOpticsPlugin` (Beer-Lambert transmittance, North Atlantic in-scattering, caustics,
+Fresnel surface with quality-tiered refraction RTT, underside Snell's window + TIR, waterline split;
+dev scene: `?oceantest`). The ocean grid follows the focus (the camera in free roam); each wave is
+displaced only where the local grid spacing samples it (`oceanGrid.ts`, `OCEAN_WAVE_LOD`) and the
+rest is shaded per pixel from the same world-anchored spectrum, faded by pixel footprint, so moving
+the camera never shifts or aliases the sea. Geometry too far or too deep to see fades into the
+far-field water colour (`OceanOpticsUniforms.setFarField`), never a silhouette darker than water.
 
 Dive visuals (`diveVisuals.ts` tuning, `diveEffects.ts` pools) follow only the simulated state:
 
@@ -173,8 +178,8 @@ Dive visuals (`diveVisuals.ts` tuning, `diveEffects.ts` pools) follow only the s
 
 Presentation only: gameplay damage (`NavalShipState.damageState`, list, sinkage) drives it and is
 never written back. Tuning: `src/rendering/naval/navalFxConfig.ts`; per-class look and timing:
-`shipProfiles.ts` (seven profiles; only the merchant model exists, the rest are sandbox-only).
-Deck guns: [naval artillery](NAVAL_ARTILLERY.md).
+`shipProfiles.ts`. Deck guns: [naval artillery](NAVAL_ARTILLERY.md). Sectional damage, destroyer
+sinking/breakup and funnel smoke: [naval damage](NAVAL_DAMAGE.md).
 
 - A torpedo impact raises a layered explosion (flash, shader water column, secondary splashes, mist,
   fireball/smoke, buoyant 3D wreckage, jagged 3D hull breach with scorch halo, underwater bubbles
@@ -182,17 +187,11 @@ Deck guns: [naval artillery](NAVAL_ARTILLERY.md).
 - Sinking (`SinkingController`) and breakup (`BreakupController`): AFLOAT → DAMAGED → UNSTABLE →
   SINKING (seeded variant, collapsing funnel/masts, blown hatches, floating lifeboats, boiler steam,
   hull fracture in two) → SUBMERGED. Phases only move forward; further hits hurry flooding.
-- Gameplay foundering (`src/simulation/ships.ts`, `DEFAULT_SHIP_DAMAGE_CONFIG`): a mortally
-  damaged (`heavilyDamaged`) ship stays afloat for `founderS`, then becomes `sunk`: stopped and no
-  longer a target, so torpedoes run over the wreck. Each further hit cuts the remaining time. The
-  presentation paces itself (bounded, smoothly) to go under just before the gameplay deadline.
-- Breaches above water smoke and burn (oil tankers black), steam when they go under; escaping air
-  bubbles and hull foam follow the flooding rate and linger over the wreck. Wave motion fades as
-  the hull floods. A mortally hit ship loses way gradually.
-- Scorch marks stay on struck hull sections through listing, breakup and sinking; wave clipping and
-  underwater lighting/fog apply automatically. Effects live in world space and scale with quality.
-- Dev sandbox (`?navalfx`, dev builds only): profile, sinking variant, explosion/replay, damage,
-  speed, quality and viewpoints. Debug overlay shows live explosions and particles.
+- Foundering (`ships.ts`): a `heavilyDamaged` ship floats for `founderS` (cut by each hit), then is
+  `sunk`: stopped, no longer a target. The presentation paces itself to go under before it.
+- Breaches smoke and burn above water and steam below; bubbles and foam follow the flooding and
+  linger over the wreck; scorch marks stay on struck sections. Effects live in world space and
+  scale with quality. Dev sandbox: `?navalfx` (profiles, variants, explosions, viewpoints).
 
 ## Audio
 

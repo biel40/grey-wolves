@@ -80,6 +80,7 @@ export class NavalFleetRenderer {
   #lastDevExplosion: (ExplosionOptions & { localX: number; localZ: number }) | null = null;
   #devSeed = 0;
   #disposed = false;
+  #debugMarkers = false;
 
   constructor(
     scene: Scene,
@@ -111,6 +112,12 @@ export class NavalFleetRenderer {
   /** Sinking presentation phase of a ship (null if unknown). */
   phaseOf(id: string): SinkingPhase | null {
     return this.#views.get(id)?.view.phase ?? null;
+  }
+
+  /** Dev inspection: shows the funnel smoke emitter points of every ship. */
+  setDebugMarkersVisible(visible: boolean): void {
+    this.#debugMarkers = visible;
+    for (const rec of this.#views.values()) rec.view.setDebugMarkers?.(visible);
   }
 
   /** Returns the rendered view for an entity id (diagnostics, tests). */
@@ -220,6 +227,7 @@ export class NavalFleetRenderer {
       if (!rec || rec.shipClass !== ship.shipClass || rec.generation !== gen) {
         if (rec) rec.view.dispose();
         const view = this.#createView(ship);
+        if (this.#debugMarkers) view.setDebugMarkers?.(true);
         rec = { view, shipClass: ship.shipClass, generation: gen };
         this.#views.set(ship.id, rec);
       }
@@ -262,6 +270,10 @@ export class NavalFleetRenderer {
         interp.turnHeelDeg = turnHeelDeg;
         if (ship.artilleryDamage) interp.artilleryDamage = ship.artilleryDamage;
         else delete interp.artilleryDamage;
+        if (ship.structure) interp.structure = ship.structure;
+        else delete interp.structure;
+        if (ship.damageTrimDeg !== undefined) interp.damageTrimDeg = ship.damageTrimDeg;
+        else delete interp.damageTrimDeg;
         rec.view.update(interp, timeS, dtS, cameraPos);
       } else {
         rec.view.update(ship, timeS, dtS, cameraPos);

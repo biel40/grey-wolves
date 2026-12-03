@@ -36,9 +36,11 @@ export const TITLE_TIMING = Object.freeze({
   /** Shorter reveal when returning from a patrol (`skipGate: true`). */
   skipGateRevealS: 0.9,
   /** "Begin patrol" -> live 3D alarm dive & blackout complete before patrol creation. */
-  departS: 3.1,
-  /** Blackout fades off the first frame of the patrol. */
-  liftS: 1.4,
+  departS: 6,
+  /** Patrol renders behind full black (orders still on screen) while it warms up. */
+  liftHoldS: 1.6,
+  /** Blackout then fades slowly off the patrol. */
+  liftS: 2.8,
 });
 
 export type MainMenuSettingsAdapter = PlayerSettingsAdapter;
@@ -185,6 +187,7 @@ export class MainMenu implements Disposable {
     root.style.setProperty('--title-reveal', `${TITLE_TIMING.revealS}s`);
     root.style.setProperty('--title-depart', `${TITLE_TIMING.departS}s`);
     root.style.setProperty('--title-lift', `${TITLE_TIMING.liftS}s`);
+    root.style.setProperty('--title-lift-hold', `${TITLE_TIMING.liftHoldS}s`);
     const grain = grainTile(root.ownerDocument);
     if (grain.startsWith('data:image/')) root.style.setProperty('--title-grain', `url("${grain}")`);
 
@@ -314,7 +317,7 @@ export class MainMenu implements Disposable {
     this.#backdrop?.dispose();
     this.#backdrop = null;
     this.#setPhase('lifting');
-    this.#after(TITLE_TIMING.liftS, () => this.dispose());
+    this.#after(TITLE_TIMING.liftHoldS + TITLE_TIMING.liftS, () => this.dispose());
   }
 
   dispose(): void {

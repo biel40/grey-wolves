@@ -28,6 +28,7 @@ import type { EngineOrderId, PropulsionState } from './propulsion.ts';
 import type { SeabedContactState } from './seabedCollision.ts';
 import type { RouteState } from './route.ts';
 import type { SteeringState } from './steering.ts';
+import type { ShipStructureState } from './structuralDamage.ts';
 import type { VesselTargetingState } from './targetingSystem.ts';
 import type {
   VesselAiState,
@@ -216,6 +217,13 @@ export interface NavalShipState {
   readonly wreckAgeS?: number;
   /** Localized shell damage zones, ongoing flooding, fires and propulsion degradation. */
   readonly artilleryDamage?: ShipArtilleryDamageState;
+  /**
+   * Sectional structural damage (classes with a hull `structure` layout): per-section integrity,
+   * flooding, fire and components, girder joints and the hull break (`structuralDamage.ts`).
+   */
+  readonly structure?: ShipStructureState;
+  /** Flooding trim, degrees (positive = bow down); set by the structural model. */
+  readonly damageTrimDeg?: number;
 }
 
 /** Sunk vessel removed from `SimulationSnapshot.ships`, kept for tallies and reports. */
@@ -321,6 +329,15 @@ export type Command =
       readonly localZ?: number;
       readonly depthM?: number;
       readonly powerFraction?: number;
+    }
+  | {
+      /** Dev sandbox: drives a vessel's sectional structure directly (flood, fire, collapse). */
+      readonly type: 'debugStructureVessel';
+      readonly shipId: string;
+      readonly action: 'flood' | 'fire' | 'collapse';
+      /** Section index (flood, fire) or joint index (collapse). */
+      readonly index: number;
+      readonly amount?: number;
     }
   | { readonly type: 'debugRespawnVessel'; readonly ship: NavalShipState }
   | { readonly type: 'debugRemoveVessel'; readonly shipId: string }

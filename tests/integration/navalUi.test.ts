@@ -182,7 +182,7 @@ describe('naval command interface (NullEngine)', () => {
     tap('Period');
     scheduler.frames(60, FRAME_MS);
     expect(session().snapshot.submarine.steering?.rudderAngleDeg).toBeGreaterThan(0);
-    expect(needle.style.transform).toMatch(/translateX\(\d/);
+    expect(needle.style.transform).toMatch(/rotate\(\d/);
     expect(helm.dataset['mode']).toBe('manual');
 
     tap('Digit3');
@@ -346,5 +346,62 @@ describe('naval command interface (NullEngine)', () => {
     expect(session().station).toBe('command');
     expect(camBar.hidden).toBe(true);
     expect(ctxRow.hidden).toBe(false);
+  });
+
+  it('toggles telegraph/speedometer, compass/rudder and Tiefenmesser precision/deep scales with dive controls', () => {
+    const speedGauge = document.querySelector<HTMLElement>('[data-gauge="speed"]')!;
+    const headingGauge = document.querySelector<HTMLElement>('[data-gauge="heading"]')!;
+    const depthGauge = document.querySelector<HTMLElement>('[data-gauge="depth"]')!;
+
+    // 1. Telegraph <-> Speedometer
+    expect(speedGauge.dataset['mode']).toBe('telegraph');
+    speedGauge.querySelector<HTMLButtonElement>('[data-hud="mode-toggle"]')!.click();
+    expect(speedGauge.dataset['mode']).toBe('speedometer');
+    speedGauge.querySelector<HTMLButtonElement>('[data-hud="mode-toggle"]')!.click();
+    expect(speedGauge.dataset['mode']).toBe('telegraph');
+
+    // 2. Compass <-> Rudder and direct amidships control
+    expect(headingGauge.dataset['mode']).toBe('compass');
+    headingGauge.querySelector<HTMLButtonElement>('[data-hud="mode-toggle"]')!.click();
+    expect(headingGauge.dataset['mode']).toBe('rudder');
+    tap('Period');
+    scheduler.frames(40, FRAME_MS);
+    expect(session().snapshot.submarine.steering?.rudderOrderDeg).toBeGreaterThan(0);
+    headingGauge
+      .querySelector<SVGGElement>('.rudder-center-hit')!
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    scheduler.frames(2, FRAME_MS);
+    expect(session().snapshot.submarine.steering?.rudderOrderDeg).toBe(0);
+
+    // 3. Tiefenmesser Deep (0-200 m) <-> Precision (0-25 m) and out-of-range quick-switch
+    expect(depthGauge.dataset['mode']).toBe('deep');
+    depthGauge.querySelector<HTMLButtonElement>('[data-hud="mode-toggle"]')!.click();
+    expect(depthGauge.dataset['mode']).toBe('precision');
+
+    // Order dive to 30 m via physical dive push-button: active state updates and OOR badge appears
+    const diveBtn = document.querySelector<HTMLButtonElement>('[data-dive-order="dive"]')!;
+    diveBtn.click();
+    scheduler.frames(2, FRAME_MS);
+    expect(session().snapshot.submarine.targetDepthM).toBe(30);
+    expect(diveBtn.getAttribute('aria-pressed')).toBe('true');
+
+    const oorBadge = depthGauge.querySelector<HTMLButtonElement>('[data-hud="depth-oor"]')!;
+    expect(oorBadge.hidden).toBe(false);
+    oorBadge.click();
+    expect(depthGauge.dataset['mode']).toBe('deep');
+    expect(oorBadge.hidden).toBe(true);
+
+    // Emergency alarm dive activates crashDive button; surface restores surface button
+    const alarmBtn = document.querySelector<HTMLButtonElement>('[data-dive-order="crashDive"]')!;
+    alarmBtn.click();
+    scheduler.frames(2, FRAME_MS);
+    expect(session().snapshot.submarine.dive.emergency).toBe(true);
+    expect(alarmBtn.getAttribute('aria-pressed')).toBe('true');
+
+    const surfaceBtn = document.querySelector<HTMLButtonElement>('[data-dive-order="surface"]')!;
+    surfaceBtn.click();
+    scheduler.frames(2, FRAME_MS);
+    expect(session().snapshot.submarine.targetDepthM).toBe(0);
+    expect(surfaceBtn.getAttribute('aria-pressed')).toBe('true');
   });
 });
