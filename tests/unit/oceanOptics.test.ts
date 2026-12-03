@@ -16,8 +16,13 @@ import {
   refractedSunCosine,
   resolveOceanOpticalConfig,
 } from '../../src/rendering/oceanOptics.ts';
-import { OCEAN_OPTICS_UNIFORM_NAMES } from '../../src/rendering/oceanOpticsGlsl.ts';
+import {
+  buildWaveHeightGlsl,
+  OCEAN_OPTICS_GLSL,
+  OCEAN_OPTICS_UNIFORM_NAMES,
+} from '../../src/rendering/oceanOpticsGlsl.ts';
 import { OceanOpticsUniforms } from '../../src/rendering/underwaterOpticsPlugin.ts';
+import { DEFAULT_WAVE_COMPONENTS } from '../../src/rendering/waves.ts';
 
 describe('oceanOptics — Beer-Lambert transmittance and optical path decomposition', () => {
   it('computes Beer-Lambert spectral transmittance where red attenuates faster than green/blue', () => {
@@ -199,5 +204,15 @@ describe('OceanOpticsUniforms — far-field water colour', () => {
       underwaterRefractionBackgroundToRef(night, { r: 0, g: 0, b: 0 }).b,
       6,
     );
+  });
+
+  it('derives shared GLSL wave height directly from DEFAULT_WAVE_COMPONENTS (zero drift)', () => {
+    const fn = buildWaveHeightGlsl('testWaveY');
+    expect(fn).toContain('float testWaveY(vec2 xz, float t)');
+    for (const c of DEFAULT_WAVE_COMPONENTS) {
+      expect(fn).toContain(c.amplitudeM.toFixed(4));
+    }
+    expect(OCEAN_OPTICS_GLSL).toContain('float opticsApproxWaveY(vec2 xz, float t)');
+    expect(OCEAN_OPTICS_GLSL).toContain(DEFAULT_WAVE_COMPONENTS[0]!.amplitudeM.toFixed(4));
   });
 });

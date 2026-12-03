@@ -92,7 +92,9 @@ export class ReportGenerator {
   #wasGrounded = false;
   readonly #seenImpacts = new Set<number>();
   #lastArtilleryEventId = 0;
+  #lastDepthChargeEventId = 0;
   #lastEnemyFireS = Number.NEGATIVE_INFINITY;
+  #lastDepthChargeReportS = Number.NEGATIVE_INFINITY;
   #lastNearMissS = Number.NEGATIVE_INFINITY;
   #lastDeckGunHitS = Number.NEGATIVE_INFINITY;
   #reportedDeckGunEmpty = false;
@@ -118,6 +120,9 @@ export class ReportGenerator {
       for (const impact of snapshot.impacts) this.#seenImpacts.add(impact.id);
       for (const ev of snapshot.artilleryEvents ?? []) {
         this.#lastArtilleryEventId = Math.max(this.#lastArtilleryEventId, ev.id);
+      }
+      for (const ev of snapshot.depthChargeEvents ?? []) {
+        this.#lastDepthChargeEventId = Math.max(this.#lastDepthChargeEventId, ev.id);
       }
       return;
     }
@@ -447,6 +452,20 @@ export class ReportGenerator {
           source: tr('source.bridge'),
           message: tr('report.shellNearMiss'),
           category: 'report',
+        });
+      }
+    }
+
+    for (const ev of snapshot.depthChargeEvents ?? []) {
+      if (ev.id <= this.#lastDepthChargeEventId) continue;
+      this.#lastDepthChargeEventId = ev.id;
+      if (ev.kind === 'drop' && t - this.#lastDepthChargeReportS >= 14) {
+        this.#lastDepthChargeReportS = t;
+        sink({
+          timeS: t,
+          source: tr('source.chief'),
+          message: tr('report.depthCharges'),
+          category: 'alert',
         });
       }
     }

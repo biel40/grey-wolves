@@ -392,6 +392,8 @@ export function sanitizeShip(ship: NavalShipState): NavalShipState {
         : {}),
     ...(ai ? { ai } : {}),
     ...(ship.perception ? { perception: ship.perception } : {}),
+    ...(ship.contacts ? { contacts: ship.contacts } : {}),
+    ...(ship.targeting ? { targeting: ship.targeting } : {}),
     ...(ship.spawnGeneration !== undefined ? { spawnGeneration: ship.spawnGeneration } : {}),
     ...(ship.groupId !== undefined ? { groupId: ship.groupId } : {}),
     ...(ship.artilleryDamage ? { artilleryDamage: ship.artilleryDamage } : {}),
@@ -502,11 +504,12 @@ export function applyShipHit(
       if (
         nextAi.state === 'IDLE' ||
         nextAi.state === 'PATROL' ||
-        nextAi.state === 'RETURN_TO_PATROL'
+        nextAi.state === 'SUSPICIOUS' ||
+        nextAi.state === 'RETURNING_TO_PATROL'
       ) {
         nextAi = recordDirectAiTransition(
           nextAi,
-          'ALERT',
+          'INVESTIGATING',
           timeS,
           'intelAlert',
           cls.fsm.maxTransitionHistory,
@@ -667,7 +670,7 @@ export function applyShipDebugPatch(
 
   let nextAiState: VesselAiState = requestedAiState ?? baseAi.state;
   if (
-    (nextAiState === 'PATROL' || nextAiState === 'RETURN_TO_PATROL') &&
+    (nextAiState === 'PATROL' || nextAiState === 'RETURNING_TO_PATROL') &&
     (!patrol || patrol.waypoints.length === 0)
   ) {
     nextAiState = 'IDLE';
@@ -798,6 +801,7 @@ export function stepShips(
           classConfig: cls,
           timeS,
           dtS,
+          ...(ship.targeting ? { targeting: ship.targeting } : {}),
           ...(events ? { events } : {}),
           ...(callbacks ? { callbacks } : {}),
         },
@@ -814,7 +818,7 @@ export function stepShips(
           cls.navigation,
           groupConfig.steering,
           cls.navigation.maxSpeedMps * damagedFactor,
-          aiStep.ai.state === 'RETURN_TO_PATROL',
+          aiStep.ai.state === 'RETURNING_TO_PATROL',
         );
       }
       if (groupConfig) {

@@ -319,11 +319,12 @@ void main(void) {
     vec3 foamUnderCol = uFoamColor * vec3(0.55, 0.78, 0.82) * clamp(0.45 + 0.55 * sunInt, 0.25, 1.15);
     surfaceCol = mix(surfaceCol, foamUnderCol, underFoam);
 
-    // Exact Beer-Lambert underwater transmittance + directional in-scattering from camera to wave.
+    // Exact Beer-Lambert underwater transmittance + directional in-scattering converging to the
+    // shared far-field water colour so the distant underside blends seamlessly into open water.
     vec3 transmittance = exp(-uOpticsExtinction * dist);
     float effDepth = camDepth * 0.58;
     vec3 scatter = opticsInScatterColor(effDepth, -V);
-    vec3 color = surfaceCol * transmittance + scatter * (1.0 - transmittance);
+    vec3 color = opticsCompositeWater(surfaceCol, transmittance, scatter);
 
     // With refraction RTT active, Snell's window already composites above-water hulls cleanly.
     // On Low quality (no RTT), keep Snell's window semi-transparent so above-water hulls stay visible.

@@ -162,6 +162,7 @@ export const en: Messages = {
   'gameover.cause.pressureHullFailure': 'Catastrophic pressure hull failure.',
   'gameover.cause.seabedImpact': 'Catastrophic hull breach from seabed impact.',
   'gameover.cause.gunfire': 'Hull holed by gunfire while surfaced.',
+  'gameover.cause.depthCharge': 'Pressure hull crushed by enemy depth charges.',
 
   // --- Scenarios ---
   'scenario.training.title': 'Naval Sandbox — North Atlantic',
@@ -466,6 +467,7 @@ export const en: Messages = {
   'report.bottomRest': 'Keel resting gently on the seabed.',
   'report.clearSeabed': 'Clear of the seabed.',
   'report.underFire': 'Gun flashes on the destroyer! We are under fire!',
+  'report.depthCharges': 'Depth charges in the water!',
   'report.shellHit': 'Shell hit on the hull! Integrity {integrity}%.',
   'report.shellNearMiss': 'Shell close aboard. They are finding the range!',
   'report.engineOrder': '{order} — {knots} kn, aye.',

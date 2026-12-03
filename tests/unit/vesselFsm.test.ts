@@ -72,7 +72,7 @@ describe('enemy naval FSM — non-omniscience & full tactical lifecycle', () => 
       },
     );
 
-    // Wait past PATROL min dwell (2 s), then inject tentative acoustic contact -> ALERT.
+    // Wait past PATROL min dwell (2 s), then inject tentative acoustic contact -> INVESTIGATING.
     advance(sim, 3);
     sim.step(DT, [
       {
@@ -86,10 +86,10 @@ describe('enemy naval FSM — non-omniscience & full tactical lifecycle', () => 
         },
       },
     ]);
-    expect(sim.snapshot.ships[0]?.ai?.state).toBe('ALERT');
+    expect(sim.snapshot.ships[0]?.ai?.state).toBe('INVESTIGATING');
     expect(sim.snapshot.ships[0]?.ai?.knowledge.datumPositionM).toEqual({ x: 180, z: 120 });
 
-    // Confirm contact with visual sighting -> ENCOUNTER (no combat, closes/shadows datum).
+    // Confirm contact with visual sighting -> ENGAGING.
     advance(sim, 2);
     sim.step(DT, [
       {
@@ -103,9 +103,9 @@ describe('enemy naval FSM — non-omniscience & full tactical lifecycle', () => 
         },
       },
     ]);
-    expect(sim.snapshot.ships[0]?.ai?.state).toBe('ENCOUNTER');
+    expect(sim.snapshot.ships[0]?.ai?.state).toBe('ENGAGING');
 
-    // Dwell past ENCOUNTER minDwellS (8 s), then lose contact -> SEARCH with expanding box pattern.
+    // Dwell past ENGAGING minDwellS (8 s), then lose contact -> SEARCHING with expanding box pattern.
     advance(sim, 9);
     sim.step(DT, [
       {
@@ -115,14 +115,14 @@ describe('enemy naval FSM — non-omniscience & full tactical lifecycle', () => 
       },
     ]);
     let dd = sim.snapshot.ships[0]!;
-    expect(dd.ai?.state).toBe('SEARCH');
+    expect(dd.ai?.state).toBe('SEARCHING');
     expect(dd.ai?.search?.waypoints.length).toBe(DEFAULT_VESSEL_FSM_CONFIG.searchMaxLegs);
     expect(dd.ai?.cooldowns.reEncounterS).toBeGreaterThan(0);
 
-    // Advance until SEARCH expires -> RETURN_TO_PATROL -> reaches patrol leg -> PATROL.
+    // Advance until SEARCHING expires -> RETURNING_TO_PATROL -> reaches patrol leg -> PATROL.
     advance(sim, 50);
     dd = sim.snapshot.ships[0]!;
-    expect(['RETURN_TO_PATROL', 'PATROL']).toContain(dd.ai?.state);
+    expect(['RETURNING_TO_PATROL', 'PATROL']).toContain(dd.ai?.state);
 
     // Give enough time to navigate back to nearest patrol waypoint and resume PATROL.
     advance(sim, 60);
@@ -131,11 +131,11 @@ describe('enemy naval FSM — non-omniscience & full tactical lifecycle', () => 
 
     const states = dd.ai?.transitionHistory.map((t) => `${t.from}->${t.to}`);
     expect(states).toEqual([
-      'PATROL->ALERT',
-      'ALERT->ENCOUNTER',
-      'ENCOUNTER->SEARCH',
-      'SEARCH->RETURN_TO_PATROL',
-      'RETURN_TO_PATROL->PATROL',
+      'PATROL->INVESTIGATING',
+      'INVESTIGATING->ENGAGING',
+      'ENGAGING->SEARCHING',
+      'SEARCHING->RETURNING_TO_PATROL',
+      'RETURNING_TO_PATROL->PATROL',
     ]);
 
     // Verify strict exit-before-enter lifecycle ordering on every transition.
@@ -155,18 +155,19 @@ describe('enemy naval FSM — dwell hysteresis, cooldowns & bounded history', ()
       minDwellS: {
         ...DEFAULT_VESSEL_FSM_CONFIG.minDwellS,
         PATROL: 2,
-        ALERT: 6,
-        ENCOUNTER: 8,
-        SEARCH: 10,
-        RETURN_TO_PATROL: 4,
+        SUSPICIOUS: 4,
+        INVESTIGATING: 6,
+        ENGAGING: 8,
+        SEARCHING: 10,
+        RETURNING_TO_PATROL: 4,
       },
       reAlertCooldownS: 10,
       reEncounterCooldownS: 8,
       maxTransitionHistory: 4,
     };
 
-    // 1. In ENCOUNTER, an immediate contactLost before minDwellS is suppressed.
-    let snap = createInitialFsmSnapshot('ENCOUNTER');
+    // 1. In ENGAGING, an immediate contactLost before minDwellS is suppressed.
+    let snap = createInitialFsmSnapshot('ENGAGING');
     let out = stepVesselFsm({
       current: snap,
       positionM: { x: 0, z: 0 },
@@ -182,10 +183,10 @@ describe('enemy naval FSM — dwell hysteresis, cooldowns & bounded history', ()
       events: [{ kind: 'contactLost' }],
       config: cfg,
     });
-    expect(out.next.state).toBe('ENCOUNTER');
+    expect(out.next.state).toBe('ENGAGING');
     expect(out.transitioned).toBe(false);
 
-    // 2. After minDwellS (8 s), contactLost transitions to SEARCH and starts reEncounterCooldownS.
+    // 2. After minDwellS (8 s), contactLost transitions to SEARCHING and starts reEncounterCooldownS.
     snap = { ...out.next, stateTimeS: 8 };
     out = stepVesselFsm({
       current: snap,
@@ -202,10 +203,10 @@ describe('enemy naval FSM — dwell hysteresis, cooldowns & bounded history', ()
       events: [{ kind: 'contactLost' }],
       config: cfg,
     });
-    expect(out.next.state).toBe('SEARCH');
+    expect(out.next.state).toBe('SEARCHING');
     expect(out.next.cooldowns.reEncounterS).toBe(cfg.reEncounterCooldownS);
 
-    // 3. Immediate visual sighting while reEncounterCooldownS > 0 does not flap back to ENCOUNTER.
+    // 3. Immediate visual sighting while reEncounterCooldownS > 0 does not flap back to ENGAGING.
     out = stepVesselFsm({
       current: out.next,
       positionM: { x: 0, z: 0 },
@@ -221,9 +222,9 @@ describe('enemy naval FSM — dwell hysteresis, cooldowns & bounded history', ()
       events: [{ kind: 'visualSighting', positionM: { x: 100, z: 100 }, confidence: 0.95 }],
       config: cfg,
     });
-    expect(out.next.state).toBe('SEARCH');
+    expect(out.next.state).toBe('SEARCHING');
 
-    // 4. Once reEncounterCooldownS expires, confirmed sighting cleanly re-enters ENCOUNTER.
+    // 4. Once reEncounterCooldownS expires, confirmed sighting cleanly re-enters ENGAGING.
     snap = { ...out.next, cooldowns: { ...out.next.cooldowns, reEncounterS: 0 } };
     out = stepVesselFsm({
       current: snap,
@@ -240,9 +241,9 @@ describe('enemy naval FSM — dwell hysteresis, cooldowns & bounded history', ()
       events: [{ kind: 'visualSighting', positionM: { x: 100, z: 100 }, confidence: 0.95 }],
       config: cfg,
     });
-    expect(out.next.state).toBe('ENCOUNTER');
+    expect(out.next.state).toBe('ENGAGING');
 
-    // 5. After standing down to RETURN_TO_PATROL, reAlertCooldownS blocks tentative re-alerts.
+    // 5. After standing down to RETURNING_TO_PATROL, reAlertCooldownS blocks tentative re-alerts.
     out = stepVesselFsm({
       current: out.next,
       positionM: { x: 0, z: 0 },
@@ -258,7 +259,7 @@ describe('enemy naval FSM — dwell hysteresis, cooldowns & bounded history', ()
       events: [{ kind: 'allClear' }],
       config: cfg,
     });
-    expect(out.next.state).toBe('RETURN_TO_PATROL');
+    expect(out.next.state).toBe('RETURNING_TO_PATROL');
     expect(out.next.cooldowns.reAlertS).toBe(cfg.reAlertCooldownS);
 
     out = stepVesselFsm({
@@ -276,7 +277,7 @@ describe('enemy naval FSM — dwell hysteresis, cooldowns & bounded history', ()
       events: [{ kind: 'acousticContact', bearingDeg: 90, confidence: 0.55 }],
       config: cfg,
     });
-    expect(out.next.state).toBe('RETURN_TO_PATROL');
+    expect(out.next.state).toBe('RETURNING_TO_PATROL');
     expect(out.next.transitionHistory.length).toBeLessThanOrEqual(cfg.maxTransitionHistory);
   });
 });
@@ -295,9 +296,9 @@ describe('enemy naval FSM — interruptions, terminal lifecycle & simulation tim
         event: { kind: 'visualSighting', positionM: { x: 200, z: 50 }, confidence: 0.95 },
       },
     ]);
-    expect(sim.snapshot.ships[0]?.ai?.state).toBe('ENCOUNTER');
+    expect(sim.snapshot.ships[0]?.ai?.state).toBe('ENGAGING');
 
-    // Immediately hit with a torpedo before ENCOUNTER minDwellS elapses -> interrupts straight to DISABLED.
+    // Immediately hit with a torpedo before ENGAGING minDwellS elapses -> interrupts straight to DISABLED.
     sim.step(DT, [{ type: 'debugDamageVessel', shipId: 'destroyer-1', localX: 5, localZ: 0 }]);
     let dd = sim.snapshot.ships[0]!;
     expect(dd.ai?.state).toBe('DISABLED');
@@ -321,7 +322,7 @@ describe('enemy naval FSM — interruptions, terminal lifecycle & simulation tim
     expect(dd.ai?.state).toBe('DESTROYED');
     expect(dd.damageState).toBe('sunk');
     expect(dd.ai?.transitionHistory.map((t) => t.to)).toEqual([
-      'ENCOUNTER',
+      'ENGAGING',
       'DISABLED',
       'SINKING',
       'DESTROYED',
@@ -338,7 +339,7 @@ describe('enemy naval FSM — interruptions, terminal lifecycle & simulation tim
     expect(sim.snapshot.ships[0]?.ai?.state).toBe('DESTROYED');
   });
 
-  it('interrupts RETURN_TO_PATROL back into ENCOUNTER on confirmed sighting', () => {
+  it('interrupts RETURNING_TO_PATROL back into ENGAGING on confirmed sighting', () => {
     const sim = new Simulation(TRAINING_SCENARIO.initialSubmarine, DEFAULT_SUBMARINE_CONFIG, [
       makePatrolDestroyer(),
     ]);
@@ -356,9 +357,9 @@ describe('enemy naval FSM — interruptions, terminal lifecycle & simulation tim
         event: { kind: 'allClear' },
       },
     ]);
-    expect(sim.snapshot.ships[0]?.ai?.state).toBe('RETURN_TO_PATROL');
+    expect(sim.snapshot.ships[0]?.ai?.state).toBe('RETURNING_TO_PATROL');
 
-    // Fresh confirmed sighting interrupts RETURN_TO_PATROL back into ENCOUNTER.
+    // Fresh confirmed sighting interrupts RETURNING_TO_PATROL back into ENGAGING.
     sim.step(DT, [
       {
         type: 'injectVesselEvent',
@@ -366,7 +367,7 @@ describe('enemy naval FSM — interruptions, terminal lifecycle & simulation tim
         event: { kind: 'torpedoAlert', bearingDeg: 270, estimatedRangeM: 350, confidence: 0.9 },
       },
     ]);
-    expect(sim.snapshot.ships[0]?.ai?.state).toBe('ENCOUNTER');
+    expect(sim.snapshot.ships[0]?.ai?.state).toBe('ENGAGING');
     expect(sim.snapshot.ships[0]?.ai?.knowledge.datumPositionM).not.toBeNull();
   });
 
@@ -389,8 +390,8 @@ describe('enemy naval FSM — interruptions, terminal lifecycle & simulation tim
 
     const a = run(1 / 30);
     const b = run(1 / 60);
-    expect(a.snapshot.ships[0]?.ai?.state).toBe('ALERT');
-    expect(b.snapshot.ships[0]?.ai?.state).toBe('ALERT');
+    expect(a.snapshot.ships[0]?.ai?.state).toBe('INVESTIGATING');
+    expect(b.snapshot.ships[0]?.ai?.state).toBe('INVESTIGATING');
     expect(a.snapshot.ships[0]?.ai?.knowledge.confidence).toBeCloseTo(
       b.snapshot.ships[0]?.ai?.knowledge.confidence ?? 0,
       2,

@@ -24,6 +24,7 @@ import {
 import { DEFAULT_NAVAL_ARTILLERY_CONFIG, type NavalArtilleryConfig } from './config.ts';
 import type { EncounterState } from './encounters.ts';
 import { DEG_TO_RAD, RAD_TO_DEG, clamp, moveToward, shortestHeadingDeltaDeg } from './math.ts';
+import type { WeaponFireBlockReason } from './targetingSystem.ts';
 import type { ImpactEvent, NavalShipState, SubmarineState, Vec2 } from './types.ts';
 import {
   getVesselClassConfig,
@@ -78,6 +79,8 @@ export interface ShipArtilleryState {
   readonly targetM: Vec2 | null;
   /** Shots fired at the current target (drives bracketing). */
   readonly salvo: number;
+  /** Diagnostic explanation when the battery is not currently firing. */
+  readonly fireBlockReason?: WeaponFireBlockReason;
   readonly mounts: readonly GunMountState[];
 }
 
@@ -192,6 +195,7 @@ export function createShipArtillery(ship: NavalShipState): ShipArtilleryState | 
     engagedSinceS: null,
     targetM: null,
     salvo: 0,
+    fireBlockReason: 'noValidTarget',
     mounts: Object.freeze(layout.mounts.map(createMount)),
   });
 }
@@ -225,13 +229,14 @@ export function shipCanFight(ship: NavalShipState): boolean {
   return s !== 'DISABLED' && s !== 'SINKING' && s !== 'DESTROYED';
 }
 
-/** A hostile engagement: responding to an active encounter, or the FSM engaging a contact. */
+/** A hostile engagement: valid target selected, responding to an active encounter, or FSM `ENGAGING`. */
 export function inHostileEngagement(
   ship: NavalShipState,
   encounters: readonly EncounterState[],
 ): boolean {
   if (ship.affiliation !== 'hostile') return false;
-  if (ship.ai?.state === 'ENCOUNTER') return true;
+  if (ship.targeting?.selectedTarget) return true;
+  if (ship.ai?.state === 'ENGAGING') return true;
   return encounters.some(
     (e) =>
       e.phase === 'ACTIVE' &&
@@ -486,10 +491,11 @@ function disperse(
   salvo: number,
   shipHash: number,
   shotIndex: number,
+  uncertaintyScale = 1,
 ): Vec2 {
   const range = Math.hypot(target.x - from.x, target.z - from.z);
   const bracket = Math.max(cfg.minBracketFactor, Math.pow(cfg.bracketDecay, salvo));
-  const spread = (cfg.dispersionBaseM + range * cfg.dispersionPerM) * bracket;
+  const spread = (cfg.dispersionBaseM + range * cfg.dispersionPerM) * bracket * uncertaintyScale;
   const along = (rand(cfg.seed, shipHash, shotIndex * 2) * 2 - 1) * spread * cfg.rangeSpreadFactor;
   const lateral =
     (rand(cfg.seed, shipHash, shotIndex * 2 + 1) * 2 - 1) * spread * cfg.lateralSpreadFactor;
@@ -513,15 +519,49 @@ function stepBattery(
   const canFight = shipCanFight(ship);
   const shipHash = hashId(ship.id);
 
-  // Target selection: own visual estimate in a hostile engagement (debug `engage` may fall back
-  // to the true submarine position so the guns can be exercised without the whole AI).
+  // Target selection: consume independent TargetingSystem in auto mode (never raw player coords,
+  // never fires guns at submerged targets). Debug `engage` may fall back to submarine position.
   let target: Vec2 | null = null;
-  if (canFight && battery.control !== 'hold') {
+  let dispersionScale = 1;
+  let fireBlockReason: WeaponFireBlockReason = 'noValidTarget';
+
+  if (!canFight) {
+    fireBlockReason = 'observerIncapacitated';
+  } else if (battery.control === 'hold') {
+    fireBlockReason = 'weaponsHold';
+  } else if (battery.control === 'engage') {
+    const sel = ship.targeting?.selectedTarget;
+    const estimate = sel && sel.hasVisualLock ? sel.aimPositionM : visualContactEstimate(ship, cfg);
+    target = estimate ?? (submarineExposed(ctx.submarine, cfg) ? ctx.submarine.positionM : null);
+    fireBlockReason = target ? 'none' : 'targetSubmergedForGuns';
+  } else if (ship.targeting !== undefined) {
+    const sel = ship.targeting.selectedTarget;
+    if (!sel) {
+      fireBlockReason =
+        ship.targeting.invalidReason === 'targetSubmerged'
+          ? 'targetSubmergedForGuns'
+          : 'noValidTarget';
+    } else if (!sel.hasVisualLock || sel.recommendedWeapon !== 'guns') {
+      fireBlockReason =
+        sel.hasSubmergedTrack || sel.estimatedDepthM > cfg.maxHittableKeelDepthM
+          ? 'targetSubmergedForGuns'
+          : 'noVisualSolution';
+    } else if (sel.entityId === SUBMARINE_TARGET_ID && !submarineExposed(ctx.submarine, cfg)) {
+      fireBlockReason = 'targetSubmergedForGuns';
+    } else {
+      target = sel.aimPositionM;
+      dispersionScale = sel.positionKind === 'estimated' ? 1.35 : 1.0;
+      fireBlockReason = 'none';
+    }
+  } else if (inHostileEngagement(ship, encounters)) {
     const estimate = visualContactEstimate(ship, cfg);
-    if (battery.control === 'engage') {
-      target = estimate ?? (submarineExposed(ctx.submarine, cfg) ? ctx.submarine.positionM : null);
-    } else if (inHostileEngagement(ship, encounters)) {
+    if (estimate && submarineExposed(ctx.submarine, cfg)) {
       target = estimate;
+      fireBlockReason = 'none';
+    } else {
+      fireBlockReason = submarineExposed(ctx.submarine, cfg)
+        ? 'noVisualSolution'
+        : 'targetSubmergedForGuns';
     }
   }
   const engaged = target !== null;
@@ -541,6 +581,13 @@ function stepBattery(
   const hits = impacts.filter((ev) => ev.targetId === ship.id && ev.timeS === ctx.timeS);
 
   const mounts: GunMountState[] = [];
+  let enabledCount = 0;
+  let bearingCount = 0;
+  let laidCount = 0;
+  let firedOrReady = false;
+  let sawTooClose = false;
+  let sawOutOfRange = false;
+
   for (let i = 0; i < battery.mounts.length; i++) {
     const prev = battery.mounts[i]!;
     const mLayout = layout.mounts.find((m) => m.id === prev.id);
@@ -570,6 +617,7 @@ function stepBattery(
     if (!canFight || disabled) {
       status = 'DISABLED';
     } else {
+      enabledCount++;
       const base = localToWorld(ship, mLayout.localX, mLayout.localZ);
       const aimAt = forced ? (forced.targetM ?? ctx.submarine.positionM) : target;
       let desiredOffset = 0;
@@ -578,6 +626,8 @@ function stepBattery(
       let rangeM = 0;
       if (aimAt) {
         rangeM = Math.hypot(aimAt.x - base.x, aimAt.z - base.z);
+        if (rangeM < cfg.minRangeM) sawTooClose = true;
+        if (rangeM > cfg.maxRangeM) sawOutOfRange = true;
         const rel = shortestHeadingDeltaDeg(
           ship.headingDeg + mLayout.facingDeg,
           bearingDeg(base, aimAt),
@@ -585,6 +635,7 @@ function stepBattery(
         bearsOnTarget =
           Math.abs(rel) <= mLayout.arcHalfDeg && rangeM >= cfg.minRangeM && rangeM <= cfg.maxRangeM;
         if (bearsOnTarget) {
+          bearingCount++;
           desiredOffset = rel;
           desiredElevation = cfg.maxElevationDeg * clamp(rangeM / cfg.maxRangeM, 0, 1);
         }
@@ -603,12 +654,13 @@ function stepBattery(
         const shotIndex = prev.shotsFired * 16 + i;
         const impact = forced.exact
           ? aimAt
-          : disperse(cfg, muzzle, aimAt, salvo, shipHash, shotIndex);
+          : disperse(cfg, muzzle, aimAt, salvo, shipHash, shotIndex, dispersionScale);
         spawnShell(ctx, ship, prev.id, muzzle, impact);
         shotsFired++;
         lastFiredAtS = ctx.timeS;
         cooldownS = cfg.reloadS;
         status = 'RELOADING';
+        firedOrReady = true;
       } else {
         trainOffsetDeg = moveToward(trainOffsetDeg, desiredOffset, cfg.trainRateDegPerS * dtS);
         elevationDeg = moveToward(elevationDeg, desiredElevation, cfg.elevationRateDegPerS * dtS);
@@ -616,22 +668,25 @@ function stepBattery(
           bearsOnTarget &&
           Math.abs(trainOffsetDeg - desiredOffset) <= cfg.aimToleranceDeg &&
           Math.abs(elevationDeg - desiredElevation) <= cfg.aimToleranceDeg;
+        if (laid) laidCount++;
         if (engaged && laid && mayFire && cooldownS <= 0 && aimAt) {
           const muzzle = muzzlePosition(ship, layout, mLayout, trainOffsetDeg, elevationDeg);
           const shotIndex = prev.shotsFired * 16 + i;
-          const impact = disperse(cfg, muzzle, aimAt, salvo, shipHash, shotIndex);
+          const impact = disperse(cfg, muzzle, aimAt, salvo, shipHash, shotIndex, dispersionScale);
           spawnShell(ctx, ship, prev.id, muzzle, impact);
           salvo++;
           shotsFired++;
           lastFiredAtS = ctx.timeS;
           cooldownS = cfg.reloadS + rand(cfg.seed, shipHash, shotIndex + 7919) * cfg.reloadJitterS;
           status = 'RELOADING';
+          firedOrReady = true;
         } else if (!engaged || !bearsOnTarget) {
           const atRest = trainOffsetDeg === 0 && elevationDeg === 0;
           status = atRest ? (cooldownS > 0 ? 'RELOADING' : 'STOWED') : 'TRAINING';
         } else if (!laid) {
           status = 'TRAINING';
         } else {
+          if (cooldownS <= 0 && mayFire) firedOrReady = true;
           status = cooldownS > 0 ? 'RELOADING' : 'READY';
         }
       }
@@ -651,6 +706,22 @@ function stepBattery(
     );
   }
 
+  if (engaged) {
+    if (enabledCount === 0) fireBlockReason = 'allMountsDisabled';
+    else if (firedOrReady) fireBlockReason = 'none';
+    else if (bearingCount === 0) {
+      fireBlockReason = sawTooClose ? 'tooClose' : sawOutOfRange ? 'outOfRange' : 'blindArc';
+    } else if (laidCount === 0) {
+      fireBlockReason = 'training';
+    } else if (!mayFire) {
+      fireBlockReason = 'firstShotDelay';
+    } else {
+      fireBlockReason = 'reloading';
+    }
+  } else if (canFight && enabledCount === 0) {
+    fireBlockReason = 'allMountsDisabled';
+  }
+
   return Object.freeze({
     shipId: battery.shipId,
     spawnGeneration: battery.spawnGeneration,
@@ -659,6 +730,7 @@ function stepBattery(
     engagedSinceS,
     targetM: target ? Object.freeze({ x: target.x, z: target.z }) : null,
     salvo,
+    fireBlockReason,
     mounts: Object.freeze(mounts),
   });
 }

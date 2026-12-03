@@ -90,6 +90,13 @@ Simulation.step(dtSeconds, commands) -> SimulationSnapshot  // { tick, timeS, pa
   after `responseDelayS` of simulated time each responder gets an abstract `distressReport` intel
   event (imprecise incident datum, never the submarine) until its FSM takes it up. Producer
   (sinking) and responder (destroyer) never reference each other.
+- Naval AI, perception, targeting and depth charges (`navalAiConfig.ts`, `navalStimuli.ts`,
+  `navalDetection.ts`, `navalContacts.ts`, `targetingSystem.ts`, `depthCharges.ts`): world smoke
+  and explosion stimuli run in `Simulation.step`, staggered perception updates each ship's Contact
+  Registry (`NavalShipState.contacts`) and `TargetingSystem` (`NavalShipState.targeting`), feeding
+  the 6-state FSM, surface-only 4.7-inch artillery (`navalArtillery.ts`) and stern depth charges
+  (`depthChargeRacks`, `depthCharges`, `depthChargeEvents`). Rendering feeds depth-charge
+  detonations into `NavalEffects.spawnExplosion`. See [naval AI](NAVAL_AI.md).
 - Naval artillery (`navalArtillery.ts`, `artilleryMount.ts`, `artilleryProjectiles.ts`,
   `artilleryImpacts.ts`, shared `waves.ts`) runs in `Simulation.step` after torpedoes: enemy
   batteries (`artillery`), arcade `shells`, ballistic `ballisticShells`, submarine `deckGun` mount

@@ -168,6 +168,7 @@ export const ca: Messages = {
   'gameover.cause.pressureHullFailure': 'Fallada catastròfica del buc de pressió.',
   'gameover.cause.seabedImpact': 'Bretxa catastròfica al buc per impacte contra el fons.',
   'gameover.cause.gunfire': 'Buc perforat pel foc d’artilleria en superfície.',
+  'gameover.cause.depthCharge': 'Buc de pressió destrossat per càrregues de profunditat enemigues.',
 
   // --- Scenarios ---
   'scenario.training.title': 'Entorn naval de proves — Atlàntic Nord',
@@ -478,6 +479,7 @@ export const ca: Messages = {
   'report.bottomRest': 'Quilla recolzada suaument al fons.',
   'report.clearSeabed': 'Separats del fons.',
   'report.underFire': 'Fogonades al destructor! Ens estan disparant!',
+  'report.depthCharges': 'Càrregues de profunditat a l’aigua!',
   'report.shellHit': 'Impacte de projectil al buc! Integritat {integrity} %.',
   'report.shellNearMiss': 'Projectil caient molt a prop. Estan corregint el tir!',
   'report.engineOrder': '{order} — {knots} kn, a les ordres.',

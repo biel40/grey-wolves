@@ -1,15 +1,15 @@
-import { VertexBuffer } from '@babylonjs/core/Buffers/buffer';
 import { Constants } from '@babylonjs/core/Engines/constants';
 import { DirectionalLight } from '@babylonjs/core/Lights/directionalLight';
 import { HemisphericLight } from '@babylonjs/core/Lights/hemisphericLight';
-import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
+import { Effect } from '@babylonjs/core/Materials/effect';
+import { ShaderMaterial } from '@babylonjs/core/Materials/shaderMaterial';
 // Side effect: attaches `sphericalPolynomial` to BaseTexture so PBRMaterials receive diffuse IBL.
 // oxlint-disable-next-line import/no-unassigned-import
 import '@babylonjs/core/Materials/Textures/baseTexture.polynomial';
 import { RawCubeTexture } from '@babylonjs/core/Materials/Textures/rawCubeTexture';
 import { Texture } from '@babylonjs/core/Materials/Textures/texture';
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color';
-import { Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { Vector3, Vector4 } from '@babylonjs/core/Maths/math.vector';
 import type { SphericalPolynomial } from '@babylonjs/core/Maths/sphericalPolynomial';
 import { CreateSphere } from '@babylonjs/core/Meshes/Builders/sphereBuilder';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
@@ -23,6 +23,95 @@ import {
 } from './oceanOptics.ts';
 
 const ENV_CUBE_SIZE = 64;
+const SKY_SHADER_NAME = 'greyWolvesSkyDome';
+const DEFAULT_OCEAN_HALF_SIZE_M = 4500;
+
+const SKY_VERTEX_SHADER = /* glsl */ `
+precision highp float;
+
+attribute vec3 position;
+
+uniform mat4 worldViewProjection;
+
+varying vec3 vLocalDir;
+
+void main(void) {
+  vLocalDir = position;
+  gl_Position = worldViewProjection * vec4(position, 1.0);
+}
+`;
+
+const SKY_FRAGMENT_SHADER = /* glsl */ `
+precision highp float;
+
+varying vec3 vLocalDir;
+
+uniform vec3 uSkyZenith;
+uniform vec3 uSkyLowerBand;
+uniform vec3 uHorizonHaze;
+uniform vec3 uAbyss;
+uniform vec3 uUnderwaterColor;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec4 uSkyParams; // (glowScale, horizonDropSin, waterBlend, unused)
+
+void main(void) {
+  vec3 d = normalize(vLocalDir);
+  float py = d.y;
+  float glowScale = uSkyParams.x;
+  float dropSin = uSkyParams.y;
+  float waterBlend = uSkyParams.z;
+
+  if (py >= 0.0) {
+    float t1 = clamp(py / 0.14, 0.0, 1.0);
+    float t2 = clamp((py - 0.14) / 0.58, 0.0, 1.0);
+    vec3 skyCol = mix(mix(uHorizonHaze, uSkyLowerBand, t1), uSkyZenith, t2);
+    float sunDot = max(0.0, dot(d, uSunDir));
+    float halo = pow(sunDot, 14.0) * glowScale;
+    gl_FragColor = vec4(min(vec3(1.0), skyCol + uSunColor * halo), 1.0);
+    return;
+  }
+
+  // Below the horizontal plane: preserve horizon haze only across the narrow dip angle behind
+  // the finite ocean mesh when above water; otherwise immediately render the North Atlantic
+  // underwater volume colour so straddling or grazing waves never expose a white horizon void.
+  float down = -py;
+  float abyssGrad = clamp(down / 0.55, 0.0, 1.0);
+  vec3 uwCol = mix(uUnderwaterColor, uAbyss, abyssGrad * 0.65);
+
+  float nearSurface = smoothstep(0.0, 0.25, waterBlend);
+  float feather = mix(0.012, 0.003, nearSurface);
+  float uwMix = smoothstep(dropSin, dropSin + feather, down);
+  gl_FragColor = vec4(mix(uHorizonHaze, uwCol, uwMix), 1.0);
+}
+`;
+
+let skyShaderRegistered = false;
+function registerSkyShader(): void {
+  if (skyShaderRegistered) return;
+  Effect.ShadersStore[`${SKY_SHADER_NAME}VertexShader`] = SKY_VERTEX_SHADER;
+  Effect.ShadersStore[`${SKY_SHADER_NAME}FragmentShader`] = SKY_FRAGMENT_SHADER;
+  skyShaderRegistered = true;
+}
+
+/**
+ * Downward angle sine below horizontal (`py = 0`) where the sky dome retains `horizonHaze`
+ * so the finite ocean mesh's far edge dissolves cleanly into air haze from elevated cameras.
+ * Collapses to 0 as soon as the camera approaches or crosses the waterline so underwater
+ * background rays below a clipped wave never reveal white horizon haze.
+ */
+export function computeSkyHorizonDropSin(
+  cameraDepthM: number,
+  waterBlend: number,
+  oceanHalfSizeM = DEFAULT_OCEAN_HALF_SIZE_M,
+): number {
+  if (cameraDepthM >= 0 || waterBlend >= 0.25) return 0;
+  const altM = -cameraDepthM;
+  const rawDrop = Math.min(0.18, Math.max(0.002, altM / (oceanHalfSizeM * 0.9)));
+  const t = Math.min(1, Math.max(0, waterBlend / 0.25));
+  const fade = 1 - t * t * (3 - 2 * t);
+  return rawDrop * fade;
+}
 
 /**
  * Sky dome, directional/hemispheric lights, offline procedural PBR environment
@@ -32,26 +121,30 @@ const ENV_CUBE_SIZE = 64;
 export class Environment {
   readonly #scene: Scene;
   readonly #sky: Mesh;
-  readonly #skyRadiusM: number;
-  readonly #skyColors: Float32Array;
+  readonly #skyMaterial: ShaderMaterial;
   readonly #sun: DirectionalLight;
   readonly #skylight: HemisphericLight;
   readonly #clearAir = new Color4(0, 0, 0, 1);
   readonly #clearWater = new Color4(0, 0, 0, 1);
   readonly #clearColor = new Color4(0, 0, 0, 1);
+  readonly #underwaterColor = new Color4(0, 0, 0, 1);
+  readonly #skySunDir = new Vector3();
+  readonly #skyUwColor = new Color3();
+  readonly #skyParams = new Vector4(0, 0, 0, 0);
   readonly #scatterScratch = { r: 0, g: 0, b: 0 };
-  /** Last applied atmosphere: water blend [0, 1], camera depth (m), turbidity. */
+  /** Last applied atmosphere: water blend [0, 1], signed camera depth (m), turbidity. */
   #water = -1;
   #light = 1;
   #extraFog = 0;
   #cameraDepthM = 0;
+  #cameraSignedDepthM = 0;
+  #horizonDropSin = -1;
   #optics: OceanOpticalConfig = DEFAULT_OCEAN_OPTICAL_CONFIG;
   #envTexture: RawCubeTexture | null = null;
   #lighting: LightingConfig;
 
   constructor(scene: Scene, skyRadiusM: number, lighting: LightingConfig) {
     this.#scene = scene;
-    this.#skyRadiusM = skyRadiusM;
     this.#lighting = lighting;
 
     scene.fogMode = Scene.FOGMODE_EXP2;
@@ -61,15 +154,20 @@ export class Environment {
 
     this.#sun = new DirectionalLight('sun', lighting.sunDirection.clone(), scene);
 
-    const { dome, colors } = createSkyDome(scene, skyRadiusM);
+    const { dome, material } = createSkyDome(scene, skyRadiusM);
     this.#sky = dome;
-    this.#skyColors = colors;
+    this.#skyMaterial = material;
 
     this.applyLighting(lighting);
   }
 
   get lighting(): LightingConfig {
     return this.#lighting;
+  }
+
+  /** Pure far-field underwater volume background colour (never blended with air haze). */
+  get underwaterColor(): Color4 {
+    return this.#underwaterColor;
   }
 
   /** Applies a lighting preset (sky, sun/moon, skylight, fog, PBR IBL cubemap). */
@@ -97,7 +195,18 @@ export class Environment {
       1,
     );
 
-    updateSkyDomeColors(this.#sky, this.#skyRadiusM, this.#skyColors, lighting);
+    this.#skySunDir.set(
+      -lighting.sunDirection.x,
+      -lighting.sunDirection.y,
+      -lighting.sunDirection.z,
+    );
+    this.#skyParams.x = Math.min(0.65, lighting.sunIntensity * 0.25);
+    this.#skyMaterial.setColor3('uSkyZenith', lighting.skyZenith);
+    this.#skyMaterial.setColor3('uSkyLowerBand', lighting.skyLowerBand);
+    this.#skyMaterial.setColor3('uHorizonHaze', lighting.horizonHaze);
+    this.#skyMaterial.setColor3('uAbyss', lighting.abyss);
+    this.#skyMaterial.setVector3('uSunDir', this.#skySunDir);
+    this.#skyMaterial.setColor3('uSunColor', lighting.sunColor);
 
     const prevEnv = this.#envTexture;
     if (scene.getEngine().getRenderingCanvas()) {
@@ -112,7 +221,15 @@ export class Environment {
     // Re-apply the active atmosphere immediately.
     const water = Math.max(0, this.#water);
     this.#water = -1;
-    this.setAtmosphere(water, this.#light, this.#extraFog, 0, this.#cameraDepthM, this.#optics);
+    this.#horizonDropSin = -1;
+    this.setAtmosphere(
+      water,
+      this.#light,
+      this.#extraFog,
+      0,
+      this.#cameraSignedDepthM,
+      this.#optics,
+    );
   }
 
   /** True while the camera sees the underwater atmosphere (more water than air). */
@@ -136,11 +253,13 @@ export class Environment {
     optics: OceanOpticalConfig = this.#optics,
   ): void {
     const depth = Math.max(0, cameraDepthM);
+    const dropSin = computeSkyHorizonDropSin(cameraDepthM, water);
     if (
       Math.abs(water - this.#water) < 1e-3 &&
       Math.abs(light - this.#light) < 1e-3 &&
       Math.abs(extraFog - this.#extraFog) < 1e-6 &&
       Math.abs(depth - this.#cameraDepthM) < 0.05 &&
+      Math.abs(dropSin - this.#horizonDropSin) < 5e-4 &&
       optics === this.#optics
     ) {
       return;
@@ -149,6 +268,8 @@ export class Environment {
     this.#light = light;
     this.#extraFog = extraFog;
     this.#cameraDepthM = depth;
+    this.#cameraSignedDepthM = cameraDepthM;
+    this.#horizonDropSin = dropSin;
     this.#optics = optics;
     const scene = this.#scene;
     const l = this.#lighting;
@@ -159,6 +280,13 @@ export class Environment {
     const uwR = scatter.r;
     const uwG = scatter.g;
     const uwB = scatter.b;
+    this.#underwaterColor.set(uwR, uwG, uwB, 1);
+
+    this.#skyUwColor.set(uwR, uwG, uwB);
+    this.#skyParams.y = dropSin;
+    this.#skyParams.z = water;
+    this.#skyMaterial.setColor3('uUnderwaterColor', this.#skyUwColor);
+    this.#skyMaterial.setVector4('uSkyParams', this.#skyParams);
 
     scene.fogColor.set(
       l.horizonHaze.r * air + uwR * water,
@@ -171,10 +299,15 @@ export class Environment {
       0.0038 * optics.waterTurbidity + Math.min(0.004, depth * 0.00002),
     );
     scene.fogDensity = l.fogDensityAir * air + (uwParticleFog + extraFog * 0.25) * water;
+
+    // Keep scene.clearColor purely underwater once the camera eye crosses below the surface
+    // (water >= 0.5) so there is zero white horizonHaze contamination or pop when skyDome disables.
+    const clearAirMix = Math.max(0, 1 - water * 2);
+    const clearWaterMix = 1 - clearAirMix;
     this.#clearColor.set(
-      this.#clearAir.r * air + uwR * water,
-      this.#clearAir.g * air + uwG * water,
-      this.#clearAir.b * air + uwB * water,
+      this.#clearAir.r * clearAirMix + uwR * clearWaterMix,
+      this.#clearAir.g * clearAirMix + uwG * clearWaterMix,
+      this.#clearAir.b * clearAirMix + uwB * clearWaterMix,
       1,
     );
     scene.clearColor = this.#clearColor;
@@ -186,8 +319,9 @@ export class Environment {
     scene.environmentIntensity = l.environmentIntensity;
     scene.ambientColor.copyFrom(l.ambientColor);
 
-    // Keep sky dome active while straddling the waterline; disable once fully beneath the waves.
-    this.#sky.setEnabled(water < 0.95);
+    // Keep sky dome active while the camera near plane can still straddle the wave surface;
+    // disable once fully beneath the waves.
+    this.#sky.setEnabled(water < 0.99);
   }
 
   /** Hard switch kept for callers without a camera depth (equivalent to a full blend). */
@@ -196,89 +330,48 @@ export class Environment {
   }
 
   dispose(): void {
+    this.#skyMaterial.dispose(true, false);
     this.#envTexture?.dispose();
     this.#envTexture = null;
   }
 }
 
-function createSkyDome(scene: Scene, radiusM: number): { dome: Mesh; colors: Float32Array } {
+function createSkyDome(scene: Scene, radiusM: number): { dome: Mesh; material: ShaderMaterial } {
+  registerSkyShader();
   const dome = CreateSphere(
     'skyDome',
     { diameter: radiusM * 2, segments: 24, sideOrientation: Mesh.BACKSIDE },
     scene,
   );
-  const positions = dome.getVerticesData(VertexBuffer.PositionKind) ?? [];
-  const colors = new Float32Array((positions.length / 3) * 4);
-  dome.setVerticesData(VertexBuffer.ColorKind, colors, true);
 
-  const material = new StandardMaterial('skyMaterial', scene);
-  material.disableLighting = true;
-  material.diffuseColor = Color3.Black();
-  material.specularColor = Color3.Black();
-  material.emissiveColor = Color3.White();
-  material.fogEnabled = false;
+  const material = new ShaderMaterial(
+    'skyMaterial',
+    scene,
+    { vertex: SKY_SHADER_NAME, fragment: SKY_SHADER_NAME },
+    {
+      attributes: ['position'],
+      uniforms: [
+        'worldViewProjection',
+        'uSkyZenith',
+        'uSkyLowerBand',
+        'uHorizonHaze',
+        'uAbyss',
+        'uUnderwaterColor',
+        'uSunDir',
+        'uSunColor',
+        'uSkyParams',
+      ],
+      needAlphaBlending: false,
+    },
+  );
   material.backFaceCulling = false;
-  material.freeze();
 
   dome.material = material;
   dome.infiniteDistance = true;
   dome.applyFog = false;
   dome.isPickable = false;
   dome.alwaysSelectAsActiveMesh = true;
-  return { dome, colors };
-}
-
-function updateSkyDomeColors(
-  dome: Mesh,
-  radiusM: number,
-  colors: Float32Array,
-  lighting: LightingConfig,
-): void {
-  const positions = dome.getVerticesData(VertexBuffer.PositionKind);
-  if (!positions) return;
-  const { horizonHaze, skyLowerBand, skyZenith, abyss, sunDirection, sunColor, sunIntensity } =
-    lighting;
-  // Direction toward the sun/moon in the sky (opposite of light travel direction).
-  const sunX = -sunDirection.x;
-  const sunY = -sunDirection.y;
-  const sunZ = -sunDirection.z;
-  const glowScale = Math.min(0.65, sunIntensity * 0.25);
-
-  const count = positions.length / 3;
-  for (let v = 0; v < count; v++) {
-    const px = (positions[v * 3] ?? 0) / radiusM;
-    const py = (positions[v * 3 + 1] ?? 0) / radiusM;
-    const pz = (positions[v * 3 + 2] ?? 0) / radiusM;
-
-    let r: number;
-    let g: number;
-    let b: number;
-    if (py >= 0) {
-      const t1 = Math.min(1, py / 0.14);
-      const t2 = Math.min(1, Math.max(0, (py - 0.14) / 0.58));
-      r = lerp(lerp(horizonHaze.r, skyLowerBand.r, t1), skyZenith.r, t2);
-      g = lerp(lerp(horizonHaze.g, skyLowerBand.g, t1), skyZenith.g, t2);
-      b = lerp(lerp(horizonHaze.b, skyLowerBand.b, t1), skyZenith.b, t2);
-
-      // Soft atmospheric sun/moon glow around the light azimuth.
-      const sunDot = Math.max(0, px * sunX + py * sunY + pz * sunZ);
-      const halo = Math.pow(sunDot, 14) * glowScale;
-      r = Math.min(1, r + sunColor.r * halo);
-      g = Math.min(1, g + sunColor.g * halo);
-      b = Math.min(1, b + sunColor.b * halo);
-    } else {
-      const t = Math.min(1, Math.max(0, (-py - 0.15) / 0.25));
-      r = lerp(horizonHaze.r, abyss.r, t);
-      g = lerp(horizonHaze.g, abyss.g, t);
-      b = lerp(horizonHaze.b, abyss.b, t);
-    }
-    const o = v * 4;
-    colors[o] = r;
-    colors[o + 1] = g;
-    colors[o + 2] = b;
-    colors[o + 3] = 1;
-  }
-  dome.updateVerticesData(VertexBuffer.ColorKind, colors);
+  return { dome, material };
 }
 
 /**

@@ -194,7 +194,7 @@ function responderUnable(ship: NavalShipState | undefined): boolean {
 
 function responderEngaged(ship: NavalShipState): boolean {
   const s = ship.ai?.state;
-  return s === 'ALERT' || s === 'ENCOUNTER' || s === 'SEARCH';
+  return s === 'SUSPICIOUS' || s === 'INVESTIGATING' || s === 'ENGAGING' || s === 'SEARCHING';
 }
 
 /**

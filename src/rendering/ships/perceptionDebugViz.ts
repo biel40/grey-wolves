@@ -19,11 +19,13 @@ const LEVEL_COLORS: Readonly<Record<AwarenessLevel, Color3>> = Object.freeze({
 
 const VISUAL_RING_COLOR = new Color3(0.32, 0.78, 0.96);
 const ACOUSTIC_RING_COLOR = new Color3(0.28, 0.88, 0.56);
+const SONAR_RING_COLOR = new Color3(0.56, 0.42, 0.96);
 const SEARCH_RING_COLOR = new Color3(0.88, 0.64, 0.96);
 
 interface VesselVizRig {
   readonly visualRing: LinesMesh;
   readonly acousticRing: LinesMesh;
+  readonly sonarRing: LinesMesh;
   readonly uncertaintyRing: LinesMesh;
   readonly datumCross: LinesMesh;
   readonly sightRay: LinesMesh;
@@ -109,9 +111,18 @@ export class PerceptionDebugVisualizer implements Disposable {
         rig.acousticRing.scaling.set(p.effectiveAcousticRangeM, 1, p.effectiveAcousticRangeM);
       }
 
+      const showSonar = alive && p.effectiveSonarRangeM > 5;
+      rig.sonarRing.setEnabled(showSonar);
+      if (showSonar) {
+        rig.sonarRing.position.set(sx, VIZ_Y + 0.06, sz);
+        rig.sonarRing.scaling.set(p.effectiveSonarRangeM, 1, p.effectiveSonarRangeM);
+      }
+
       // 2. Uncertain contact datum, uncertainty radius ring & sightline ray.
-      const datum = p.estimatedDatumM;
-      const showDatum = alive && datum !== null && p.uncertaintyRadiusM > 1;
+      const selTarget = ship.targeting?.selectedTarget ?? null;
+      const datum = selTarget?.aimPositionM ?? p.estimatedDatumM;
+      const uncR = selTarget?.uncertaintyRadiusM ?? p.uncertaintyRadiusM;
+      const showDatum = alive && datum !== null && uncR > 1;
       rig.uncertaintyRing.setEnabled(showDatum);
       rig.datumCross.setEnabled(showDatum);
       rig.sightRay.setEnabled(showDatum);
@@ -119,11 +130,11 @@ export class PerceptionDebugVisualizer implements Disposable {
         const col = LEVEL_COLORS[p.level];
         rig.uncertaintyRing.color = col;
         rig.uncertaintyRing.position.set(datum.x, VIZ_Y + 0.08, datum.z);
-        rig.uncertaintyRing.scaling.set(p.uncertaintyRadiusM, 1, p.uncertaintyRadiusM);
+        rig.uncertaintyRing.scaling.set(uncR, 1, uncR);
 
         rig.datumCross.color = col;
         rig.datumCross.position.set(datum.x, VIZ_Y + 0.1, datum.z);
-        const crossSize = Math.min(24, Math.max(8, p.uncertaintyRadiusM * 0.18));
+        const crossSize = Math.min(24, Math.max(8, uncR * 0.18));
         rig.datumCross.scaling.set(crossSize, 1, crossSize);
 
         const dx = datum.x - sx;
@@ -135,8 +146,8 @@ export class PerceptionDebugVisualizer implements Disposable {
         rig.sightRay.scaling.set(1, 1, Math.max(1, dist));
       }
 
-      // 3. Active SEARCH leg target ring.
-      const search = ship.ai.state === 'SEARCH' ? ship.ai.search : undefined;
+      // 3. Active SEARCHING leg target ring.
+      const search = ship.ai.state === 'SEARCHING' ? ship.ai.search : undefined;
       const searchWp = search?.waypoints[search.legIndex];
       const showSearch = alive && searchWp !== undefined;
       rig.searchMarker.setEnabled(showSearch);
@@ -208,6 +219,7 @@ function createRig(scene: Scene, id: string): VesselVizRig {
   return {
     visualRing: createUnitCircle(`percViz_vis_${id}`, scene, VISUAL_RING_COLOR),
     acousticRing: createUnitCircle(`percViz_ac_${id}`, scene, ACOUSTIC_RING_COLOR),
+    sonarRing: createUnitCircle(`percViz_sonar_${id}`, scene, SONAR_RING_COLOR),
     uncertaintyRing: createUnitCircle(`percViz_unc_${id}`, scene, LEVEL_COLORS.SUSPICIOUS),
     datumCross: createUnitCross(`percViz_cross_${id}`, scene),
     sightRay: createUnitRay(`percViz_ray_${id}`, scene),
@@ -218,6 +230,7 @@ function createRig(scene: Scene, id: string): VesselVizRig {
 function setRigEnabled(rig: VesselVizRig, enabled: boolean): void {
   rig.visualRing.setEnabled(enabled);
   rig.acousticRing.setEnabled(enabled);
+  rig.sonarRing.setEnabled(enabled);
   rig.uncertaintyRing.setEnabled(enabled);
   rig.datumCross.setEnabled(enabled);
   rig.sightRay.setEnabled(enabled);
@@ -227,6 +240,7 @@ function setRigEnabled(rig: VesselVizRig, enabled: boolean): void {
 function disposeRig(rig: VesselVizRig): void {
   rig.visualRing.dispose();
   rig.acousticRing.dispose();
+  rig.sonarRing.dispose();
   rig.uncertaintyRing.dispose();
   rig.datumCross.dispose();
   rig.sightRay.dispose();

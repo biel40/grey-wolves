@@ -1,4 +1,6 @@
+import { NullEngine } from '@babylonjs/core/Engines/nullEngine';
 import { Matrix, Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { Scene } from '@babylonjs/core/scene';
 import { describe, expect, it } from 'vitest';
 import {
   GRAPHICS_QUALITIES,
@@ -7,7 +9,11 @@ import {
   LIGHTING_PRESETS,
 } from '../../src/core/visualSettings.ts';
 import { createPose, depthToWorldY, interpolatePose } from '../../src/rendering/coordinates.ts';
-import { buildProceduralEnvironmentData } from '../../src/rendering/environment.ts';
+import {
+  buildProceduralEnvironmentData,
+  computeSkyHorizonDropSin,
+  Environment,
+} from '../../src/rendering/environment.ts';
 import {
   getLightingConfig,
   underwaterRefractionBackgroundToRef,
@@ -210,6 +216,46 @@ describe('quality profiles and lighting presets', () => {
     expect(sideIrradiance.overcast).toBeGreaterThan(sideIrradiance.night!);
     // Overcast vertical flank irradiance must be substantial so naval hulls never crush to black.
     expect(sideIrradiance.overcast).toBeGreaterThan(0.08);
+  });
+
+  it('collapses the sky dome horizon haze skirt near the waterline and keeps underwater background pure', () => {
+    // High altitude keeps enough horizon haze dip to seal the finite 4500 m ocean far edge.
+    expect(computeSkyHorizonDropSin(-500, 0)).toBeGreaterThan(500 / 4500);
+    expect(computeSkyHorizonDropSin(-50, 0)).toBeGreaterThan(50 / 4500);
+    expect(computeSkyHorizonDropSin(-50, 0)).toBeLessThan(0.02);
+    // Low above waves: tiny dip (never a wide 0.15 white band below the horizon).
+    expect(computeSkyHorizonDropSin(-1, 0)).toBeLessThan(0.005);
+    // Straddling or underwater: zero horizon haze skirt below py = 0.
+    expect(computeSkyHorizonDropSin(0, 0.5)).toBe(0);
+    expect(computeSkyHorizonDropSin(0.08, 0.67)).toBe(0);
+    expect(computeSkyHorizonDropSin(-0.05, 0.35)).toBe(0);
+
+    const engine = new NullEngine();
+    const scene = new Scene(engine);
+    const day = getLightingConfig('day');
+    const env = new Environment(scene, 4000, day);
+    try {
+      // Straddling just below the wave surface: skyDome stays enabled for the air half,
+      // while scene.clearColor and underwaterColor stay pure underwater (no white horizonHaze leak).
+      env.setAtmosphere(0.67, 0.99, 0, 0, 0.08);
+      expect(scene.getMeshByName('skyDome')?.isEnabled()).toBe(true);
+      expect(env.underwaterColor.r).toBeLessThan(0.15);
+      expect(scene.clearColor.r).toBeCloseTo(env.underwaterColor.r, 5);
+      expect(scene.clearColor.g).toBeCloseTo(env.underwaterColor.g, 5);
+      expect(scene.clearColor.b).toBeCloseTo(env.underwaterColor.b, 5);
+
+      // Fully submerged: skyDome disables with zero clearColor discontinuity.
+      const clearBefore = scene.clearColor.clone();
+      env.setAtmosphere(1, 0.98, 0, 0, 0.4);
+      expect(scene.getMeshByName('skyDome')?.isEnabled()).toBe(false);
+      expect(Math.abs(scene.clearColor.r - clearBefore.r)).toBeLessThan(0.02);
+      expect(Math.abs(scene.clearColor.g - clearBefore.g)).toBeLessThan(0.02);
+      expect(Math.abs(scene.clearColor.b - clearBefore.b)).toBeLessThan(0.02);
+    } finally {
+      env.dispose();
+      scene.dispose();
+      engine.dispose();
+    }
   });
 });
 

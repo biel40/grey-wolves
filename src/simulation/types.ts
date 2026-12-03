@@ -2,20 +2,33 @@ import type { ShipArtilleryDamageState } from './artilleryImpacts.ts';
 import type { ArtilleryMountState } from './artilleryMount.ts';
 import type { BallisticShellState } from './artilleryProjectiles.ts';
 import type { BathymetryConfig } from './bathymetry.ts';
+import type {
+  DepthChargeEvent,
+  DepthChargeState,
+  ShipDepthChargeRackState,
+} from './depthCharges.ts';
 import type { EncounterState } from './encounters.ts';
 import type { GameplayEvent } from './gameplayEvents.ts';
+import type { WeatherConditionId } from './navalAiConfig.ts';
 import type {
   ArtilleryDebugCommand,
   ArtilleryEvent,
   ShellState,
   ShipArtilleryState,
 } from './navalArtillery.ts';
+import type { NavalContact } from './navalContacts.ts';
 import type { NavalGroupState } from './navalGroups.ts';
+import type {
+  NavalExplosionStimulus,
+  NavalSmokeStimulus,
+  SmokeSourceKind,
+} from './navalStimuli.ts';
 import type { SubmarinePressureState } from './pressure.ts';
 import type { EngineOrderId, PropulsionState } from './propulsion.ts';
 import type { SeabedContactState } from './seabedCollision.ts';
 import type { RouteState } from './route.ts';
 import type { SteeringState } from './steering.ts';
+import type { VesselTargetingState } from './targetingSystem.ts';
 import type {
   VesselAiState,
   VesselAiStateData,
@@ -191,6 +204,10 @@ export interface NavalShipState {
   readonly ai?: VesselAiStateData;
   /** Abstract game-balanced perception state & uncertain contact estimate (when sensors enabled). */
   readonly perception?: VesselPerceptionState;
+  /** Independent per-vessel contact registry (`navalContacts.ts`). */
+  readonly contacts?: readonly NavalContact[];
+  /** Independent target acquisition & weapon block diagnostics (`targetingSystem.ts`). */
+  readonly targeting?: VesselTargetingState;
   /** Monotonic lifecycle generation incremented on respawn so renderers dispose & rebuild cleanly. */
   readonly spawnGeneration?: number;
   /** Naval group (convoy / escort group) this vessel currently sails with, if any. */
@@ -314,11 +331,23 @@ export type Command =
       readonly event: VesselIntelEvent;
     }
   | {
-      /** Updates runtime perception difficulty, visibility or enabled flag deterministically. */
+      /** Updates runtime perception difficulty, visibility, weather or enabled flag deterministically. */
       readonly type: 'setPerceptionConfig';
       readonly enabled?: boolean;
       readonly difficulty?: PerceptionDifficultyId;
       readonly visibilityFactor?: number;
+      readonly lightingPreset?: string;
+      readonly weather?: WeatherConditionId;
+      readonly fogDensityAir?: number;
+    }
+  | {
+      /** Spawns a standalone logical smoke column stimulus (dev/test & scenario triggers). */
+      readonly type: 'debugSpawnSmoke';
+      readonly positionM: Vec2;
+      readonly sourceKind?: SmokeSourceKind;
+      readonly intensity?: number;
+      readonly heightM?: number;
+      readonly durationS?: number;
     }
   | ({
       /** Development artillery control: mode override, test shot, mount disable/repair. */
@@ -377,4 +406,14 @@ export interface SimulationSnapshot {
   readonly ballisticShells?: readonly BallisticShellState[];
   /** Recent artillery events (fire, impacts, reload), oldest first, retained for a few seconds. */
   readonly artilleryEvents?: readonly ArtilleryEvent[];
+  /** Logical smoke plumes perceptible by NavalDetectionSystem (independent of visual particles). */
+  readonly smokePlumes?: readonly NavalSmokeStimulus[];
+  /** Active logical explosion/gunfire flash stimuli perceptible by NavalDetectionSystem. */
+  readonly explosionStimuli?: readonly NavalExplosionStimulus[];
+  /** Per-escort stern depth-charge racks (`depthCharges.ts`). */
+  readonly depthChargeRacks?: readonly ShipDepthChargeRackState[];
+  /** Active sinking depth charges in the water. */
+  readonly depthCharges?: readonly DepthChargeState[];
+  /** Recent depth-charge drop & detonation events (retained for renderers/audio). */
+  readonly depthChargeEvents?: readonly DepthChargeEvent[];
 }

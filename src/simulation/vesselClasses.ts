@@ -88,6 +88,14 @@ export interface ArtilleryLayout {
   readonly barrelLengthM: number;
 }
 
+/** Stern depth-charge rack layout for anti-submarine escorts. */
+export interface DepthChargeLayout {
+  /** Stern chute position along hull Z (negative = aft), m. */
+  readonly chuteLocalZ: number;
+  /** Total depth charges carried by the escort. */
+  readonly maxAmmo: number;
+}
+
 /** Complete data-driven definition for a surface naval vessel archetype. */
 export interface VesselClassConfig {
   readonly id: ShipClass;
@@ -105,6 +113,8 @@ export interface VesselClassConfig {
   readonly fsm: VesselFsmConfig;
   /** Deck guns, when the class carries any (`navalArtillery.ts`). */
   readonly artillery?: ArtilleryLayout;
+  /** Stern depth-charge chutes, when the class is an ASW escort (`depthCharges.ts`). */
+  readonly depthCharges?: DepthChargeLayout;
 }
 
 /**
@@ -148,6 +158,11 @@ export const G_CLASS_DESTROYER_ARTILLERY: ArtilleryLayout = Object.freeze({
       arcHalfDeg: 145,
     }),
   ]),
+});
+
+export const G_CLASS_DESTROYER_DEPTH_CHARGES: DepthChargeLayout = Object.freeze({
+  chuteLocalZ: -46.5,
+  maxAmmo: 24,
 });
 
 /** Standard WWII ~5,500 GRT Atlantic merchant freighter collision envelope. */
@@ -251,6 +266,7 @@ export const VESSEL_CLASS_REGISTRY: Readonly<Record<ShipClass, VesselClassConfig
     }),
     fsm: DEFAULT_VESSEL_FSM_CONFIG,
     artillery: G_CLASS_DESTROYER_ARTILLERY,
+    depthCharges: G_CLASS_DESTROYER_DEPTH_CHARGES,
   }),
 });
 

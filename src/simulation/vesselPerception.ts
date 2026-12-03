@@ -5,6 +5,12 @@ import {
   normalizeHeadingDeg,
   shortestHeadingDeltaDeg,
 } from './math.ts';
+import {
+  DEFAULT_NAVAL_AI_SCHEDULING,
+  DEFAULT_NAVAL_VISUAL_CONFIG,
+  getLightingVisibilityProfile,
+  type WeatherConditionId,
+} from './navalAiConfig.ts';
 import type { NavalShipState, SubmarineState, TorpedoState, Vec2 } from './types.ts';
 import type { VesselIntelEvent } from './vesselEvents.ts';
 
@@ -90,6 +96,14 @@ export interface VesselPerceptionConfig {
   readonly difficulty: PerceptionDifficultyId;
   /** Environmental visibility multiplier in [0.25, 1.1] (e.g. day=1, overcast=0.82, sunset=0.68, night=0.45). */
   readonly visibilityFactor: number;
+  /** Optional active lighting preset id ('day' | 'overcast' | 'sunset' | 'night') for ambient/fog coupling. */
+  readonly lightingPreset?: string;
+  /** Optional weather condition modifying visual, fog, acoustic and sonar attenuation. */
+  readonly weather?: WeatherConditionId;
+  /** Optional atmospheric air fog density override (1/m). */
+  readonly fogDensityAir?: number;
+  /** Staggered sensor evaluation interval per vessel, s (decoupled from fixed physics ticks). */
+  readonly evalIntervalS?: number;
   /** Deterministic seed for bounded contact-uncertainty jitter. */
   readonly seed: number;
 
@@ -138,9 +152,10 @@ export const DEFAULT_VESSEL_PERCEPTION_CONFIG: VesselPerceptionConfig = Object.f
   enabled: false,
   difficulty: 'standard',
   visibilityFactor: 0.85,
+  evalIntervalS: DEFAULT_NAVAL_AI_SCHEDULING.evalIntervalS,
   seed: 1941,
 
-  baseVisualRangeM: 1350,
+  baseVisualRangeM: DEFAULT_NAVAL_VISUAL_CONFIG.baseHullRangeM,
   baseAcousticRangeM: 1050,
   torpedoAlertRangeM: 820,
 
@@ -181,12 +196,16 @@ export interface VesselPerceptionState {
   readonly level: AwarenessLevel;
   readonly visualSignal: number;
   readonly acousticSignal: number;
+  /** Active simulated ASDIC sonar signal in [0, 1] (0 when no sonar return). */
+  readonly sonarSignal: number;
   readonly activeChannel: PerceptionChannel;
   readonly certainty: number;
   /** Current effective fictional visual detection envelope radius, m (for debug viz). */
   readonly effectiveVisualRangeM: number;
   /** Current effective fictional acoustic detection envelope radius, m (for debug viz). */
   readonly effectiveAcousticRangeM: number;
+  /** Current effective simulated active sonar envelope radius, m (for debug viz). */
+  readonly effectiveSonarRangeM: number;
   /** Uncertain contact datum (never raw player position); freezes on signal loss. */
   readonly estimatedDatumM: Vec2 | null;
   readonly estimatedBearingDeg: number | null;
@@ -199,6 +218,12 @@ export interface VesselPerceptionState {
   /** Latched state tracking whether contactLost / allClear has been sent after an alert. */
   readonly alertEmitted: boolean;
   readonly contactLostEmitted: boolean;
+  /** Simulation time of the most recent staggered sensor evaluation, s. */
+  readonly lastEvalTimeS?: number;
+  /** Simulation time of the most recent active ASDIC sonar ping, s. */
+  readonly lastSonarPingS?: number;
+  /** Diagnostic reason why visual LOS to the submarine was blocked (if any). */
+  readonly visualLosBlockedBy?: 'none' | 'submerged' | 'horizon' | 'vessel' | 'obstacle';
 }
 
 export const EMPTY_VESSEL_PERCEPTION: VesselPerceptionState = Object.freeze({
@@ -206,10 +231,12 @@ export const EMPTY_VESSEL_PERCEPTION: VesselPerceptionState = Object.freeze({
   level: 'UNAWARE',
   visualSignal: 0,
   acousticSignal: 0,
+  sonarSignal: 0,
   activeChannel: 'none',
   certainty: 0,
   effectiveVisualRangeM: 0,
   effectiveAcousticRangeM: 0,
+  effectiveSonarRangeM: 0,
   estimatedDatumM: null,
   estimatedBearingDeg: null,
   estimatedRangeM: null,
@@ -239,7 +266,7 @@ export function createPerceptionConfig(
 }
 
 export function visibilityForLightingPreset(preset: string): number {
-  return VISIBILITY_BY_LIGHTING[preset] ?? DEFAULT_VESSEL_PERCEPTION_CONFIG.visibilityFactor;
+  return VISIBILITY_BY_LIGHTING[preset] ?? getLightingVisibilityProfile(preset).ambientFactor;
 }
 
 /** Pure observable target cues derived from submarine physics (zero secret/AI knowledge). */
@@ -617,10 +644,12 @@ export function stepVesselPerception(
       level,
       visualSignal,
       acousticSignal,
+      sonarSignal: 0,
       activeChannel,
       certainty,
       effectiveVisualRangeM,
       effectiveAcousticRangeM,
+      effectiveSonarRangeM: 0,
       estimatedDatumM,
       estimatedBearingDeg,
       estimatedRangeM,

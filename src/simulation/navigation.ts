@@ -356,6 +356,7 @@ export function applyHelmCommand(
     case 'debugRemoveVessel':
     case 'injectVesselEvent':
     case 'setPerceptionConfig':
+    case 'debugSpawnSmoke':
     case 'triggerEncounter':
     case 'debugArtillery':
       return state;

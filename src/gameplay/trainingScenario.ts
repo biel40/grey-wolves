@@ -83,7 +83,11 @@ export const TRAINING_SCENARIO: Scenario = Object.freeze({
     createSandboxEncounterDestroyer(),
   ]),
   bathymetry: DEFAULT_BATHYMETRY_CONFIG,
-  // Perception stays off until the encounter reports the loss (no initial hostility).
-  perception: Object.freeze({ enabled: false }),
+  // Autonomous naval perception active during patrol (bounded, non-omniscient).
+  perception: Object.freeze({
+    enabled: true,
+    lightingPreset: 'overcast',
+    visibilityFactor: 0.82,
+  }),
   encounters: Object.freeze([createSandboxEncounterDefinition()]),
 });

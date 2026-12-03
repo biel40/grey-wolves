@@ -12,6 +12,7 @@ import {
   type NavalGroupConfig,
   type SubmarineConfig,
 } from './config.ts';
+import { stepDepthCharges, syncDepthChargeRacks } from './depthCharges.ts';
 import {
   createEncounterState,
   dispatchEncounterIntel,
@@ -21,6 +22,7 @@ import {
 } from './encounters.ts';
 import { appendGameplayEvents, detectShipFounderingEvents } from './gameplayEvents.ts';
 import { DEG_TO_RAD } from './math.ts';
+import { DEFAULT_NAVAL_AI_CONFIG, type NavalAiSystemConfig } from './navalAiConfig.ts';
 import { applyHelmCommand, getDiveState, sanitizeState, stepSubmarine } from './navigation.ts';
 import {
   applyArtilleryControl,
@@ -28,7 +30,14 @@ import {
   syncArtilleryBatteries,
   type ArtilleryDebugCommand,
 } from './navalArtillery.ts';
+import { stepNavalDetection, type VisualObstacle } from './navalDetection.ts';
 import { planNavalGroups, resolveNavalGroups, type NavalGroupState } from './navalGroups.ts';
+import {
+  addSmokeStimulus,
+  EMPTY_WORLD_STIMULI,
+  stepWorldStimuli,
+  type WorldStimuliState,
+} from './navalStimuli.ts';
 import { applyExternalHullDamage } from './pressure.ts';
 import {
   applyShipDebugPatch,
@@ -37,6 +46,7 @@ import {
   sanitizeShip,
   stepShips,
 } from './ships.ts';
+import { withWeaponBlockReasons } from './targetingSystem.ts';
 import {
   canLaunchSternTorpedo,
   canLaunchTorpedo,
@@ -53,11 +63,7 @@ import type {
 } from './types.ts';
 import type { VesselIntelEvent } from './vesselEvents.ts';
 import type { VesselFsmCallbacks } from './vesselFsm.ts';
-import {
-  createPerceptionConfig,
-  stepVesselPerception,
-  type VesselPerceptionConfig,
-} from './vesselPerception.ts';
+import { createPerceptionConfig, type VesselPerceptionConfig } from './vesselPerception.ts';
 
 const MAX_DT_S = 1;
 
@@ -84,6 +90,10 @@ export interface SimulationOptions {
   readonly projectileConfig?: BallisticProjectileConfig;
   /** Localized shell damage tuning for surface ships. */
   readonly impactConfig?: ArtilleryImpactConfig;
+  /** Centralized Naval AI, detection, smoke, sonar, targeting & depth-charge config. */
+  readonly aiConfig?: NavalAiSystemConfig;
+  /** Optional scenario visual LOS obstacles (islands, rocks, harbour moles). */
+  readonly obstacles?: readonly VisualObstacle[];
 }
 
 /**
@@ -104,13 +114,18 @@ export class Simulation {
   readonly #artilleryConfig: NavalArtilleryConfig;
   readonly #projectileConfig: BallisticProjectileConfig | undefined;
   readonly #impactConfig: ArtilleryImpactConfig | undefined;
+  readonly #aiConfig: NavalAiSystemConfig;
+  readonly #obstacles: readonly VisualObstacle[] | undefined;
   #perceptionConfig: VesselPerceptionConfig;
+  #stimuli: WorldStimuliState = EMPTY_WORLD_STIMULI;
   #snapshot: SimulationSnapshot;
   #nextTorpedoId = 1;
   #nextImpactId = 1;
   #nextGameplayEventId = 1;
   #nextShellId = 1;
   #nextArtilleryEventId = 1;
+  #nextDepthChargeId = 1;
+  #nextDepthChargeEventId = 1;
 
   constructor(
     initialState: SubmarineState,
@@ -128,6 +143,8 @@ export class Simulation {
     this.#artilleryConfig = options?.artilleryConfig ?? DEFAULT_NAVAL_ARTILLERY_CONFIG;
     this.#projectileConfig = options?.projectileConfig;
     this.#impactConfig = options?.impactConfig;
+    this.#aiConfig = options?.aiConfig ?? DEFAULT_NAVAL_AI_CONFIG;
+    this.#obstacles = options?.obstacles;
     const submarine = sanitizeState(initialState, config, this.bathymetry, this.vesselSeed);
     const ships = initialShips.map(sanitizeShip);
     this.#snapshot = {
@@ -153,6 +170,11 @@ export class Simulation {
       shells: [],
       ballisticShells: [],
       artilleryEvents: [],
+      smokePlumes: [],
+      explosionStimuli: [],
+      depthChargeRacks: syncDepthChargeRacks([], ships),
+      depthCharges: [],
+      depthChargeEvents: [],
     };
   }
 
@@ -181,6 +203,9 @@ export class Simulation {
     let shells = previous.shells ?? [];
     let ballisticShells = previous.ballisticShells ?? [];
     let artilleryEvents = previous.artilleryEvents ?? [];
+    let depthChargeRacks = previous.depthChargeRacks ?? [];
+    let depthCharges = previous.depthCharges ?? [];
+    let depthChargeEvents = previous.depthChargeEvents ?? [];
     let artilleryFire: ArtilleryDebugCommand[] | null = null;
     let deckGunFireRequested = false;
 
@@ -195,7 +220,23 @@ export class Simulation {
           ...(command.visibilityFactor !== undefined && Number.isFinite(command.visibilityFactor)
             ? { visibilityFactor: command.visibilityFactor }
             : {}),
+          ...(command.lightingPreset !== undefined
+            ? { lightingPreset: command.lightingPreset }
+            : {}),
+          ...(command.weather !== undefined ? { weather: command.weather } : {}),
+          ...(command.fogDensityAir !== undefined && Number.isFinite(command.fogDensityAir)
+            ? { fogDensityAir: Math.max(0, command.fogDensityAir) }
+            : {}),
         });
+      } else if (command.type === 'debugSpawnSmoke') {
+        if (Number.isFinite(command.positionM.x) && Number.isFinite(command.positionM.z)) {
+          this.#stimuli = addSmokeStimulus(
+            this.#stimuli,
+            command,
+            paused ? previous.timeS : previous.timeS + dtS,
+            this.#aiConfig.smoke,
+          );
+        }
       } else if (command.type === 'injectVesselEvent') {
         if (!paused) {
           vesselEventsByShipId ??= new Map();
@@ -356,15 +397,30 @@ export class Simulation {
         maxDepthReachedM: Math.max(prevPatrol.maxDepthReachedM, submarine.depthM),
         distanceTravelledM: prevPatrol.distanceTravelledM + stepDistM,
       };
+      this.#stimuli = stepWorldStimuli({
+        current: this.#stimuli,
+        ships,
+        submarine,
+        impacts,
+        artilleryEvents,
+        depthChargeEvents,
+        timeS: nextTimeS,
+        dtS,
+        smokeConfig: this.#aiConfig.smoke,
+        explosionConfig: this.#aiConfig.explosions,
+      });
       if (this.#perceptionConfig.enabled) {
-        const perc = stepVesselPerception(
+        const perc = stepNavalDetection({
           ships,
           submarine,
           torpedoes,
-          nextTimeS,
+          stimuli: this.#stimuli,
+          timeS: nextTimeS,
           dtS,
-          this.#perceptionConfig,
-        );
+          perceptionConfig: this.#perceptionConfig,
+          aiConfig: this.#aiConfig,
+          ...(this.#obstacles ? { obstacles: this.#obstacles } : {}),
+        });
         ships = perc.ships;
         if (perc.eventsByShipId.size > 0) {
           vesselEventsByShipId ??= new Map();
@@ -477,6 +533,57 @@ export class Simulation {
           ),
         };
       }
+      const dcResult = stepDepthCharges(
+        {
+          racks: depthChargeRacks,
+          charges: depthCharges,
+          events: depthChargeEvents,
+          ships,
+          submarine,
+          bathymetry: this.bathymetry,
+          timeS: nextTimeS,
+          dtS,
+          nextChargeId: this.#nextDepthChargeId,
+          nextEventId: this.#nextDepthChargeEventId,
+        },
+        this.#aiConfig.depthCharges,
+      );
+      depthChargeRacks = dcResult.racks;
+      depthCharges = dcResult.charges;
+      depthChargeEvents = dcResult.events;
+      this.#nextDepthChargeId = dcResult.nextChargeId;
+      this.#nextDepthChargeEventId = dcResult.nextEventId;
+      if (dcResult.submarineDamage > 0 && submarine.pressure) {
+        submarine = {
+          ...submarine,
+          pressure: applyExternalHullDamage(
+            submarine.pressure,
+            dcResult.submarineDamage,
+            'depthCharge',
+            nextTimeS,
+            submarine.depthM,
+            submarine.positionM,
+          ),
+        };
+      }
+
+      // Synchronize combat fire-block reasons back onto each ship's targeting snapshot for debugging.
+      if (artillery.length > 0 || depthChargeRacks.length > 0) {
+        let updatedTargeting = false;
+        const syncedShips = ships.map((s) => {
+          if (!s.targeting) return s;
+          const bat = artillery.find((b) => b.shipId === s.id);
+          const rack = depthChargeRacks.find((r) => r.shipId === s.id);
+          const nextGunBlock = bat?.fireBlockReason ?? s.targeting.gunBlockReason;
+          const nextDcBlock = rack?.fireBlockReason ?? s.targeting.depthChargeBlockReason;
+          const nextT = withWeaponBlockReasons(s.targeting, nextGunBlock, nextDcBlock);
+          if (nextT === s.targeting) return s;
+          updatedTargeting = true;
+          return { ...s, targeting: nextT };
+        });
+        if (updatedTargeting) ships = syncedShips;
+      }
+
       const resolved = resolveNavalGroups(groups, ships, nextTimeS, this.#groupConfig);
       groups = resolved.groups;
       const pruned = removeExpiredWrecks(resolved.ships, wrecks, nextTimeS, this.#wreckRetentionS);
@@ -521,6 +628,11 @@ export class Simulation {
       shells,
       ballisticShells,
       artilleryEvents,
+      smokePlumes: this.#stimuli.smokePlumes,
+      explosionStimuli: this.#stimuli.explosions,
+      depthChargeRacks,
+      depthCharges,
+      depthChargeEvents,
     };
     return this.#snapshot;
   }

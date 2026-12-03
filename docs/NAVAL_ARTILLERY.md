@@ -52,8 +52,10 @@ transforms.
 Enemy ship batteries (`src/simulation/navalArtillery.ts`; `DEFAULT_NAVAL_ARTILLERY_CONFIG`,
 `VesselClassConfig.artillery`; G-class mounts A, B, X, Y) remain active during hostile engagements:
 
-- Guns lay on the ship's own visual contact estimate (`ALERTED`/`TRACKING`) inside blind-arc
-  sectors with finite slew, bracketing dispersion and staggered reloads; submerged boats are never
-  hit; hits damage hull integrity (and can degrade the player's deck gun).
+- Guns lay on `TargetingSystem`'s selected target (`ship.targeting.selectedTarget`) when a valid
+  visual/surface lock exists inside blind-arc sectors, with finite slew, wider dispersion on
+  estimated fixes, bracketing dispersion and staggered reloads; submerged boats are never fired
+  upon or hit by shells (depth charges handle submerged targets); hits damage hull integrity (and
+  can degrade the player's deck gun).
 - Dev (`?encounter`): guns engage/hold/auto, test shot, exact hit test, knock out A, repair and
   battery readout.

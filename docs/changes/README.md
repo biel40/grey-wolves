@@ -64,3 +64,4 @@ Template:
 - [2026-12-03 Navigation overhaul phase 4: wakes, hydrodynamic effects and engine audio](2026-12-03-navigation-wakes-audio.md)
 - [2026-12-03 Navigation overhaul phase 5: helm instruments and waypoint routes](2026-12-03-navigation-hud-waypoints.md)
 - [2026-12-03 Navigation overhaul phase 6: validation, profiling and debug panel](2026-12-03-navigation-validation.md)
+- [2026-12-03 Naval AI, detection, target acquisition and depth charges](2026-12-03-naval-ai-detection-targeting.md)

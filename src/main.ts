@@ -65,6 +65,7 @@ function start(): () => void {
   const oceanTestPanel = import.meta.env.DEV && params.has('oceantest');
   const convoySandbox = import.meta.env.DEV && params.has('convoy');
   const encounterDebug = import.meta.env.DEV && params.has('encounter');
+  const navalAiDebug = import.meta.env.DEV && params.has('aidebug');
   const destroyerSandbox =
     import.meta.env.DEV && (params.has('destroyer') || params.has('enemysandbox') || convoySandbox);
   // The title screen opens the game; dev panels and `?skipmenu` go straight to the patrol.
@@ -74,6 +75,7 @@ function start(): () => void {
     !oceanTestPanel &&
     !destroyerSandbox &&
     !encounterDebug &&
+    !navalAiDebug &&
     !params.has('skipmenu');
   const storedGraphics = readGraphicsPreferences(safeLocalStorage());
   const qualityParam = params.get('quality') ?? '';
@@ -120,6 +122,7 @@ function start(): () => void {
       oceanTestPanel,
       destroyerSandbox,
       encounterDebug,
+      navalAiDebug,
       mainMenu,
       reducedMotion: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false,
       webGLVersion: renderEngine.webGLVersion,

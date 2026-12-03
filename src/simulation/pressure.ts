@@ -13,7 +13,7 @@ export type SubmarineClassId = 'typeVIIC';
 
 export type StructuralStressLevel = 'none' | 'warning' | 'dangerous' | 'critical' | 'imploded';
 
-export type SubmarineLossCause = 'pressureHullFailure' | 'seabedImpact' | 'gunfire';
+export type SubmarineLossCause = 'pressureHullFailure' | 'seabedImpact' | 'gunfire' | 'depthCharge';
 
 /** Physical constants for hydrostatic pressure calculations (SI units). */
 export interface PressurePhysicsConfig {

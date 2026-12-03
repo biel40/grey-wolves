@@ -29,20 +29,18 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   oriented-box collision hull, jagged 3D torpedo breaches, progressive structural breakup
   (hull fracture in two, collapsing funnel/masts, blown hatches, floating lifeboats and 3D flotsam)
   and procedural sinking presentation.
-- Enemy naval system & Royal Navy G-class destroyer (`HMS Griffin H31`): data-driven vessel class
-  registry (`vesselClasses.ts`), autonomous waypoint navigation (`vesselNavigation.ts`), modular
-  deterministic FSM (`IDLE`, `PATROL`, `ALERT`, `ENCOUNTER`, `SEARCH`, `RETURN_TO_PATROL`,
-  `DISABLED`, `SINKING`, `DESTROYED` in `vesselFsm.ts`/`vesselAi.ts`) with configurable dwell
-  hysteresis, cooldowns, exit/enter lifecycle events and non-omniscient gameplay intel contract
-  (`vesselEvents.ts`), abstract game-balanced perception (`vesselPerception.ts`: fictional visual
-  and acoustic cues, configurable `forgiving`/`standard`/`intense` difficulty, gradual awareness
-  buildup/decay across `UNAWARE`/`SUSPICIOUS`/`ALERTED`/`TRACKING`, bounded uncertain datums, and
-  lighting-linked visibility), 3-LOD procedural G-class hull (98.5 m × 10.1 m × 3.8 m, Admiralty
-  bridge, twin raked funnels, 4 × 4.7-in guns, 2 × quad torpedo mounts, stern depth-charge chutes,
-  spinning propellers, rudder, wave-conforming wake), torpedo damage/sinking integration, and
-  dev-only sandbox (`?destroyer` / `?enemysandbox`) with 3D perception debug rings, deterministic
-  perception scenarios (`perceptionScenarios.ts`), FSM inspection, transition history and synthetic
-  event injection.
+- Enemy naval AI, perception & Royal Navy G-class destroyer (`HMS Griffin H31`): data-driven vessel
+  class registry (`vesselClasses.ts`), autonomous waypoint navigation (`vesselNavigation.ts`),
+  modular 6-state deterministic FSM (`IDLE`, `PATROL`, `SUSPICIOUS`, `INVESTIGATING`, `ENGAGING`,
+  `SEARCHING`, `RETURNING_TO_PATROL`, plus `DISABLED`, `SINKING`, `DESTROYED` in
+  `vesselFsm.ts`/`vesselAi.ts`), `NavalDetectionSystem` (`navalDetection.ts`) with staggered
+  evaluation, 3D visual LOS/submersion/weather/fog checks, logical smoke/explosion/damaged-vessel
+  stimuli (`navalStimuli.ts`, independent of particles/graphics quality), abstract acoustics and
+  active ASDIC sonar, per-ship Contact Registry (`navalContacts.ts`), decoupled `TargetingSystem`
+  (`targetingSystem.ts`) with faction hostility checks, centralized config (`navalAiConfig.ts`),
+  4.7-inch gunfire integration (surface-only) and stern depth-charge ASW runs (`depthCharges.ts`),
+  3-LOD procedural G-class hull, and dev-only inspectors (`?aidebug`, `?destroyer`, `?encounter`).
+  See [naval AI](NAVAL_AI.md).
 - Modular convoy & escort system (`navalGroups.ts`, `formationSteering.ts`): configurable
   data-driven naval groups (`spawnNavalGroup`), moving formation station-keeping through turns,
   pairwise CPA collision avoidance, persistent vessel damage with damaged-ship convoy speed pacing,
@@ -50,12 +48,11 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   automatic post-sinking wreck removal into `SimulationSnapshot.wrecks` (preserving HUD & Game Over
   tallies via `tallySinkings`), clean group dissolution, and dev-only 3-merchant + 2-destroyer
   convoy sandbox (`?convoy`) with multi-vessel inspection and group telemetry overlay.
-- First hostile encounter in the naval sandbox: HMS Griffin patrols ~2.6 km away from the start
-  (not hostile, perception off); the merchant's foundering raises a one-shot `shipFoundering`
-  gameplay event that activates the encounter (`gameplayEvents.ts`, `encounters.ts`), and after
-  a simulated delay the destroyer runs in on an imprecise incident datum, searches, then resumes
-  patrol. Sandbox layout and behaviour in `src/gameplay/sandboxEncounter.ts`; dev inspector
-  `?encounter`. No depth charges. Contracts: [ARCHITECTURE](ARCHITECTURE.md#contracts).
+- Sandbox patrol & hostile encounter: HMS Griffin patrols ~2.6 km away with autonomous perception
+  enabled (`trainingScenario.ts`), detecting surfaced boats during patrol, reacting to smoke or
+  ship damage/foundering (`gameplayEvents.ts`, `encounters.ts`), engaging surfaced boats with
+  4.7-inch guns and submerged contacts with depth charges, searching on lost contact and resuming
+  patrol when clear. Contracts: [ARCHITECTURE](ARCHITECTURE.md#contracts).
 - Naval artillery & Type VIIC 8.8 cm SK C/35 deck gun: reusable pure-TS mount FSM
   (`artilleryMount.ts`), RK2 ballistic projectile physics with drag, wind and continuous swept
   collisions against dynamic ocean waves and 3D ship hulls/superstructures

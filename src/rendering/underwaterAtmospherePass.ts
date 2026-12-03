@@ -7,6 +7,7 @@ import { Vector3, Vector4 } from '@babylonjs/core/Maths/math.vector';
 import type { Disposable } from '../core/lifecycle.ts';
 import type { LightingConfig } from './lighting.ts';
 import { getOceanOpticalQualityFlags, type OceanOpticalConfig } from './oceanOptics.ts';
+import { buildWaveHeightGlsl } from './oceanOpticsGlsl.ts';
 import type { OceanOpticsUniforms } from './underwaterOpticsPlugin.ts';
 
 const SHADER_NAME = 'greyWolvesUnderwaterAtmosphere';
@@ -41,13 +42,9 @@ uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform vec3 uWaterTint;
 
-// Fast 3-swell wave height matching OCEAN_OPTICS_GLSL & DEFAULT_WAVE_COMPONENTS.
-float passWaveY(vec2 xz, float t) {
-  float w0 = 0.42 * sin(0.0551156 * (0.93969 * xz.x + 0.34202 * xz.y) - 0.7353 * t + 0.4);
-  float w1 = 0.28 * sin(0.0872665 * (0.81915 * xz.x - 0.57358 * xz.y) - 0.9254 * t + 1.9);
-  float w2 = 0.20 * sin(0.1365910 * (0.98481 * xz.x + 0.17365 * xz.y) - 1.1578 * t + 3.2);
-  return w0 + w1 + w2;
-}
+// Exact analytical wave height derived from DEFAULT_WAVE_COMPONENTS so the meniscus tracks
+// the actual displaced ocean mesh.
+${buildWaveHeightGlsl('passWaveY')}
 
 float shaftField(vec2 p, float t) {
   float a = sin(dot(p, vec2(0.18, 0.11)) + t * 0.55) * 0.5 + 0.5;

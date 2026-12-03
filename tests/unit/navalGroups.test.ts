@@ -271,7 +271,7 @@ describe('Modular convoy & escort system (naval groups)', () => {
 
     const escorts = sim.snapshot.ships.filter((s) => s.shipClass === 'gClassDestroyer');
     const alertedEscorts = escorts.filter(
-      (e) => e.ai?.state === 'ALERT' || e.ai?.state === 'SEARCH',
+      (e) => e.ai?.state === 'INVESTIGATING' || e.ai?.state === 'SEARCHING',
     );
     expect(alertedEscorts).toHaveLength(1);
 

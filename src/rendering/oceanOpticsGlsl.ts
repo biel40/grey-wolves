@@ -1,3 +1,33 @@
+import { angularSpeed, DEFAULT_WAVE_COMPONENTS, waveNumber, type WaveComponent } from './waves.ts';
+
+/**
+ * Generates an analytical GLSL wave-height function from the exact shared wave spectrum so
+ * waterline meniscus rendering, refraction clipping and per-fragment hull submersion always
+ * stay synchronized with `sampleWaveHeight` and the displaced ocean mesh.
+ */
+export function buildWaveHeightGlsl(
+  fnName: string,
+  components: readonly WaveComponent[] = DEFAULT_WAVE_COMPONENTS,
+): string {
+  const terms: string[] = [];
+  for (let i = 0; i < components.length; i++) {
+    const c = components[i];
+    if (!c || c.amplitudeM === 0) continue;
+    const k = waveNumber(c.wavelengthM);
+    const omega = angularSpeed(c.wavelengthM, c.speedScale);
+    const amp = c.amplitudeM.toFixed(4);
+    const kStr = k.toFixed(7);
+    const dx = c.dirX.toFixed(5);
+    const dz = c.dirZ.toFixed(5);
+    const wStr = omega.toFixed(5);
+    const phase = c.phaseRad.toFixed(4);
+    terms.push(
+      `  h += ${amp} * sin(${kStr} * (${dx} * xz.x + ${dz} * xz.y) - ${wStr} * t + ${phase});`,
+    );
+  }
+  return `float ${fnName}(vec2 xz, float t) {\n  float h = 0.0;\n${terms.join('\n')}\n  return h;\n}`;
+}
+
 /**
  * Shared GLSL optical library used by:
  * - `UnderwaterOpticsPlugin` (all PBR & Standard ship, submarine, debris, torpedo & scorch materials)
@@ -43,15 +73,10 @@ uniform vec4 uOpticsParamsC; // (timeS, causticsIntensity, sunIntensity, waterCl
 uniform vec4 uOpticsSurfaceY; // (camSurfaceY, timeS_unused, maxWaveHeight, unused)
 uniform vec3 uOpticsFarField;
 
-// Fast 3-swell analytical ocean height matching the dominant swells of DEFAULT_WAVE_COMPONENTS.
+// Exact analytical ocean height derived from DEFAULT_WAVE_COMPONENTS.
 // Keeps per-fragment waterline classification, refraction clipping and hull immersion coherent
-// with the displaced ocean mesh at negligible ALU cost.
-float opticsApproxWaveY(vec2 xz, float t) {
-  float w0 = 0.42 * sin(0.0551156 * (0.93969 * xz.x + 0.34202 * xz.y) - 0.7353 * t + 0.4);
-  float w1 = 0.28 * sin(0.0872665 * (0.81915 * xz.x - 0.57358 * xz.y) - 0.9254 * t + 1.9);
-  float w2 = 0.20 * sin(0.1365910 * (0.98481 * xz.x + 0.17365 * xz.y) - 1.1578 * t + 3.2);
-  return w0 + w1 + w2;
-}
+// with the displaced ocean mesh.
+${buildWaveHeightGlsl('opticsApproxWaveY')}
 
 float opticsRefractedSunCos(float sunDirY) {
   float sunElev = clamp(-sunDirY, 0.0, 1.0);

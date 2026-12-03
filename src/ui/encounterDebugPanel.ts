@@ -176,7 +176,8 @@ function describeResponder(
     `  state ${ai?.state ?? '—'} (${(ai?.stateTimeS ?? 0).toFixed(1)}s)  ${mpsToKnots(ship.speedMps).toFixed(1)} kn  hdg ${ship.headingDeg.toFixed(0)}°`,
     `  pos ${fmtPos(ship.positionM)}  range to datum ${range}`,
     `  knowledge conf ${(ai?.knowledge.confidence ?? 0).toFixed(2)}  last ${ai?.knowledge.lastIntelKind ?? '—'}  datum ${fmtPos(ai?.knowledge.datumPositionM)}`,
-    `  awareness ${ship.perception ? `${ship.perception.level} ${ship.perception.awareness.toFixed(2)}` : '—'}`,
+    `  awareness ${ship.perception ? `${ship.perception.level} ${ship.perception.awareness.toFixed(2)}` : '—'}  target ${ship.targeting?.selectedTarget ? `${ship.targeting.selectedTarget.entityId} (${ship.targeting.recommendedWeapon})` : `none (${ship.targeting?.invalidReason ?? 'noContacts'})`}`,
+    `  notFiring gun=${ship.targeting?.gunBlockReason ?? '—'}  dc=${ship.targeting?.depthChargeBlockReason ?? '—'}`,
   ];
   const history = ai?.transitionHistory ?? [];
   out.push(`  transitions (${history.length}):`);

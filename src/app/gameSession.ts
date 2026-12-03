@@ -40,6 +40,7 @@ import {
   TIME_COMPRESSION_RATES,
   type SubmarineConfig,
 } from '../simulation/config.ts';
+import { getLightingVisibilityProfile } from '../simulation/navalAiConfig.ts';
 import { tallySinkings } from '../simulation/ships.ts';
 import { Simulation } from '../simulation/simulation.ts';
 import { isTorpedoDepthExceeded } from '../simulation/torpedoes.ts';
@@ -48,6 +49,7 @@ import { visibilityForLightingPreset } from '../simulation/vesselPerception.ts';
 import { DebugOverlay, type DebugMode } from '../ui/debugOverlay.ts';
 import type { DestroyerSandboxPanel } from '../ui/destroyerSandboxPanel.ts';
 import type { EncounterDebugPanel } from '../ui/encounterDebugPanel.ts';
+import type { NavalAiDebugPanel } from '../ui/navalAiDebugPanel.ts';
 import { formatTorpedoDepthLimitMessage } from '../ui/format.ts';
 import { GameOverOverlay, type GameOverChoice, type GameOverStats } from '../ui/gameOverOverlay.ts';
 import { HelmController } from '../ui/helmController.ts';
@@ -115,6 +117,8 @@ export interface GameSessionDeps {
   readonly destroyerSandbox?: boolean;
   /** Development builds only: show the encounter inspector and triggers (`?encounter`). */
   readonly encounterDebug?: boolean;
+  /** Development builds only: show the Naval AI debug panel & 3D rings (`?aidebug`, off by default). */
+  readonly navalAiDebug?: boolean;
   /** Callback invoked when the dev depth-test panel applies a fresh scenario configuration. */
   readonly onScenarioOverride?: (scenario: Scenario) => void;
   /** Called only when torpedo controls cross the operational depth lock threshold (for TouchHelm). */
@@ -157,6 +161,7 @@ export class GameSession implements Disposable {
   #oceanTestPanel: OceanTestPanel | null = null;
   #destroyerPanel: DestroyerSandboxPanel | null = null;
   #encounterPanel: EncounterDebugPanel | null = null;
+  #navalAiDebugPanel: NavalAiDebugPanel | null = null;
   #perceptionViz: PerceptionDebugVisualizer | null = null;
   #disposed = false;
   #implosionActive = false;
@@ -192,9 +197,16 @@ export class GameSession implements Disposable {
 
     const bathymetry = deps.scenario.bathymetry ?? config.bathymetry;
     const vesselSeed = deps.scenario.vesselSeed ?? deps.vesselSeed ?? 96;
+    const lightingProfile = deps.lighting ? getLightingVisibilityProfile(deps.lighting) : undefined;
     const perception = deps.scenario.perception
       ? {
-          visibilityFactor: deps.lighting ? visibilityForLightingPreset(deps.lighting) : undefined,
+          ...(deps.lighting
+            ? {
+                lightingPreset: deps.lighting,
+                visibilityFactor: visibilityForLightingPreset(deps.lighting),
+                fogDensityAir: lightingProfile?.fogDensityAir,
+              }
+            : {}),
           ...deps.scenario.perception,
         }
       : undefined;
@@ -396,6 +408,35 @@ export class GameSession implements Disposable {
       });
     }
 
+    if (import.meta.env.DEV && deps.navalAiDebug) {
+      void Promise.all([
+        import('../ui/navalAiDebugPanel.ts'),
+        import('../rendering/ships/perceptionDebugViz.ts'),
+      ]).then(([{ NavalAiDebugPanel }, { PerceptionDebugVisualizer }]) => {
+        if (this.#disposed) return;
+        if (!this.#perceptionViz) {
+          const viz = this.#bag.use(new PerceptionDebugVisualizer(this.#renderer.scene, true));
+          this.#perceptionViz = viz;
+          viz.update(this.#current.ships);
+        }
+        const panel = this.#bag.use(
+          new NavalAiDebugPanel(
+            this.#deps.uiRoot,
+            {
+              issue: (command) => this.issue(command),
+              toggleFreeRoam: () =>
+                this.selectStation(this.#station === 'external' ? 'command' : 'external'),
+              setVizVisible: (visible) => this.#perceptionViz?.setVisible(visible),
+              isVizVisible: () => this.#perceptionViz?.visible ?? false,
+            },
+            () => this.#deps.focusTarget?.focus({ preventScroll: true }),
+          ),
+        );
+        this.#navalAiDebugPanel = panel;
+        panel.update(this.#current, 1);
+      });
+    }
+
     this.#hud.setTimeScaleLimits(false, TIME_COMPRESSION_RATES.length > 1);
     this.#syncTorpedoDepthLock();
     this.#updateHud();
@@ -449,12 +490,13 @@ export class GameSession implements Disposable {
   setLighting(lighting: LightingPreset): void {
     if (this.#disposed) return;
     this.#renderer.setLighting(lighting);
-    if (this.#current.perception?.enabled) {
-      this.#pending.push({
-        type: 'setPerceptionConfig',
-        visibilityFactor: visibilityForLightingPreset(lighting),
-      });
-    }
+    const profile = getLightingVisibilityProfile(lighting);
+    this.#pending.push({
+      type: 'setPerceptionConfig',
+      lightingPreset: lighting,
+      visibilityFactor: visibilityForLightingPreset(lighting),
+      fogDensityAir: profile.fogDensityAir,
+    });
     this.#deps.onLightingChange?.(lighting);
   }
 
@@ -698,6 +740,7 @@ export class GameSession implements Disposable {
     this.#oceanTestPanel?.update(frameDtS);
     this.#destroyerPanel?.update(this.#current, frameDtS);
     this.#encounterPanel?.update(this.#current, frameDtS);
+    this.#navalAiDebugPanel?.update(this.#current, frameDtS);
     this.#updateHud();
     this.#debug.update(
       frameDtS,

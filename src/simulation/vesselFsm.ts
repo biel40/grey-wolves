@@ -18,17 +18,24 @@ import {
  * Configurable, deterministic finite state machine for autonomous enemy naval vessels.
  *
  * Pure decision-making layer: completely separated from vessel navigation kinematics,
- * rendering, and physics. Uses configurable thresholds, minimum state dwell times,
- * transition cooldowns, and explicit state-exit / state-entry events to prevent
- * erratic behavior or oscillation.
+ * rendering, and physics. Supports the full six-state tactical cycle:
+ *   PATROL -> SUSPICIOUS -> INVESTIGATING -> ENGAGING -> SEARCHING -> RETURNING_TO_PATROL
+ * plus `IDLE` and emergency damage interrupts (`DISABLED`, `SINKING`, `DESTROYED`).
+ *
+ * Uses configurable thresholds, minimum dwell hysteresis, transition cooldowns and
+ * perception/targeting conditions to prevent oscillation or erratic flapping.
  */
 
 export interface VesselFsmConfig {
-  /** Confidence threshold in [0, 1] required to enter `ALERT` from patrol/idle/return. */
+  /** Confidence threshold in [0, 1] required to enter `SUSPICIOUS` from patrol/idle/return. */
+  readonly suspiciousConfidenceThreshold: number;
+  /** Confidence below which an unconfirmed `SUSPICIOUS` state clears cleanly. */
+  readonly suspiciousClearThreshold: number;
+  /** Confidence threshold in [0, 1] required to enter `INVESTIGATING` (actively closing a datum). */
   readonly alertConfidenceThreshold: number;
-  /** Confidence threshold in [0, 1] required to enter `ENCOUNTER` (confirmed contact). */
+  /** Confidence threshold in [0, 1] required to enter `ENGAGING` (confirmed hostile contact). */
   readonly encounterConfidenceThreshold: number;
-  /** Lower hysteresis threshold to retain `ENCOUNTER` once engaged (prevents flapping). */
+  /** Lower hysteresis threshold to retain `ENGAGING` once locked (prevents flapping). */
   readonly encounterMaintainConfidence: number;
   /** Confidence decay rate per second when no fresh positive intel arrives, 1/s. */
   readonly knowledgeDecayPerS: number;
@@ -37,36 +44,38 @@ export interface VesselFsmConfig {
 
   /** Minimum dwell time before non-emergency transitions out of each state, s. */
   readonly minDwellS: Readonly<Record<VesselAiState, number>>;
-  /** Cooldown after leaving alert/search before weak tentative alerts re-trigger `ALERT`, s. */
+  /** Cooldown after standing down before weak stimuli re-trigger `SUSPICIOUS`/`INVESTIGATING`, s. */
   readonly reAlertCooldownS: number;
-  /** Cooldown after losing contact before re-entering `ENCOUNTER`, s. */
+  /** Cooldown after losing contact before re-entering `ENGAGING`, s. */
   readonly reEncounterCooldownS: number;
-  /** Grace period after fresh positive intel before time-based de-escalation, s. */
+  /** Grace period after fresh positive intel before de-escalation, s. */
   readonly deescalationGraceS: number;
-  /** Maximum seconds spent investigating an unconfirmed `ALERT` before shifting to `SEARCH`/return. */
+  /** Maximum seconds spent in `SUSPICIOUS` without escalation before standing down, s. */
+  readonly suspiciousDurationS: number;
+  /** Maximum seconds spent in `INVESTIGATING` after reaching datum before shifting to `SEARCHING`. */
   readonly alertDurationS: number;
   /**
-   * Upper bound on `ALERT` while the vessel is still closing a distant datum: the
-   * `alertDurationS` expiry waits until it is within `alertArrivalRadiusM` of the datum or this
-   * many seconds have passed. `0` disables the hold (expiry after `alertDurationS` only).
+   * Upper bound on `INVESTIGATING` while the vessel is still closing a distant datum: expiry
+   * waits until within `alertArrivalRadiusM` or this many seconds have passed. `0` disables hold.
    */
   readonly alertTransitMaxS: number;
-  /** Distance to the datum at which an `ALERT` transit counts as arrived, m. */
+  /** Distance to the datum at which an `INVESTIGATING` transit counts as arrived, m. */
   readonly alertArrivalRadiusM: number;
-  /** Seconds without fresh positive contact in `ENCOUNTER` before transitioning to `SEARCH`. */
+  /** Seconds without fresh positive contact in `ENGAGING` before transitioning to `SEARCHING`. */
   readonly encounterLostS: number;
-  /** Maximum seconds spent sweeping in `SEARCH` before returning to patrol. */
+  /** Maximum seconds spent sweeping in `SEARCHING` before returning to patrol. */
   readonly searchDurationS: number;
   /** Base half-size of the deterministic expanding-box search pattern around the datum, m. */
   readonly searchLegLengthM: number;
   /** Number of legs in one search sweep before returning to patrol. */
   readonly searchMaxLegs: number;
-  /** Distance from the datum at which `ENCOUNTER` shifts from direct closure to standoff orbit, m. */
+  /** Distance from surface datum at which `ENGAGING` shifts from direct closure to broadside orbit, m. */
   readonly encounterStandoffM: number;
-  /** Distance to the patrol resumption waypoint that completes `RETURN_TO_PATROL`, m. */
+  /** Distance to the patrol resumption waypoint that completes `RETURNING_TO_PATROL`, m. */
   readonly returnArrivalRadiusM: number;
 
   /** Speed multipliers relative to class `cruiseSpeedMps` (clamped to `maxSpeedMps`). */
+  readonly suspiciousSpeedFactor: number;
   readonly alertSpeedFactor: number;
   readonly encounterSpeedFactor: number;
   readonly searchSpeedFactor: number;
@@ -77,7 +86,9 @@ export interface VesselFsmConfig {
 }
 
 export const DEFAULT_VESSEL_FSM_CONFIG: VesselFsmConfig = Object.freeze({
-  alertConfidenceThreshold: 0.35,
+  suspiciousConfidenceThreshold: 0.2,
+  suspiciousClearThreshold: 0.12,
+  alertConfidenceThreshold: 0.38,
   encounterConfidenceThreshold: 0.75,
   encounterMaintainConfidence: 0.45,
   knowledgeDecayPerS: 0.025,
@@ -85,10 +96,11 @@ export const DEFAULT_VESSEL_FSM_CONFIG: VesselFsmConfig = Object.freeze({
   minDwellS: Object.freeze({
     IDLE: 0,
     PATROL: 2,
-    ALERT: 6,
-    ENCOUNTER: 8,
-    SEARCH: 10,
-    RETURN_TO_PATROL: 4,
+    SUSPICIOUS: 4,
+    INVESTIGATING: 6,
+    ENGAGING: 8,
+    SEARCHING: 10,
+    RETURNING_TO_PATROL: 4,
     DISABLED: 0,
     SINKING: 0,
     DESTROYED: 0,
@@ -96,6 +108,7 @@ export const DEFAULT_VESSEL_FSM_CONFIG: VesselFsmConfig = Object.freeze({
   reAlertCooldownS: 8,
   reEncounterCooldownS: 6,
   deescalationGraceS: 4,
+  suspiciousDurationS: 16,
   alertDurationS: 22,
   alertTransitMaxS: 0,
   alertArrivalRadiusM: 150,
@@ -103,11 +116,12 @@ export const DEFAULT_VESSEL_FSM_CONFIG: VesselFsmConfig = Object.freeze({
   searchDurationS: 45,
   searchLegLengthM: 180,
   searchMaxLegs: 6,
-  encounterStandoffM: 150,
+  encounterStandoffM: 420,
   returnArrivalRadiusM: 65,
-  alertSpeedFactor: 1.15,
-  encounterSpeedFactor: 1.45,
-  searchSpeedFactor: 0.95,
+  suspiciousSpeedFactor: 0.96,
+  alertSpeedFactor: 1.25,
+  encounterSpeedFactor: 1.5,
+  searchSpeedFactor: 0.92,
   returnSpeedFactor: 1.0,
   maxTransitionHistory: 24,
 });
@@ -125,7 +139,7 @@ export const ZERO_VESSEL_COOLDOWNS: VesselFsmCooldowns = Object.freeze({
   deescalationS: 0,
 });
 
-/** Deterministic expanding-box search sweep generated on entering `SEARCH`. */
+/** Deterministic expanding-box search sweep generated on entering `SEARCHING`. */
 export interface VesselSearchPattern {
   readonly centerM: Vec2;
   readonly legIndex: number;
@@ -159,6 +173,10 @@ export interface VesselFsmStepInput {
   readonly patrolCompleted: boolean;
   readonly searchCompleted: boolean;
   readonly returnPointReached: boolean;
+  /** Optional targeting-system confirmation (true when a valid hostile target is locked). */
+  readonly hasValidHostileTarget?: boolean;
+  /** Optional signal that the previously locked target was destroyed. */
+  readonly targetDestroyed?: boolean;
   readonly timeS: number;
   readonly dtS: number;
   readonly events: readonly VesselIntelEvent[];
@@ -171,7 +189,7 @@ export interface VesselFsmStepOutput {
   readonly transitioned: boolean;
   readonly transition?: VesselStateTransitionEvent;
   readonly lifecycleEvents: readonly VesselFsmLifecycleEvent[];
-  /** When entering `RETURN_TO_PATROL`, signals the caller to select the nearest patrol leg. */
+  /** When entering `RETURNING_TO_PATROL`, signals the caller to select the nearest patrol leg. */
   readonly selectNearestPatrolWaypoint: boolean;
 }
 
@@ -194,7 +212,8 @@ export function buildSearchPattern(
   let cx = centerM.x;
   let cz = centerM.z;
   for (let i = 0; i < count; i++) {
-    const dir = dirs[i % dirs.length]!;
+    const dir = dirs[i % dirs.length];
+    if (!dir) continue;
     const mult = Math.floor(i / 2) + 1;
     cx += dir[0] * step * mult;
     cz += dir[1] * step * mult;
@@ -207,8 +226,8 @@ export function buildSearchPattern(
   });
 }
 
-/** True once an `ALERT` transit toward the datum no longer holds the alert timer open. */
-function alertTransitDone(
+/** True once an `INVESTIGATING` transit toward the datum no longer holds the expiry open. */
+function investigationTransitDone(
   datum: Vec2 | null,
   positionM: Vec2,
   stateTimeS: number,
@@ -267,6 +286,7 @@ export function stepVesselFsm(input: VesselFsmStepInput): VesselFsmStepOutput {
   // 2. Process incoming non-omniscient gameplay intel events.
   let knowledge = current.knowledge;
   let hasPositiveIntel = false;
+  let hasSuspiciousIntel = false;
   let hasAlertIntel = false;
   let hasConfirmedIntel = false;
   let hasContactLost = false;
@@ -295,8 +315,10 @@ export function stepVesselFsm(input: VesselFsmStepInput): VesselFsmStepOutput {
         ev.confidence !== undefined && Number.isFinite(ev.confidence)
           ? clamp(ev.confidence, 0, 1)
           : defaultIntelConfidence(ev.kind);
+      if (conf >= config.suspiciousConfidenceThreshold) hasSuspiciousIntel = true;
       if (conf >= config.alertConfidenceThreshold) hasAlertIntel = true;
-      if (conf >= config.encounterConfidenceThreshold) {
+      // Smoke sightings alone NEVER confirm hostile engagement!
+      if (ev.kind !== 'smokeSighting' && conf >= config.encounterConfidenceThreshold) {
         hasConfirmedIntel = true;
         primaryTrigger = ev.kind;
       } else {
@@ -327,6 +349,10 @@ export function stepVesselFsm(input: VesselFsmStepInput): VesselFsmStepOutput {
     from,
   );
 
+  const canEngageNow =
+    (hasConfirmedIntel && knowledge.confidence >= config.encounterConfidenceThreshold) ||
+    Boolean(input.hasValidHostileTarget);
+
   if (damageOverride) {
     // Priority 0: Damage/destruction interrupts bypass dwell and tactical cooldowns immediately.
     targetState = damageOverride.state;
@@ -334,30 +360,51 @@ export function stepVesselFsm(input: VesselFsmStepInput): VesselFsmStepOutput {
   } else if (from === 'DISABLED' || from === 'SINKING' || from === 'DESTROYED') {
     // Terminal / incapacitated states ignore tactical events until repaired/respawned.
     targetState = from;
-  } else if (hasAllClear && (from === 'ALERT' || from === 'ENCOUNTER' || from === 'SEARCH')) {
+  } else if (
+    hasAllClear &&
+    (from === 'SUSPICIOUS' ||
+      from === 'INVESTIGATING' ||
+      from === 'ENGAGING' ||
+      from === 'SEARCHING')
+  ) {
     // Priority 1: Explicit all-clear stands the vessel down smoothly.
-    targetState = input.hasPatrolRoute ? 'RETURN_TO_PATROL' : 'IDLE';
-    reason = 'allClear';
+    targetState = input.hasPatrolRoute ? 'RETURNING_TO_PATROL' : 'IDLE';
+    reason = input.targetDestroyed ? 'targetDestroyed' : 'allClear';
     triggerKind = 'allClear';
   } else {
-    // Priority 2: Tactical FSM rules with dwell hysteresis & cooldowns.
+    // Priority 2: Perception-driven six-state FSM rules with dwell hysteresis & cooldowns.
     const intelAgeS =
       knowledge.lastIntelTimeS !== null ? Math.max(0, timeS - knowledge.lastIntelTimeS) : Infinity;
+    const hasFreshPositiveMemory =
+      knowledge.lastIntelKind !== null &&
+      knowledge.lastIntelKind !== 'contactLost' &&
+      knowledge.lastIntelKind !== 'allClear' &&
+      intelAgeS <= config.deescalationGraceS;
 
     switch (from) {
       case 'IDLE':
       case 'PATROL': {
-        if (hasConfirmedIntel && knowledge.confidence >= config.encounterConfidenceThreshold) {
-          targetState = 'ENCOUNTER';
-          reason = 'intelConfirmed';
+        if (canEngageNow) {
+          targetState = 'ENGAGING';
+          reason = input.hasValidHostileTarget ? 'targetAcquired' : 'intelConfirmed';
         } else if (
-          hasAlertIntel &&
+          (hasAlertIntel || hasFreshPositiveMemory) &&
           knowledge.confidence >= config.alertConfidenceThreshold &&
           dwellMet &&
           reAlertS <= 0
         ) {
-          targetState = 'ALERT';
+          targetState = 'INVESTIGATING';
           reason = 'intelAlert';
+          triggerKind ??= knowledge.lastIntelKind ?? undefined;
+        } else if (
+          (hasSuspiciousIntel || hasFreshPositiveMemory) &&
+          knowledge.confidence >= config.suspiciousConfidenceThreshold &&
+          dwellMet &&
+          reAlertS <= 0
+        ) {
+          targetState = 'SUSPICIOUS';
+          reason = 'stimulusDetected';
+          triggerKind ??= knowledge.lastIntelKind ?? undefined;
         } else if (from === 'PATROL' && input.patrolCompleted) {
           targetState = 'IDLE';
           reason = 'routeCompleted';
@@ -366,75 +413,124 @@ export function stepVesselFsm(input: VesselFsmStepInput): VesselFsmStepOutput {
         break;
       }
 
-      case 'ALERT': {
-        if (hasConfirmedIntel && knowledge.confidence >= config.encounterConfidenceThreshold) {
-          targetState = 'ENCOUNTER';
-          reason = 'intelConfirmed';
+      case 'SUSPICIOUS': {
+        if (canEngageNow) {
+          targetState = 'ENGAGING';
+          reason = input.hasValidHostileTarget ? 'targetAcquired' : 'intelConfirmed';
+        } else if (
+          hasAlertIntel &&
+          knowledge.confidence >= config.alertConfidenceThreshold &&
+          dwellMet
+        ) {
+          targetState = 'INVESTIGATING';
+          reason = 'investigatingContact';
+        } else if (
+          dwellMet &&
+          deescalationS <= 0 &&
+          (hasContactLost ||
+            knowledge.confidence <= config.suspiciousClearThreshold ||
+            nextStateTimeS >= config.suspiciousDurationS)
+        ) {
+          targetState = input.hasPatrolRoute ? 'RETURNING_TO_PATROL' : 'IDLE';
+          reason = 'stimulusCleared';
+          triggerKind = hasContactLost ? 'contactLost' : undefined;
+        }
+        break;
+      }
+
+      case 'INVESTIGATING': {
+        const arrivedAtDatum =
+          knowledge.datumPositionM !== null &&
+          Math.hypot(
+            knowledge.datumPositionM.x - input.positionM.x,
+            knowledge.datumPositionM.z - input.positionM.z,
+          ) <= config.alertArrivalRadiusM;
+
+        if (canEngageNow) {
+          targetState = 'ENGAGING';
+          reason = input.hasValidHostileTarget ? 'targetAcquired' : 'intelConfirmed';
         } else if (
           dwellMet &&
           ((hasContactLost && deescalationS <= 0) ||
+            (arrivedAtDatum && deescalationS <= 0) ||
             (nextStateTimeS >= config.alertDurationS &&
               deescalationS <= 0 &&
-              alertTransitDone(knowledge.datumPositionM, input.positionM, nextStateTimeS, config)))
+              investigationTransitDone(
+                knowledge.datumPositionM,
+                input.positionM,
+                nextStateTimeS,
+                config,
+              )))
         ) {
           if (knowledge.datumPositionM !== null) {
-            targetState = 'SEARCH';
+            targetState = 'SEARCHING';
             reason = hasContactLost ? 'contactLost' : 'alertExpired';
           } else {
-            targetState = input.hasPatrolRoute ? 'RETURN_TO_PATROL' : 'IDLE';
+            targetState = input.hasPatrolRoute ? 'RETURNING_TO_PATROL' : 'IDLE';
             reason = 'alertExpired';
           }
         }
         break;
       }
 
-      case 'ENCOUNTER': {
-        const lostByEvent = hasContactLost && dwellMet;
-        const lostByExpiry =
-          dwellMet &&
-          deescalationS <= 0 &&
-          intelAgeS >= config.encounterLostS &&
-          knowledge.confidence < config.encounterMaintainConfidence;
-        if (lostByEvent || lostByExpiry) {
-          targetState = 'SEARCH';
-          reason = 'contactLost';
-          triggerKind = hasContactLost ? 'contactLost' : undefined;
+      case 'ENGAGING': {
+        if (input.targetDestroyed) {
+          targetState = input.hasPatrolRoute ? 'RETURNING_TO_PATROL' : 'IDLE';
+          reason = 'targetDestroyed';
+          triggerKind = undefined;
+        } else {
+          const lostByEvent = hasContactLost && dwellMet && !input.hasValidHostileTarget;
+          const lostByExpiry =
+            dwellMet &&
+            !input.hasValidHostileTarget &&
+            deescalationS <= 0 &&
+            intelAgeS >= config.encounterLostS &&
+            knowledge.confidence < config.encounterMaintainConfidence;
+          if (lostByEvent || lostByExpiry) {
+            targetState = 'SEARCHING';
+            reason = 'contactLost';
+            triggerKind = hasContactLost ? 'contactLost' : undefined;
+          }
         }
         break;
       }
 
-      case 'SEARCH': {
-        if (
-          hasConfirmedIntel &&
-          knowledge.confidence >= config.encounterConfidenceThreshold &&
-          reEncounterS <= 0
-        ) {
-          targetState = 'ENCOUNTER';
-          reason = 'intelConfirmed';
+      case 'SEARCHING': {
+        if (canEngageNow && reEncounterS <= 0) {
+          targetState = 'ENGAGING';
+          reason = input.hasValidHostileTarget ? 'targetReacquired' : 'intelConfirmed';
         } else if (
           dwellMet &&
           deescalationS <= 0 &&
           (input.searchCompleted || nextStateTimeS >= config.searchDurationS)
         ) {
-          targetState = input.hasPatrolRoute ? 'RETURN_TO_PATROL' : 'IDLE';
+          targetState = input.hasPatrolRoute ? 'RETURNING_TO_PATROL' : 'IDLE';
           reason = 'searchExpired';
           triggerKind = undefined;
         }
         break;
       }
 
-      case 'RETURN_TO_PATROL': {
-        if (hasConfirmedIntel && knowledge.confidence >= config.encounterConfidenceThreshold) {
-          targetState = 'ENCOUNTER';
-          reason = 'intelConfirmed';
+      case 'RETURNING_TO_PATROL': {
+        if (canEngageNow) {
+          targetState = 'ENGAGING';
+          reason = input.hasValidHostileTarget ? 'targetAcquired' : 'intelConfirmed';
         } else if (
           hasAlertIntel &&
           knowledge.confidence >= config.alertConfidenceThreshold &&
           dwellMet &&
           reAlertS <= 0
         ) {
-          targetState = 'ALERT';
+          targetState = 'INVESTIGATING';
           reason = 'intelAlert';
+        } else if (
+          hasSuspiciousIntel &&
+          knowledge.confidence >= config.suspiciousConfidenceThreshold &&
+          dwellMet &&
+          reAlertS <= 0
+        ) {
+          targetState = 'SUSPICIOUS';
+          reason = 'stimulusDetected';
         } else if (dwellMet && (input.returnPointReached || !input.hasPatrolRoute)) {
           targetState = input.hasPatrolRoute ? 'PATROL' : 'IDLE';
           reason = 'patrolResumed';
@@ -448,24 +544,27 @@ export function stepVesselFsm(input: VesselFsmStepInput): VesselFsmStepOutput {
   // 4. Execute state-exit / state-entry actions & emit lifecycle events when transitioning.
   if (targetState !== from && reason !== null) {
     // Exit actions (cooldowns & cleanup).
-    if (from === 'ENCOUNTER' && targetState === 'SEARCH') {
+    if (from === 'ENGAGING' && targetState === 'SEARCHING') {
       reEncounterS = Math.max(reEncounterS, config.reEncounterCooldownS);
     }
     if (
-      (from === 'ALERT' || from === 'SEARCH' || from === 'ENCOUNTER') &&
-      (targetState === 'RETURN_TO_PATROL' || targetState === 'IDLE')
+      (from === 'SUSPICIOUS' ||
+        from === 'INVESTIGATING' ||
+        from === 'SEARCHING' ||
+        from === 'ENGAGING') &&
+      (targetState === 'RETURNING_TO_PATROL' || targetState === 'IDLE')
     ) {
       reAlertS = Math.max(reAlertS, config.reAlertCooldownS);
     }
 
     // Entry actions.
     let search: VesselSearchPattern | undefined;
-    if (targetState === 'SEARCH') {
-      const center = knowledge.datumPositionM ?? input.positionM;
+    if (targetState === 'SEARCHING') {
+      const center = knowledge.lastKnownPositionM ?? knowledge.datumPositionM ?? input.positionM;
       search = buildSearchPattern(center, config.searchLegLengthM, config.searchMaxLegs);
     }
     if (
-      targetState === 'RETURN_TO_PATROL' ||
+      targetState === 'RETURNING_TO_PATROL' ||
       targetState === 'PATROL' ||
       targetState === 'IDLE' ||
       targetState === 'DISABLED' ||
@@ -528,13 +627,13 @@ export function stepVesselFsm(input: VesselFsmStepInput): VesselFsmStepOutput {
       transitioned: true,
       transition,
       lifecycleEvents: Object.freeze([exitEvent, enterEvent]),
-      selectNearestPatrolWaypoint: targetState === 'RETURN_TO_PATROL',
+      selectNearestPatrolWaypoint: targetState === 'RETURNING_TO_PATROL',
     };
   }
 
-  // No transition: if fresh alert intel arrives while already in SEARCH, refresh search pattern datum.
+  // No transition: if fresh alert intel arrives while already in SEARCHING, refresh search datum.
   let search = current.search;
-  if (from === 'SEARCH' && hasAlertIntel && knowledge.datumPositionM) {
+  if (from === 'SEARCHING' && hasAlertIntel && knowledge.datumPositionM) {
     const prevCenter = search?.centerM;
     if (
       !prevCenter ||

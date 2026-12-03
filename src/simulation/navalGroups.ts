@@ -435,14 +435,14 @@ export function planNavalGroups(
       const st = s.ai?.state;
       const kn = s.ai?.knowledge;
       if (
-        (st === 'ALERT' || st === 'ENCOUNTER') &&
+        (st === 'INVESTIGATING' || st === 'ENGAGING') &&
         kn?.datumPositionM &&
         kn.lastIntelTimeS !== null &&
         kn.lastIntelTimeS > lastBroadcastS
       ) {
         sharedDatum = kn.datumPositionM;
         triggerShipId = s.id;
-        if (st === 'ENCOUNTER') break;
+        if (st === 'ENGAGING') break;
       }
     }
 
@@ -476,7 +476,7 @@ export function planNavalGroups(
         const entry = mobileMembers[i]!;
         if (entry.mem.role !== 'escort' || entry.ship.id === triggerShipId) continue;
         const est = entry.ship.ai?.state;
-        if (est === 'ENCOUNTER' || est === 'SEARCH') continue;
+        if (est === 'ENGAGING' || est === 'SEARCHING') continue;
         const dist = Math.hypot(
           broadcastDatum.x - entry.ship.positionM.x,
           broadcastDatum.z - entry.ship.positionM.z,

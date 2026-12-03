@@ -10,10 +10,11 @@ import type { Vec2 } from './types.ts';
 export const VESSEL_AI_STATES = [
   'IDLE',
   'PATROL',
-  'ALERT',
-  'ENCOUNTER',
-  'SEARCH',
-  'RETURN_TO_PATROL',
+  'SUSPICIOUS',
+  'INVESTIGATING',
+  'ENGAGING',
+  'SEARCHING',
+  'RETURNING_TO_PATROL',
   'DISABLED',
   'SINKING',
   'DESTROYED',
@@ -22,7 +23,11 @@ export type VesselAiState = (typeof VESSEL_AI_STATES)[number];
 
 export const VESSEL_INTEL_KINDS = [
   'acousticContact',
+  'sonarContact',
   'visualSighting',
+  'smokeSighting',
+  'explosionCue',
+  'damagedVesselCue',
   'torpedoAlert',
   'contactLost',
   'allClear',
@@ -35,8 +40,14 @@ export type VesselIntelKind = (typeof VESSEL_INTEL_KINDS)[number];
 export type VesselTransitionReason =
   | 'routeAssigned'
   | 'routeCompleted'
+  | 'stimulusDetected'
+  | 'stimulusCleared'
   | 'intelAlert'
+  | 'investigatingContact'
   | 'intelConfirmed'
+  | 'targetAcquired'
+  | 'targetReacquired'
+  | 'targetDestroyed'
   | 'contactLost'
   | 'alertExpired'
   | 'searchExpired'
@@ -49,7 +60,7 @@ export type VesselTransitionReason =
 
 /**
  * External information supplied to an enemy vessel through a dedicated gameplay interface
- * (future sensors or synthetic sandbox injection). Never exposes raw player state.
+ * (sensors, encounters, convoy relays or synthetic sandbox injection). Never exposes raw player state.
  */
 export interface VesselIntelEvent {
   readonly kind: VesselIntelKind;
@@ -108,7 +119,11 @@ export const EMPTY_VESSEL_KNOWLEDGE: VesselKnowledge = Object.freeze({
 
 const DEFAULT_CONFIDENCE_BY_KIND: Readonly<Record<VesselIntelKind, number>> = Object.freeze({
   acousticContact: 0.55,
+  sonarContact: 0.82,
   visualSighting: 0.92,
+  smokeSighting: 0.32,
+  explosionCue: 0.62,
+  damagedVesselCue: 0.58,
   torpedoAlert: 0.85,
   contactLost: 0,
   allClear: 0,

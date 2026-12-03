@@ -52,6 +52,8 @@ export interface GameAppOptions {
   readonly destroyerSandbox?: boolean;
   /** Dev-only: show the encounter inspector and triggers (`?encounter`). */
   readonly encounterDebug?: boolean;
+  /** Dev-only: show the Naval AI & target acquisition debug mode (`?aidebug`, off by default). */
+  readonly navalAiDebug?: boolean;
   /** Optional deterministic vessel hull-resistance seed override. */
   readonly vesselSeed?: number;
   readonly webGLVersion?: number;
@@ -396,6 +398,7 @@ export class GameApp implements Disposable {
       oceanTestPanel: o.oceanTestPanel ?? false,
       destroyerSandbox: o.destroyerSandbox ?? false,
       encounterDebug: o.encounterDebug ?? false,
+      navalAiDebug: o.navalAiDebug ?? false,
       onScenarioOverride: (scenario) => this.loadScenario(scenario),
       onTorpedoDepthLockChange: (locked, reason) =>
         this.#touchHelm.setTorpedoLocked(locked, reason),

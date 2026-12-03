@@ -547,7 +547,7 @@ export class DestroyerSandboxPanel implements Disposable {
 
     const patrol = ai?.patrol;
     let routeLine = 'Patrol    none';
-    if (aiState === 'SEARCH' && ai?.search) {
+    if (aiState === 'SEARCHING' && ai?.search) {
       routeLine = `Search    leg ${ai.search.legIndex + 1}/${ai.search.waypoints.length} @ (${Math.round(ai.search.centerM.x)}, ${Math.round(ai.search.centerM.z)})`;
     } else if (patrol && patrol.waypoints.length > 0) {
       const wp = patrol.waypoints[patrol.currentIndex];
@@ -577,18 +577,24 @@ export class DestroyerSandboxPanel implements Disposable {
         : 'none';
       percLines.push(
         `Awareness ${perc.level} (${awPct}%) · ch ${perc.activeChannel} · cert ${certPct}%`,
-        `Sensors   vis ${perc.visualSignal.toFixed(2)} (${Math.round(perc.effectiveVisualRangeM)}m) · ac ${perc.acousticSignal.toFixed(2)} (${Math.round(perc.effectiveAcousticRangeM)}m) · ${percCfg.difficulty}`,
+        `Sensors   vis ${perc.visualSignal.toFixed(2)} (${Math.round(perc.effectiveVisualRangeM)}m) · ac ${perc.acousticSignal.toFixed(2)} (${Math.round(perc.effectiveAcousticRangeM)}m) · sonar ${perc.sonarSignal.toFixed(2)} · ${percCfg.difficulty}`,
         `Estimate  ${estPos}${perc.holdRemainingS > 0 ? ` · hold ${perc.holdRemainingS.toFixed(1)}s` : ''}`,
       );
     } else {
       percLines.push(`Awareness sensors off (synthetic mode)`);
     }
 
+    const targ = ship.targeting;
+    const targetLine = targ?.selectedTarget
+      ? `Target    ${targ.selectedTarget.entityId} [${targ.selectedTarget.positionKind}] ${Math.round(targ.selectedTarget.confidence * 100)}% · wpn ${targ.recommendedWeapon} · gun:${targ.gunBlockReason}`
+      : `Target    none (${targ?.invalidReason ?? 'noContacts'}) · contacts ${ship.contacts?.length ?? 0}`;
+
     const text = [
       ...groupLines,
       `DEV · ${ship.name} [${ship.shipClass}]${ship.groupId ? ` · grp ${ship.groupId}` : ''}`,
       `Faction   ${ship.faction ?? 'unknown'} (${ship.affiliation ?? 'neutral'})`,
       ...percLines,
+      targetLine,
       `FSM State ${aiState} (dwell ${aiTimeS.toFixed(1)} s)`,
       cooldownLine,
       `Intel     conf ${confPct}% · ${kn?.lastIntelKind ?? 'none'} (${intelAge})`,

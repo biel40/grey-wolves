@@ -70,8 +70,8 @@ describe('abstract enemy perception — awareness buildup, uncertainty & FSM int
     expect(seenLevels.has('SUSPICIOUS')).toBe(true);
     expect(seenLevels.has('ALERTED')).toBe(true);
     expect(seenLevels.has('TRACKING')).toBe(true);
-    expect(seenStates.has('ALERT')).toBe(true);
-    expect(seenStates.has('ENCOUNTER')).toBe(true);
+    expect(seenStates.has('SUSPICIOUS') || seenStates.has('INVESTIGATING')).toBe(true);
+    expect(seenStates.has('ENGAGING')).toBe(true);
     expect(uncertaintyObserved).toBe(true);
   });
 
@@ -101,7 +101,7 @@ describe('abstract enemy perception — awareness buildup, uncertainty & FSM int
     advance(sim, 16);
     const alerted = sim.snapshot.ships[0]!;
     expect(alerted.perception?.awareness ?? 0).toBeGreaterThan(0.45);
-    expect(['ALERT', 'ENCOUNTER']).toContain(alerted.ai?.state);
+    expect(['SUSPICIOUS', 'INVESTIGATING', 'ENGAGING']).toContain(alerted.ai?.state);
 
     // Player reverses course away from the escort, cuts speed to silent stop, and dives deep to 95 m.
     sim.step(DT, [
@@ -143,7 +143,7 @@ describe('abstract enemy perception — awareness buildup, uncertainty & FSM int
     expect(cleared.perception?.level).toBe('UNAWARE');
     expect(cleared.perception?.awareness).toBe(0);
     expect(cleared.perception?.estimatedDatumM).toBeNull();
-    expect(['SEARCH', 'RETURN_TO_PATROL', 'PATROL']).toContain(cleared.ai?.state);
+    expect(['SEARCHING', 'RETURNING_TO_PATROL', 'PATROL']).toContain(cleared.ai?.state);
   });
 
   it('respects configurable difficulty presets and environmental visibility (day vs night)', () => {

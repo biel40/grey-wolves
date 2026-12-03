@@ -153,6 +153,8 @@ export class GameRenderer implements Disposable {
   #tubeAudioEventCount = 0;
   readonly #seenTorpedoIds = new Set<number>();
   #lastDoorState: TorpedoDoorState | null = null;
+  #lastDepthChargeEventId = 0;
+  #primedDepthCharges = false;
   #sandbox: NavalSandbox | null = null;
   #quality: GraphicsQuality;
   #lighting: LightingPreset;
@@ -709,8 +711,8 @@ export class GameRenderer implements Disposable {
       cameraDepthM,
       opticsCfg,
     );
-    // Distant/deep geometry fades into exactly what empty water shows behind it.
-    this.#ocean.optics.setFarField(blend.water, this.scene.clearColor);
+    // Distant/deep geometry fades into pure underwater volume colour (never air horizon haze).
+    this.#ocean.optics.setFarField(blend.water, this.#environment.underwaterColor);
     this.#ocean.setUnderwater(this.#cameraRig.isUnderwater(surfaceAtCam));
 
     // 5. Re-centre ocean & procedural seabed chunks on the camera in Free Roam, or on the boat in follow mode.
@@ -816,6 +818,39 @@ export class GameRenderer implements Disposable {
       }
       this.#tubeAudioEventCount = idx + 1;
     });
+
+    // Depth-charge underwater detonations reuse the existing NavalEffects explosion & shock pipeline.
+    const dcEvents = current.depthChargeEvents;
+    if (dcEvents && dcEvents.length > 0) {
+      if (!this.#primedDepthCharges) {
+        this.#primedDepthCharges = true;
+        const last = dcEvents[dcEvents.length - 1];
+        if (last) this.#lastDepthChargeEventId = last.id;
+      } else {
+        for (let i = 0; i < dcEvents.length; i++) {
+          const ev = dcEvents[i];
+          if (!ev || ev.id <= this.#lastDepthChargeEventId) continue;
+          this.#lastDepthChargeEventId = ev.id;
+          if (ev.kind === 'detonation') {
+            this.#naval.spawnExplosion({
+              x: ev.positionM.x,
+              z: ev.positionM.z,
+              depthM: ev.depthM,
+              outX: 0,
+              outZ: 0,
+              hullY: 0,
+              scale: 0.78,
+              seed: ev.chargeId * 131 + 17,
+              debris: 0,
+              oily: false,
+              deep: ev.depthM > 28,
+            });
+          }
+        }
+      }
+    } else if (!this.#primedDepthCharges) {
+      this.#primedDepthCharges = true;
+    }
 
     // Explosions, splashes, smoke, fire, bubbles and foam for everything updated above.
     this.#naval.update(timeS, simDt, camPos);

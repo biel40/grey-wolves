@@ -185,23 +185,23 @@ describe('G-class destroyer rendering, LOD switching, sinking & leak-free dispos
     expect(overlay?.textContent).toContain('PATROL');
     expect(overlay?.textContent).toContain('Transitions (0 total):');
 
-    // Inject synthetic Visual Sighting via dev panel button -> transitions PATROL -> ENCOUNTER and logs history.
+    // Inject synthetic Visual Sighting via dev panel button -> transitions PATROL -> ENGAGING and logs history.
     const visualBtn = uiRoot.querySelector<HTMLButtonElement>(
       '[data-testid="inject-event-visual"]',
     );
     expect(visualBtn).not.toBeNull();
     visualBtn?.click();
     scheduler.frames(4, 50);
-    expect(app.session?.snapshot.ships[0]?.ai?.state).toBe('ENCOUNTER');
-    expect(overlay?.textContent).toContain('FSM State ENCOUNTER');
-    expect(overlay?.textContent).toContain('PATROL -> ENCOUNTER');
+    expect(app.session?.snapshot.ships[0]?.ai?.state).toBe('ENGAGING');
+    expect(overlay?.textContent).toContain('FSM State ENGAGING');
+    expect(overlay?.textContent).toContain('PATROL -> ENGAGING');
 
-    // Inject synthetic All Clear -> transitions ENCOUNTER -> RETURN_TO_PATROL.
+    // Inject synthetic All Clear -> transitions ENGAGING -> RETURNING_TO_PATROL.
     const clearBtn = uiRoot.querySelector<HTMLButtonElement>('[data-testid="inject-event-clear"]');
     clearBtn?.click();
     scheduler.frames(4, 50);
-    expect(app.session?.snapshot.ships[0]?.ai?.state).toBe('RETURN_TO_PATROL');
-    expect(overlay?.textContent).toContain('ENCOUNTER -> RETURN_TO_PATROL');
+    expect(app.session?.snapshot.ships[0]?.ai?.state).toBe('RETURNING_TO_PATROL');
+    expect(overlay?.textContent).toContain('ENGAGING -> RETURNING_TO_PATROL');
 
     // Toggle perception sensors on & switch difficulty via dev panel controls.
     const sensorCheck = uiRoot.querySelector<HTMLInputElement>(

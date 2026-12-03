@@ -170,6 +170,7 @@ export const es = {
   'gameover.cause.pressureHullFailure': 'Fallo catastrófico del casco de presión.',
   'gameover.cause.seabedImpact': 'Brecha catastrófica en el casco por impacto contra el fondo.',
   'gameover.cause.gunfire': 'Casco perforado por el fuego de artillería en superficie.',
+  'gameover.cause.depthCharge': 'Casco destrozado por cargas de profundidad enemigas.',
 
   // --- Scenarios ---
   'scenario.training.title': 'Entorno naval de pruebas — Atlántico Norte',
@@ -479,6 +480,7 @@ export const es = {
   'report.bottomRest': 'Quilla apoyada suavemente en el fondo.',
   'report.clearSeabed': 'Separados del fondo.',
   'report.underFire': '¡Fogonazos en el destructor! ¡Nos están disparando!',
+  'report.depthCharges': '¡Cargas de profundidad en el agua!',
   'report.shellHit': '¡Impacto de proyectil en el casco! Integridad {integrity} %.',
   'report.shellNearMiss': 'Proyectil cayendo muy cerca. ¡Están corrigiendo el tiro!',
   'report.engineOrder': '{order} — {knots} kn, a la orden.',

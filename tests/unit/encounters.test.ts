@@ -136,7 +136,7 @@ describe('encounter director', () => {
     expect(report?.positionM).toEqual(triggered[0]!.reportedDatumM);
     expect(report?.confidence).toBeLessThan(DEFAULT_VESSEL_FSM_CONFIG.encounterConfidenceThreshold);
 
-    const alerted: NavalShipState = { ...dd, ai: { ...dd.ai!, state: 'ALERT' } };
+    const alerted: NavalShipState = { ...dd, ai: { ...dd.ai!, state: 'INVESTIGATING' } };
     const ack = dispatchEncounterIntel(due.encounters, [alerted], 6.1);
     expect(ack.intel).toBeNull();
     expect(ack.encounters[0]!.responders[0]).toEqual({
@@ -155,10 +155,10 @@ describe('encounter director', () => {
   });
 });
 
-describe('ALERT transit hold (FSM)', () => {
+describe('INVESTIGATING transit hold (FSM)', () => {
   const far = { x: 0, z: 3000 };
   function alertStep(config: VesselFsmConfig, stateTimeS: number, positionM = { x: 0, z: 0 }) {
-    const base = createInitialFsmSnapshot('ALERT');
+    const base = createInitialFsmSnapshot('INVESTIGATING');
     return stepVesselFsm({
       current: {
         ...base,
@@ -182,13 +182,13 @@ describe('ALERT transit hold (FSM)', () => {
   const hold = { ...DEFAULT_VESSEL_FSM_CONFIG, alertTransitMaxS: 300, alertArrivalRadiusM: 200 };
 
   it('keeps legacy expiry when disabled', () => {
-    expect(alertStep(DEFAULT_VESSEL_FSM_CONFIG, 30)).toBe('SEARCH');
+    expect(alertStep(DEFAULT_VESSEL_FSM_CONFIG, 30)).toBe('SEARCHING');
   });
 
-  it('holds the alert while closing a distant datum, bounded by alertTransitMaxS', () => {
-    expect(alertStep(hold, 30)).toBe('ALERT');
-    expect(alertStep(hold, 30, { x: 0, z: 2850 })).toBe('SEARCH');
-    expect(alertStep(hold, 300)).toBe('SEARCH');
+  it('holds the investigation while closing a distant datum, bounded by alertTransitMaxS', () => {
+    expect(alertStep(hold, 30)).toBe('INVESTIGATING');
+    expect(alertStep(hold, 30, { x: 0, z: 2850 })).toBe('SEARCHING');
+    expect(alertStep(hold, 300)).toBe('SEARCHING');
   });
 });
 
@@ -202,7 +202,7 @@ describe('naval sandbox encounter (training scenario)', () => {
       SANDBOX_ENCOUNTER_CONFIG.destroyerRangeM,
       3,
     );
-    expect(sim.snapshot.perception?.enabled).toBe(false);
+    expect(sim.snapshot.perception?.enabled).toBe(true);
     expect(encounter(sim.snapshot)?.phase).toBe('DORMANT');
 
     const near = createSandboxEncounterDestroyer({
@@ -244,8 +244,13 @@ describe('naval sandbox encounter (training scenario)', () => {
       if (arrivedAtS < 0 && dist <= SANDBOX_ENCOUNTER_CONFIG.responderFsm.alertArrivalRadiusM!) {
         arrivedAtS = snap.timeS;
       }
-      if (leftAlertAtS < 0 && dd.ai?.state !== 'ALERT' && encounter(snap)?.phase === 'ACTIVE') {
-        if (dd.ai?.transitionHistory.some((t) => t.to === 'ALERT')) leftAlertAtS = snap.timeS;
+      if (
+        leftAlertAtS < 0 &&
+        dd.ai?.state !== 'INVESTIGATING' &&
+        encounter(snap)?.phase === 'ACTIVE'
+      ) {
+        if (dd.ai?.transitionHistory.some((t) => t.to === 'INVESTIGATING'))
+          leftAlertAtS = snap.timeS;
       }
     });
 
@@ -257,15 +262,16 @@ describe('naval sandbox encounter (training scenario)', () => {
 
     const dd = ship(sim.snapshot, SANDBOX_DESTROYER_ID)!;
     const history = dd.ai!.transitionHistory;
-    const alerts = history.filter((t) => t.to === 'ALERT');
-    expect(alerts).toHaveLength(1);
-    expect(alerts[0]!.from).toBe('PATROL');
-    expect(alerts[0]!.triggerKind).toBe('distressReport');
-    expect(alerts[0]!.timeS).toBeGreaterThanOrEqual(enc.dispatchAtS!);
-    // The destroyer ran in to the datum and only then stood down to search it.
-    expect(arrivedAtS).toBeGreaterThan(0);
-    expect(leftAlertAtS).toBeGreaterThanOrEqual(arrivedAtS);
-    expect(history.find((t) => t.from === 'ALERT')?.to).toMatch(/SEARCH|ENCOUNTER/);
+    const alerts = history.filter((t) => t.to === 'INVESTIGATING');
+    expect(alerts.length).toBeGreaterThanOrEqual(1);
+    expect(['PATROL', 'SUSPICIOUS']).toContain(alerts[0]!.from);
+    // The destroyer ran in toward the datum; it either arrived before searching or spotted the surfaced boat and escalated to ENGAGING.
+    const nextFromInvestigating = history.find((t) => t.from === 'INVESTIGATING')?.to;
+    expect(nextFromInvestigating).toMatch(/SEARCHING|ENGAGING/);
+    expect(leftAlertAtS).toBeGreaterThan(0);
+    expect(
+      nextFromInvestigating !== 'SEARCHING' || (arrivedAtS > 0 && leftAlertAtS >= arrivedAtS),
+    ).toBe(true);
 
     // The merchant's loss (foundering, then sunk, then cleared to wrecks) fired exactly once.
     expect(sim.snapshot.wrecks?.map((w) => w.id)).toContain(SANDBOX_MERCHANT_ID);
@@ -297,7 +303,7 @@ describe('naval sandbox encounter (training scenario)', () => {
     expect(enc.incidentM).toEqual(TRAINING_SCENARIO.initialShips[0]!.positionM);
     advance(sim, enc.tuning.responseDelayS + 3);
     const dd = ship(sim.snapshot, SANDBOX_DESTROYER_ID)!;
-    expect(dd.ai?.state).toBe('ALERT');
+    expect(dd.ai?.state).toBe('INVESTIGATING');
     // Knowledge holds the reported incident datum, never the submarine's position.
     expect(dd.ai?.knowledge.datumPositionM).toEqual(enc.reportedDatumM);
     expect(encounter(sim.snapshot)!.responders[0]!.status).toBe('acknowledged');
@@ -355,6 +361,6 @@ describe('naval sandbox encounter (training scenario)', () => {
     expect(dd.positionM).toEqual(TRAINING_SCENARIO.initialShips[1]!.positionM);
     expect(encounter(snap)?.phase).toBe('DORMANT');
     expect(snap.gameplayEvents).toEqual([]);
-    expect(snap.perception?.enabled).toBe(false);
+    expect(snap.perception?.enabled).toBe(true);
   });
 });

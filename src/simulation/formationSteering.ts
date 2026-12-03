@@ -38,7 +38,7 @@ export interface FormationGuidance {
 const STATION_KEEPING_ESCORT_STATES: ReadonlySet<VesselAiState> = new Set<VesselAiState>([
   'IDLE',
   'PATROL',
-  'RETURN_TO_PATROL',
+  'RETURNING_TO_PATROL',
 ]);
 
 /** True when the member should follow its station instead of its own tactical orders. */

@@ -327,11 +327,12 @@ export function resolveShipShellImpact(
       if (
         nextAi.state === 'IDLE' ||
         nextAi.state === 'PATROL' ||
-        nextAi.state === 'RETURN_TO_PATROL'
+        nextAi.state === 'SUSPICIOUS' ||
+        nextAi.state === 'RETURNING_TO_PATROL'
       ) {
         nextAi = recordDirectAiTransition(
           nextAi,
-          'ALERT',
+          'INVESTIGATING',
           timeS,
           'intelAlert',
           cls.fsm.maxTransitionHistory,
