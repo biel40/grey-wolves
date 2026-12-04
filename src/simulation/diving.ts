@@ -17,6 +17,8 @@ export interface DiveStepResult {
 export interface DiveModifiers {
   /** Remaining hydroplane / trim authority in [0, 1] (default 1). */
   readonly controlAuthority?: number;
+  /** Ballast flood/blow rate scale in (0, 1] (degraded by combat diving-system damage, default 1). */
+  readonly ballastRateScale?: number;
   /** Extra downward acceleration from water ingress or implosion negative buoyancy, m/s^2. */
   readonly extraSinkAccelMps2?: number;
   /** True after catastrophic hull implosion: disables planesman and sinks wreck to the seabed. */
@@ -188,12 +190,13 @@ export function stepDive(
 
   // 2. Main ballast.
   const target = ballastTarget(phase, depthM, dive.ballast, cfg);
+  const ballastScale = clamp(modifiers?.ballastRateScale ?? 1, 0.25, 1);
   const ballastRate =
-    target > dive.ballast
+    (target > dive.ballast
       ? emergency
         ? cfg.crashFloodRatePerS
         : cfg.floodRatePerS
-      : cfg.blowRatePerS;
+      : cfg.blowRatePerS) * ballastScale;
   const ballast = moveToward(dive.ballast, target, ballastRate * dtS);
 
   // 3. Forces.

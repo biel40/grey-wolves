@@ -18,6 +18,7 @@ import {
   componentStatus,
   deriveStructuralMetrics,
   jointZ,
+  sectionBuoyancyMargin,
 } from '../simulation/structuralDamage.ts';
 import type { Command, NavalShipState, SimulationSnapshot } from '../simulation/types.ts';
 import { getVesselClassConfig } from '../simulation/vesselClasses.ts';
@@ -46,6 +47,7 @@ export interface DestroyerSandboxHost {
   readonly getShipPhase: (shipId: string) => string | null;
   readonly toggleFreeRoam: () => void;
   readonly resetScenario: () => void;
+  readonly inspectSection?: (shipId: string, localZ: number, underwater: boolean) => void;
   readonly loadScenario?: (scenario: Scenario) => void;
   readonly setPerceptionVizVisible?: (visible: boolean) => void;
   readonly isPerceptionVizVisible?: () => boolean;
@@ -511,6 +513,24 @@ export class DestroyerSandboxPanel implements Disposable {
       'structure-reset',
     );
     panel.append(structRow);
+    if (host.inspectSection) {
+      const inspect = host.inspectSection;
+      const views = document.createElement('div');
+      views.style.cssText = structRow.style.cssText;
+      addBtn(
+        views,
+        'Surface View',
+        () => inspect(this.#shipId, sectionMidZ(), false),
+        'structure-view-surface',
+      );
+      addBtn(
+        views,
+        'Underwater View',
+        () => inspect(this.#shipId, sectionMidZ(), true),
+        'structure-view-underwater',
+      );
+      panel.append(views);
+    }
     if (host.setFunnelMarkersVisible) {
       const setMarkers = host.setFunnelMarkersVisible;
       const markerRow = document.createElement('label');
@@ -886,6 +906,16 @@ export function formatStructureLines(ship: NavalShipState): string[] {
     `Structure buoy ${pct(m.buoyancyMargin)}% · hull ${pct(m.hullIntegrity)}% · trim ${m.trimDeg.toFixed(1)}° · list ${m.listDeg.toFixed(1)}° · loss ${m.lossCause}`,
     `Systems   prop ${pct(m.propulsion)}% · steer ${pct(m.steering)}% · guns ${pct(m.gunnery)}% · asw ${pct(m.asw)}% · cmd ${pct(m.command)}%${m.immobilized ? ' · IMMOBILIZED' : ''}${m.withdrawing ? ' · WITHDRAWING' : ''}`,
   ];
+  const motion = ship.hullMotion;
+  if (motion) {
+    const body = (pose: typeof motion.aft): string =>
+      `${pose.sinkM.toFixed(1)} m · ${pose.resting ? 'on seabed' : `trim ${(pose.pitchRad * RAD_TO_DEG).toFixed(1)}°`}`;
+    lines.push(
+      motion.fore
+        ? `Bodies    aft ${body(motion.aft)} | fore ${body(motion.fore)}`
+        : `Body      ${body(motion.aft)}`,
+    );
+  }
   for (let i = layout.sections.length - 1; i >= 0; i--) {
     const lay = layout.sections[i]!;
     const sec = st.sections[i];
@@ -898,7 +928,7 @@ export function formatStructureLines(ship: NavalShipState): string[] {
       .filter((x) => x !== '')
       .join(' ');
     lines.push(
-      `  ${lay.id.padEnd(11)} int ${pct(sec.integrity)} flood ${pct(sec.flooding)}${sec.floodRate > 0.0005 ? '↑' : ' '} fire ${pct(sec.fire)} brch ${sec.breaches}${lost ? ` · ${lost}` : ''}`,
+      `  ${lay.id.padEnd(11)} int ${pct(sec.integrity)} flood ${pct(sec.flooding)}${sec.floodRate > 0.0005 ? '↑' : ''} buoy ${pct(sectionBuoyancyMargin(layout, sec)).trim()}% fire ${pct(sec.fire)} brch ${sec.breaches}${lost ? ` · ${lost}` : ''}`,
     );
     if (i > 0) {
       const j = i - 1;

@@ -78,7 +78,14 @@ export interface NavalEntityView {
   readonly profile: ShipClassProfile;
   readonly phase: SinkingPhase;
   readonly presentation: SinkingController;
-  update(state: NavalShipState, timeS: number, dtS: number, cameraPos?: Vector3): void;
+  update(
+    state: NavalShipState,
+    timeS: number,
+    dtS: number,
+    cameraPos?: Vector3,
+    previousMotion?: NavalShipState['hullMotion'],
+    alpha?: number,
+  ): void;
   /** Hull hit: jagged breach, fire/smoke source, 3D debris and shudder. Never resets sinking. */
   registerImpact(localX: number, localZ: number, depthM: number, power?: number): void;
   /** Localized naval shell hit: scaled impact scar, zone fire/smoke, light splinters and shudder. */

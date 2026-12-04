@@ -793,14 +793,27 @@ function systemsFor(id: string, config: SubmarineConfig): readonly SystemLine[] 
       return [
         {
           name: t('system.diesels'),
-          read: (s) => [
-            'operational',
-            t(
-              !isSubmergedPhase(s.diveState) && Math.abs(s.submarine.speedMps) > 0.05
-                ? 'value.running'
-                : 'value.stopped',
-            ),
-          ],
+          read: (s) => {
+            const eng = s.submarine.damage?.engines ?? 1;
+            const st: SystemStatus =
+              eng <= 0.4 ? 'critical' : eng < 0.95 ? 'degraded' : 'operational';
+            return [
+              st,
+              t(
+                !isSubmergedPhase(s.diveState) && Math.abs(s.submarine.speedMps) > 0.05
+                  ? 'value.running'
+                  : 'value.stopped',
+              ),
+            ];
+          },
+        },
+        {
+          name: t('system.engineCondition'),
+          read: (s) => {
+            const pct = Math.round((s.submarine.damage?.engines ?? 1) * 100);
+            const st: SystemStatus = pct <= 40 ? 'critical' : pct < 95 ? 'degraded' : 'operational';
+            return [st, `${pct}%`];
+          },
         },
         notSim('system.fuel'),
       ];
@@ -1038,10 +1051,27 @@ export class CompartmentPanel implements StationPanel {
           name: t('system.divingControl'),
           read: (s) => {
             const p = s.submarine.pressure;
-            if (!p) return ['operational', '100%'];
-            const pct = Math.round(p.controlAuthority * 100);
+            const diveHealth = s.submarine.damage?.diving ?? 1;
+            const auth = (p ? p.controlAuthority : 1) * (0.45 + 0.55 * diveHealth);
+            const pct = Math.round(auth * 100);
             const st: SystemStatus = pct <= 50 ? 'critical' : pct < 90 ? 'degraded' : 'operational';
             return [st, `${pct}%`];
+          },
+        },
+        {
+          name: t('system.steeringCondition'),
+          read: (s) => {
+            const pct = Math.round((s.submarine.damage?.steering ?? 1) * 100);
+            const st: SystemStatus = pct <= 45 ? 'critical' : pct < 95 ? 'degraded' : 'operational';
+            return [st, `${pct}%`];
+          },
+        },
+        {
+          name: t('system.topsideFire'),
+          read: (s) => {
+            const pct = Math.round((s.submarine.damage?.fireIntensity ?? 0) * 100);
+            const st: SystemStatus = pct >= 40 ? 'critical' : pct > 0 ? 'degraded' : 'operational';
+            return [st, pct > 0 ? t('value.fireActive', { pct }) : t('value.noFire')];
           },
         },
         {

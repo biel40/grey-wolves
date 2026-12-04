@@ -249,7 +249,6 @@ export const TORPEDO_AUDIO_CUES = {
     loop: false,
     category: 'mechanical' as const,
     binding: 'submarine' as TorpedoAudioBinding,
-    fallback: 'torpedoDoorOpen' as const,
   },
   torpedoDoorOpening: {
     file: 'sfx/torpedo/door-opening.mp3',
@@ -258,7 +257,6 @@ export const TORPEDO_AUDIO_CUES = {
     loop: false,
     category: 'mechanical' as const,
     binding: 'submarine' as TorpedoAudioBinding,
-    fallback: 'torpedoDoorOpen' as const,
   },
   torpedoOpenComplete: {
     file: 'sfx/torpedo/open-complete.mp3',
@@ -267,7 +265,6 @@ export const TORPEDO_AUDIO_CUES = {
     loop: false,
     category: 'mechanical' as const,
     binding: 'submarine' as TorpedoAudioBinding,
-    fallback: 'torpedoDoorOpen' as const,
   },
   torpedoLaunchImpact: {
     file: 'sfx/torpedo/launch-impact.mp3',
@@ -276,7 +273,6 @@ export const TORPEDO_AUDIO_CUES = {
     loop: false,
     category: 'launch' as const,
     binding: 'submarine' as TorpedoAudioBinding,
-    fallback: 'torpedoLaunch' as const,
   },
   torpedoLaunchTransient: {
     file: 'sfx/torpedo/launch-transient.mp3',
@@ -285,7 +281,6 @@ export const TORPEDO_AUDIO_CUES = {
     loop: false,
     category: 'waterTransient' as const,
     binding: 'water' as TorpedoAudioBinding,
-    fallback: 'torpedoLaunch' as const,
   },
   torpedoTurbulence: {
     file: 'sfx/torpedo/underwater-turbulence.mp3',
@@ -294,7 +289,6 @@ export const TORPEDO_AUDIO_CUES = {
     loop: false,
     category: 'water' as const,
     binding: 'water' as TorpedoAudioBinding,
-    fallback: 'bubbleLoop' as const,
   },
   torpedoInteriorResonance: {
     file: 'sfx/torpedo/interior-resonance.mp3',
@@ -303,7 +297,6 @@ export const TORPEDO_AUDIO_CUES = {
     loop: false,
     category: 'interiorResonance' as const,
     binding: 'submarine' as TorpedoAudioBinding,
-    fallback: 'torpedoDoorClose' as const,
   },
   torpedoPropulsion: {
     file: 'sfx/torpedo/propulsion-loop.mp3',
@@ -312,7 +305,6 @@ export const TORPEDO_AUDIO_CUES = {
     loop: true,
     category: 'propulsion' as const,
     binding: 'torpedo' as TorpedoAudioBinding,
-    fallback: 'bubbleLoop' as const,
   },
   torpedoDoorClosing: {
     file: 'sfx/torpedo/door-closing.mp3',
@@ -321,7 +313,6 @@ export const TORPEDO_AUDIO_CUES = {
     loop: false,
     category: 'mechanical' as const,
     binding: 'submarine' as TorpedoAudioBinding,
-    fallback: 'torpedoDoorClose' as const,
   },
   torpedoCloseComplete: {
     file: 'sfx/torpedo/close-complete.mp3',
@@ -330,7 +321,6 @@ export const TORPEDO_AUDIO_CUES = {
     loop: false,
     category: 'mechanical' as const,
     binding: 'submarine' as TorpedoAudioBinding,
-    fallback: 'torpedoDoorClose' as const,
   },
 } as const;
 
@@ -406,6 +396,12 @@ export const NAVAL_SOUNDS = [
   'shellSplash',
   'shellHit',
   'shellHitSuperstructure',
+  'impactHullLight',
+  'impactHullHeavy',
+  'impactDeck',
+  'impactWater',
+  'impactNearMiss',
+  'impactUnderwater',
 ] as const;
 export type NavalSound = (typeof NAVAL_SOUNDS)[number];
 
@@ -420,6 +416,36 @@ export const NAVAL_IMPACT_AUDIO_CUES = {
 } as const satisfies Partial<Record<NavalSound, string>>;
 
 export type NavalImpactAudioCue = keyof typeof NAVAL_IMPACT_AUDIO_CUES;
+
+/**
+ * Optional recorded `.mp3` clips for ship-sinking & ambience cues that previously used runtime
+ * synthesis. Set an entry to a path relative to `public/assets/audio/` (e.g.
+ * `'sfx/naval/fire-loop.mp3'`) once a real free-licence recording is added; `null` stays silent.
+ */
+export const NAVAL_EXTRA_AUDIO_CUES: Readonly<
+  Record<'plunge' | 'steam' | 'fireLoop' | 'bubbleLoop', string | null>
+> = Object.freeze({
+  plunge: null,
+  steam: null,
+  fireLoop: null,
+  bubbleLoop: null,
+});
+
+export type NavalExtraAudioCue = keyof typeof NAVAL_EXTRA_AUDIO_CUES;
+
+/**
+ * Optional recorded `.mp3` clips for mechanical interface sounds (`UiSounds`). Set an entry to a
+ * path relative to `public/assets/audio/` (e.g. `'sfx/ui/click.mp3'`) once a real free-licence
+ * recording is added; `null` stays silent (zero runtime synthesis).
+ */
+export const UI_AUDIO_CUES: Readonly<
+  Record<'click' | 'relay' | 'rotary' | 'lever', string | null>
+> = Object.freeze({
+  click: null,
+  relay: null,
+  rotary: null,
+  lever: null,
+});
 
 /** Perspective-based acoustic shaping for layered torpedo impact sounds. */
 export const NAVAL_IMPACT_PERSPECTIVE_MIX: Readonly<
@@ -480,6 +506,12 @@ export const NAVAL_AUDIO = {
     shellSplash: { level: 1.2, refDistanceM: 60 },
     shellHit: { level: 1.5, refDistanceM: 50 },
     shellHitSuperstructure: { level: 1.38, refDistanceM: 50 },
+    impactHullLight: { level: 1.25, refDistanceM: 62 },
+    impactHullHeavy: { level: 1.6, refDistanceM: 76 },
+    impactDeck: { level: 1.38, refDistanceM: 64 },
+    impactWater: { level: 1.25, refDistanceM: 68 },
+    impactNearMiss: { level: 1.48, refDistanceM: 84 },
+    impactUnderwater: { level: 1.65, refDistanceM: 120 },
   },
   rolloff: 1,
   maxDistanceM: 8000,

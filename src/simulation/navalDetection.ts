@@ -323,7 +323,7 @@ function synthesizeUncertainPosition(
 ): Vec2 {
   const offAngle = deterministicUnitOffset(seed ^ shipHash, salt * 7 + 1) * Math.PI;
   const offMag =
-    (0.32 + 0.58 * Math.abs(deterministicUnitOffset(seed ^ shipHash, salt * 7 + 3))) *
+    (0.14 + 0.72 * Math.abs(deterministicUnitOffset(seed ^ shipHash, salt * 7 + 3))) *
     uncertaintyRadiusM;
   return Object.freeze({
     x: truePos.x + Math.sin(offAngle) * offMag,
@@ -616,11 +616,17 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
     const activeVisual = visualSignal > config.minSignalFloor;
     const activeAcoustic = acousticSignal > config.minSignalFloor;
     if (activeVisual) {
+      const opticalFloorM =
+        subVis.exposedPart === 'fullHull'
+          ? Math.min(
+              config.minUncertaintyM,
+              clamp(4.5 + subDistM * 0.016, 4.5, config.minUncertaintyM),
+            )
+          : config.minUncertaintyM;
       const visUnc = clamp(
-        (config.minUncertaintyM +
-          (1 - visualSignal) * (config.baseUncertaintyM * 0.65 + subDistM * 0.08)) *
+        (opticalFloorM + (1 - visualSignal) * (config.baseUncertaintyM * 0.58 + subDistM * 0.072)) *
           diff.uncertaintyScale,
-        config.minUncertaintyM,
+        opticalFloorM,
         config.maxUncertaintyM,
       );
       const visPos = synthesizeUncertainPosition(

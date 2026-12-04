@@ -1,5 +1,6 @@
 import { DEFAULT_STRUCTURAL_DAMAGE_CONFIG, type StructuralDamageConfig } from './config.ts';
-import { clamp } from './math.ts';
+import { hullPointY, kickHullMotion } from './hullSinkingDynamics.ts';
+import { clamp, DEG_TO_RAD } from './math.ts';
 import {
   applyStructuralHit,
   debugCollapseJoint,
@@ -8,6 +9,7 @@ import {
   deriveStructuralMetrics,
   stepShipStructure,
   weaponLostAt,
+  type HullStructureLayout,
   type ShipStructureState,
   type StructuralHit,
   type StructuralMetrics,
@@ -20,6 +22,7 @@ import {
   type VesselNavigationConfig,
 } from './vesselClasses.ts';
 import type { VesselTransitionReason } from './vesselEvents.ts';
+import { sampleWaveHeight } from './waves.ts';
 
 /**
  * Bridges the sectional structure (`structuralDamage.ts`) and a ship's gameplay fields:
@@ -143,7 +146,10 @@ export function applyStructuralShipHit(
   const layout = getVesselClassConfig(ship.shipClass).structure;
   if (!layout || !ship.structure) return null;
   const structure = applyStructuralHit(layout, ship.structure, hit, config);
-  return projectStructure(ship, structure, hit.timeS, config);
+  const projected = projectStructure(ship, structure, hit.timeS, config);
+  return hit.kind === 'torpedo'
+    ? { ...projected, hullMotion: kickHullMotion(projected, hit) }
+    : projected;
 }
 
 /** Advances flooding, fire and fatigue of a ship's structure (unchanged when nothing moves). */
@@ -154,16 +160,54 @@ export function stepStructuralShip(
   config: StructuralDamageConfig = DEFAULT_STRUCTURAL_DAMAGE_CONFIG,
 ): NavalShipState {
   const layout = getVesselClassConfig(ship.shipClass).structure;
-  if (!layout || !ship.structure || ship.damageState === 'sunk') return ship;
+  if (!layout || !ship.structure || ship.hullMotion?.allResting) return ship;
+  if (ship.damageState === 'sunk' && !ship.hullMotion) return ship;
   let current = ship.structure;
   // Foundering without a structural cause (scripted or debug loss): the hull floods throughout,
   // so the sinking still follows the sections.
-  if (ship.damageState === 'heavilyDamaged' && current.lossCause === 'none') {
+  if (
+    (ship.damageState === 'heavilyDamaged' || ship.damageState === 'sunk') &&
+    current.lossCause === 'none'
+  ) {
     const rate = 1.3 / Math.max(5, ship.founderS);
     current = scuttleStructure(current, rate);
   }
-  const structure = stepShipStructure(layout, current, dtS, timeS, config);
+  const downflooding = deckFloodRates(ship, layout, current, timeS, config);
+  const structure = stepShipStructure(layout, current, dtS, timeS, config, downflooding);
   return structure === ship.structure ? ship : projectStructure(ship, structure, timeS, config);
+}
+
+/** Terminal damage leaves deck openings unsealed. They take water as each body settles. */
+function deckFloodRates(
+  ship: NavalShipState,
+  layout: HullStructureLayout,
+  structure: ShipStructureState,
+  timeS: number,
+  config: StructuralDamageConfig,
+): readonly number[] | undefined {
+  const motion = ship.hullMotion;
+  if (!motion || (ship.damageState !== 'heavilyDamaged' && ship.damageState !== 'sunk')) return;
+  const sinHeading = Math.sin(ship.headingDeg * DEG_TO_RAD);
+  const cosHeading = Math.cos(ship.headingDeg * DEG_TO_RAD);
+  let rates: number[] | undefined;
+  for (let i = 0; i < layout.sections.length; i++) {
+    if (structure.sections[i]!.flooding >= 1) continue;
+    const body = motion.fore && i > motion.brokenJoint ? motion.fore : motion.aft;
+    const span = layout.sections[i]!;
+    const x = body.rollRad < 0 ? -ship.hull.halfBeamM : ship.hull.halfBeamM;
+    const z = body.pitchRad < 0 ? span.zMinM : span.zMaxM;
+    const along = z + body.zShift;
+    const waveY = sampleWaveHeight(
+      ship.positionM.x + x * cosHeading + along * sinHeading,
+      ship.positionM.z - x * sinHeading + along * cosHeading,
+      timeS,
+    );
+    const depth = waveY - hullPointY(body, x, ship.hull.freeboardM, z);
+    if (depth <= 0) continue;
+    rates ??= [];
+    rates[i] = config.deckFloodRatePerS * clamp(depth / config.deckFloodDepthM, 0, 1);
+  }
+  return rates;
 }
 
 function scuttleStructure(structure: ShipStructureState, rate: number): ShipStructureState {

@@ -81,7 +81,7 @@ export interface SimulationOptions {
   readonly groups?: readonly NavalGroupState[];
   /** Formation, alert and collision-avoidance tuning for naval groups. */
   readonly groupConfig?: NavalGroupConfig;
-  /** Seconds a sunk vessel stays in `ships` before it is moved to `wrecks`. */
+  /** Seconds between physical completion (or legacy sinking) and retirement into `wrecks`. */
   readonly wreckRetentionS?: number;
   /** Encounters activated by gameplay events (see `encounters.ts`). */
   readonly encounters?: readonly EncounterDefinition[];
@@ -491,6 +491,7 @@ export class Simulation {
       }
       ships = stepShips(ships, dtS, {
         timeS: nextTimeS,
+        bathymetry: this.bathymetry,
         ...(vesselEventsByShipId ? { eventsByShipId: vesselEventsByShipId } : {}),
         ...(this.#vesselFsmCallbacks ? { callbacks: this.#vesselFsmCallbacks } : {}),
         formation: plan.guidance,
@@ -523,6 +524,7 @@ export class Simulation {
           deckGunFireRequested,
           surfacedDraughtM: this.config.dive.surfacedDraughtM,
           deckGunConfig: this.config.deckGun,
+          perception: this.#perceptionConfig,
           ...(this.#projectileConfig ? { projectileConfig: this.#projectileConfig } : {}),
           ...(this.#impactConfig ? { impactConfig: this.#impactConfig } : {}),
           timeS: nextTimeS,
@@ -540,6 +542,9 @@ export class Simulation {
       if (gunnery.deckGun) {
         submarine = { ...submarine, deckGun: gunnery.deckGun };
       }
+      if (gunnery.submarineCombatDamage) {
+        submarine = { ...submarine, damage: gunnery.submarineCombatDamage };
+      }
       this.#nextShellId = gunnery.nextShellId;
       this.#nextArtilleryEventId = gunnery.nextEventId;
       if (gunnery.submarineDamage > 0 && submarine.pressure) {
@@ -552,6 +557,10 @@ export class Simulation {
             nextTimeS,
             submarine.depthM,
             submarine.positionM,
+            {
+              floodingAdded: gunnery.submarineFloodingAdded,
+              stressAdded: gunnery.submarineStressAdded,
+            },
           ),
         };
       }

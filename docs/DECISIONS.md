@@ -7,7 +7,8 @@ superseded context in [changes](changes/), not here.
   ergonomics, original artwork in SVG/CSS (no third-party UI assets, no new dependencies). WASD/QE
   stay the helm and free-camera keys, so the suggested single-letter depth orders became Shift
   chords; browser-reserved F12 is not intercepted. Unsimulated systems are labelled "not
-  simulated" instead of being faked. UI sounds are synthesized at runtime in `src/audio/uiSounds.ts`.
+  simulated" instead of being faked. UI sounds load recorded `.mp3` clips from `UI_AUDIO_CUES`
+  (`src/audio/uiSounds.ts`), staying silent until assets are registered.
 - **Accessible simulation (owner, brief).** Tactical depth without naval procedures; aids on by
   default. Every mechanic must be learnable from the HUD and feedback alone.
 - **Pure, deterministic simulation.** `Simulation.step` is framework-free with a fixed 1/30 s tick
@@ -56,23 +57,18 @@ superseded context in [changes](changes/), not here.
   hold (`alertTransitMaxS`, default off) lets a distant responder actually reach the datum
   without changing class defaults. Sandbox perception stays off until the report so the destroyer
   is not hostile beforehand.
-- **Naval damage presentation is separate from gameplay.** Explosions and sinking poses live in
-  `src/rendering/naval/`, driven only by the gameplay damage state; phases only advance, so hits
-  never reset a sinking. Sinking variants and timing are seeded per ship, artistic, not naval
-  engineering. Why: combat rules stay small and testable while visuals can grow per ship class.
-- **Gameplay decides when a ship sinks; the presentation follows.** A mortally damaged ship
-  founders after a per-class `founderS` (further hits cut the remainder) and is then no longer a
-  target. The sinking presentation keeps its seeded look but adjusts its pace (0.5×–4×, smoothed)
-  to go under just before that deadline, so wrecks never take hits and afloat hulls never pass
-  torpedoes through. Dev previews have no deadline and use the profile timing.
+- **Merchant sinking uses a gameplay countdown with seeded presentation.** Further hits shorten
+  `founderS`. The presentation adjusts its pace to clear the waterline near the deadline and
+  dev previews use their profile timing. Structural classes use the fixed-tick hull model.
 - **Naval VFX: pooled CPU particles, one instanced shader column, foam in the ocean shader.**
   Seven Babylon `ParticleSystem` pools with fixed capacities fed by per-frame spawn queues, one
   thin-instanced `ShaderMaterial` for every water column, and foam/ripples as uniform patches in
   the ocean fragment shader (always on the displaced surface, no decal clipping). No fluid
   simulation or per-particle physics; thrown water lands analytically (ballistic time).
-- **Naval sounds synthesized at runtime.** Deterministic, project-owned synthesis
-  (`src/audio/navalSynth.ts`) instead of downloading recordings with unverified licences; the
-  cue table can switch to licensed recordings once the owner supplies them (CC0 preferred).
+- **File-based naval audio only (owner, 2026-12-04).** All runtime audio synthesis (`navalSynth.ts`,
+  Web Audio UI clicks, synthesized `sonar-ping.mp3`) was removed in favour of real free-licence
+  `.mp3` recordings; slots awaiting assets (`NAVAL_EXTRA_AUDIO_CUES`, `UI_AUDIO_CUES`,
+  `IMPACT_AUDIO_REGISTRY`) remain gracefully silent.
 - **Patrol soundtrack streamed, not precached (2026-12-01).** The owner's 17 patrol tracks are
   ≈73 MB at 128 kbps; precaching them would make the PWA install heavy and two exceed Workbox's
   6 MB limit. Music is optional, so offline the patrol plays on with effects only; the menu
@@ -89,11 +85,10 @@ superseded context in [changes](changes/), not here.
   the browser language; the player picks another in Options. Own typed catalogs (`src/i18n/`) instead
   of an i18n library: no new dependency, missing keys fail `typecheck`. Languages switch on the title
   screen only, because a patrol is rebuilt on start anyway. Dev panels stay in English.
-- **Sectional ship damage, prepared fracture geometry.** Classes with a `structure` layout take
-  damage per section (no single hit-point bar); the hull breaks only when a girder joint fails.
-  The view clips its prepared LODs once at the failed joint (cached per joint) instead of runtime
-  CSG, and sinks each body from its sections' flooding instead of a canned variant. Other classes
-  keep `integrity` + `SinkingController` until they get a layout.
+- **Sectional ship damage and bounded fracture geometry.** A failed girder can split the hull
+  into two bodies. Simulation owns flooding, body poses and seabed contact. Rendering interpolates
+  those poses and clips prepared LODs on structural changes. This ties loss and wreck retirement
+  to the hull's physical state and keeps geometry construction out of steady-state rendering.
 - **Docs and code in English (owner).** Matches the codebase and costs fewer tokens; the brief PDF
   stays in Spanish.
 - **No Git yet.** The folder is not a repository; creating one or any remote is the owner's call.

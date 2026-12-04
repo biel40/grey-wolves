@@ -847,6 +847,19 @@ export const es = {
   'deckGun.reason.obstructed': 'Línea de tiro obstruida por la estructura propia',
   'deckGun.reason.damaged': 'Mecanismo dañado — cadencia reducida',
   'deckGun.reason.destroyed': 'Cañón de cubierta destruido',
+
+  // --- Submarine combat damage reports & system status ---
+  'report.shellHitFlooding':
+    '¡Vía de agua por impacto! ¡Inundación en marcha, casco al {integrity}%!',
+  'report.shellHitFire': '¡Impacto directo! ¡Fuego en cubierta, casco al {integrity}%!',
+  'report.shellHitEngines': '¡Avería en máquinas por fuego enemigo! Potencia reducida al {pct}%.',
+  'report.shellHitDiving': '¡Daños en los hidroplanos y lastre! Inmersión dificultada ({pct}%).',
+  'report.shellHitSteering': '¡Avería en el timón por impacto! Gobierno reducido al {pct}%.',
+  'system.topsideFire': 'Incendio en cubierta',
+  'system.engineCondition': 'Estado de máquinas',
+  'system.steeringCondition': 'Aparato de gobierno',
+  'value.fireActive': 'Activo ({pct}%)',
+  'value.noFire': 'Sin fuego',
 } satisfies Record<string, string>;
 
 /** Shape every locale must implement: same keys as Spanish, any wording. */

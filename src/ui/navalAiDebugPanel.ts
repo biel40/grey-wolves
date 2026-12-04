@@ -133,6 +133,12 @@ export class NavalAiDebugPanel implements Disposable {
       });
     }
 
+    addButton('Reset Stats', 'ai-debug-reset-stats', () => {
+      if (this.#shipId) {
+        this.#host.issue({ type: 'debugArtillery', shipId: this.#shipId, action: 'resetStats' });
+      }
+    });
+
     addButton('Free Roam (C)', 'ai-debug-free-roam', () => host.toggleFreeRoam());
 
     panel.append(bar);

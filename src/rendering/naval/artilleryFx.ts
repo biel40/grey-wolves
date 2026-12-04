@@ -15,6 +15,7 @@ import { ParticleSystem } from '@babylonjs/core/Particles/particleSystem';
 import '@babylonjs/core/Particles/particleSystemComponent';
 import type { Scene } from '@babylonjs/core/scene';
 import type { Disposable } from '../../core/lifecycle.ts';
+import { classifyShellImpact, type ImpactProfileId } from '../../core/navalImpactRegistry.ts';
 import {
   DEFAULT_PROJECTILE_CONFIG,
   interpolateBallisticShell,
@@ -54,9 +55,15 @@ type ArtillerySoundKind =
   | 'deckGunDryClick'
   | 'shellSplash'
   | 'shellHit'
-  | 'shellHitSuperstructure';
+  | 'shellHitSuperstructure'
+  | 'impactHullLight';
 
 export type ShipShellHitHandler = (event: ArtilleryEvent) => void;
+export type SubmarineShellHitHandler = (
+  event: ArtilleryEvent,
+  profileId: ImpactProfileId,
+  severity: number,
+) => void;
 
 interface FlashSlot {
   readonly node: TransformNode;
@@ -81,9 +88,9 @@ interface Source {
   dy: number;
   dz: number;
   count: number;
+  scale: number;
 }
 
-const GRAVITY = 9.81;
 const PARTICLE_STEP_S = 1 / 60;
 const MAX_SOURCES = 24;
 const TEX = 64;
@@ -106,17 +113,9 @@ export class ArtilleryEffects implements Disposable {
   readonly #tracers: Tracer[] = [];
   readonly #light: PointLight;
   readonly #smoke: ParticleSystem;
-  readonly #spray: ParticleSystem;
-  readonly #sparks: ParticleSystem;
   readonly #smokeSources: Source[] = [];
-  readonly #spraySources: Source[] = [];
-  readonly #sparkSources: Source[] = [];
   #smokeLen = 0;
-  #sprayLen = 0;
-  #sparkLen = 0;
   #smokeHead = 0;
-  #sprayHead = 0;
-  #sparkHead = 0;
   readonly #soundKinds: ArtillerySoundKind[] = [];
   readonly #soundData: number[] = [];
   #soundCount = 0;
@@ -215,31 +214,8 @@ export class ArtilleryEffects implements Disposable {
     this.#addColor(this.#smoke, this.#smokeTint, [0, 0.12, 1], [0, 0.62, 0]);
     this.#smoke.startPositionFunction = this.#spawnSmoke;
 
-    this.#spray = this.#system('artillerySpray', 900, puff);
-    this.#spray.blendMode = ParticleSystem.BLENDMODE_STANDARD;
-    this.#spray.gravity.set(0, -GRAVITY, 0);
-    this.#spray.addSizeGradient(0, 1.1, 1.8);
-    this.#spray.addSizeGradient(1, 3.4, 4.6);
-    this.#spray.addColorGradient(0, new Color4(0.93, 0.96, 0.98, 0.95));
-    this.#spray.addColorGradient(0.75, new Color4(0.88, 0.92, 0.95, 0.6));
-    this.#spray.addColorGradient(1, new Color4(0.85, 0.9, 0.93, 0));
-    this.#spray.startPositionFunction = this.#spawnSpray;
-
-    this.#sparks = this.#system('artillerySparks', 260, glow);
-    this.#sparks.blendMode = ParticleSystem.BLENDMODE_ADD;
-    this.#sparks.gravity.set(0, -GRAVITY, 0);
-    this.#sparks.minLifeTime = 0.35;
-    this.#sparks.maxLifeTime = 0.9;
-    this.#sparks.minSize = 0.12;
-    this.#sparks.maxSize = 0.32;
-    this.#sparks.addColorGradient(0, new Color4(1, 0.88, 0.55, 1));
-    this.#sparks.addColorGradient(1, new Color4(1, 0.35, 0.1, 0));
-    this.#sparks.startPositionFunction = this.#spawnSpark;
-
     for (let i = 0; i < MAX_SOURCES; i++) {
       this.#smokeSources.push(source());
-      this.#spraySources.push(source());
-      this.#sparkSources.push(source());
     }
     for (let i = 0; i < cfg.maxSounds; i++) {
       this.#soundKinds.push('gunFire');
@@ -325,6 +301,7 @@ export class ArtilleryEffects implements Disposable {
     ballisticShells?: readonly BallisticShellState[],
     alpha = 1,
     onShipShellHit?: ShipShellHitHandler,
+    onSubmarineShellHit?: SubmarineShellHitHandler,
   ): void {
     if (this.#disposed) return;
     this.#cameraX = cameraPos.x;
@@ -333,10 +310,8 @@ export class ArtilleryEffects implements Disposable {
     const running = simDtS > 0;
     const step = running ? PARTICLE_STEP_S : 0;
     this.#smoke.updateSpeed = step;
-    this.#spray.updateSpeed = step;
-    this.#sparks.updateSpeed = step;
-    this.#smokeLen = this.#sprayLen = this.#sparkLen = 0;
-    this.#smokeHead = this.#sprayHead = this.#sparkHead = 0;
+    this.#smokeLen = 0;
+    this.#smokeHead = 0;
 
     if (events) {
       // The first frame only records history (a restart never replays old shots).
@@ -344,7 +319,7 @@ export class ArtilleryEffects implements Disposable {
         const ev = events[i]!;
         if (ev.id <= this.#lastEventId) continue;
         this.#lastEventId = ev.id;
-        if (this.#primed) this.#onEvent(ev, timeS, muzzle, onShipShellHit);
+        if (this.#primed) this.#onEvent(ev, timeS, muzzle, onShipShellHit, onSubmarineShellHit);
       }
     }
     this.#primed = true;
@@ -353,8 +328,6 @@ export class ArtilleryEffects implements Disposable {
     this.#updateTracers(shells, ballisticShells, timeS, alpha);
 
     this.#smoke.manualEmitCount = countOf(this.#smokeSources, this.#smokeLen);
-    this.#spray.manualEmitCount = countOf(this.#spraySources, this.#sprayLen);
-    this.#sparks.manualEmitCount = countOf(this.#sparkSources, this.#sparkLen);
   }
 
   /** Drops every live effect (dev reset). */
@@ -365,8 +338,6 @@ export class ArtilleryEffects implements Disposable {
       t.mesh.setEnabled(false);
     }
     this.#smoke.reset();
-    this.#spray.reset();
-    this.#sparks.reset();
     this.#light.intensity = 0;
     this.#soundCount = 0;
   }
@@ -375,8 +346,6 @@ export class ArtilleryEffects implements Disposable {
     if (this.#disposed) return;
     this.#disposed = true;
     this.#smoke.dispose(false);
-    this.#spray.dispose(false);
-    this.#sparks.dispose(false);
     this.#light.dispose();
     for (const f of this.#flashes) f.node.dispose(false, false);
     for (const t of this.#tracers) t.mesh.dispose(false, false);
@@ -393,6 +362,7 @@ export class ArtilleryEffects implements Disposable {
     timeS: number,
     muzzle: MuzzleResolver,
     onShipShellHit?: ShipShellHitHandler,
+    onSubmarineShellHit?: SubmarineShellHitHandler,
   ): void {
     const cfg = this.#cfg;
     const isSubDeckGun = ev.shipId === SUBMARINE_TARGET_ID;
@@ -425,13 +395,7 @@ export class ArtilleryEffects implements Disposable {
       }
       const flashScale = isSubDeckGun ? 0.78 : 1;
       this.#spawnFlash(pos, dir, flashScale);
-      this.#pushSource(
-        this.#smokeSources,
-        'smoke',
-        pos,
-        dir,
-        cfg.smokePerShot * (isSubDeckGun ? 0.85 : 1) * this.#quality,
-      );
+      this.#pushSmokeSource(pos, dir, cfg.smokePerShot * (isSubDeckGun ? 0.85 : 1) * this.#quality);
       this.#cue(isSubDeckGun ? 'deckGunFire' : 'gunFire', pos.x, pos.y, pos.z, 1);
       if (isSubDeckGun) {
         this.#pendingDeckGunKick += 1;
@@ -456,49 +420,67 @@ export class ArtilleryEffects implements Disposable {
     if (ev.kind === 'submarineHit' || ev.kind === 'shipHit') {
       // Ballistic hits already carry world Y in `ev.heightM`; arcade hits carry offset above sea.
       const y = ev.caliberMm !== undefined ? ev.heightM : seaY + ev.heightM;
-      this.#muzzlePos.set(x, y, z);
-      this.#muzzleDir.set(0, 1, 0);
-      const isSuper = ev.damageZone === 'superstructure';
-      const isWaterline = ev.damageZone === 'waterline';
-      this.#spawnFlash(this.#muzzlePos, this.#muzzleDir, (isSuper ? 0.62 : 0.76) * caliberScale);
-      this.#pushSource(
-        this.#sparkSources,
-        'spark',
-        this.#muzzlePos,
-        this.#muzzleDir,
-        cfg.hitSparks * (isSuper ? 1.15 : 0.9) * caliberScale * this.#quality,
+      const isSub = ev.kind === 'submarineHit';
+      const zone = isSub ? ev.subHitZone : ev.damageZone;
+      const isWaterline = zone === 'waterline';
+      const { profileId, severity } = classifyShellImpact({
+        ...(ev.damage !== undefined ? { damage: ev.damage } : {}),
+        ...(ev.caliberMm !== undefined ? { caliberMm: ev.caliberMm } : {}),
+        ...(zone !== undefined ? { zone } : {}),
+        ...(ev.fireIgnited !== undefined ? { fireIgnited: ev.fireIgnited } : {}),
+        ...(ev.floodingAdded !== undefined ? { floodingAdded: ev.floodingAdded } : {}),
+      });
+      const sideBias =
+        ev.localX !== undefined && Math.abs(ev.localX) > 0.3 ? Math.sign(ev.localX) : 0;
+      const isDeck =
+        zone === 'deck' || (isSub && (ev.localY ?? 1) >= 1.5 && zone !== 'conningTower');
+      this.#naval.spawnSurfaceImpact(
+        {
+          profileId,
+          x,
+          y,
+          z,
+          nx: isDeck ? 0 : sideBias * 0.72,
+          ny: isDeck ? 1 : 0.68,
+          nz: 0,
+          severity,
+          waterline: isWaterline,
+          seed: ev.shellId * 71 + ev.id,
+        },
+        false,
       );
-      this.#pushSource(
-        this.#smokeSources,
-        'smoke',
-        this.#muzzlePos,
-        this.#muzzleDir,
-        cfg.hitSmoke * (ev.fireIgnited ? 1.35 : 0.9) * caliberScale * this.#quality,
-      );
-      if (isWaterline || ev.kind === 'submarineHit') {
-        this.#naval.spawnSplash(x, z, 0.85 * caliberScale);
-      }
       if (ev.kind === 'shipHit') {
         onShipShellHit?.(ev);
+      } else {
+        onSubmarineShellHit?.(ev, profileId, severity);
       }
-      this.#cue(isSuper ? 'shellHitSuperstructure' : 'shellHit', x, y, z, caliberScale);
-      this.#pendingShock += cfg.hitShock * caliberScale * falloff;
+      const soundKind: ArtillerySoundKind =
+        profileId === 'shell-deck'
+          ? 'shellHitSuperstructure'
+          : profileId === 'shell-hull-light'
+            ? 'impactHullLight'
+            : 'shellHit';
+      this.#cue(soundKind, x, y, z, severity);
+      this.#pendingShock += cfg.hitShock * (isSub ? 1.05 : 0.85) * severity * falloff;
       return;
     }
 
-    // Water impact: locked to dynamic ocean wave surface with column, spray & expanding foam ring.
-    this.#muzzlePos.set(x, seaY, z);
-    this.#muzzleDir.set(0, 1, 0);
-    this.#pushSource(
-      this.#spraySources,
-      'spray',
-      this.#muzzlePos,
-      this.#muzzleDir,
-      cfg.columnParticles * caliberScale * this.#quality,
+    // Water impact: 3D volumetric sculpted water column locked to dynamic ocean waves + ripples.
+    const [minCol, maxCol] = cfg.columnScaleRange;
+    const h = (((ev.shellId * 2654435761) >>> 0) & 0xffff) / 0xffff;
+    const varScale = minCol + h * (maxCol - minCol);
+    this.#naval.spawnWaterColumn(
+      {
+        profileId: 'shell-water',
+        x,
+        z,
+        scale: caliberScale * varScale,
+        seed: ev.shellId * 131 + ev.id,
+      },
+      false,
     );
-    this.#naval.spawnSplash(x, z, 1.35 * caliberScale);
-    this.#cue('shellSplash', x, seaY, z, caliberScale);
-    this.#pendingShock += cfg.nearShock * caliberScale * falloff;
+    this.#cue('shellSplash', x, seaY, z, caliberScale * (0.85 + 0.25 * varScale));
+    this.#pendingShock += cfg.nearShock * caliberScale * varScale * falloff;
   }
 
   #spawnFlash(pos: Vector3, dir: Vector3, scale: number): void {
@@ -655,16 +637,8 @@ export class ArtilleryEffects implements Disposable {
 
   // --- particles -------------------------------------------------------------------------------
 
-  #pushSource(
-    sources: Source[],
-    kind: 'smoke' | 'spray' | 'spark',
-    pos: Vector3,
-    dir: Vector3,
-    count: number,
-  ): void {
-    const len =
-      kind === 'smoke' ? this.#smokeLen : kind === 'spray' ? this.#sprayLen : this.#sparkLen;
-    const s = sources[len];
+  #pushSmokeSource(pos: Vector3, dir: Vector3, count: number, scale = 1): void {
+    const s = this.#smokeSources[this.#smokeLen];
     if (!s) return;
     s.x = pos.x;
     s.y = pos.y;
@@ -673,14 +647,13 @@ export class ArtilleryEffects implements Disposable {
     s.dy = dir.y;
     s.dz = dir.z;
     s.count = Math.max(1, Math.floor(count));
-    if (kind === 'smoke') this.#smokeLen++;
-    else if (kind === 'spray') this.#sprayLen++;
-    else this.#sparkLen++;
+    s.scale = scale;
+    this.#smokeLen++;
   }
 
   /** Muzzle smoke: a blast cone along the barrel that slows and drifts downwind. */
   readonly #spawnSmoke = (_w: Matrix, out: Vector3, p: Particle): void => {
-    const s = this.#take(this.#smokeSources, 'smoke');
+    const s = this.#takeSmoke();
     if (!s) return kill(p, out);
     const along = Math.random() * 5;
     out.set(s.x + s.dx * along, s.y + s.dy * along, s.z + s.dz * along);
@@ -694,41 +667,14 @@ export class ArtilleryEffects implements Disposable {
       this.#cfg.smokeLifeS[0] + Math.random() * (this.#cfg.smokeLifeS[1] - this.#cfg.smokeLifeS[0]);
   };
 
-  /** Shell water column: a tall narrow spout that collapses back under gravity. */
-  readonly #spawnSpray = (_w: Matrix, out: Vector3, p: Particle): void => {
-    const s = this.#take(this.#spraySources, 'spray');
-    if (!s) return kill(p, out);
-    const a = Math.random() * Math.PI * 2;
-    const r = Math.random() * 1.4;
-    out.set(s.x + Math.cos(a) * r, s.y + 0.2, s.z + Math.sin(a) * r);
-    const [lo, hi] = this.#cfg.columnSpeedMps;
-    const up = lo + Math.random() * (hi - lo);
-    const side = this.#cfg.columnSpreadMps * Math.random();
-    p.direction.set(Math.cos(a) * side, up, Math.sin(a) * side);
-    p.lifeTime = (2 * up) / GRAVITY;
-  };
-
-  /** Hull-hit sparks: a hemisphere burst. */
-  readonly #spawnSpark = (_w: Matrix, out: Vector3, p: Particle): void => {
-    const s = this.#take(this.#sparkSources, 'spark');
-    if (!s) return kill(p, out);
-    out.set(s.x, s.y, s.z);
-    const a = Math.random() * Math.PI * 2;
-    const v = 6 + Math.random() * 12;
-    const up = 0.3 + Math.random() * 0.9;
-    p.direction.set(Math.cos(a) * v, up * v, Math.sin(a) * v);
-  };
-
-  #take(sources: Source[], kind: 'smoke' | 'spray' | 'spark'): Source | null {
-    const len =
-      kind === 'smoke' ? this.#smokeLen : kind === 'spray' ? this.#sprayLen : this.#sparkLen;
-    let head =
-      kind === 'smoke' ? this.#smokeHead : kind === 'spray' ? this.#sprayHead : this.#sparkHead;
-    while (head < len && (sources[head]?.count ?? 0) <= 0) head++;
-    if (kind === 'smoke') this.#smokeHead = head;
-    else if (kind === 'spray') this.#sprayHead = head;
-    else this.#sparkHead = head;
-    const s = head < len ? sources[head] : undefined;
+  #takeSmoke(): Source | null {
+    while (
+      this.#smokeHead < this.#smokeLen &&
+      (this.#smokeSources[this.#smokeHead]?.count ?? 0) <= 0
+    ) {
+      this.#smokeHead++;
+    }
+    const s = this.#smokeHead < this.#smokeLen ? this.#smokeSources[this.#smokeHead] : undefined;
     if (!s) return null;
     s.count--;
     return s;
@@ -802,7 +748,7 @@ export class ArtilleryEffects implements Disposable {
 }
 
 function source(): Source {
-  return { x: 0, y: 0, z: 0, dx: 0, dy: 1, dz: 0, count: 0 };
+  return { x: 0, y: 0, z: 0, dx: 0, dy: 1, dz: 0, count: 0, scale: 1 };
 }
 
 function countOf(sources: readonly Source[], len: number): number {

@@ -98,11 +98,14 @@ export class NavalSandbox {
     this.#fleet.resetPreview();
   }
 
-  /** Moves Free Roam to a viewpoint on the test vessel. True when Free Roam was entered. */
-  inspect(view: NavalInspectView): boolean {
-    const vessel = this.#fleet.testVessel;
+  /** Moves Free Roam to a vessel viewpoint. True when Free Roam was entered. */
+  inspect(
+    view: NavalInspectView,
+    section?: { shipId: string; forwardM: number; heightM: number },
+  ): boolean {
+    const vessel = section ? this.#fleet.viewOf(section.shipId) : this.#fleet.testVessel;
     if (!vessel) return false;
-    const m = vessel.root.getWorldMatrix().m;
+    const m = vessel.root.computeWorldMatrix(true).m;
     const [right, up, fwd, targetUp] = VIEWS[view];
     // Model axes in world XZ (columns of the world matrix), ignoring the sinking attitude.
     const rx = m[0] ?? 0;
@@ -110,11 +113,12 @@ export class NavalSandbox {
     const len = Math.hypot(rx, rz) || 1;
     const sx = rx / len;
     const sz = rz / len;
-    const x = m[12] ?? 0;
-    const z = m[14] ?? 0;
+    const forwardM = section?.forwardM ?? 0;
+    const x = (m[12] ?? 0) - sz * forwardM;
+    const z = (m[14] ?? 0) + sx * forwardM;
     const y =
       view === 'below' || view === 'underClose' || view === 'underFar'
-        ? Math.min(m[13] ?? 0, 0)
+        ? Math.min(section?.heightM ?? m[13] ?? 0, 0)
         : 0;
     this.#eye.set(x + sx * right - sz * fwd, y + up, z + sz * right + sx * fwd);
     this.#target.set(x, y + targetUp, z);

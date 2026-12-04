@@ -18,6 +18,14 @@ import {
 import { createSeabedContactState, resolveSeabedInteraction } from './seabedCollision.ts';
 import { disengageRoute, EMPTY_ROUTE, engageRoute, sanitizeRoute, stepRoute } from './route.ts';
 import { STEERING_AT_REST, stepSteering, type SteeringState } from './steering.ts';
+import {
+  INTACT_SUBMARINE_DAMAGE,
+  stepSubmarineCombatDamage,
+  submarineBallastRateScale,
+  submarineDivingControlScale,
+  submarineEnginePowerScale,
+  submarineSteeringAuthority,
+} from './submarineDamage.ts';
 import { stepTorpedoSystems, toggleTorpedoDoorState } from './torpedoes.ts';
 import type {
   Command,
@@ -119,6 +127,7 @@ export function sanitizeState(
           config.route,
         )
       : EMPTY_ROUTE,
+    ...(state.damage ? { damage: state.damage } : {}),
   };
 }
 
@@ -417,6 +426,11 @@ export function stepSubmarine(
   const submergence = hullSubmergence(state.depthM, config.dive);
   const prevSteering = state.steering ?? STEERING_AT_REST;
   const prevPropulsion = propulsionOf(state, config);
+  const combatDamage = state.damage;
+  const enginePowerScale = submarineEnginePowerScale(combatDamage);
+  const steerAuthority = submarineSteeringAuthority(combatDamage);
+  const ballastRateScale = submarineBallastRateScale(combatDamage);
+  const divingControlScale = submarineDivingControlScale(combatDamage);
   const surge = stepPropulsion(
     prevPropulsion,
     {
@@ -426,6 +440,7 @@ export function stepSubmarine(
       submergence,
       yawRateRadPerS: prevSteering.yawRateDegPerS * DEG_TO_RAD,
       imploded,
+      powerScale: enginePowerScale,
       dtS,
     },
     config.propulsion,
@@ -442,6 +457,7 @@ export function stepSubmarine(
       submergence,
       lengthM: config.propulsion.boat.lengthOverallM,
       frozen: imploded,
+      steeringAuthority: steerAuthority,
       dtS,
     },
     config.steering,
@@ -463,14 +479,18 @@ export function stepSubmarine(
     config.maxDepthM,
     dtS,
     {
-      controlAuthority: prevPressure.controlAuthority,
+      controlAuthority: prevPressure.controlAuthority * divingControlScale,
+      ballastRateScale,
       extraSinkAccelMps2,
       imploded,
     },
   );
+  const periscopeRateScale = combatDamage
+    ? clamp(0.35 + 0.65 * combatDamage.periscope, 0.35, 1)
+    : 1;
   const periscopeExtension = imploded
     ? state.periscopeExtension
-    : stepPeriscope(state, config, dtS);
+    : stepPeriscope(state, config, dtS * periscopeRateScale);
 
   // Surge along the heading plus sway to starboard (+X at heading 0).
   const headingRad = headingDeg * DEG_TO_RAD;
@@ -512,6 +532,13 @@ export function stepSubmarine(
       }
     : stepTorpedoSystems(state, config, dtS, seabed.depthM, diveInitiated);
 
+  // Advance combat fires, surface smoke, and pressure-scaled hull-breach flooding.
+  const damageStep = stepSubmarineCombatDamage(combatDamage, seabed.depthM, dtS, timeS);
+  const nextDamage =
+    combatDamage !== undefined || damageStep.damage !== INTACT_SUBMARINE_DAMAGE
+      ? damageStep.damage
+      : undefined;
+
   // Advance hydrostatic pressure, nonlinear damage, temporary stress and single-trigger implosion.
   const pressure = stepPressure(
     {
@@ -519,7 +546,9 @@ export function stepSubmarine(
       depthM: seabed.depthM,
       positionM,
       timeS,
-      externalHullDamage: seabed.hullDamage,
+      externalHullDamage: seabed.hullDamage + damageStep.fireHullDamage,
+      externalFloodRatePerS: damageStep.effectiveLeakRatePerS,
+      externalDamageCause: seabed.hullDamage > 0 ? 'seabedImpact' : 'gunfire',
       dtS,
     },
     config.pressurePhysics,
@@ -564,6 +593,7 @@ export function stepSubmarine(
     propulsion: surge.propulsion,
     steering,
     route: routed.route,
+    ...(nextDamage ? { damage: nextDamage } : {}),
   };
 }
 

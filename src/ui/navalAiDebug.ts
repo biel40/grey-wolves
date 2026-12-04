@@ -108,8 +108,9 @@ export function formatNavalAiDebugLines(
     }
   }
 
-  // Weapon status & explicit fire-block reasons
+  // Weapon status, dynamic accuracy, acquisition & cumulative hit-rate telemetry
   lines.push(...formatArtilleryDebug(battery, targeting?.gunBlockReason));
+  lines.push(...formatSubmarineDamageDebug(snapshot));
   lines.push(
     ...formatDepthChargeDebug(
       dcRack,
@@ -153,9 +154,41 @@ function formatArtilleryDebug(
   if (!battery) return ['Guns       none'];
   const reason = battery.fireBlockReason ?? targetingBlockReason ?? 'noValidTarget';
   const mounts = battery.mounts.map((m) => `${m.id}:${m.status}`).join(' ');
-  return [
-    `Guns       [${battery.control}] engaged=${battery.engaged ? 'yes' : 'no'} · salvo=${battery.salvo} · notFiring=${reason}`,
+  const acq = battery.acquisition;
+  const acc = battery.accuracy;
+  const stats = battery.stats;
+  const resolved = (stats?.directHits ?? 0) + (stats?.waterImpacts ?? 0);
+  const hitRatePct = resolved > 0 ? ((stats!.directHits / resolved) * 100).toFixed(1) : '0.0';
+  const out = [
+    `Guns       [${battery.control}] engaged=${battery.engaged ? 'yes' : 'no'} · salvo=${battery.salvo} · target=${battery.selectedTargetId ?? 'none'} · range=${typeof battery.rangeToTargetM === 'number' ? `${Math.round(battery.rangeToTargetM)}m` : '—'} · notFiring=${reason}`,
     `  mounts   ${mounts}`,
+    `Acquisit.  ${acq?.stage ?? 'NONE'} (${fmtPct(acq?.progress ?? 0)}) · exposed=${(acq?.exposureTimeS ?? 0).toFixed(1)}s · lostFor=${(acq?.timeSinceContactS ?? 0).toFixed(1)}s`,
+  ];
+  if (acc) {
+    const f = acc.factors;
+    out.push(
+      `Accuracy   pHit=${fmtPct(acc.hitProbability)} · σV=${acc.sigmaVerticalM.toFixed(1)}m σL=${acc.sigmaLateralM.toFixed(1)}m σR≈${acc.sigmaRangeApproxM.toFixed(0)}m · lead=${fmtPct(acc.leadQuality)}`,
+      `  factors  dist=${fmtPct(f.distanceFactor)} acq=${fmtPct(f.acquisitionFactor)} vis=${fmtPct(f.visibilityFactor)} sea=${fmtPct(f.seaStateFactor)} mot=${fmtPct(f.targetMotionFactor)} cond=${fmtPct(f.attackerConditionFactor)} exp=${f.exposureFactor.toFixed(2)}x diff=${f.difficultyFactor.toFixed(2)}x`,
+    );
+  } else {
+    out.push('Accuracy   pHit=0% (no active firing solution)');
+  }
+  out.push(
+    `CombatStat shots=${stats?.shotsFired ?? 0} · directHits=${stats?.directHits ?? 0} · waterHits=${stats?.waterImpacts ?? 0} · hitRate=${hitRatePct}% · dmg=${fmtPct(stats?.totalDamageDealt ?? 0)}`,
+  );
+  return out;
+}
+
+function formatSubmarineDamageDebug(snapshot: SimulationSnapshot): string[] {
+  const sub = snapshot.submarine;
+  const p = sub.pressure;
+  const d = sub.damage;
+  const hullPct = fmtPct(p?.hullIntegrity ?? 1);
+  const floodPct = fmtPct(p?.flooding ?? 0);
+  const colliderActive = !p?.imploded && sub.depthM <= 6.5;
+  return [
+    `SubDamage  hull=${hullPct} · flood=${floodPct} · collider=${colliderActive ? 'EXPOSED(3D)' : 'SUBMERGED'} · hits=${d?.hitCount ?? 0} · lastZone=${d?.lastHitZone ?? '—'}`,
+    `  systems  eng=${fmtPct(d?.engines ?? 1)} · steer=${fmtPct(d?.steering ?? 1)} · dive=${fmtPct(d?.diving ?? 1)} · scope=${fmtPct(d?.periscope ?? 1)} · fire=${fmtPct(d?.fireIntensity ?? 0)} · leak=${((d?.leakRatePerS ?? 0) * 100).toFixed(2)}%/s`,
   ];
 }
 

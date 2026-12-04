@@ -74,6 +74,8 @@ export interface SteeringInput {
   readonly lengthM: number;
   /** Steering gear dead (hull imploded): the rudder stays where it is. */
   readonly frozen: boolean;
+  /** Optional steering gear operational authority in (0, 1] (degraded by combat damage, default 1). */
+  readonly steeringAuthority?: number;
   readonly dtS: number;
 }
 
@@ -131,6 +133,7 @@ export function stepSteering(
   cfg: SteeringConfig,
 ): SteeringState {
   const { dtS } = input;
+  const steerAuth = clamp(input.steeringAuthority ?? 1, 0.25, 1);
   const { fullRate, responseS, radiusM } = yawAuthority(input, cfg);
   const yawRate = prev.yawRateDegPerS * DEG_TO_RAD;
 
@@ -140,9 +143,9 @@ export function stepSteering(
   }
   const rudderAngleDeg = input.frozen
     ? prev.rudderAngleDeg
-    : moveToward(prev.rudderAngleDeg, rudderOrderDeg, cfg.rudderRateDegPerS * dtS);
+    : moveToward(prev.rudderAngleDeg, rudderOrderDeg, cfg.rudderRateDegPerS * steerAuth * dtS);
 
-  const steadyRate = fullRate * (rudderAngleDeg / cfg.maxRudderDeg);
+  const steadyRate = fullRate * (rudderAngleDeg / cfg.maxRudderDeg) * steerAuth;
   const nextYaw = yawRate + (steadyRate - yawRate) * (1 - Math.exp(-dtS / responseS));
   // In a turn the hull meets the water at a drift angle: the stern skids outward.
   const steadySway = -Math.tan(cfg.fullRudderDriftDeg * DEG_TO_RAD) * nextYaw * radiusM;

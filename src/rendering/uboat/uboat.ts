@@ -55,6 +55,11 @@ import {
   STERN_TORPEDO_SHUTTER_TRAVEL_RAD,
   torpedoShutterAngle,
 } from './typeVIIC.ts';
+import {
+  createHullImpactVisualOffset,
+  HullImpactResponse,
+  type HullImpactVisualOffset,
+} from './hullImpactResponse.ts';
 import { UboatMaterials } from './uboatMaterials.ts';
 import { buildUboatModel, type ModelMesh } from './uboatModel.ts';
 
@@ -71,6 +76,11 @@ const MAX_PLANE_RAD = 0.4;
 export class Uboat {
   /** Root mesh named 'submarine' (target for CameraRig and scene tests). */
   readonly mesh: Mesh;
+  /**
+   * Visual-only hull sub-root parented to `mesh`. Carries damped steel impact shudder and
+   * heavy-mass micro-oscillations without ever touching simulation navigation or diving poses.
+   */
+  readonly visualRoot: TransformNode;
   readonly #scene: Scene;
   readonly #materials: UboatMaterials;
   readonly #lodRoots: TransformNode[] = [];
@@ -101,6 +111,8 @@ export class Uboat {
   /** Shared blur-disc material and the two discs (LOD0 screws only). */
   readonly #blurMat: StandardMaterial;
   readonly #blurDiscs: Mesh[] = [];
+  readonly #impactResponse = new HullImpactResponse();
+  readonly #impactOffset: HullImpactVisualOffset = createHullImpactVisualOffset();
 
   #profile: QualityProfile;
   #activeLod = -1;
@@ -111,6 +123,7 @@ export class Uboat {
   #wetness = 0.25;
   #surfaceFactor = 1;
   #implosionDeform = 0;
+  #impactSettled = true;
   #deepColor = new Color3(0.05, 0.13, 0.15);
 
   constructor(
@@ -133,6 +146,11 @@ export class Uboat {
     root.isPickable = false;
     root.rotationQuaternion = null;
     this.mesh = root;
+
+    const visualRoot = new TransformNode('uboatVisualRoot', scene);
+    visualRoot.parent = root;
+    visualRoot.rotationQuaternion = null;
+    this.visualRoot = visualRoot;
 
     // Model-aligned torpedo launch attachment nodes (Tubes I-IV bow, Tube V stern).
     this.#muzzleStarboard = new TransformNode('uboat_torpedoMuzzleStarboard', scene);
@@ -185,7 +203,7 @@ export class Uboat {
       const lod = model.lods[i];
       if (!lod) continue;
       const lodRoot = new TransformNode(`uboatLod${i}`, scene);
-      lodRoot.parent = root;
+      lodRoot.parent = visualRoot;
       for (const partMesh of lod.meshes) {
         this.#buildBabylonMesh(`uboatLod${i}_${partMesh.material}`, partMesh, lodRoot);
       }
@@ -247,6 +265,29 @@ export class Uboat {
   /** Current surface wetness factor in [0, 1]. */
   get wetness(): number {
     return this.#wetness;
+  }
+
+  /** Injects a visual-only damped structural shock impulse into the hull and fittings. */
+  applyImpactImpulse(
+    intensity: number,
+    localX = 0,
+    localY = 0.5,
+    localZ = 0,
+    underwater = false,
+  ): void {
+    this.#impactResponse.applyImpulse(intensity, localX, localY, localZ, underwater);
+  }
+
+  /** Clears active visual structural vibrations immediately (dev reset). */
+  resetImpactResponse(): void {
+    this.#impactResponse.reset();
+    this.visualRoot.position.set(0, 0, 0);
+    this.visualRoot.rotation.set(0, 0, 0);
+  }
+
+  /** Current visual-only hull impact offset (diagnostics & tests). */
+  get impactVisualOffset(): Readonly<HullImpactVisualOffset> {
+    return this.#impactOffset;
   }
 
   /** Applies fast catastrophic pressure-hull collapse deformation in [0, 1] (0 = intact). */
@@ -525,6 +566,14 @@ export class Uboat {
       pose.rollRad + this.#rollRad,
     );
 
+    // Visual-only damped hull impact shudder & heavy-mass oscillation (never alters navigation pose).
+    if (this.#impactResponse.active || !this.#impactSettled) {
+      const imp = this.#impactResponse.update(dt, this.#impactOffset);
+      this.visualRoot.position.set(imp.offsetX, imp.offsetY, imp.offsetZ);
+      this.visualRoot.rotation.set(imp.pitchRad, 0, imp.rollRad);
+      this.#impactSettled = !this.#impactResponse.active;
+    }
+
     // 2. Distance-based LOD selection.
     if (cameraPos) {
       const dx = cameraPos.x - this.mesh.position.x;
@@ -586,23 +635,30 @@ export class Uboat {
     if (rudPort) rudPort.rotation.y = -pose.rudderAngleRad;
 
     // Bow and stern planes at their simulated deflections (dive: bow leading edge down,
-    // stern leading edge up).
+    // stern leading edge up) plus tiny localized mechanical rattle after an impact.
+    const rattle = this.#impactOffset.componentRattle;
     const bowPlanes = this.#parts.get('bowPlanes');
     const sternPlanes = this.#parts.get('sternPlanes');
-    if (bowPlanes) bowPlanes.rotation.x = clamp(pose.bowPlaneAngle, -1, 1) * MAX_PLANE_RAD;
-    if (sternPlanes) sternPlanes.rotation.x = -clamp(pose.sternPlaneAngle, -1, 1) * MAX_PLANE_RAD;
+    if (bowPlanes) {
+      bowPlanes.rotation.x = clamp(pose.bowPlaneAngle, -1, 1) * MAX_PLANE_RAD + rattle * 0.012;
+    }
+    if (sternPlanes) {
+      sternPlanes.rotation.x = -clamp(pose.sternPlaneAngle, -1, 1) * MAX_PLANE_RAD - rattle * 0.01;
+    }
 
-    // Periscopes follow the manual simulation extension smoothly.
+    // Periscopes follow the manual simulation extension smoothly (with subtle mast whip on hit).
     const scopeFactor = smoothstep(0, 1, pose.periscopeExtension);
     const attackScope = this.#parts.get('attackPeriscope');
     const skyScope = this.#parts.get('skyPeriscope');
     if (attackScope) {
       attackScope.position.y =
         (this.#partRestY.get('attackPeriscope') ?? 0) + scopeFactor * PERISCOPE_TRAVEL_M.attack;
+      attackScope.rotation.z = rattle * 0.008;
     }
     if (skyScope) {
       skyScope.position.y =
         (this.#partRestY.get('skyPeriscope') ?? 0) + scopeFactor * PERISCOPE_TRAVEL_M.sky;
+      skyScope.rotation.z = -rattle * 0.0065;
     }
   }
 

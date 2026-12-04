@@ -1,3 +1,8 @@
+import {
+  intersectSegmentAABB,
+  intersectShipStructure,
+  type SegmentBoxHit,
+} from './shipHitGeometry.ts';
 import type { ShipHitStructure } from './artilleryImpacts.ts';
 import type { Vec3Point } from './artilleryMount.ts';
 import { DEG_TO_RAD, clamp } from './math.ts';
@@ -139,97 +144,6 @@ export function createBallisticShell(
 // Continuous 3D segment vs oriented box intersection (slab method, allocation-free)
 // ---------------------------------------------------------------------------------------------
 
-interface SegmentBoxHit {
-  readonly t: number;
-  readonly localX: number;
-  readonly localY: number;
-  readonly localZ: number;
-}
-
-/**
- * Ray/segment `A + t*(B - A)` for `t in [0, 1]` against axis-aligned box `[min, max]`.
- * Returns entry `t` (clamped >= 0) and hit point in box-local space, or null if missed.
- */
-function intersectSegmentAABB(
-  ax: number,
-  ay: number,
-  az: number,
-  bx: number,
-  by: number,
-  bz: number,
-  minX: number,
-  maxX: number,
-  minY: number,
-  maxY: number,
-  minZ: number,
-  maxZ: number,
-): SegmentBoxHit | null {
-  const dx = bx - ax;
-  const dy = by - ay;
-  const dz = bz - az;
-
-  let tMin = 0;
-  let tMax = 1;
-
-  // X slab
-  if (Math.abs(dx) < 1e-9) {
-    if (ax < minX || ax > maxX) return null;
-  } else {
-    const inv = 1 / dx;
-    let t1 = (minX - ax) * inv;
-    let t2 = (maxX - ax) * inv;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-    }
-    if (t1 > tMin) tMin = t1;
-    if (t2 < tMax) tMax = t2;
-    if (tMin > tMax) return null;
-  }
-
-  // Y slab
-  if (Math.abs(dy) < 1e-9) {
-    if (ay < minY || ay > maxY) return null;
-  } else {
-    const inv = 1 / dy;
-    let t1 = (minY - ay) * inv;
-    let t2 = (maxY - ay) * inv;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-    }
-    if (t1 > tMin) tMin = t1;
-    if (t2 < tMax) tMax = t2;
-    if (tMin > tMax) return null;
-  }
-
-  // Z slab
-  if (Math.abs(dz) < 1e-9) {
-    if (az < minZ || az > maxZ) return null;
-  } else {
-    const inv = 1 / dz;
-    let t1 = (minZ - az) * inv;
-    let t2 = (maxZ - az) * inv;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-    }
-    if (t1 > tMin) tMin = t1;
-    if (t2 < tMax) tMax = t2;
-    if (tMin > tMax) return null;
-  }
-
-  return {
-    t: tMin,
-    localX: ax + dx * tMin,
-    localY: ay + dy * tMin,
-    localZ: az + dz * tMin,
-  };
-}
-
 /** Transforms world point `(wx, wy, wz)` into vessel-local space (waterline origin, +Z bow, +X stbd). */
 function worldToVesselLocal(
   wx: number,
@@ -265,6 +179,19 @@ function testShipCollision(
   bz: number,
   ship: NavalShipState,
 ): { readonly hit: SegmentBoxHit; readonly structure: ShipHitStructure } | null {
+  if (ship.hullMotion) {
+    return intersectShipStructure(
+      ax,
+      ay,
+      az,
+      bx,
+      by,
+      bz,
+      ship,
+      0,
+      ship.hull.freeboardM + superstructureHeightM(ship),
+    );
+  }
   // Fast XZ bounding sphere reject before rotating into ship space.
   const midX = (ax + bx) * 0.5;
   const midZ = (az + bz) * 0.5;
@@ -345,6 +272,67 @@ function testShipCollision(
   return null;
 }
 
+/** Local-space bounding box of one submarine collision volume (origin on design waterline). */
+export interface SubmarineColliderBox {
+  readonly part: 'hull' | 'conningTower';
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minY: number;
+  readonly maxY: number;
+  readonly minZ: number;
+  readonly maxZ: number;
+}
+
+/** World pose + local AABBs of the submarine's 3D combat collider (shared by physics & debug viz). */
+export interface SubmarineColliderSnapshot {
+  readonly active: boolean;
+  readonly originX: number;
+  readonly originY: number;
+  readonly originZ: number;
+  readonly headingDeg: number;
+  readonly boxes: readonly SubmarineColliderBox[];
+}
+
+/**
+ * Returns the exact 3D hull + conning-tower collision volumes for the submarine.
+ * Shared between swept ballistic shell collision and the 3D debug wireframe visualizer so
+ * simulation hit detection and debug visuals never diverge.
+ */
+export function getSubmarineColliderBoxes(
+  sub: SubmarineState,
+  cfg: BallisticProjectileConfig = DEFAULT_PROJECTILE_CONFIG,
+): SubmarineColliderSnapshot {
+  const active = !sub.pressure?.imploded && sub.depthM <= cfg.subMaxHittableKeelDepthM;
+  const originY = 4.74 - sub.depthM + (sub.seaMotion?.heaveM ?? 0);
+  return {
+    active,
+    originX: sub.positionM.x,
+    originY,
+    originZ: sub.positionM.z,
+    headingDeg: sub.headingDeg,
+    boxes: [
+      {
+        part: 'hull',
+        minX: -cfg.subHalfBeamM,
+        maxX: cfg.subHalfBeamM,
+        minY: -1.0,
+        maxY: cfg.subDeckTopM,
+        minZ: -cfg.subHalfLengthM,
+        maxZ: cfg.subHalfLengthM,
+      },
+      {
+        part: 'conningTower',
+        minX: -1.6,
+        maxX: 1.6,
+        minY: Math.min(1.2, cfg.subDeckTopM - 0.2),
+        maxY: cfg.subTowerTopM,
+        minZ: -3.5,
+        maxZ: 5.6,
+      },
+    ],
+  };
+}
+
 /** Checks swept segment `(A -> B)` against a surfaced submarine (hull + conning tower). */
 function testSubmarineCollision(
   ax: number,
@@ -356,20 +344,19 @@ function testSubmarineCollision(
   sub: SubmarineState,
   cfg: BallisticProjectileConfig,
 ): SegmentBoxHit | null {
-  if (sub.pressure?.imploded || sub.depthM > cfg.subMaxHittableKeelDepthM) return null;
-  const rad = sub.headingDeg * DEG_TO_RAD;
+  const collider = getSubmarineColliderBoxes(sub, cfg);
+  if (!collider.active) return null;
+  const rad = collider.headingDeg * DEG_TO_RAD;
   const sinH = Math.sin(rad);
   const cosH = Math.cos(rad);
-  // Waterline offset: when depthM === 4.74 (surfaced), design waterline sits near y = 0.
-  const subOriginY = 4.74 - sub.depthM + (sub.seaMotion?.heaveM ?? 0);
 
   const la = worldToVesselLocal(
     ax,
     ay,
     az,
-    sub.positionM.x,
-    subOriginY,
-    sub.positionM.z,
+    collider.originX,
+    collider.originY,
+    collider.originZ,
     sinH,
     cosH,
   );
@@ -377,13 +364,15 @@ function testSubmarineCollision(
     bx,
     by,
     bz,
-    sub.positionM.x,
-    subOriginY,
-    sub.positionM.z,
+    collider.originX,
+    collider.originY,
+    collider.originZ,
     sinH,
     cosH,
   );
 
+  const hullBox = collider.boxes[0]!;
+  const towerBox = collider.boxes[1]!;
   const hullHit = intersectSegmentAABB(
     la.x,
     la.y,
@@ -391,12 +380,12 @@ function testSubmarineCollision(
     lb.x,
     lb.y,
     lb.z,
-    -cfg.subHalfBeamM,
-    cfg.subHalfBeamM,
-    -1.0,
-    cfg.subDeckTopM,
-    -cfg.subHalfLengthM,
-    cfg.subHalfLengthM,
+    hullBox.minX,
+    hullBox.maxX,
+    hullBox.minY,
+    hullBox.maxY,
+    hullBox.minZ,
+    hullBox.maxZ,
   );
   const towerHit = intersectSegmentAABB(
     la.x,
@@ -405,12 +394,12 @@ function testSubmarineCollision(
     lb.x,
     lb.y,
     lb.z,
-    -1.6,
-    1.6,
-    cfg.subDeckTopM - 0.2,
-    cfg.subTowerTopM,
-    -3.5,
-    5.6,
+    towerBox.minX,
+    towerBox.maxX,
+    towerBox.minY,
+    towerBox.maxY,
+    towerBox.minZ,
+    towerBox.maxZ,
   );
   if (hullHit && towerHit) return towerHit.t < hullHit.t ? towerHit : hullHit;
   return hullHit ?? towerHit;
@@ -703,4 +692,164 @@ export function flatFireSuperelevationDeg(
     else hi = mid;
   }
   return ((lo + hi) * 0.5 * 180) / Math.PI;
+}
+
+/** Exact 3D ballistic firing solution matching `stepBallisticProjectiles` RK2 physics. */
+export interface BallisticAimSolution {
+  /** World launch azimuth, radians (0 = +Z, +PI/2 = +X). */
+  readonly azimuthRad: number;
+  /** Launch elevation above horizontal, radians. */
+  readonly elevationRad: number;
+  /** Unit launch bore direction in world space. */
+  readonly direction: Vec3Point;
+  /** Predicted flight time to the target range, s. */
+  readonly flightS: number;
+  /** Peak arc height above launch-to-target chord, m. */
+  readonly apexM: number;
+}
+
+/** Traces one RK2 shot in 3D until it reaches horizontal distance `rangeM` from `launch`. */
+function traceShotToRange(
+  launch: Vec3Point,
+  azimRad: number,
+  elevRad: number,
+  rangeM: number,
+  muzzleVelocityMps: number,
+  dragCoeffPerM: number,
+  platformVx: number,
+  platformVz: number,
+  config: BallisticProjectileConfig,
+): { x: number; y: number; z: number; t: number; maxY: number } {
+  const h = Math.max(0.015, config.maxSubstepS);
+  const g = config.gravityMps2;
+  const wx = config.windX;
+  const wz = config.windZ;
+  const cosE = Math.cos(elevRad);
+  let px = launch.x;
+  let py = launch.y;
+  let pz = launch.z;
+  let vx = Math.sin(azimRad) * cosE * muzzleVelocityMps + platformVx;
+  let vy = Math.sin(elevRad) * muzzleVelocityMps;
+  let vz = Math.cos(azimRad) * cosE * muzzleVelocityMps + platformVz;
+  let t = 0;
+  let maxY = py;
+  const ux = Math.sin(azimRad);
+  const uz = Math.cos(azimRad);
+  const maxSteps = Math.ceil(config.maxFlightS / h);
+
+  for (let s = 0; s < maxSteps; s++) {
+    const rvx1 = vx - wx;
+    const rvz1 = vz - wz;
+    const spd1 = Math.hypot(rvx1, vy, rvz1);
+    const mvx = vx - dragCoeffPerM * spd1 * rvx1 * (h * 0.5);
+    const mvy = vy + (-g - dragCoeffPerM * spd1 * vy) * (h * 0.5);
+    const mvz = vz - dragCoeffPerM * spd1 * rvz1 * (h * 0.5);
+
+    const rvx2 = mvx - wx;
+    const rvz2 = mvz - wz;
+    const spd2 = Math.hypot(rvx2, mvy, rvz2);
+    const nx = px + mvx * h;
+    const ny = py + mvy * h;
+    const nz = pz + mvz * h;
+    const nvx = vx - dragCoeffPerM * spd2 * rvx2 * h;
+    const nvy = vy + (-g - dragCoeffPerM * spd2 * mvy) * h;
+    const nvz = vz - dragCoeffPerM * spd2 * rvz2 * h;
+
+    const prevAlong = (px - launch.x) * ux + (pz - launch.z) * uz;
+    const nextAlong = (nx - launch.x) * ux + (nz - launch.z) * uz;
+    if (ny > maxY) maxY = ny;
+    if (nextAlong >= rangeM) {
+      const f = clamp((rangeM - prevAlong) / Math.max(1e-6, nextAlong - prevAlong), 0, 1);
+      return {
+        x: px + (nx - px) * f,
+        y: py + (ny - py) * f,
+        z: pz + (nz - pz) * f,
+        t: t + h * f,
+        maxY,
+      };
+    }
+    px = nx;
+    py = ny;
+    pz = nz;
+    vx = nvx;
+    vy = nvy;
+    vz = nvz;
+    t += h;
+    if (py < -20 && vy < 0) break;
+  }
+  return { x: px, y: py, z: pz, t, maxY };
+}
+
+/**
+ * Solves exact 3D launch `(azimuthRad, elevationRad)` so an RK2 ballistic shell from `launch`
+ * intersects `target`, compensating for gravity, aerodynamic drag, wind and platform velocity.
+ */
+export function solveBallisticAim(
+  launch: Vec3Point,
+  target: Vec3Point,
+  muzzleVelocityMps: number,
+  dragCoeffPerM: number,
+  platformVx = 0,
+  platformVz = 0,
+  config: BallisticProjectileConfig = DEFAULT_PROJECTILE_CONFIG,
+): BallisticAimSolution {
+  const dx = target.x - launch.x;
+  const dz = target.z - launch.z;
+  const rangeM = Math.max(1, Math.hypot(dx, dz));
+  let azimRad = Math.atan2(dx, dz);
+  const dy = target.y - launch.y;
+  const v = Math.max(50, muzzleVelocityMps);
+  // Vacuum initial guess for fast convergence.
+  const t0 = rangeM / v;
+  let elevRad = Math.atan2(dy + 0.5 * config.gravityMps2 * t0 * t0, rangeM);
+  elevRad = clamp(elevRad, -0.25, 0.72);
+
+  let last = traceShotToRange(
+    launch,
+    azimRad,
+    elevRad,
+    rangeM,
+    v,
+    dragCoeffPerM,
+    platformVx,
+    platformVz,
+    config,
+  );
+
+  // 5 damped Gauss-Newton / proportional corrections converge to < 1 cm at 150–3000 m.
+  for (let iter = 0; iter < 5; iter++) {
+    const errY = target.y - last.y;
+    const ux = Math.sin(azimRad);
+    const uz = Math.cos(azimRad);
+    // Lateral error perpendicular to line of fire (+right).
+    const latErr = (target.x - last.x) * uz - (target.z - last.z) * ux;
+    if (Math.abs(errY) < 0.01 && Math.abs(latErr) < 0.01) break;
+    elevRad = clamp(elevRad + Math.atan2(errY, rangeM), -0.25, 0.72);
+    azimRad += Math.atan2(latErr, rangeM);
+    last = traceShotToRange(
+      launch,
+      azimRad,
+      elevRad,
+      rangeM,
+      v,
+      dragCoeffPerM,
+      platformVx,
+      platformVz,
+      config,
+    );
+  }
+
+  const cosE = Math.cos(elevRad);
+  const midY = (launch.y + target.y) * 0.5;
+  return {
+    azimuthRad: azimRad,
+    elevationRad: elevRad,
+    direction: Object.freeze({
+      x: Math.sin(azimRad) * cosE,
+      y: Math.sin(elevRad),
+      z: Math.cos(azimRad) * cosE,
+    }),
+    flightS: Math.max(0.1, last.t),
+    apexM: Math.max(0, last.maxY - midY),
+  };
 }

@@ -6,12 +6,30 @@ import {
   destroyerHalfWidth,
 } from '../../src/rendering/ships/destroyerGeometry.ts';
 import { getDestroyerTextures } from '../../src/rendering/ships/destroyerTextures.ts';
+import { damageDestroyerLod } from '../../src/rendering/ships/destroyerDamageGeometry.ts';
 import {
   profileForShipClass,
   SHIP_CLASS_PROFILES,
 } from '../../src/rendering/naval/shipProfiles.ts';
 
 describe('G-class destroyer procedural geometry & LOD budgets', () => {
+  it('carries real aft hull and deck damage through all LODs, with localized torn metal', () => {
+    const site = { kind: 'torpedo', localX: 3, localY: -1.5, localZ: -42, power: 1.15 } as const;
+    for (const intact of buildDestroyerModel().lods) {
+      const damaged = damageDestroyerLod(intact, [{ site, severity: 3 }]);
+      for (const slot of ['hull', 'deck'] as const) {
+        expect(damaged.meshes.find((m) => m.material === slot)?.data).not.toBe(
+          intact.meshes.find((m) => m.material === slot)?.data,
+        );
+      }
+      const metal = damaged.meshes.find((m) => m.material === 'damage')!.data;
+      const z = metal.positions.filter((_value, index) => index % 3 === 2);
+      expect(Math.min(...z)).toBeGreaterThan(-49.25);
+      expect(Math.max(...z)).toBeLessThan(-33);
+      expect(damaged.triangles).toBeLessThan(intact.triangles + 800);
+    }
+  });
+
   it('matches historical Royal Navy G-class proportions (98.5 m LOA x 10.1 m beam x 3.8 m draught)', () => {
     const model = buildDestroyerModel();
     expect(buildDestroyerModel()).toBe(model); // cached across sessions

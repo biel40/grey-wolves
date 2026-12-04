@@ -187,8 +187,9 @@ sinking/breakup and funnel smoke: [naval damage](NAVAL_DAMAGE.md).
 - Sinking (`SinkingController`) and breakup (`BreakupController`): AFLOAT → DAMAGED → UNSTABLE →
   SINKING (seeded variant, collapsing funnel/masts, blown hatches, floating lifeboats, boiler steam,
   hull fracture in two) → SUBMERGED. Phases only move forward; further hits hurry flooding.
-- Foundering (`ships.ts`): a `heavilyDamaged` ship floats for `founderS` (cut by each hit), then is
-  `sunk`: stopped, no longer a target. The presentation paces itself to go under before it.
+- Merchant foundering uses a countdown shortened by further hits. The sectional destroyer
+  founders from flooding, loses target status once fully submerged and remains visible as it
+  descends to the seabed. See [naval damage](NAVAL_DAMAGE.md).
 - Breaches smoke and burn above water and steam below; bubbles and foam follow the flooding and
   linger over the wreck; scorch marks stay on struck sections. Effects live in world space and
   scale with quality. Dev sandbox: `?navalfx` (profiles, variants, explosions, viewpoints).

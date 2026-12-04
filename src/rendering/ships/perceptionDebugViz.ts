@@ -4,7 +4,10 @@ import { CreateLines } from '@babylonjs/core/Meshes/Builders/linesBuilder';
 import type { LinesMesh } from '@babylonjs/core/Meshes/linesMesh';
 import type { Scene } from '@babylonjs/core/scene';
 import type { Disposable } from '../../core/lifecycle.ts';
-import type { NavalShipState } from '../../simulation/types.ts';
+import { getSubmarineColliderBoxes } from '../../simulation/artilleryProjectiles.ts';
+import { DEG_TO_RAD } from '../../simulation/math.ts';
+import type { ShipArtilleryState } from '../../simulation/navalArtillery.ts';
+import type { NavalShipState, SubmarineState } from '../../simulation/types.ts';
 import type { AwarenessLevel } from '../../simulation/vesselPerception.ts';
 
 const RING_SEGMENTS = 48;
@@ -21,12 +24,16 @@ const VISUAL_RING_COLOR = new Color3(0.32, 0.78, 0.96);
 const ACOUSTIC_RING_COLOR = new Color3(0.28, 0.88, 0.56);
 const SONAR_RING_COLOR = new Color3(0.56, 0.42, 0.96);
 const SEARCH_RING_COLOR = new Color3(0.88, 0.64, 0.96);
+const DISPERSION_RING_COLOR = new Color3(1.0, 0.35, 0.25);
+const COLLIDER_ACTIVE_COLOR = new Color3(0.25, 1.0, 0.55);
+const COLLIDER_INACTIVE_COLOR = new Color3(0.45, 0.55, 0.62);
 
 interface VesselVizRig {
   readonly visualRing: LinesMesh;
   readonly acousticRing: LinesMesh;
   readonly sonarRing: LinesMesh;
   readonly uncertaintyRing: LinesMesh;
+  readonly dispersionRing: LinesMesh;
   readonly datumCross: LinesMesh;
   readonly sightRay: LinesMesh;
   readonly searchMarker: LinesMesh;
@@ -43,12 +50,16 @@ export class PerceptionDebugVisualizer implements Disposable {
   readonly #scene: Scene;
   readonly #rigs = new Map<string, VesselVizRig>();
   readonly #seen = new Set<string>();
+  readonly #subHullBox: LinesMesh;
+  readonly #subTowerBox: LinesMesh;
   #visible = true;
   #disposed = false;
 
   constructor(scene: Scene, visible = true) {
     this.#scene = scene;
     this.#visible = visible;
+    this.#subHullBox = createUnitWireBox('combatViz_subHull', scene, COLLIDER_ACTIVE_COLOR);
+    this.#subTowerBox = createUnitWireBox('combatViz_subTower', scene, COLLIDER_ACTIVE_COLOR);
   }
 
   get visible(): boolean {
@@ -64,13 +75,55 @@ export class PerceptionDebugVisualizer implements Disposable {
     this.#visible = visible;
     if (!visible) {
       for (const rig of this.#rigs.values()) setRigEnabled(rig, false);
+      this.#subHullBox.setEnabled(false);
+      this.#subTowerBox.setEnabled(false);
     }
   }
 
-  /** Synchronizes 3D sensor envelopes, uncertain contact rings & sightlines. Allocation-free. */
-  update(ships: readonly NavalShipState[]): void {
+  /** Synchronizes 3D sensor envelopes, dispersion ellipses, sightlines & submarine colliders. Allocation-free. */
+  update(
+    ships: readonly NavalShipState[],
+    submarine?: SubmarineState,
+    artillery?: readonly ShipArtilleryState[],
+  ): void {
     if (this.#disposed) return;
     this.#seen.clear();
+
+    // Submarine 3D combat colliders (hull + conning tower from exact physics geometry).
+    if (submarine && this.#visible) {
+      const col = getSubmarineColliderBoxes(submarine);
+      const hull = col.boxes[0]!;
+      const tower = col.boxes[1]!;
+      const hRad = col.headingDeg * DEG_TO_RAD;
+      const sinH = Math.sin(hRad);
+      const cosH = Math.cos(hRad);
+      const boxCol = col.active ? COLLIDER_ACTIVE_COLOR : COLLIDER_INACTIVE_COLOR;
+      placeWireBox(
+        this.#subHullBox,
+        col.originX,
+        col.originY,
+        col.originZ,
+        sinH,
+        cosH,
+        hRad,
+        hull,
+        boxCol,
+      );
+      placeWireBox(
+        this.#subTowerBox,
+        col.originX,
+        col.originY,
+        col.originZ,
+        sinH,
+        cosH,
+        hRad,
+        tower,
+        boxCol,
+      );
+    } else {
+      this.#subHullBox.setEnabled(false);
+      this.#subTowerBox.setEnabled(false);
+    }
 
     for (let i = 0; i < ships.length; i++) {
       const ship = ships[i];
@@ -146,6 +199,22 @@ export class PerceptionDebugVisualizer implements Disposable {
         rig.sightRay.scaling.set(1, 1, Math.max(1, dist));
       }
 
+      // 2b. Live artillery 1-sigma dispersion ellipse around fire-control aim point.
+      const bat = artillery?.find((b) => b.shipId === ship.id);
+      const showDisp = alive && bat?.engaged && bat.targetM !== null && bat.accuracy !== null;
+      rig.dispersionRing.setEnabled(Boolean(showDisp));
+      if (showDisp && bat?.targetM && bat.accuracy) {
+        const dx = bat.targetM.x - sx;
+        const dz = bat.targetM.z - sz;
+        rig.dispersionRing.position.set(bat.targetM.x, VIZ_Y + 0.14, bat.targetM.z);
+        rig.dispersionRing.rotation.y = Math.atan2(dx, dz);
+        rig.dispersionRing.scaling.set(
+          Math.max(2, bat.accuracy.sigmaLateralM),
+          1,
+          Math.max(2, bat.accuracy.sigmaRangeApproxM),
+        );
+      }
+
       // 3. Active SEARCHING leg target ring.
       const search = ship.ai.state === 'SEARCHING' ? ship.ai.search : undefined;
       const searchWp = search?.waypoints[search.legIndex];
@@ -168,6 +237,8 @@ export class PerceptionDebugVisualizer implements Disposable {
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
+    this.#subHullBox.dispose();
+    this.#subTowerBox.dispose();
     for (const rig of this.#rigs.values()) disposeRig(rig);
     this.#rigs.clear();
   }
@@ -215,12 +286,62 @@ function createUnitRay(name: string, scene: Scene): LinesMesh {
   return mesh;
 }
 
+function createUnitWireBox(name: string, scene: Scene, color: Color3): LinesMesh {
+  const h = 0.5;
+  const pts = [
+    new Vector3(-h, -h, -h),
+    new Vector3(h, -h, -h),
+    new Vector3(h, -h, h),
+    new Vector3(-h, -h, h),
+    new Vector3(-h, -h, -h),
+    new Vector3(-h, h, -h),
+    new Vector3(h, h, -h),
+    new Vector3(h, -h, -h),
+    new Vector3(h, h, -h),
+    new Vector3(h, h, h),
+    new Vector3(h, -h, h),
+    new Vector3(h, h, h),
+    new Vector3(-h, h, h),
+    new Vector3(-h, -h, h),
+    new Vector3(-h, h, h),
+    new Vector3(-h, h, -h),
+  ];
+  const mesh = CreateLines(name, { points: pts }, scene);
+  mesh.color = color;
+  mesh.isPickable = false;
+  mesh.renderingGroupId = 1;
+  mesh.setEnabled(false);
+  return mesh;
+}
+
+function placeWireBox(
+  mesh: LinesMesh,
+  ox: number,
+  oy: number,
+  oz: number,
+  sinH: number,
+  cosH: number,
+  headingRad: number,
+  box: { minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number },
+  color: Color3,
+): void {
+  const cx = (box.minX + box.maxX) * 0.5;
+  const cy = (box.minY + box.maxY) * 0.5;
+  const cz = (box.minZ + box.maxZ) * 0.5;
+  mesh.setEnabled(true);
+  mesh.color = color;
+  mesh.position.set(ox + cx * cosH + cz * sinH, oy + cy, oz - cx * sinH + cz * cosH);
+  mesh.rotation.y = headingRad;
+  mesh.scaling.set(box.maxX - box.minX, box.maxY - box.minY, box.maxZ - box.minZ);
+}
+
 function createRig(scene: Scene, id: string): VesselVizRig {
   return {
     visualRing: createUnitCircle(`percViz_vis_${id}`, scene, VISUAL_RING_COLOR),
     acousticRing: createUnitCircle(`percViz_ac_${id}`, scene, ACOUSTIC_RING_COLOR),
     sonarRing: createUnitCircle(`percViz_sonar_${id}`, scene, SONAR_RING_COLOR),
     uncertaintyRing: createUnitCircle(`percViz_unc_${id}`, scene, LEVEL_COLORS.SUSPICIOUS),
+    dispersionRing: createUnitCircle(`percViz_disp_${id}`, scene, DISPERSION_RING_COLOR),
     datumCross: createUnitCross(`percViz_cross_${id}`, scene),
     sightRay: createUnitRay(`percViz_ray_${id}`, scene),
     searchMarker: createUnitCircle(`percViz_search_${id}`, scene, SEARCH_RING_COLOR),
@@ -232,6 +353,7 @@ function setRigEnabled(rig: VesselVizRig, enabled: boolean): void {
   rig.acousticRing.setEnabled(enabled);
   rig.sonarRing.setEnabled(enabled);
   rig.uncertaintyRing.setEnabled(enabled);
+  rig.dispersionRing.setEnabled(enabled);
   rig.datumCross.setEnabled(enabled);
   rig.sightRay.setEnabled(enabled);
   rig.searchMarker.setEnabled(enabled);
@@ -242,6 +364,7 @@ function disposeRig(rig: VesselVizRig): void {
   rig.acousticRing.dispose();
   rig.sonarRing.dispose();
   rig.uncertaintyRing.dispose();
+  rig.dispersionRing.dispose();
   rig.datumCross.dispose();
   rig.sightRay.dispose();
   rig.searchMarker.dispose();

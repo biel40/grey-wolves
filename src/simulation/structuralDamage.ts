@@ -59,9 +59,22 @@ export interface HullStructureLayout {
   /** Design draught, m (decides whether a detonation is under the keel). */
   readonly draughtM: number;
   readonly halfLengthM: number;
+  /** Tall fittings used to decide when each connected body has cleared the surface. */
+  readonly topside?: readonly { readonly z: number; readonly y: number }[];
 }
 
 export type ComponentStatus = 'ok' | 'damaged' | 'destroyed';
+
+/** Persistent damage site in the shared hull model coordinates. */
+export interface HullBreachSite {
+  readonly kind: StructuralHit['kind'];
+  readonly localX: number;
+  readonly localY: number;
+  readonly localZ: number;
+  readonly power: number;
+}
+
+const NO_BREACH_SITES: readonly HullBreachSite[] = Object.freeze([]);
 
 export interface HullSectionState {
   /** Structural integrity of the section's plating and frames in [0, 1]. */
@@ -78,6 +91,8 @@ export interface HullSectionState {
   readonly visualDamage: number;
   /** Number of hull breaches opened in this section. */
   readonly breaches: number;
+  /** Bounded presentation geometry sites, including nonflooding shell strikes. */
+  readonly breachSites: readonly HullBreachSite[];
   /** Health in [0, 1] of each component, aligned with the layout section's `components`. */
   readonly components: readonly number[];
 }
@@ -119,8 +134,10 @@ export interface StructuralHit {
   readonly kind: 'torpedo' | 'shell';
   readonly localX: number;
   readonly localZ: number;
-  /** Detonation depth below the waterline (negative = above), m. */
+  /** Detonation depth below the sea surface (negative = above), m. */
   readonly depthM: number;
+  /** Height in the moving hull's model coordinates, when available. */
+  readonly localY?: number;
   /** Warhead / shell power multiplier (1 = nominal). */
   readonly power: number;
   readonly timeS: number;
@@ -165,6 +182,7 @@ export function createShipStructure(layout: HullStructureLayout): ShipStructureS
           fire: 0,
           visualDamage: 0,
           breaches: 0,
+          breachSites: NO_BREACH_SITES,
           components: Object.freeze(s.components.map(() => 1)),
         }),
       ),
@@ -223,6 +241,43 @@ function distanceToSection(section: HullSectionLayout, z: number): number {
   return 0;
 }
 
+function recordBreachSite(
+  sites: readonly HullBreachSite[],
+  hit: StructuralHit,
+  localY: number,
+  power: number,
+  config: StructuralDamageConfig,
+): readonly HullBreachSite[] {
+  const same = sites.findIndex(
+    (site) =>
+      site.kind === hit.kind &&
+      site.localX >= 0 === hit.localX >= 0 &&
+      Math.abs(site.localZ - hit.localZ) <= config.breachMergeDistanceM,
+  );
+  if (same >= 0) {
+    const site = sites[same]!;
+    return power > site.power
+      ? Object.freeze(sites.map((s, i) => (i === same ? Object.freeze({ ...s, power }) : s)))
+      : sites;
+  }
+  const replace =
+    sites.length >= config.maxBreachSitesPerSection
+      ? hit.kind === 'torpedo'
+        ? sites.findLastIndex((site) => site.kind === 'shell')
+        : -1
+      : sites.length;
+  if (replace < 0) return sites;
+  const next = sites.slice();
+  next[replace] = Object.freeze({
+    kind: hit.kind,
+    localX: hit.localX,
+    localY,
+    localZ: hit.localZ,
+    power,
+  });
+  return Object.freeze(next);
+}
+
 /**
  * Resolves one hit against the structure. Returns the next state; `outcomes` lists what this
  * hit caused (the caller derives gameplay consequences with `deriveStructuralMetrics`).
@@ -237,6 +292,7 @@ export function applyStructuralHit(
   const torpedo = hit.kind === 'torpedo';
   const struck = sectionIndexAt(layout, hit.localZ);
   const side = hit.localX >= 0 ? 1 : -1;
+  const localY = hit.localY ?? -hit.depthM;
   const before = deriveStructuralMetrics(layout, state, config);
   const baseDamage = (torpedo ? config.torpedoSectionDamage : config.shellSectionDamage) * power;
   // A torpedo in the machinery spaces shocks the whole plant (ruptured steam lines, tripped turbines).
@@ -248,6 +304,9 @@ export function applyStructuralHit(
   let functionLost = false;
   let severe = false;
   const sections = state.sections.map((sec, i) => {
+    if (state.brokenJoint >= 0 && i <= state.brokenJoint !== struck <= state.brokenJoint) {
+      return sec;
+    }
     const lay = layout.sections[i]!;
     const dist = distanceToSection(lay, hit.localZ);
     const share =
@@ -259,7 +318,7 @@ export function applyStructuralHit(
     if (integrity < 0.4 && sec.integrity >= 0.4) severe = true;
 
     // A breach floods the section; shells only hole it near the waterline.
-    const holed = torpedo || hit.depthM > -0.6;
+    const holed = torpedo || localY < 0.6;
     const breachRate = holed
       ? (torpedo ? config.torpedoFloodRatePerS : config.shellFloodRatePerS) *
         power *
@@ -297,34 +356,54 @@ export function applyStructuralHit(
       fire,
       visualDamage: Math.max(sec.visualDamage, 1 - integrity, i === struck ? 0.25 * power : 0),
       breaches: sec.breaches + (i === struck && holed ? 1 : 0),
+      breachSites:
+        i === struck
+          ? recordBreachSite(sec.breachSites ?? NO_BREACH_SITES, hit, localY, power, config)
+          : (sec.breachSites ?? NO_BREACH_SITES),
       components: Object.freeze(components),
     });
   });
 
   // Girder blow: strongest at the joints next to the hit, much stronger under the keel.
-  const underKeel = torpedo && hit.depthM >= layout.draughtM * config.underKeelDepthRatio;
+  const depthM = -localY;
+  const underKeel = torpedo && depthM >= layout.draughtM * config.underKeelDepthRatio;
   const depthFactor = torpedo
     ? underKeel
       ? config.underKeelGirderFactor
-      : 0.8 + 0.2 * clamp(hit.depthM / Math.max(0.5, layout.draughtM), 0, 1)
+      : 0.8 + 0.2 * clamp(depthM / Math.max(0.5, layout.draughtM), 0, 1)
     : 0.12;
   let collapsed = false;
   let brokenJoint = state.brokenJoint;
   let brokenAtS = state.brokenAtS;
+  let worstStrength = 0;
+  const crushed = torpedo
+    ? Math.max(
+        0,
+        baseDamage / Math.max(0.2, layout.sections[struck]!.strength) -
+          state.sections[struck]!.integrity,
+      ) * config.crushedFrameGirderFactor
+    : 0;
   const joints = state.joints.map((strength, j) => {
+    if (state.brokenJoint >= 0 && j < state.brokenJoint !== struck <= state.brokenJoint) {
+      return strength;
+    }
     const d = Math.abs(jointZ(layout, j) - hit.localZ);
     const proximity = Math.pow(clamp(1 - d / config.girderRadiusM, 0, 1), 0.7);
-    if (proximity <= 0 || strength <= 0) return strength;
+    if (strength <= 0) return strength;
+    // A hit into already crushed frames transfers load into the joints that still hold them.
+    const frameLoad = j === struck || j === struck - 1 ? crushed : 0;
     const blow =
-      (config.torpedoGirderDamage * (torpedo ? 1 : 0.1) * power * depthFactor * proximity) /
+      (config.torpedoGirderDamage * (torpedo ? 1 : 0.1) * power * depthFactor * proximity +
+        frameLoad) /
       Math.max(0.2, layout.jointStrength[j] ?? 1);
-    const next = clamp(strength - blow, 0, 1);
-    if (next <= 0 && brokenJoint < 0) {
+    const next = strength - blow;
+    if (next <= worstStrength && state.brokenJoint < 0) {
+      worstStrength = next;
       brokenJoint = j;
       brokenAtS = hit.timeS;
       collapsed = true;
     }
-    return next;
+    return Math.max(0, next);
   });
 
   let next: ShipStructureState = Object.freeze({
@@ -387,6 +466,7 @@ export function stepShipStructure(
   dtS: number,
   timeS: number,
   config: StructuralDamageConfig = DEFAULT_STRUCTURAL_DAMAGE_CONFIG,
+  deckFloodRates?: readonly number[],
 ): ShipStructureState {
   const dt = Math.max(0, dtS);
   if (dt <= 0) return state;
@@ -394,16 +474,22 @@ export function stepShipStructure(
   let active = false;
   for (let i = 0; i < secs.length; i++) {
     const s = secs[i]!;
+    if (((s.floodRate > 0 || (deckFloodRates?.[i] ?? 0) > 0) && s.flooding < 1) || s.fire > 0) {
+      active = true;
+      break;
+    }
+    const adjacent = secs[i + 1];
+    if (!adjacent || i === state.brokenJoint || s.flooding === adjacent.flooding) continue;
     if (
-      (s.floodRate > 0 && s.flooding < 1) ||
-      s.fire > 0 ||
-      (s.flooding > config.spillThreshold && s.integrity < config.bulkheadFailIntegrity)
+      Math.max(s.flooding, adjacent.flooding) > config.spillThreshold &&
+      ((s.integrity + adjacent.integrity) * 0.5 < config.bulkheadFailIntegrity ||
+        state.joints[i]! <= 0)
     ) {
       active = true;
       break;
     }
   }
-  if (!active) {
+  if (!active && state.brokenJoint < 0 && secs.some((section) => section.flooding > 0)) {
     for (let j = 0; j < state.joints.length; j++) {
       if (state.joints[j]! > 0 && state.joints[j]! < config.fatigueBelow) {
         active = true;
@@ -422,7 +508,8 @@ export function stepShipStructure(
   for (let i = 0; i < n; i++) {
     const s = secs[i]!;
     // Inflow, slowed by damage control while the section's structure still holds.
-    flooding[i] = clamp(flooding[i]! + floodRate[i]! * dt, 0, 1);
+    const inflow = Math.min(config.maxFloodRatePerS, floodRate[i]! + (deckFloodRates?.[i] ?? 0));
+    flooding[i] = clamp(flooding[i]! + inflow * dt, 0, 1);
     const open = state.brokenJoint >= 0 && (i === state.brokenJoint || i === state.brokenJoint + 1);
     if (!open) floodRate[i] = floodRate[i]! * Math.exp(-config.shoringPerS * s.integrity * dt);
     if (flooding[i]! >= 1) floodRate[i] = 0;
@@ -437,6 +524,7 @@ export function stepShipStructure(
 
   // Water spills over failed bulkheads; fire spreads to neighbours.
   for (let i = 0; i < n - 1; i++) {
+    if (i === state.brokenJoint) continue;
     const a = i;
     const b = i + 1;
     // The shared bulkhead gives way once the frames either side are wrecked on average.
@@ -482,6 +570,14 @@ export function stepShipStructure(
   });
 
   const sections = secs.map((s, i) => {
+    if (
+      flooding[i] === s.flooding &&
+      floodRate[i] === s.floodRate &&
+      fire[i] === s.fire &&
+      integrity[i] === s.integrity
+    ) {
+      return s;
+    }
     const comps =
       integrity[i] !== s.integrity
         ? s.components.map((h) =>
@@ -498,6 +594,14 @@ export function stepShipStructure(
       components: comps === s.components ? comps : Object.freeze(comps),
     });
   });
+
+  if (
+    !collapsed &&
+    sections.every((s, i) => s === secs[i]) &&
+    joints.every((j, i) => j === state.joints[i])
+  ) {
+    return state;
+  }
 
   let next: ShipStructureState = Object.freeze({
     ...state,
@@ -525,6 +629,16 @@ export function stepShipStructure(
     });
   }
   return next;
+}
+
+/** Local reserve relative to an intact section, with a negative value once flooded beyond it. */
+export function sectionBuoyancyMargin(
+  layout: HullStructureLayout,
+  section: HullSectionState,
+): number {
+  return (
+    1 - (section.flooding * layout.floodCapacityScale) / Math.max(0.05, layout.reserveBuoyancy)
+  );
 }
 
 /** Gameplay figures derived from the structure (allocation-free apart from the result). */
@@ -600,11 +714,13 @@ export function deriveStructuralMetrics(
   const capsized = Math.abs(listDeg) >= config.capsizeListDeg;
   const lossCause: StructuralLossCause = broken
     ? 'broken'
-    : buoyancyMargin <= 0
-      ? 'flooded'
-      : capsized
-        ? 'capsized'
-        : 'none';
+    : state.lossCause !== 'none'
+      ? state.lossCause
+      : buoyancyMargin <= 0
+        ? 'flooded'
+        : capsized
+          ? 'capsized'
+          : 'none';
   const mortal = lossCause !== 'none';
   const gunnery = role('gunnery');
   const asw = role('asw');

@@ -40,15 +40,19 @@ import {
   TIME_COMPRESSION_RATES,
   type SubmarineConfig,
 } from '../simulation/config.ts';
+import { hullPointY } from '../simulation/hullSinkingDynamics.ts';
 import { getLightingVisibilityProfile } from '../simulation/navalAiConfig.ts';
 import { tallySinkings } from '../simulation/ships.ts';
 import { Simulation } from '../simulation/simulation.ts';
+import { jointZ } from '../simulation/structuralDamage.ts';
 import { isTorpedoDepthExceeded } from '../simulation/torpedoes.ts';
 import type { Command, SimulationSnapshot } from '../simulation/types.ts';
+import { getVesselClassConfig } from '../simulation/vesselClasses.ts';
 import { visibilityForLightingPreset } from '../simulation/vesselPerception.ts';
 import { DebugOverlay, type DebugMode } from '../ui/debugOverlay.ts';
 import type { DestroyerSandboxPanel } from '../ui/destroyerSandboxPanel.ts';
 import type { EncounterDebugPanel } from '../ui/encounterDebugPanel.ts';
+import type { ImpactTestPanel } from '../ui/impactTestPanel.ts';
 import type { NavalAiDebugPanel } from '../ui/navalAiDebugPanel.ts';
 import { formatTorpedoDepthLimitMessage } from '../ui/format.ts';
 import { GameOverOverlay, type GameOverChoice, type GameOverStats } from '../ui/gameOverOverlay.ts';
@@ -119,6 +123,8 @@ export interface GameSessionDeps {
   readonly encounterDebug?: boolean;
   /** Development builds only: show the Naval AI debug panel & 3D rings (`?aidebug`, off by default). */
   readonly navalAiDebug?: boolean;
+  /** Development builds only: show the audiovisual naval impact test panel (`?impacttest`). */
+  readonly impactTestPanel?: boolean;
   /** Callback invoked when the dev depth-test panel applies a fresh scenario configuration. */
   readonly onScenarioOverride?: (scenario: Scenario) => void;
   /** Called only when torpedo controls cross the operational depth lock threshold (for TouchHelm). */
@@ -162,6 +168,7 @@ export class GameSession implements Disposable {
   #destroyerPanel: DestroyerSandboxPanel | null = null;
   #encounterPanel: EncounterDebugPanel | null = null;
   #navalAiDebugPanel: NavalAiDebugPanel | null = null;
+  #impactTestPanel: ImpactTestPanel | null = null;
   #perceptionViz: PerceptionDebugVisualizer | null = null;
   #disposed = false;
   #implosionActive = false;
@@ -382,7 +389,7 @@ export class GameSession implements Disposable {
         if (this.#disposed) return;
         const viz = this.#bag.use(new PerceptionDebugVisualizer(this.#renderer.scene, true));
         this.#perceptionViz = viz;
-        viz.update(this.#current.ships);
+        viz.update(this.#current.ships, this.#current.submarine, this.#current.artillery);
         const panel = this.#bag.use(
           new DestroyerSandboxPanel(
             this.#deps.uiRoot,
@@ -391,6 +398,27 @@ export class GameSession implements Disposable {
               getShipPhase: (shipId) => this.#renderer.shipPhase(shipId),
               toggleFreeRoam: () =>
                 this.selectStation(this.#station === 'external' ? 'command' : 'external'),
+              inspectSection: (shipId, localZ, underwater) => {
+                const ship = this.#current.ships.find((s) => s.id === shipId);
+                if (!ship) return;
+                const layout = getVesselClassConfig(ship.shipClass).structure;
+                const motion = ship.hullMotion;
+                const body =
+                  layout && motion?.fore && localZ >= jointZ(layout, motion.brokenJoint)
+                    ? motion.fore
+                    : motion?.aft;
+                if (
+                  !this.#renderer.navalSandbox.inspect(underwater ? 'underClose' : 'closeup', {
+                    shipId,
+                    forwardM: localZ + (body?.zShift ?? 0),
+                    heightM: body ? hullPointY(body, 0, 0, localZ) : 0,
+                  })
+                )
+                  return;
+                this.#helm.reset();
+                this.#station = 'external';
+                this.#deps.onInputContextChange?.('freeRoam');
+              },
               resetScenario: () => this.#deps.onRestartRequested(),
               ...(this.#deps.onScenarioOverride
                 ? { loadScenario: this.#deps.onScenarioOverride }
@@ -435,6 +463,38 @@ export class GameSession implements Disposable {
         );
         this.#navalAiDebugPanel = panel;
         panel.update(this.#current, 1);
+      });
+    }
+
+    if (import.meta.env.DEV && deps.impactTestPanel) {
+      void import('../ui/impactTestPanel.ts').then(({ ImpactTestPanel }) => {
+        if (this.#disposed) return;
+        const panel = this.#bag.use(
+          new ImpactTestPanel(
+            this.#deps.uiRoot,
+            {
+              trigger: (kind) => this.#renderer.triggerImpactTest(kind),
+              clear: () => this.#renderer.clearImpactTests(),
+              inspect: (view) => {
+                if (this.#renderer.inspectImpactView(view)) {
+                  this.#helm.reset();
+                  this.#station = 'external';
+                  this.#deps.onInputContextChange?.('freeRoam');
+                } else if (view === 'orbit') {
+                  this.#station = 'command';
+                  this.#deps.onInputContextChange?.('command');
+                }
+              },
+              quality: () => this.quality,
+              setQuality: (quality) => this.setQuality(quality),
+              perspective: () => this.#listeningPerspective(),
+              diagnostics: () => this.#renderer.impactDiagnostics,
+              audioStatus: () => this.#deps.audio?.impactAudioStatus() ?? [],
+            },
+            () => this.#deps.focusTarget?.focus({ preventScroll: true }),
+          ),
+        );
+        this.#impactTestPanel = panel;
       });
     }
 
@@ -736,12 +796,17 @@ export class GameSession implements Disposable {
         a.bubblesZ,
       );
     }
-    this.#perceptionViz?.update(this.#current.ships);
+    this.#perceptionViz?.update(
+      this.#current.ships,
+      this.#current.submarine,
+      this.#current.artillery,
+    );
     this.#sandboxPanel?.update(frameDtS);
     this.#oceanTestPanel?.update(frameDtS);
     this.#destroyerPanel?.update(this.#current, frameDtS);
     this.#encounterPanel?.update(this.#current, frameDtS);
     this.#navalAiDebugPanel?.update(this.#current, frameDtS);
+    this.#impactTestPanel?.update(frameDtS);
     this.#updateHud(frameDtS);
     this.#debug.update(
       frameDtS,

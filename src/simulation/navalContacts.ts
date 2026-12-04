@@ -450,7 +450,7 @@ function fuseObservationsIntoContact(
   confidence = clamp(confidence, 0, 1);
 
   // Smooth uncertainty convergence toward best current sensor fix.
-  const targetUnc = clamp(bestObs.uncertaintyRadiusM, 12, config.maxUncertaintyM);
+  const targetUnc = clamp(bestObs.uncertaintyRadiusM, 4, config.maxUncertaintyM);
   const uncertaintyRadiusM =
     prev.uncertaintyRadiusM > 0
       ? prev.uncertaintyRadiusM + (targetUnc - prev.uncertaintyRadiusM) * clamp(evalDtS * 1.4, 0, 1)

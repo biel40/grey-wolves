@@ -1,63 +1,66 @@
 # Naval structural damage, sinking and breakup
 
-Ships whose class declares a `structure` layout (`src/simulation/vesselClasses.ts`; today the
-G-class destroyer, `G_CLASS_DESTROYER_STRUCTURE`) take damage section by section instead of a
-single hit counter. Other classes keep the global `integrity` path. Balance:
-`DEFAULT_STRUCTURAL_DAMAGE_CONFIG` in `src/simulation/config.ts`; presentation tuning:
-`HULL_DYNAMICS_TUNING` and `NAVAL_FX_CONFIG.funnel`.
+The G-class destroyer has six watertight compartments from stern to bow, including separate
+engine and boiler rooms amidships. Vessel classes opt in through a `structure` layout. Balance
+lives in `DEFAULT_STRUCTURAL_DAMAGE_CONFIG` and `HULL_DYNAMICS_TUNING` in
+[`src/simulation/config.ts`](../src/simulation/config.ts).
 
-## Simulation (pure TypeScript)
+## What stalled the original wreck
 
-- `structuralDamage.ts`: watertight sections stern → bow with integrity, flooding (rate, side),
-  fire, visual damage, breaches and component health, tied by girder joints.
-  `applyStructuralHit` resolves a torpedo or shell at its ship-local point: it wrecks the struck
-  section, shares damage with neighbours, weakens nearby joints (far more under the keel), opens a
-  breach and may start a fire. `stepShipStructure` floods, spills over failed bulkheads, burns,
-  fatigues weakened joints under uneven flooding and may break the hull in two.
-- `deriveStructuralMetrics`: buoyancy margin, trim, list, propulsion (steam × drive chains),
-  steering, gunnery, ASW, command, `immobilized`, `withdrawing`, `mortal` and the cause of loss
-  (`flooded`, `broken`, `capsized`). Outcomes per hit: `STRUCTURAL_OUTCOMES`.
-- `shipStructure.ts` projects the structure onto `NavalShipState`: integrity never rises, a mortal
-  hull becomes `heavilyDamaged` with `founderS` scaled by its cause of loss, list/sinkage/trim come
-  from the water aboard, and navigation limits shrink with propulsion and steering
-  (`damagedClassConfig`).
-- Gameplay consequences: immobilized → `DISABLED`; heavy damage → withdrawal
-  (`RETURNING_TO_PATROL`, reason `damageWithdraw`, see [naval AI](NAVAL_AI.md)); destroyed gun
-  mounts and depth-charge racks stop firing (`structuralWeaponLost`).
+The foundering countdown set the destroyer to `sunk` and stopped the structural updates,
+including flooding. Its view continued to animate with the last flooding snapshot, a
+countdown-derived pull and an independent 70 m depth cutoff. Wreck retention also started
+on the countdown, before either half had to finish descending. Near the stern tip, the damage
+radius could miss most of the adjacent girder. Two full hits could crush and flood the same
+compartment while leaving that girder intact.
+
+## Simulation and lifecycle
+
+- Each compartment tracks integrity, flooding, buoyancy reserve, fire, breach sites and
+  component health. Hit location drives damage spread, equipment loss and the girder load.
+  Accumulated destruction transfers load to the adjacent joint. Bulkhead failure and water
+  entering the open cut or exposed deck edges can flood neighbouring rooms within each body.
+  Propulsion and steering degrade as machinery is damaged or flooded.
+- `hullSinkingDynamics.ts` advances the connected hull or its two separate bodies on fixed
+  simulation ticks. The bodies start separation at the same pose. Each then develops its
+  own trim, list, drift and vertical speed from the water aboard. Excess water weight drives
+  descent against drag. The shared bathymetry supplies the support points for seabed settling.
+- The torpedo and ballistic shell sweeps test the current body poses and report hits in the
+  original hull's model coordinates. A destroyer can take more hits as it founders. Once all
+  exposed parts are submerged it counts as `sunk`. Its compartments and poses continue to
+  update until both bodies settle on the seabed. The normal retention window starts then.
+- A damaged hull with sufficient reserve can stay afloat. Classes without a structural layout
+  continue to use their existing damage and foundering rules.
 
 ## Presentation
 
-- `HullSinkingDynamics` (`src/rendering/naval/hullSinkingDynamics.ts`, Babylon-free) drives one
-  hull body, or two after a girder failure, from the flooding of the sections each contains:
-  settling and trim/list while afloat, loss of buoyancy and a plunge by the heavy end (bow, stern,
-  near level or capsize), and for a broken hull two halves that hinge, drift apart and sink at
-  their own rate and angle. Wrecks freeze and hide below `restDepthM`. A side detonation kicks
-  the bodies (heave, roll, pitch).
-- `DestroyerShip` parents everything to two body nodes. On a break it swaps the whole-hull LODs
-  for halves clipped once along a ragged cut (`hullFracture.ts`, cached per joint by
-  `buildDestroyerBreakup`), each closed by a charred recessed bulkhead, broken frames and decks and
-  torn plating; fittings forward of the cut move to the fore body. Break FX: snap/crack bursts,
-  boiler steam in the machinery spaces, splash and fragments.
-- Fires and smoke come from each damaged section (riding its body); bubbles and foam follow the
-  actual descent and fade once everything is under. Wrecked gun mounts stay slewed and drooping.
-  A torpedo hit is followed by tearing-steel (and boiler-steam) cues.
-- Funnel smoke: each funnel mouth (`DESTROYER_FUNNELS`) is an emitter on the ship emitter
-  (`setFunnels`). Puffs spawn just above the open mouth in world space, rise, drift with the wind
-  and keep only part of the ship's velocity, so the column trails behind instead of being dragged.
-  Exhaust scales with speed and surviving propulsion; soot with the funnel section's fire and
-  damage. Drowned boilers, submerged mouths or a sunk ship stop it.
-- Classes without a layout, sandbox previews and forced sinking variants keep `SinkingController`.
+- The renderer interpolates the fixed-tick body poses. Wave rocking fades for each body as it
+  submerges. Hull fittings, damage and emitters ride the body they belong to.
+- Breaches remove actual triangles from hull and deck LODs. Torn plating curves into the holes
+  and uses a dark damage material. Structural failure clips each LOD at a common jagged seam
+  and adds exposed deck edges, frames and recessed interior faces. Fittings can warp or drop
+  away. Rigging crossing the fracture is cut and attached to its own half.
+- Intact meshes and common fracture geometry are reused. The view rebuilds the affected geometry
+  on structural changes and reuses pooled debris and particles. Damage, deck fire, funnel
+  exhaust, steam, bubbles and foam remain local to the relevant compartments or body.
 
-## Dev sandbox (`?destroyer`)
+## Reproduce in the dev sandbox
 
-Section selector and intensity; torpedo or under-keel hit at the section, flood, ignite, collapse
-the joint forward of it, reset (repair) the destroyer, and toggle funnel emitter markers. The
-overlay lists every section (integrity, flooding, fire, breaches, lost components), each joint's
-girder strength, systems, trim/list and outcomes.
+Open `?destroyer`, select `stern` and apply `Torpedo @ Section` twice at intensity `1`. The
+first hit opens a breach. The second fails joint 0. `Surface View` and `Underwater View` place
+Free Roam next to the selected compartment. The overlay shows compartment integrity, flooding
+and buoyancy, girder state, and each body's depth, trim and seabed status. Reset the destroyer to
+repeat the run.
 
-## Extending to other classes
+A fixed-tick reproduction with two stern-tip hits one second apart at a flat 120 m seabed cleared
+the waterline in about 53 simulated seconds and finished settling in about 78 simulated seconds.
+The tests also cover one hit, separated hits, later projectile hits, a shallow seabed, 15/60/144
+FPS scheduling, repeated scene-resource disposal and the merchant foundering path.
 
-Add a `structure` layout to the class (sections, components with roles, joint strengths, reserve
-buoyancy) and give its view the same two-body setup plus a `HullSectionProfile` for fracture
-faces. Tests: `unit/structuralDamage`, `unit/hullSinkingDynamics`, `unit/hullFracture`,
-`integration/destroyerDamage`.
+## Limits
+
+Each ship supports one complete fracture and at most two main physical bodies. The model uses
+compartment-level water transfer, a simplified collision envelope and sampled seabed support.
+The merchant keeps its own breakup controller. Extending sectional damage to another class
+requires a compartment layout, configured collision dimensions and a view that can expose its
+fracture geometry. Real-device frame cost and browser heap/GPU memory still need profiling.

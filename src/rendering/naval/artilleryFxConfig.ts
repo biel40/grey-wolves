@@ -8,33 +8,34 @@ export const ARTILLERY_FX_CONFIG = Object.freeze({
   recoilKickS: 0.06,
   recoilReturnS: 0.75,
   /** Muzzle flash: life, flame jet length/width and core billboard size, m. */
-  flashLifeS: 0.16,
-  flashLengthM: 7.5,
-  flashWidthM: 2.8,
-  flashCoreM: 4.2,
+  flashLifeS: 0.18,
+  flashLengthM: 8.4,
+  flashWidthM: 3.1,
+  flashCoreM: 4.6,
   /** Shared flash light (always enabled so lit materials never recompile mid-battle). */
-  lightIntensity: 7,
-  lightRangeM: 80,
+  lightIntensity: 8.5,
+  lightRangeM: 95,
   /** Smoke puffs per shot at full quality; life range, s; start/end size, m. */
-  smokePerShot: 26,
-  smokeLifeS: [4.5, 8] as readonly [number, number],
-  smokeSizeM: [2.6, 11] as readonly [number, number],
+  smokePerShot: 30,
+  smokeLifeS: [4.5, 8.5] as readonly [number, number],
+  smokeSizeM: [2.6, 11.5] as readonly [number, number],
   /** Shell streak (glowing driving band and wake); visibility by day vs night. */
-  tracerLengthM: 7,
-  tracerWidthM: 0.5,
-  tracerDayVisibility: 0.42,
+  tracerLengthM: 7.5,
+  tracerWidthM: 0.55,
+  tracerDayVisibility: 0.48,
   tracerNightVisibility: 1,
-  /** Water column per shell splash: particle count, vertical launch speed range, m/s. */
-  columnParticles: 70,
-  columnSpeedMps: [10, 19] as readonly [number, number],
-  columnSpreadMps: 2.2,
-  /** Hull hit on the submarine: sparks, smoke puffs and splash size. */
-  hitSparks: 46,
-  hitSmoke: 18,
+  /** Water column per shell splash: particle count, vertical launch speed range (m/s) & organic size variation. */
+  columnParticles: 78,
+  columnSpeedMps: [10, 21] as readonly [number, number],
+  columnSpreadMps: 2.4,
+  columnScaleRange: [0.76, 1.38] as readonly [number, number],
+  /** Hull hit on the submarine: sparks, smoke puffs and explosion scale. */
+  hitSparks: 64,
+  hitSmoke: 26,
   /** Camera shake at the listener from a hull hit / nearby shell, falls off with distance. */
-  hitShock: 0.55,
-  nearShock: 0.22,
-  shockFalloffM: 70,
+  hitShock: 0.72,
+  nearShock: 0.3,
+  shockFalloffM: 85,
   /** Pool sizes. */
   maxFlashes: 6,
   maxTracers: 32,

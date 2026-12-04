@@ -4,7 +4,11 @@ import {
   buildDestroyerBreakup,
   buildDestroyerModel,
 } from '../../src/rendering/ships/destroyerGeometry.ts';
-import { raggedCutZ, splitMeshAtCut } from '../../src/rendering/ships/hullFracture.ts';
+import {
+  cutMeshOpening,
+  raggedCutZ,
+  splitMeshAtCut,
+} from '../../src/rendering/ships/hullFracture.ts';
 import { MeshBuilder, loft, vec3, type MeshData } from '../../src/rendering/uboat/meshBuilder.ts';
 import { G_CLASS_DESTROYER_STRUCTURE } from '../../src/simulation/vesselClasses.ts';
 import { jointZ } from '../../src/simulation/structuralDamage.ts';
@@ -52,6 +56,61 @@ function zRange(d: MeshData): [number, number] {
 }
 
 describe('hull fracture split', () => {
+  it('cuts a shared triangle edge at the same point on both sides of the fracture', () => {
+    const b = new MeshBuilder();
+    b.vertex(0, -2, -3);
+    b.vertex(0, 3, -3);
+    b.vertex(0, 3, 3);
+    b.vertex(0, -2, 3);
+    b.quad(0, 1, 2, 3);
+    const { aft, fore } = splitMeshAtCut(b.toMeshData(), 0, 1.4, 3);
+    const crossings = (d: MeshData) => {
+      const points = [];
+      for (let i = 0; i < d.positions.length; i += 3) {
+        const y = d.positions[i + 1]!;
+        const z = d.positions[i + 2]!;
+        if (Math.abs(z) < 2 && Math.abs(y - (0.5 + z * (5 / 6))) < 1e-5) {
+          points.push(y.toFixed(5) + ',' + z.toFixed(5));
+        }
+      }
+      return [...new Set(points)];
+    };
+    expect(crossings(aft!)).toHaveLength(1);
+    expect(crossings(aft!)).toEqual(crossings(fore!));
+  });
+
+  it('opens the struck plate, keeps the opposite plate and produces inward torn edges', () => {
+    const b = new MeshBuilder();
+    for (const x of [-4, 4]) {
+      const v = b.vertex(x, -4, -7);
+      b.vertex(x, 4, -7);
+      b.vertex(x, 4, 7);
+      b.vertex(x, -4, 7);
+      b.quad(v, v + 1, v + 2, v + 3);
+    }
+    const shell = b.toMeshData();
+    const damage = cutMeshOpening(shell, {
+      axis: 'x',
+      side: 1,
+      transverseM: 0,
+      zM: 0,
+      transverseRadiusM: 1.7,
+      longitudinalRadiusM: 3.2,
+      depthM: 1.1,
+      seed: 3,
+    });
+    expect(area(damage.shell!)).toBeLessThan(area(shell) - 8);
+    expect(area(damage.shell!)).toBeGreaterThan(area(shell) - 24);
+    expect(damage.torn!.indices.length).toBeGreaterThan(24);
+    for (let i = 0; i < damage.torn!.positions.length; i += 3) {
+      expect(damage.torn!.positions[i]).toBeGreaterThanOrEqual(2.8);
+      expect(damage.torn!.positions[i]).toBeLessThanOrEqual(4);
+    }
+    expect(
+      Array.from(damage.shell!.positions).filter((x, i) => i % 3 === 0 && x === -4),
+    ).toHaveLength(4);
+  });
+
   it('clips a hull into two halves along a ragged cut, conserving surface area', () => {
     const mesh = tube();
     const { aft, fore } = splitMeshAtCut(mesh, 2, 1.2, 3);

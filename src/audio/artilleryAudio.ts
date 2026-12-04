@@ -181,21 +181,28 @@ export const ARTILLERY_AUDIO_LAYERS: Readonly<
     }),
   ]),
 
-  /** HE shell strike on steel hull plating / waterline. */
+  /** HE shell strike on steel hull plating / waterline (unmistakably distinct from water splashes). */
   shellHit: Object.freeze([
     Object.freeze<ArtilleryAudioLayer>({
       bank: 'impact',
       clip: 'explosionMetal',
-      gain: 1.05,
-      rate: [1.05, 1.22],
-      cutoffHz: 6400,
+      gain: 1.18,
+      rate: [1.02, 1.18],
+      cutoffHz: 6800,
     }),
     Object.freeze<ArtilleryAudioLayer>({
       bank: 'impact',
       clip: 'explosion',
-      gain: 0.78,
-      rate: [1.28, 1.48],
-      cutoffHz: 12_000,
+      gain: 0.94,
+      rate: [1.22, 1.42],
+      cutoffHz: 12_500,
+    }),
+    Object.freeze<ArtilleryAudioLayer>({
+      bank: 'impact',
+      clip: 'explosionRumble',
+      gain: 0.62,
+      rate: [0.92, 1.08],
+      cutoffHz: 1100,
     }),
   ]),
 

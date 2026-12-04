@@ -317,6 +317,7 @@ export function stepTorpedoes(
           timeS,
           bestHit.localZ,
           depthM,
+          bestHit.localY,
         );
         if (currentShips === ships) currentShips = [...ships];
         (currentShips as NavalShipState[])[bestShipIndex] = updatedShip;

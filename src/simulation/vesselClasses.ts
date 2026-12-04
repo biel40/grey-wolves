@@ -266,6 +266,13 @@ export const G_CLASS_DESTROYER_STRUCTURE: HullStructureLayout = Object.freeze({
     }),
   ]),
   jointStrength: Object.freeze([1.15, 1, 0.92, 1, 1.15]),
+  topside: Object.freeze([
+    Object.freeze({ z: -26.4, y: 19.2 }),
+    Object.freeze({ z: -9.5, y: 14.3 }),
+    Object.freeze({ z: 7.5, y: 15.6 }),
+    Object.freeze({ z: 14.2, y: 22.8 }),
+    Object.freeze({ z: 23, y: 12.15 }),
+  ]),
   floodCapacityScale: 1.6,
   reserveBuoyancy: 0.6,
   draughtM: 3.8,

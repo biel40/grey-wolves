@@ -2,12 +2,12 @@ import { createRng } from '../proceduralTextures.ts';
 import { MeshBuilder, cap, vec3, type MeshData, type Vec3 } from '../uboat/meshBuilder.ts';
 
 /**
- * Hull fracture geometry (pure TypeScript, Babylon-free; reusable by any ship class).
+ * Hull fracture and breach geometry (pure TypeScript, Babylon-free; reusable by any ship class).
  *
  * A broken hull is split once, when the structural model decides the girder failed, by clipping
- * the class's prepared LOD meshes against a ragged cut surface around the failed joint: every
- * triangle crossing the cut is clipped against its own jittered plane, so the separation follows
- * an irregular tear instead of a straight cut. Each half then gets a fracture face: a recessed,
+ * the class's prepared LOD meshes against a ragged cut surface around the failed joint.
+ * The cut is sampled at vertices so neighbouring triangles share the same intersections.
+ * Each half then gets a fracture face: a recessed,
  * charred interior bulkhead (no hollow hull), broken frames and decks, and torn plating petals
  * peeled outward around the rim.
  */
@@ -22,7 +22,7 @@ export interface HullSectionProfile {
 /** Floats per vertex while clipping: position 3, normal 3, uv 2, colour 4. */
 const STRIDE = 12;
 
-/** Ragged cut position for a triangle centred at (x, y) on a break at `breakZ`. */
+/** Ragged cut position at (x, y) on a break at `breakZ`. */
 export function raggedCutZ(
   breakZ: number,
   x: number,
@@ -93,21 +93,24 @@ export function splitMeshAtCut(
   const fore = new Sink();
   const tri = Array.from({ length: STRIDE * 3 }, () => 0);
   const poly = Array.from({ length: STRIDE * 4 }, () => 0);
+  const distances = new Float64Array(3);
   const remapAft = new Int32Array(data.positions.length / 3).fill(-1);
   const remapFore = new Int32Array(data.positions.length / 3).fill(-1);
+  const p = data.positions;
+  const field = new Float64Array(p.length / 3);
+  for (let i = 0; i < field.length; i++) {
+    field[i] = p[i * 3 + 2]! - raggedCutZ(breakZ, p[i * 3]!, p[i * 3 + 1]!, amplitudeM, seed);
+  }
   const idx = data.indices;
   for (let t = 0; t < idx.length; t += 3) {
     const ia = idx[t]!;
     const ib = idx[t + 1]!;
     const ic = idx[t + 2]!;
-    const p = data.positions;
-    const za = p[ia * 3 + 2]!;
-    const zb = p[ib * 3 + 2]!;
-    const zc = p[ic * 3 + 2]!;
-    const cx = (p[ia * 3]! + p[ib * 3]! + p[ic * 3]!) / 3;
-    const cy = (p[ia * 3 + 1]! + p[ib * 3 + 1]! + p[ic * 3 + 1]!) / 3;
-    const cut = raggedCutZ(breakZ, cx, cy, amplitudeM, seed);
-    const below = (za < cut ? 1 : 0) + (zb < cut ? 1 : 0) + (zc < cut ? 1 : 0);
+    distances[0] = field[ia]!;
+    distances[1] = field[ib]!;
+    distances[2] = field[ic]!;
+    const below =
+      (distances[0]! <= 0 ? 1 : 0) + (distances[1]! <= 0 ? 1 : 0) + (distances[2]! <= 0 ? 1 : 0);
     if (below === 3 || below === 0) {
       const sink = below === 3 ? aft : fore;
       const remap = below === 3 ? remapAft : remapFore;
@@ -125,44 +128,196 @@ export function splitMeshAtCut(
     gather(data, ia, tri, 0);
     gather(data, ib, tri, STRIDE);
     gather(data, ic, tri, STRIDE * 2);
-    clipInto(tri, cut, true, poly, aft);
-    clipInto(tri, cut, false, poly, fore);
+    fanPolygon(poly, clipPolygon(tri, 3, distances, true, poly), aft);
+    fanPolygon(poly, clipPolygon(tri, 3, distances, false, poly), fore);
   }
   return { aft: aft.toMeshData(), fore: fore.toMeshData() };
 }
 
-/** Clips one triangle against z < cut (`keepBelow`) or z >= cut and fans it into `sink`. */
-function clipInto(
-  tri: number[],
-  cut: number,
+/** Keeps one side of a plane from a polygon with interpolated vertex attributes. */
+function clipPolygon(
+  src: number[],
+  count: number,
+  distances: Float64Array,
   keepBelow: boolean,
-  poly: number[],
-  sink: Sink,
-): void {
+  out: number[],
+): number {
   let n = 0;
-  for (let k = 0; k < 3; k++) {
+  for (let k = 0; k < count; k++) {
+    const next = (k + 1) % count;
     const a = k * STRIDE;
-    const b = ((k + 1) % 3) * STRIDE;
-    const za = tri[a + 2]!;
-    const zb = tri[b + 2]!;
-    const inA = keepBelow ? za < cut : za >= cut;
-    const inB = keepBelow ? zb < cut : zb >= cut;
+    const b = next * STRIDE;
+    const da = distances[k]!;
+    const db = distances[next]!;
+    const inA = keepBelow ? da <= 0 : da > 0;
+    const inB = keepBelow ? db <= 0 : db > 0;
     if (inA) {
-      for (let q = 0; q < STRIDE; q++) poly[n * STRIDE + q] = tri[a + q]!;
+      for (let q = 0; q < STRIDE; q++) out[n * STRIDE + q] = src[a + q]!;
       n++;
     }
     if (inA !== inB) {
-      const s = (cut - za) / (zb - za);
+      const s = da / (da - db);
       for (let q = 0; q < STRIDE; q++) {
-        poly[n * STRIDE + q] = tri[a + q]! + (tri[b + q]! - tri[a + q]!) * s;
+        out[n * STRIDE + q] = src[a + q]! + (src[b + q]! - src[a + q]!) * s;
       }
       n++;
     }
   }
+  return n;
+}
+
+function fanPolygon(poly: number[], n: number, sink: Sink): void {
   if (n < 3) return;
   const base = sink.v.length / STRIDE;
   for (let k = 0; k < n; k++) sink.push(poly, k * STRIDE);
   for (let k = 1; k < n - 1; k++) sink.idx.push(base, base + k, base + k + 1);
+}
+
+export interface MeshOpening {
+  /** Cut a side shell along X or the deck along Y. */
+  readonly axis: 'x' | 'y';
+  readonly side: 1 | -1;
+  /** Centre in the remaining transverse axis (Y for side shell, X for deck). */
+  readonly transverseM: number;
+  readonly zM: number;
+  readonly transverseRadiusM: number;
+  readonly longitudinalRadiusM: number;
+  readonly depthM: number;
+  readonly seed: number;
+}
+
+type OpeningPlane = readonly [u: number, v: number, distance: number];
+
+function openingDistance(
+  vertices: ArrayLike<number>,
+  offset: number,
+  transverseAxis: number,
+  plane: OpeningPlane,
+  opening: MeshOpening,
+): number {
+  return (
+    ((vertices[offset + transverseAxis]! - opening.transverseM) * plane[0]) /
+      opening.transverseRadiusM +
+    ((vertices[offset + 2]! - opening.zM) * plane[1]) / opening.longitudinalRadiusM -
+    plane[2]
+  );
+}
+
+/**
+ * Subtracts a projected convex aperture from an existing shell or deck. This clips only
+ * the affected surface triangles, with no solid boolean operation or interior mesh dependency.
+ * Torn steel uses the actual cut edges of this LOD, so it remains flush as the LOD changes.
+ */
+export function cutMeshOpening(
+  data: MeshData,
+  opening: MeshOpening,
+): { shell: MeshData | null; torn: MeshData | null } {
+  const rng = createRng(opening.seed);
+  const planes: OpeningPlane[] = Array.from({ length: 8 }, (_, i) => {
+    const angle = ((i + 0.4) * Math.PI) / 4;
+    return [Math.cos(angle), Math.sin(angle), 0.76 + 0.28 * rng()];
+  });
+  const shell = new Sink();
+  const torn = new MeshBuilder();
+  const normalAxis = opening.axis === 'x' ? 0 : 1;
+  const transverseAxis = 1 - normalAxis;
+  const orig = new Int32Array(data.positions.length / 3).fill(-1);
+  const edgeWork = new Float64Array(planes.length * 2 + 5);
+  const triangle: number[] = [];
+  const outsides: { vertices: number[]; count: number }[] = planes.map(() => ({
+    vertices: [],
+    count: 0,
+  }));
+  let inside: number[] = [];
+  let scratch: number[] = [];
+  let modified = false;
+  for (let i = 0; i < data.indices.length; i += 3) {
+    const a = data.indices[i]!;
+    const b = data.indices[i + 1]!;
+    const c = data.indices[i + 2]!;
+    const p = data.positions;
+    // Clip only the struck face of the shell. Deck triangles all face above water.
+    const side =
+      (p[a * 3 + normalAxis]! + p[b * 3 + normalAxis]! + p[c * 3 + normalAxis]!) * opening.side > 0;
+    const minZ = Math.min(p[a * 3 + 2]!, p[b * 3 + 2]!, p[c * 3 + 2]!);
+    const maxZ = Math.max(p[a * 3 + 2]!, p[b * 3 + 2]!, p[c * 3 + 2]!);
+    const radius = opening.longitudinalRadiusM * 1.2;
+    let remaining = 0;
+    if (
+      side &&
+      minZ <= opening.zM + radius &&
+      maxZ >= opening.zM - radius &&
+      planes.every(
+        (plane) =>
+          openingDistance(p, a * 3, transverseAxis, plane, opening) <= 0 ||
+          openingDistance(p, b * 3, transverseAxis, plane, opening) <= 0 ||
+          openingDistance(p, c * 3, transverseAxis, plane, opening) <= 0,
+      )
+    ) {
+      gather(data, a, triangle, 0);
+      gather(data, b, triangle, STRIDE);
+      gather(data, c, triangle, STRIDE * 2);
+      for (let j = 0; j < triangle.length; j++) inside[j] = triangle[j]!;
+      remaining = 3;
+      for (let j = 0; j < planes.length && remaining >= 3; j++) {
+        const plane = planes[j]!;
+        for (let k = 0; k < remaining; k++) {
+          edgeWork[k] = openingDistance(inside, k * STRIDE, transverseAxis, plane, opening);
+        }
+        const outside = outsides[j]!;
+        outside.count = clipPolygon(inside, remaining, edgeWork, false, outside.vertices);
+        remaining = clipPolygon(inside, remaining, edgeWork, true, scratch);
+        const swap = inside;
+        inside = scratch;
+        scratch = swap;
+      }
+    }
+
+    if (remaining < 3) {
+      for (let j = 0; j < 3; j++) {
+        const index = data.indices[i + j]!;
+        if (orig[index] === -1) {
+          gather(data, index, triangle, 0);
+          orig[index] = shell.push(triangle, 0);
+        }
+        shell.idx.push(orig[index]!);
+      }
+      continue;
+    }
+
+    modified = true;
+    for (const outside of outsides) fanPolygon(outside.vertices, outside.count, shell);
+    for (let j = 0; j < remaining; j++) {
+      const start = j * STRIDE;
+      const end = ((j + 1) % remaining) * STRIDE;
+      // Only contour edges receive torn metal. Interior tessellation edges remain open.
+      if (
+        !planes.some(
+          (plane) =>
+            Math.abs(openingDistance(inside, start, transverseAxis, plane, opening)) < 1e-6 &&
+            Math.abs(openingDistance(inside, end, transverseAxis, plane, opening)) < 1e-6,
+        )
+      )
+        continue;
+      const u = vec3(inside[start]!, inside[start + 1]!, inside[start + 2]!);
+      const v = vec3(inside[end]!, inside[end + 1]!, inside[end + 2]!);
+      if (Math.hypot(u.x - v.x, u.y - v.y, u.z - v.z) < 0.02) continue;
+      const folded = (p: Vec3): Vec3 => {
+        const inset = opening.side * opening.depthM * (0.25 + 0.75 * rng());
+        const reach = 0.14 + 0.35 * rng();
+        return vec3(
+          opening.axis === 'x' ? p.x - inset : p.x + (opening.transverseM - p.x) * reach,
+          opening.axis === 'y' ? p.y - inset : p.y + (opening.transverseM - p.y) * reach,
+          p.z + (opening.zM - p.z) * reach,
+        );
+      };
+      twoSidedQuad(torn, [u, v, folded(v), folded(u)], 0.76);
+    }
+  }
+
+  if (!modified) return { shell: data, torn: null };
+  torn.computeNormals();
+  return { shell: shell.toMeshData(), torn: torn.triangleCount > 0 ? torn.toMeshData() : null };
 }
 
 /** Quad visible from both sides (separate vertices per face so normals stay valid). */

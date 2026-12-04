@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_SUBMARINE_CONFIG as CFG } from '../../src/simulation/config.ts';
 import {
   applyShipHit,
+  createGClassDestroyer,
   createMerchantShip,
   testSegmentShipCollision,
 } from '../../src/simulation/ships.ts';
@@ -10,9 +11,11 @@ import { createDiveDynamics } from '../../src/simulation/diving.ts';
 import {
   canLaunchSternTorpedo,
   canLaunchTorpedo,
+  createLaunchedTorpedo,
   isTorpedoDepthExceeded,
+  stepTorpedoes,
 } from '../../src/simulation/torpedoes.ts';
-import type { SubmarineState } from '../../src/simulation/types.ts';
+import type { NavalShipState, SubmarineState } from '../../src/simulation/types.ts';
 
 const DT = 1 / 30;
 
@@ -36,6 +39,73 @@ function baseSub(overrides: Partial<SubmarineState> = {}): SubmarineState {
     ...overrides,
   };
 }
+
+describe('torpedo hits against a sectional hull', () => {
+  it('records two armed torpedoes from the normal launch path at the stern and breaks its girder', () => {
+    const dd = createGClassDestroyer({ positionM: { x: 200, z: 0 }, speedMps: 0 });
+    const sim = new Simulation(
+      baseSub({
+        positionM: { x: 0, z: -43 },
+        torpedoDoorState: 'OPEN',
+        torpedoDoorProgress: 1,
+      }),
+      CFG,
+      [dd],
+      { perception: { enabled: false } },
+    );
+    sim.step(DT, [{ type: 'launchTorpedo' }]);
+    for (let i = 0; i < 120; i++) sim.step(DT);
+    sim.step(DT, [{ type: 'launchTorpedo' }]);
+    let afterOne: NavalShipState['structure'];
+    for (let i = 0; i < 30 * 120 && sim.snapshot.ships[0]?.structure?.brokenJoint === -1; i++) {
+      sim.step(DT);
+      const current = sim.snapshot.ships[0]!;
+      if (current.hitCount === 1) afterOne = current.structure;
+    }
+
+    expect(afterOne?.lastHitSection).toBe(0);
+    expect(afterOne?.brokenJoint).toBe(-1);
+    const struck = sim.snapshot.ships[0]!;
+    expect(struck.hitCount).toBe(2);
+    expect(sim.snapshot.impacts.map((impact) => impact.powerFraction)).toEqual([1, 1]);
+    expect(struck.structure?.lastHitSection).toBe(0);
+    expect(struck.structure?.sections[0]?.breaches).toBe(2);
+    expect(struck.structure?.brokenJoint).toBe(0);
+  });
+
+  it('hits a descending fragment at its new depth and lets a torpedo through the vacant waterline', () => {
+    const dd = createGClassDestroyer({ positionM: { x: 200, z: 0 }, speedMps: 0 });
+    const sim = new Simulation(baseSub(), CFG, [dd]);
+    sim.step(DT, [{ type: 'debugStructureVessel', shipId: dd.id, action: 'collapse', index: 0 }]);
+    for (let i = 0; i < 30 * 40 && (sim.snapshot.ships[0]?.hullMotion?.aft.sinkM ?? 0) < 12; i++) {
+      sim.step(DT);
+    }
+
+    const struck = sim.snapshot.ships[0]!;
+    const aft = struck.hullMotion!.aft;
+    expect(struck.damageState).toBe('heavilyDamaged');
+    expect(aft.sinkM).toBeGreaterThanOrEqual(12);
+    const aftPivot = aft.pivotZ + aft.zShift;
+    expect(testSegmentShipCollision(185, aftPivot, 215, aftPivot, 3.2, 0.27, struck)).toBeNull();
+    const hit = testSegmentShipCollision(185, aftPivot, 215, aftPivot, aft.sinkM, 0.27, struck);
+    expect(hit?.localZ).toBeGreaterThan(-49.25);
+    expect(hit?.localZ).toBeLessThan(-36.5);
+
+    const projectile = {
+      ...createLaunchedTorpedo(1, baseSub(), CFG).torpedo,
+      ageS: CFG.torpedoPowerRampS,
+      positionM: { x: 185, z: aftPivot },
+      depthM: aft.sinkM,
+      targetDepthM: aft.sinkM,
+      speedMps: CFG.torpedoCruiseSpeedMps,
+    };
+    const again = stepTorpedoes([projectile], [struck], [], sim.snapshot.timeS + 1, 1, CFG, 1);
+    expect(again.impacts).toHaveLength(1);
+    expect(again.ships[0]?.hitCount).toBe(struck.hitCount + 1);
+    expect(again.ships[0]?.structure?.brokenJoint).toBe(0);
+    expect(again.ships[0]?.structure?.lastHitSection).toBe(0);
+  });
+});
 
 describe('torpedo door state machine', () => {
   it('transitions CLOSED -> OPENING -> OPEN -> CLOSING -> CLOSED cleanly', () => {

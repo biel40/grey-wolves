@@ -6,6 +6,7 @@ import type { ParticleSystem } from '@babylonjs/core/Particles/particleSystem';
 import { Scene } from '@babylonjs/core/scene';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GameApp } from '../../src/app/gameApp.ts';
+import { GameLoop } from '../../src/core/gameLoop.ts';
 import { createDestroyerSandboxScenario } from '../../src/gameplay/destroyerSandboxScenario.ts';
 import { TRAINING_SCENARIO } from '../../src/gameplay/trainingScenario.ts';
 import { getLightingConfig } from '../../src/rendering/lighting.ts';
@@ -21,6 +22,7 @@ import { NavalFleetRenderer } from '../../src/rendering/ships/fleetRenderer.ts';
 import { DEFAULT_SUBMARINE_CONFIG } from '../../src/simulation/config.ts';
 import { createGClassDestroyer } from '../../src/simulation/ships.ts';
 import { Simulation } from '../../src/simulation/simulation.ts';
+import type { NavalShipState } from '../../src/simulation/types.ts';
 import { FakeScheduler } from '../helpers/fakeScheduler.ts';
 
 const DT = 1 / 30;
@@ -48,7 +50,10 @@ describe('destroyer funnel smoke, structural damage visuals and break-in-two', (
       founderS: 25,
       waypoints: [{ x: 2000, z: 800, speedMps }],
     });
-    const sim = new Simulation(TRAINING_SCENARIO.initialSubmarine, DEFAULT_SUBMARINE_CONFIG, [dd]);
+    const sim = new Simulation(TRAINING_SCENARIO.initialSubmarine, DEFAULT_SUBMARINE_CONFIG, [dd], {
+      bathymetry: { preset: 'shallow', worldSeed: 1, overrideDepthM: 120, reliefScale: 0 },
+      wreckRetentionS: 2,
+    });
     const cam = new Vector3(60, 20, -40);
     const frame = () => {
       const prev = sim.snapshot;
@@ -60,6 +65,37 @@ describe('destroyer funnel smoke, structural damage visuals and break-in-two', (
       scene.particleSystems.find((p) => p.name === 'navalFunnelSmoke') as ParticleSystem;
     return { scene, naval, fleet, sim, cam, frame, funnelSystem };
   }
+
+  it('rebuilds the breached plating at each LOD and carries it onto the separated stern', () => {
+    const { scene, sim, frame } = setup(0);
+    frame();
+    const baseline = scene.meshes.length;
+    const originalHull = scene.getMeshByName('destroyerShip_lod0_hull')!;
+    const intactPositionCount = originalHull.getTotalVertices();
+    sim.step(DT, [
+      { type: 'debugDamageVessel', shipId: 'dd', localX: 3.5, localZ: -42, depthM: 1.5 },
+    ]);
+    frame();
+    expect(originalHull.getTotalVertices()).not.toBe(intactPositionCount);
+    for (let lod = 0; lod < 3; lod++) {
+      expect(
+        scene.getMeshByName(`destroyerShip_lod${lod}_damage`)?.getTotalIndices(),
+      ).toBeGreaterThan(0);
+    }
+
+    sim.step(DT, [{ type: 'debugStructureVessel', shipId: 'dd', action: 'collapse', index: 0 }]);
+    frame();
+    const torn = scene.getMeshByName('dd_split0_0_damage')!;
+    expect(torn.isEnabled()).toBe(true);
+    expect(torn.parent?.parent).toBe(scene.getTransformNodeByName('destroyerShip_bodyAft'));
+    expect(scene.getMeshByName('dd_split0_1_damage')).toBeNull();
+    expect(originalHull.isEnabled()).toBe(false);
+
+    sim.step(DT, [{ type: 'debugSetVessel', shipId: 'dd', integrity: 1 }]);
+    frame();
+    expect(scene.meshes.length).toBe(baseline);
+    expect(originalHull.getTotalVertices()).toBe(intactPositionCount);
+  });
 
   it('emits funnel smoke from the funnel mouths in world space while steaming', () => {
     const { fleet, frame, funnelSystem } = setup();
@@ -139,30 +175,88 @@ describe('destroyer funnel smoke, structural damage visuals and break-in-two', (
     expect(scene.meshes.length).toBe(baseMeshes);
   });
 
-  it('sinks the halves completely, stops their surface effects and hides the wreck', () => {
-    const { scene, fleet, sim, frame, funnelSystem } = setup(8);
-    frame();
-    sim.step(DT, [{ type: 'debugStructureVessel', shipId: 'dd', action: 'collapse', index: 3 }]);
-    let funnelLate = 0;
-    let stateAt90 = '';
-    let wreckShownAt90: boolean | undefined;
-    for (let i = 0; i < 30 * 140; i++) {
+  it('keeps both halves visible underwater through descent and releases resources after three sinkings', () => {
+    const { scene, fleet, sim, cam, frame, funnelSystem } = setup(0);
+    const dd = sim.snapshot.ships[0]!;
+    const counts = () => ({
+      meshes: scene.meshes.length,
+      materials: scene.materials.length,
+      nodes: scene.transformNodes.length,
+      particles: scene.particleSystems.length,
+    });
+    const hit = { type: 'debugDamageVessel', shipId: dd.id, localX: 5, localZ: -49 } as const;
+    let retiredCounts: ReturnType<typeof counts> | undefined;
+    for (let cycle = 0; cycle < 3; cycle++) {
+      cam.y = 20;
+      sim.step(DT, [{ type: 'debugRespawnVessel', ship: dd }]);
       frame();
-      if (i > 30 * 70) funnelLate += funnelSystem().manualEmitCount;
-      if (i === 30 * 90) {
-        stateAt90 = sim.snapshot.ships.find((s) => s.id === 'dd')?.damageState ?? '';
-        wreckShownAt90 = (fleet.viewOf('dd') as DestroyerShip | null)?.root.isEnabled();
-      }
+      sim.step(DT, [hit]);
+      for (let i = 0; i < 300; i++) frame();
+      expect(sim.snapshot.ships[0]?.hullMotion?.aft.pitchRad).toBeLessThan(0);
+      sim.step(DT, [hit]);
+      expect(sim.snapshot.ships[0]?.structure?.brokenJoint).toBe(0);
+      for (let i = 0; i < 30 * 90 && sim.snapshot.ships[0]?.damageState !== 'sunk'; i++) frame();
+
+      const positionAtSubmersion = sim.snapshot.ships[0]?.hullMotion;
+      expect(positionAtSubmersion?.allSubmerged).toBe(true);
+      expect(positionAtSubmersion?.allResting).toBe(false);
+      cam.y = -35;
+      frame();
+      expect(fleet.viewOf(dd.id)?.root.isEnabled()).toBe(true);
+      expect(scene.getTransformNodeByName('destroyerShip_bodyFore')?.isEnabled()).toBe(true);
+      expect(funnelSystem().manualEmitCount).toBe(0);
+
+      for (let i = 0; i < 30 * 90 && !sim.snapshot.ships[0]?.hullMotion?.allResting; i++) frame();
+      const grounded = sim.snapshot.ships[0]?.hullMotion;
+      expect(grounded?.aft.resting && grounded.fore?.resting).toBe(true);
+      expect(grounded?.aft.sinkM).toBeGreaterThan(positionAtSubmersion!.aft.sinkM);
+      expect(grounded?.fore?.sinkM).not.toBeCloseTo(grounded!.aft.sinkM);
+      expect(fleet.viewOf(dd.id)?.root.isEnabled()).toBe(true);
+
+      for (let i = 0; i < 90; i++) frame();
+      expect(sim.snapshot.ships).toHaveLength(0);
+      expect(sim.snapshot.wrecks).toHaveLength(cycle + 1);
+      expect(fleet.viewOf(dd.id)).toBeNull();
+      expect(scene.meshes.filter((m) => m.name.includes('_split'))).toHaveLength(0);
+      retiredCounts ??= counts();
+      expect(counts()).toEqual(retiredCounts);
     }
-    // Both halves are down and hidden while the wreck is still retained...
-    expect(stateAt90).toBe('sunk');
-    expect(wreckShownAt90).toBe(false);
-    expect(funnelLate).toBe(0);
-    // ...and once the simulation drops it, its view and split halves are disposed.
-    expect(sim.snapshot.ships.find((s) => s.id === 'dd')).toBeUndefined();
-    expect(fleet.viewOf('dd')).toBeNull();
-    expect(scene.meshes.filter((m) => m.name.includes('_split'))).toHaveLength(0);
   }, 30_000);
+
+  it('produces identical sinking snapshots on 15, 60 and 144 FPS frame schedules', () => {
+    const run = (fps: number) => {
+      const dd = createGClassDestroyer({ positionM: { x: 60, z: 40 } });
+      const sim = new Simulation(TRAINING_SCENARIO.initialSubmarine, DEFAULT_SUBMARINE_CONFIG, [
+        dd,
+      ]);
+      const scheduler = new FakeScheduler();
+      const sample: NavalShipState['hullMotion'][] = [];
+      const loop = new GameLoop(
+        {
+          tick: (dt) => {
+            const hit = sim.snapshot.tick === 0 || sim.snapshot.tick === 150;
+            sim.step(
+              dt,
+              hit ? [{ type: 'debugDamageVessel', shipId: dd.id, localX: 5, localZ: -49 }] : [],
+            );
+            if (sim.snapshot.tick % 300 === 0) sample.push(sim.snapshot.ships[0]?.hullMotion);
+          },
+          frame: () => undefined,
+        },
+        scheduler,
+      );
+      loop.start();
+      scheduler.frames(fps * 61, 1000 / fps);
+      loop.stop();
+      expect(loop.droppedSteps).toBe(0);
+      expect(sample).toHaveLength(6);
+      return sample;
+    };
+    const expected = run(60);
+    expect(expected[0]?.fore).toBeTruthy();
+    expect(run(15)).toEqual(expected);
+    expect(run(144)).toEqual(expected);
+  });
 
   it('drives sections from the dev sandbox: targeted torpedo, collapse, emitter markers, reset', async () => {
     const engine = new NullEngine();
@@ -192,6 +286,7 @@ describe('destroyer funnel smoke, structural damage visuals and break-in-two', (
     const section = q<HTMLSelectElement>('structure-section');
     expect(section.options.length).toBe(6);
     expect(overlay.textContent).toContain('Structure buoy 100%');
+    expect(overlay.textContent).toMatch(/stern +int 100 flood +0 buoy 100%/);
 
     // Torpedo into the boiler rooms: flooding, fires and lost steam in the readout.
     section.value = '3';
@@ -199,8 +294,15 @@ describe('destroyer funnel smoke, structural damage visuals and break-in-two', (
     scheduler.frames(6, 50);
     const ship = () => app.session!.snapshot.ships[0]!;
     expect(ship().structure?.lastHitSection).toBe(3);
-    expect(overlay.textContent).toMatch(/boilerRooms +int +[0-9]+ flood +[0-9]+/);
+    expect(overlay.textContent).toMatch(/boilerRooms +int +[0-9]+ flood +[0-9]+↑? buoy +-?[0-9]+%/);
     expect(overlay.textContent).toContain('boilerRooms12:X');
+    q<HTMLButtonElement>('structure-view-surface').click();
+    scheduler.frames(3, 50);
+    expect(app.session?.cameraMode).toBe('freeRoam');
+    expect(app.session!.scene.activeCamera!.position.y).toBeGreaterThan(0);
+    q<HTMLButtonElement>('structure-view-underwater').click();
+    scheduler.frames(3, 50);
+    expect(app.session!.scene.activeCamera!.position.y).toBeLessThan(0);
 
     // Funnel emitter markers appear on demand.
     const markers = q<HTMLInputElement>('structure-funnel-markers');

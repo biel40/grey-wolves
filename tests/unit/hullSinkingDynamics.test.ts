@@ -1,41 +1,32 @@
 import { describe, expect, it } from 'vitest';
+import { HullSinkingView } from '../../src/rendering/naval/hullSinkingDynamics.ts';
 import {
-  HULL_DYNAMICS_TUNING,
-  HullSinkingDynamics,
-} from '../../src/rendering/naval/hullSinkingDynamics.ts';
+  hullPointY,
+  kickHullMotion,
+  stepHullMotion,
+} from '../../src/simulation/hullSinkingDynamics.ts';
+import { projectStructure } from '../../src/simulation/shipStructure.ts';
+import { createGClassDestroyer, stepShips } from '../../src/simulation/ships.ts';
 import {
   createShipStructure,
   debugCollapseJoint,
   debugFloodSection,
   jointZ,
-  stepShipStructure,
   type ShipStructureState,
 } from '../../src/simulation/structuralDamage.ts';
-import type { ShipDamageState } from '../../src/simulation/types.ts';
+import type { NavalShipState } from '../../src/simulation/types.ts';
 import { G_CLASS_DESTROYER_STRUCTURE as LAYOUT } from '../../src/simulation/vesselClasses.ts';
 
 const DT = 1 / 30;
-const RAD = 180 / Math.PI;
+const RAD_TO_DEG = 180 / Math.PI;
+const BATHYMETRY = { preset: 'deep', worldSeed: 5, overrideDepthM: 120, reliefScale: 0 } as const;
 
-function run(
-  dyn: HullSinkingDynamics,
-  start: ShipStructureState,
-  seconds: number,
-  damageState: ShipDamageState = 'damaged',
-  founderS = 40,
-): ShipStructureState {
-  let s = start;
-  let t = 0;
+function run(start: NavalShipState, seconds: number): NavalShipState {
+  let vessel = start;
   for (let i = 0; i < seconds / DT; i++) {
-    t += DT;
-    s = stepShipStructure(LAYOUT, s, DT, t);
-    const founderRemainingS =
-      damageState === 'heavilyDamaged' || damageState === 'sunk'
-        ? Math.max(0, founderS - t)
-        : undefined;
-    dyn.update({ structure: s, damageState, founderRemainingS, founderS }, DT);
+    vessel = stepShips([vessel], DT, { timeS: i * DT, bathymetry: BATHYMETRY })[0]!;
   }
-  return s;
+  return vessel;
 }
 
 function flooded(sections: readonly number[], amount = 1, side = 1): ShipStructureState {
@@ -44,94 +35,99 @@ function flooded(sections: readonly number[], amount = 1, side = 1): ShipStructu
   return s;
 }
 
+function ship(structure = createShipStructure(LAYOUT)): NavalShipState {
+  const afloat = createGClassDestroyer({ positionM: { x: 100, z: 0 } });
+  return projectStructure(afloat, structure, 0);
+}
+
 describe('section-driven hull sinking dynamics', () => {
-  it('keeps an intact hull level at its waterline', () => {
-    const dyn = new HullSinkingDynamics(LAYOUT, 1);
-    run(dyn, createShipStructure(LAYOUT), 10, 'intact');
-    expect(Math.abs(dyn.aft.sinkM)).toBeLessThan(1e-6);
-    expect(Math.abs(dyn.aft.pitchRad)).toBeLessThan(1e-6);
-    expect(dyn.fore.active).toBe(false);
-    expect(dyn.allSubmerged).toBe(false);
+  it('keeps an intact hull level at its waterline without storing a motion state', () => {
+    const afloat = run(ship(), 10);
+    expect(afloat.damageState).toBe('intact');
+    expect(afloat.hullMotion).toBeUndefined();
   });
 
   it('settles bow down and lists towards the water without sinking from one flooded bow', () => {
-    const dyn = new HullSinkingDynamics(LAYOUT, 2);
-    run(dyn, flooded([5], 0.9, 1), 25);
-    expect(dyn.aft.pitchRad).toBeGreaterThan(0.5 / RAD); // bow down
-    expect(dyn.aft.rollRad).toBeGreaterThan(0); // starboard down
-    expect(dyn.aft.sinkM).toBeGreaterThan(0.05);
-    expect(dyn.aft.sinkM).toBeLessThan(HULL_DYNAMICS_TUNING.freeboardM);
-    expect(dyn.aft.sinkRateMps).toBeLessThan(0.05);
+    const afloat = run(ship(flooded([5], 0.9)), 25);
+    const pose = afloat.hullMotion!.aft;
+    expect(pose.pitchRad * RAD_TO_DEG).toBeGreaterThan(0.5);
+    expect(pose.rollRad).toBeGreaterThan(0);
+    expect(pose.sinkM).toBeGreaterThan(0.05);
+    expect(pose.sinkM).toBeLessThan(afloat.hull.freeboardM);
+    expect(Math.abs(pose.sinkRateMps)).toBeLessThan(0.05);
   });
 
   it('settles stern down from flooded after sections', () => {
-    const dyn = new HullSinkingDynamics(LAYOUT, 3);
-    run(dyn, flooded([0, 1], 0.8), 25);
-    expect(dyn.aft.pitchRad).toBeLessThan(-0.5 / RAD);
+    const pose = run(ship(flooded([0, 1], 0.8)), 25).hullMotion!.aft;
+    expect(pose.pitchRad * RAD_TO_DEG).toBeLessThan(-0.5);
   });
 
   it('loses buoyancy, plunges by its heavy end and goes under once the reserve is gone', () => {
-    const dyn = new HullSinkingDynamics(LAYOUT, 4);
-    const plunges = dyn.plungeCount;
-    run(dyn, flooded([3, 4, 5, 2], 1), 120, 'heavilyDamaged', 40);
-    expect(dyn.aft.sinkM).toBeGreaterThan(HULL_DYNAMICS_TUNING.topHeightM);
-    expect(dyn.aft.pitchRad).toBeGreaterThan(10 / RAD); // bow first
-    expect(dyn.allSubmerged).toBe(true);
-    expect(dyn.plungeCount).toBe(plunges + 1);
-    expect(dyn.creakCount).toBeGreaterThan(0);
-  });
-
-  it('breaks into two independent halves that hinge at the break and sink differently', () => {
-    const dyn = new HullSinkingDynamics(LAYOUT, 5);
-    let s = createShipStructure(LAYOUT);
-    s = debugCollapseJoint(LAYOUT, s, 1, 0);
-    run(dyn, s, 6, 'heavilyDamaged', 30);
-    expect(dyn.broken).toBe(true);
-    expect(dyn.breakCount).toBe(1);
-    expect(dyn.fore.active).toBe(true);
-    expect(dyn.breakZ).toBeCloseTo(jointZ(LAYOUT, 1));
-    // Open ends hang: the aft half dips its bow, the fore half its stern.
-    expect(dyn.aft.pitchRad).toBeGreaterThan(2 / RAD);
-    expect(dyn.fore.pitchRad).toBeLessThan(-2 / RAD);
-    // The halves drift apart along the hull.
-    expect(dyn.fore.zShift).toBeGreaterThan(0.5);
-    expect(dyn.aft.zShift).toBeLessThan(-0.5);
-    expect(dyn.isForeAt(dyn.breakZ + 1)).toBe(true);
-    expect(dyn.isForeAt(dyn.breakZ - 1)).toBe(false);
-
-    // Each half floods and sinks at its own pace...
-    run(dyn, s, 20, 'heavilyDamaged', 30);
-    expect(Math.abs(dyn.aft.sinkM - dyn.fore.sinkM)).toBeGreaterThan(1);
-    // ...and both end up under water at different plunge angles, then rest on the way down.
-    run(dyn, s, 100, 'heavilyDamaged', 30);
-    expect(dyn.allSubmerged).toBe(true);
-    expect(dyn.aft.resting && dyn.fore.resting).toBe(true);
-    expect(Math.abs(Math.abs(dyn.aft.pitchRad) - Math.abs(dyn.fore.pitchRad))).toBeGreaterThan(
-      0.5 / RAD,
-    );
-    expect(Math.abs(dyn.aft.pitchRad)).toBeGreaterThan(30 / RAD);
+    const initial = ship(flooded([2, 3, 4, 5]));
+    const plunge = run(initial, 10);
+    expect(plunge.hullMotion!.aft.sinkRateMps).toBeGreaterThan(0.5);
+    expect(plunge.hullMotion!.aft.pitchRad * RAD_TO_DEG).toBeGreaterThan(5);
+    const sunk = run(initial, 110);
+    expect(sunk.damageState).toBe('sunk');
+    expect(sunk.hullMotion?.allSubmerged).toBe(true);
   });
 
   it('capsizes a hull flooded heavily on one side', () => {
-    const dyn = new HullSinkingDynamics(LAYOUT, 6);
-    let s = createShipStructure(LAYOUT);
-    for (let k = 0; k < 3; k++) s = debugFloodSection(s, 2, 0.4, -1);
-    for (let k = 0; k < 3; k++) s = debugFloodSection(s, 3, 0.4, -1);
-    run(dyn, s, 90, 'heavilyDamaged', 30);
-    expect(dyn.aft.rollRad).toBeLessThan(-60 / RAD);
+    const start = ship(flooded([2, 3, 4], 0.58, -1));
+    expect(run(start, 35).hullMotion!.aft.rollRad * RAD_TO_DEG).toBeLessThan(-60);
   });
 
-  it('is deterministic for a seed and resets to a whole hull', () => {
-    const a = new HullSinkingDynamics(LAYOUT, 9);
-    const b = new HullSinkingDynamics(LAYOUT, 9);
-    const s = debugCollapseJoint(LAYOUT, createShipStructure(LAYOUT), 1, 0);
-    run(a, s, 20, 'heavilyDamaged');
-    run(b, s, 20, 'heavilyDamaged');
-    expect(a.fore.sinkM).toBe(b.fore.sinkM);
-    expect(a.aft.pitchRad).toBe(b.aft.pitchRad);
-    a.reset(9);
-    expect(a.broken).toBe(false);
-    expect(a.fore.active).toBe(false);
-    expect(a.aft.sinkM).toBe(0);
+  it('preserves both half transforms at the split, including at the interpolation boundary', () => {
+    const afloat = run(ship(flooded([0, 1], 0.8)), 20);
+    const structure = debugCollapseJoint(LAYOUT, afloat.structure!, 0, 20);
+    const split = stepHullMotion({ ...afloat, structure }, 0, BATHYMETRY)!;
+    const j = jointZ(LAYOUT, split.brokenJoint);
+    const original = hullPointY(afloat.hullMotion!.aft, -4, 3, j);
+    expect(hullPointY(split.aft, -4, 3, j)).toBe(original);
+    expect(hullPointY(split.fore!, -4, 3, j)).toBe(original);
+    expect(split.fore!.sinkRateMps).toBe(split.aft.sinkRateMps);
+    const current = stepHullMotion({ ...afloat, structure, hullMotion: split }, DT, BATHYMETRY);
+    const view = new HullSinkingView(LAYOUT);
+    view.update(current, afloat.hullMotion, 0, 20);
+    expect(hullPointY(view.aft, -4, 3, j)).toBe(original);
+    expect(hullPointY(view.fore, -4, 3, j)).toBe(original);
+    expect(view.breakCount).toBe(1);
+    view.update(current, afloat.hullMotion, 0.5, 20);
+    expect(view.breakCount).toBe(1);
+    expect(view.fore.zShift).toBeGreaterThan(view.aft.zShift);
+    view.reset();
+    expect(view.broken).toBe(false);
+    expect(view.fore.active).toBe(false);
+    expect(view.aft.sinkM).toBe(0);
+  });
+
+  it('runs deterministically and an additional hit only kicks its own fragment', () => {
+    const start = ship(debugCollapseJoint(LAYOUT, createShipStructure(LAYOUT), 0, 0));
+    const a = run(start, 15);
+    const b = run(start, 15);
+    expect(a.hullMotion).toEqual(b.hullMotion);
+    const kicked = kickHullMotion(a, {
+      kind: 'torpedo',
+      localX: 4,
+      localZ: 5,
+      depthM: 3,
+      power: 1,
+      timeS: 15,
+    });
+    expect(kicked.aft).toBe(a.hullMotion?.aft);
+    expect(kicked.fore!.sinkRateMps).toBeLessThan(a.hullMotion!.fore!.sinkRateMps);
+  });
+
+  it('lets a fragment settle onto a shallow bed beyond its first tilted keel contact', () => {
+    let vessel = ship(debugCollapseJoint(LAYOUT, flooded([0, 1]), 0, 0));
+    const bathymetry = { ...BATHYMETRY, overrideDepthM: 45 };
+    for (let i = 0; i < 30 * 120 && !vessel.hullMotion?.allResting; i++) {
+      vessel = stepShips([vessel], DT, { timeS: i * DT, bathymetry })[0]!;
+    }
+    const motion = vessel.hullMotion!;
+    expect(motion.allResting).toBe(true);
+    expect(motion.allSubmerged).toBe(true);
+    expect(Math.abs(motion.fore!.pitchRad * RAD_TO_DEG)).toBeLessThan(1);
+    expect(vessel.damageState).toBe('sunk');
   });
 });

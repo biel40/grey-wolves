@@ -4,6 +4,13 @@ import { Scene } from '@babylonjs/core/scene';
 import type { ActionSource } from '../core/input/actions.ts';
 import type { Disposable } from '../core/lifecycle.ts';
 import {
+  IMPACT_PROFILES,
+  type ImpactDiagnostics,
+  type ImpactInspectView,
+  type ImpactProfileId,
+  type ImpactTestKind,
+} from '../core/navalImpactRegistry.ts';
+import {
   createSubmarineScreenProjection,
   type SubmarineScreenProjection,
 } from '../core/submarineProjection.ts';
@@ -54,6 +61,7 @@ import {
   type TorpedoTubeIndex,
 } from './uboat/torpedoTubeStateMachine.ts';
 import { Uboat } from './uboat/uboat.ts';
+import { projectScarToUboatSurface, SubmarineDamageEffects } from './uboat/submarineDamageFx.ts';
 import { UnderwaterAtmospherePass } from './underwaterAtmospherePass.ts';
 import { NavigationGizmos } from './debug/navigationGizmos.ts';
 import { DiveEffects } from './diveEffects.ts';
@@ -99,6 +107,8 @@ export interface ListenerPose {
   forwardZ: number;
 }
 
+export type { ImpactDiagnostics, ImpactInspectView, ImpactTestKind };
+
 export interface RenderStats {
   readonly fps: number;
   readonly activeMeshes: number;
@@ -124,6 +134,7 @@ export class GameRenderer implements Disposable {
   readonly #ocean: Ocean;
   readonly #seabed: SeabedRenderer;
   readonly #submarine: Uboat;
+  readonly #submarineDamageFx: SubmarineDamageEffects;
   readonly #wake: SurfaceWake;
   readonly #diveEffects: DiveEffects;
   readonly #navigationGizmos: NavigationGizmos;
@@ -147,6 +158,11 @@ export class GameRenderer implements Disposable {
   readonly #forward = new Vector3();
   readonly #muzzlePos = new Vector3();
   readonly #subCenter = new Vector3();
+  readonly #tmpImpactLocal = new Vector3();
+  readonly #tmpImpactWorld = new Vector3();
+  readonly #tmpImpactNorm = new Vector3();
+  readonly #tmpEye = new Vector3();
+  #impactTestCounter = 0;
   readonly #submarineProjection: SubmarineScreenProjection = createSubmarineScreenProjection();
   readonly #tubeAudioEvents: Array<{
     kind: TorpedoTubeEventKind;
@@ -199,6 +215,12 @@ export class GameRenderer implements Disposable {
       undefined,
       undefined,
       this.#ocean.optics,
+    );
+    this.#submarineDamageFx = new SubmarineDamageEffects(
+      scene,
+      this.#submarine.visualRoot,
+      profile,
+      lighting,
     );
     this.#wake = new SurfaceWake(scene, profile, lighting);
     this.#diveEffects = new DiveEffects(scene, this.#submarine.mesh, profile, lighting);
@@ -320,6 +342,166 @@ export class GameRenderer implements Disposable {
   /** Live naval explosions (diagnostics and tests). */
   get navalExplosions(): number {
     return this.#naval.activeExplosions;
+  }
+
+  /** Current audiovisual impact telemetry (dev impact test panel & tests). */
+  get impactDiagnostics(): ImpactDiagnostics {
+    return {
+      surfaceImpacts: this.#naval.activeSurfaceImpacts,
+      waterColumns: this.#naval.activeWaterColumns,
+      underwaterExplosions: this.#naval.activeUnderwaterExplosions,
+      metalFragments: this.#naval.activeMetalFragments,
+      submarineScars: this.#submarineDamageFx.activeScarCount,
+      textureCategories: this.#naval.impactTextureStatus(),
+    };
+  }
+
+  /**
+   * Triggers a single repeatable audiovisual impact test right on or beside the submarine
+   * without touching gameplay state (dev impact panel & tests).
+   */
+  triggerImpactTest(kind: ImpactTestKind): void {
+    if (this.#disposed) return;
+    const n = ++this.#impactTestCounter;
+    this.#submarine.mesh.computeWorldMatrix(true);
+    const world = this.#submarine.mesh.getWorldMatrix();
+    const subPos = this.#submarine.mesh.position;
+
+    if (kind === 'lightHull' || kind === 'heavyHull' || kind === 'deck') {
+      const side = n % 2 === 0 ? -1 : 1;
+      const along = (((n * 7) % 5) - 2) * 4.5;
+      const zone = kind === 'deck' ? (n % 2 === 0 ? 'conningTower' : 'midships') : 'midships';
+      const localX =
+        kind === 'deck' ? (zone === 'conningTower' ? side * 1.4 : side * 0.4) : side * 2.8;
+      const localY = kind === 'deck' ? (zone === 'conningTower' ? 2.8 : 1.75) : 0.72;
+      const localZ =
+        kind === 'deck' ? (zone === 'conningTower' ? 1.8 : 7.5 + (n % 3) * 2.2) : along;
+      const surf = projectScarToUboatSurface(localX, localY, localZ, zone);
+      this.#tmpImpactLocal.set(surf.x, surf.y, surf.z);
+      Vector3.TransformCoordinatesToRef(this.#tmpImpactLocal, world, this.#tmpImpactWorld);
+      Vector3.TransformNormalFromFloatsToRef(surf.nx, surf.ny, surf.nz, world, this.#tmpImpactNorm);
+      this.#tmpImpactNorm.normalize();
+
+      const profileId: ImpactProfileId =
+        kind === 'lightHull'
+          ? 'shell-hull-light'
+          : kind === 'deck'
+            ? 'shell-deck'
+            : 'shell-hull-heavy';
+      const severity = kind === 'lightHull' ? 0.62 : kind === 'deck' ? 0.92 : 1.18;
+      this.#naval.spawnSurfaceImpact({
+        profileId,
+        x: this.#tmpImpactWorld.x,
+        y: this.#tmpImpactWorld.y,
+        z: this.#tmpImpactWorld.z,
+        nx: this.#tmpImpactNorm.x,
+        ny: this.#tmpImpactNorm.y,
+        nz: this.#tmpImpactNorm.z,
+        severity,
+        waterline: kind === 'heavyHull' && n % 3 === 0,
+        seed: n * 137 + 19,
+      });
+      this.#submarineDamageFx.addPreviewScar(
+        surf.x,
+        surf.y,
+        surf.z,
+        zone,
+        severity,
+        kind === 'heavyHull' || (kind === 'deck' && n % 2 === 0),
+      );
+      this.#submarine.applyImpactImpulse(
+        IMPACT_PROFILES[profileId].hullImpulse * severity,
+        surf.x,
+        surf.y,
+        surf.z,
+        false,
+      );
+      return;
+    }
+
+    // Offset abeam of the submarine in its local frame so water/underwater tests always stay framed.
+    const side = n % 2 === 0 ? -1 : 1;
+    const distAbeam = kind === 'nearMiss' ? 11.5 : kind === 'underwater' ? 15 : 22;
+    const along = (((n * 5) % 5) - 2) * 5.5;
+    this.#tmpImpactLocal.set(side * distAbeam, 0, along);
+    Vector3.TransformCoordinatesToRef(this.#tmpImpactLocal, world, this.#tmpImpactWorld);
+
+    if (kind === 'water' || kind === 'nearMiss') {
+      const profileId = kind === 'nearMiss' ? 'near-miss-water' : 'shell-water';
+      const scale = kind === 'nearMiss' ? 1.12 : 1.05;
+      this.#naval.spawnWaterColumn({
+        profileId,
+        x: this.#tmpImpactWorld.x,
+        z: this.#tmpImpactWorld.z,
+        scale,
+        seed: n * 173 + 29,
+      });
+      if (kind === 'nearMiss') {
+        this.#submarine.applyImpactImpulse(
+          IMPACT_PROFILES['near-miss-water'].hullImpulse,
+          side * 3.0,
+          0.2,
+          along,
+          false,
+        );
+      }
+      return;
+    }
+
+    // Dedicated underwater explosion beneath and beside the submarine.
+    const subDepthM = Math.max(4.5, -subPos.y + 4.5);
+    const detDepthM = Math.max(10, subDepthM + 6.5);
+    this.#naval.spawnUnderwaterExplosion({
+      x: this.#tmpImpactWorld.x,
+      depthM: detDepthM,
+      z: this.#tmpImpactWorld.z,
+      scale: 1.08,
+      seed: n * 211 + 43,
+    });
+    this.#submarine.applyImpactImpulse(
+      IMPACT_PROFILES['underwater-explosion'].hullImpulse * 0.92,
+      side * 3.0,
+      -2.2,
+      along,
+      true,
+    );
+  }
+
+  /** Clears active impact VFX, cosmetic preview scars and hull vibrations (dev reset). */
+  clearImpactTests(): void {
+    if (this.#disposed) return;
+    this.#naval.clear();
+    this.#artillery.clear();
+    this.#submarineDamageFx.clearPreviewScars();
+    this.#submarine.resetImpactResponse();
+  }
+
+  /** Moves the camera to an inspection angle around the submarine (dev impact panel). */
+  inspectImpactView(view: ImpactInspectView): boolean {
+    if (this.#disposed) return false;
+    if (view === 'orbit') {
+      this.setCameraMode('orbit');
+      return false;
+    }
+    this.#submarine.mesh.computeWorldMatrix(true);
+    const world = this.#submarine.mesh.getWorldMatrix();
+    if (view === 'closeup') {
+      this.#tmpImpactLocal.set(16, 4.2, 6);
+      this.#tmpImpactNorm.set(0, 1.2, 2);
+    } else if (view === 'deck') {
+      this.#tmpImpactLocal.set(9.5, 9.5, 13);
+      this.#tmpImpactNorm.set(0, 1.8, 3);
+    } else if (view === 'waterline') {
+      this.#tmpImpactLocal.set(34, 2.2, 10);
+      this.#tmpImpactNorm.set(0, 1.4, 0);
+    } else {
+      // Underwater inspection looking up at the submarine keel & detonation volume.
+      this.#tmpImpactLocal.set(24, -11.5, 8);
+      this.#tmpImpactNorm.set(0, -6.5, 0);
+    }
+    Vector3.TransformCoordinatesToRef(this.#tmpImpactLocal, world, this.#tmpEye);
+    Vector3.TransformCoordinatesToRef(this.#tmpImpactNorm, world, this.#tmpImpactWorld);
+    return this.inspectFrom(this.#tmpEye, this.#tmpImpactWorld);
   }
 
   /** Dev inspection: funnel smoke emitter markers on every ship. */
@@ -557,6 +739,21 @@ export class GameRenderer implements Disposable {
     );
   };
 
+  readonly #onSubmarineShellHit = (
+    ev: ArtilleryEvent,
+    profileId: ImpactProfileId,
+    severity: number,
+  ): void => {
+    const impulse = IMPACT_PROFILES[profileId].hullImpulse * severity;
+    this.#submarine.applyImpactImpulse(
+      impulse,
+      ev.localX ?? 0,
+      ev.localY ?? 1,
+      ev.localZ ?? 0,
+      false,
+    );
+  };
+
   /** Debug vectors (velocity, thrust, wave sampling points); developer tool only. */
   setNavigationVectors(on: boolean): void {
     this.#navigationGizmos.setEnabled(on);
@@ -572,6 +769,7 @@ export class GameRenderer implements Disposable {
     const profile = getQualityProfile(quality);
     this.#periscopeOptics.setQuality(quality);
     this.#submarine.setQuality(profile, this.#isHeadless);
+    this.#submarineDamageFx.setQuality(profile);
     this.#ocean.setQuality(profile);
     this.#underwaterPass.syncFromOptics(
       this.#ocean.optics,
@@ -600,6 +798,7 @@ export class GameRenderer implements Disposable {
     this.#cameraWetnessPass.applyLighting(lighting);
     this.#seabed.applyLighting(lighting);
     this.#submarine.applyLighting(lighting);
+    this.#submarineDamageFx.applyLighting(lighting);
     this.#wake.applyLighting(lighting);
     this.#diveEffects.applyLighting(lighting);
     this.#underwaterParticles.applyLighting(lighting);
@@ -672,6 +871,7 @@ export class GameRenderer implements Disposable {
     this.#implosionFx.update(pose.x, -pose.depthM + 2.4, pose.z, simDt);
     this.#submarine.setImplosionDeformation(this.#implosionFx.collapseDeformation);
     this.#submarine.update(pose, timeS, simDt, this.#cameraRig.activePosition, this.#tubes.tubes);
+    this.#submarineDamageFx.update(current.submarine.damage, pose.depthM, simDt);
     this.#submarine.applyDeckGun(
       current.submarine.deckGun,
       timeS,
@@ -781,6 +981,7 @@ export class GameRenderer implements Disposable {
       current.ballisticShells,
       alpha,
       this.#onShipShellHit,
+      this.#onSubmarineShellHit,
     );
     const deckKick = this.#artillery.consumeDeckGunKick();
     if (deckKick > 0 && !current.paused) {
@@ -848,19 +1049,27 @@ export class GameRenderer implements Disposable {
           if (!ev || ev.id <= this.#lastDepthChargeEventId) continue;
           this.#lastDepthChargeEventId = ev.id;
           if (ev.kind === 'detonation') {
-            this.#naval.spawnExplosion({
+            this.#naval.spawnUnderwaterExplosion({
               x: ev.positionM.x,
-              z: ev.positionM.z,
               depthM: ev.depthM,
-              outX: 0,
-              outZ: 0,
-              hullY: 0,
-              scale: 0.78,
+              z: ev.positionM.z,
+              scale: 0.95,
               seed: ev.chargeId * 131 + 17,
-              debris: 0,
-              oily: false,
-              deep: ev.depthM > 28,
             });
+            const dx = ev.positionM.x - pose.x;
+            const dz = ev.positionM.z - pose.z;
+            const dy = ev.depthM - pose.depthM;
+            const dist3D = Math.hypot(dx, dz, dy);
+            if (dist3D < 95) {
+              const atten = Math.pow(1 - dist3D / 95, 1.4);
+              this.#submarine.applyImpactImpulse(
+                IMPACT_PROFILES['underwater-explosion'].hullImpulse * atten,
+                dx * 0.15,
+                -dy * 0.25,
+                dz * 0.15,
+                true,
+              );
+            }
           }
         }
       }
@@ -870,11 +1079,17 @@ export class GameRenderer implements Disposable {
 
     // Explosions, splashes, smoke, fire, bubbles and foam for everything updated above.
     this.#naval.update(timeS, simDt, camPos);
-    const shock =
-      this.#naval.consumeShockImpulse() +
-      this.#implosionFx.consumeShockImpulse() +
-      this.#artillery.consumeShockImpulse();
-    if (shock > 0.01 && !current.paused) this.#cameraRig.addBlastShake(shock);
+    const navalShock = this.#naval.consumeShockImpulse();
+    const implosionShock = this.#implosionFx.consumeShockImpulse();
+    const artilleryShock = this.#artillery.consumeShockImpulse();
+    const shock = navalShock + implosionShock + artilleryShock;
+    if (shock > 0.01 && !current.paused) {
+      const shakeProfile =
+        artilleryShock >= navalShock && artilleryShock > 0.05
+          ? 'impact'
+          : this.#naval.pendingShockProfile;
+      this.#cameraRig.addBlastShake(shock, shakeProfile);
+    }
 
     const listener = this.#listener;
     listener.x = camPos.x;
@@ -958,6 +1173,7 @@ export class GameRenderer implements Disposable {
     this.#seabed.dispose();
     this.#ocean.dispose();
     this.#wake.dispose();
+    this.#submarineDamageFx.dispose();
     this.#submarine.dispose();
     this.#environment.dispose();
     this.#periscopeOptics.dispose();

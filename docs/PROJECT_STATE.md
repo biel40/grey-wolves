@@ -41,10 +41,10 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   4.7-inch gunfire integration (surface-only) and stern depth-charge ASW runs (`depthCharges.ts`),
   3-LOD procedural G-class hull, and dev-only inspectors (`?aidebug`, `?destroyer`, `?encounter`).
   See [naval AI](NAVAL_AI.md).
-- Sectional structural damage for the destroyer (sections, components, girder joints): localized
-  hits, progressive flooding, fires, lost propulsion/steering/weapons, AI disable/withdrawal,
-  break-in-two with independently sinking halves, section-driven sinking attitudes, and funnel
-  smoke emitted from the funnel mouths. See [naval damage](NAVAL_DAMAGE.md).
+- Sectional structural damage for the destroyer with persistent mesh breaches, failed fittings,
+  progressive flooding, propulsion and weapon loss, and fractures with independently sinking
+  bodies. The physics runs on fixed ticks and wrecks remain visible through seabed settling.
+  See [naval damage](NAVAL_DAMAGE.md).
 - Modular convoy & escort system (`navalGroups.ts`, `formationSteering.ts`): configurable
   data-driven naval groups (`spawnNavalGroup`), moving formation station-keeping through turns,
   pairwise CPA collision avoidance, persistent vessel damage with damaged-ship convoy speed pacing,
@@ -65,8 +65,16 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   barrel model (`fittingsGeometry.ts`), wave-coupled `DeckGunStation` (`F10`/`U`, 1× open + 2.5×/5×
   optical sight, WWII HUD), spatial audio (`artilleryAudio.ts`) and enemy destroyer 4.7-inch
   batteries. See [naval artillery](NAVAL_ARTILLERY.md).
-- Gameplay foundering: mortally damaged ships sink after a configurable time and stop taking
-  hits; further hits hurry them. See [naval effects](GAME_SYSTEMS.md#naval-effects).
+- Merchant foundering uses a configurable countdown shortened by further hits.
+  See [naval effects](GAME_SYSTEMS.md#naval-effects).
+- Naval impact audiovisual overhaul (`src/core/navalImpactRegistry.ts`, `impactEffects.ts`,
+  `impactAudioController.ts`, `hullImpactResponse.ts`, `submarineDamageFx.ts`): multi-phase direct
+  shell impacts (flash, hull light, stretched sparks, 3D tumbling steel shards, fireball, dark
+  smoke), hull-conformed normal-aligned persistent submarine scars, 3D volumetric shell water
+  columns with ragged droplets & ocean ripples, dedicated underwater explosions (Fresnel shock
+  shell, bubbles, cavitation turbulence, sediment), visual-only damped steel hull shudder,
+  7-category multi-variant spatial audio prepared for Phase 2 assets, and dev-only `?impacttest`
+  lab. See [NAVAL_IMPACT_AUDIOVISUAL](NAVAL_IMPACT_AUDIOVISUAL.md).
 - Naval explosions and sinking: 5-phase overlapping torpedo impact lifecycle with hybrid 3D
   thin-instanced water plume (opaque core, churning base boil dome, quality-scaled branching jets
   and collapsing water curtains), ocean shader blast displacement with analytical normals and
@@ -141,16 +149,17 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   edits use licensed public previews while their original masters require a Freesound account.
   See [audio credits](../public/AUDIO_CREDITS.md).
 - Submarine surface wave buoyancy (`seaMotion` in `src/simulation/waves.ts`) is shared between
-  simulation and rendering for deck gun aiming and ocean impacts; ship buoyancy remains visual-only.
+  simulation and rendering for deck gun aiming and ocean impacts. Merchant wave buoyancy is
+  visual. The destroyer also simulates sectional buoyancy.
 - Only the merchant freighter and Royal Navy G-class destroyer models exist; the remaining five ship
   profiles are presentation-only (sandbox). The G-class destroyer visual silhouette and ocean wake
   still need the owner's inspection in a visible browser (`?destroyer`).
 - Destroyer damage: the requested H/I-class model redesign (new silhouette, details, wear
   materials) is not done; the model is still the G-class hull with open funnel mouths. Only the
-  destroyer has a structural layout. Funnel smoke, fractures and halves sinking still need the
-  owner's look at 60 FPS from the periscope and free camera.
-  Remaining naval ambient loops (fire, bubbles, steam, plunge) use synthesized fallbacks while
-  torpedo launch and impact cues use licensed Wikimedia Commons recordings.
+  destroyer has a structural layout. The stern fracture was checked from both Free Roam presets
+  in WebGL. Full-speed visual and performance review on the owner's target devices remains open.
+  All synthesized audio (`navalSynth.ts`, UI clicks, `sonar-ping.mp3`) has been removed; unpopulated
+  `.mp3` slots (`NAVAL_EXTRA_AUDIO_CUES`, `UI_AUDIO_CUES`) stay silent awaiting licensed recordings.
 - The sandbox encounter was verified by deterministic tests; in the browser only the `?encounter`
   panel and the destroyer's initial state were checked (the hidden pane delivers no frames).
   Watching the run-in, its distance visibility through the periscope/free camera and the ~2.6 km
@@ -159,9 +168,9 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   audio mix and frame cost still need the owner's check in a visible browser.
 - Naval gunfire was verified by deterministic tests and a NullEngine render test; its look at
   distance, through the periscope, the audio mix and the balance (hit rate, `hullHitDamage`)
-  need the owner's check in a visible browser. The gun report is a recorded modern 5-inch shot
-  (U.S. Navy, CC BY 3.0) standing in for the 4.7-inch; shell splashes and hull hits still layer
-  the torpedo-impact recordings.
+  need the owner's check in a visible browser. Phase 2 external recordings (`component-vibration`,
+  `metal-debris` and dedicated multi-variant impact packs) and optional impact textures remain
+  pending manual selection in `src/core/navalImpactRegistry.ts` (`?impacttest`).
 - Navigation overhaul: no touch rudder buttons yet; real FPS unmeasured; waves do not
   push the boat sideways or yaw it; hull natural periods are estimates (no Type VIIC source);
   the propulsion, steering and sea-motion tuning needs the owner's feel check in a visible browser.

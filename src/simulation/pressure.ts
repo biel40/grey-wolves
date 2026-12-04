@@ -315,6 +315,10 @@ export interface StepPressureInput {
   readonly timeS: number;
   /** External structural damage incurred on this tick (e.g. seabed collision impact), [0, 1]. */
   readonly externalHullDamage: number;
+  /** Ongoing hull-breach water ingress rate from combat damage, flooding fraction / s. */
+  readonly externalFloodRatePerS?: number;
+  /** Cause recorded if external damage or combat flooding sinks the submarine this tick. */
+  readonly externalDamageCause?: SubmarineLossCause;
   readonly dtS: number;
 }
 
@@ -346,7 +350,7 @@ export function stepPressure(
     };
   }
 
-  // Apply any external mechanical hull damage (e.g. violent seabed impact) before pressure check.
+  // Apply any external mechanical hull damage (e.g. violent seabed impact or active fire) before pressure check.
   let hullIntegrity = clamp(prev.hullIntegrity - Math.max(0, externalHullDamage), 0, 1);
   if (hullIntegrity <= 0) {
     return createImplodedState(
@@ -356,7 +360,7 @@ export function stepPressure(
       timeS,
       depthM,
       positionM,
-      'seabedImpact',
+      input.externalDamageCause ?? 'seabedImpact',
     );
   }
 
@@ -430,6 +434,28 @@ export function stepPressure(
     }
   }
 
+  // Ongoing combat hull-breach water ingress competes against bilge pumps (worse under pressure).
+  const extFloodRate = Math.max(0, input.externalFloodRatePerS ?? 0);
+  if (extFloodRate > 0) {
+    flooding = clamp(flooding + extFloodRate * dtS, 0, 1);
+    // Uncontrolled flooding to 100% from combat breaches sinks the boat.
+    if (flooding >= 0.995 && hullIntegrity < 0.85) {
+      return createImplodedState(
+        {
+          ...prev,
+          overdepthFatigue,
+          overdepthExposureS,
+        },
+        externalPressurePa,
+        pressureDifferentialPa,
+        timeS,
+        depthM,
+        positionM,
+        input.externalDamageCause ?? 'gunfire',
+      );
+    }
+  }
+
   // Check catastrophic pressure-hull collapse (triggered at most once).
   if (hullIntegrity <= 0 || pressureDifferentialPa >= collapseDiffPa) {
     return createImplodedState(
@@ -499,19 +525,52 @@ export function applyExternalHullDamage(
   timeS: number,
   depthM: number,
   positionM: Vec2,
+  extra?: { readonly floodingAdded?: number; readonly stressAdded?: number },
 ): SubmarinePressureState {
   if (prev.imploded || !(damage > 0)) return prev;
   const hullIntegrity = clamp(prev.hullIntegrity - damage, 0, 1);
-  if (hullIntegrity > 0) return { ...prev, hullIntegrity };
-  return createImplodedState(
-    prev,
-    prev.externalPressurePa,
-    prev.pressureDifferentialPa,
-    timeS,
-    depthM,
-    positionM,
-    cause,
+  const flooding = clamp(prev.flooding + Math.max(0, extra?.floodingAdded ?? 0), 0, 1);
+  const structuralStress = clamp(
+    prev.structuralStress + Math.max(0, extra?.stressAdded ?? 0),
+    0,
+    1,
   );
+  if (hullIntegrity <= 0 || (flooding >= 0.995 && (extra?.floodingAdded ?? 0) > 0)) {
+    return createImplodedState(
+      prev,
+      prev.externalPressurePa,
+      prev.pressureDifferentialPa,
+      timeS,
+      depthM,
+      positionM,
+      cause,
+    );
+  }
+  let stressLevel = prev.stressLevel;
+  if (hullIntegrity <= 0.3 || flooding >= 0.65 || structuralStress >= 0.72) {
+    stressLevel = 'critical';
+  } else if (
+    (hullIntegrity <= 0.55 || flooding >= 0.35 || structuralStress >= 0.42) &&
+    stressLevel !== 'critical'
+  ) {
+    stressLevel = 'dangerous';
+  } else if (
+    (hullIntegrity < 0.85 || flooding > 0.08 || structuralStress >= 0.14) &&
+    stressLevel === 'none'
+  ) {
+    stressLevel = 'warning';
+  }
+  const criticalPenalty =
+    stressLevel === 'critical' ? 0.22 : stressLevel === 'dangerous' ? 0.08 : 0;
+  const controlAuthority = clamp(1 - flooding * 0.48 - criticalPenalty, 0.3, 1);
+  return {
+    ...prev,
+    hullIntegrity,
+    flooding,
+    structuralStress,
+    stressLevel,
+    controlAuthority,
+  };
 }
 
 function createImplodedState(

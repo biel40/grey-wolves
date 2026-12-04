@@ -74,16 +74,17 @@ Simulation.step(dtSeconds, commands) -> SimulationSnapshot  // { tick, timeS, pa
 - Same commands + ticks → same state (AC-04), regardless of frame timing.
 - Ships with a class `structure` layout carry `NavalShipState.structure` (sections, joints,
   components; `src/simulation/structuralDamage.ts`), projected onto integrity, damage state, list,
-  trim and navigation limits by `shipStructure.ts`; dev command `debugStructureVessel`. Their
-  views read it through `HullSinkingDynamics` ([naval damage](NAVAL_DAMAGE.md)).
+  trim and navigation limits by `shipStructure.ts`. Fixed ticks publish `hullMotion` with the
+  connected or fractured hull poses. Naval projectile sweeps use those poses and the views
+  interpolate them ([naval damage](NAVAL_DAMAGE.md)).
 - Naval presentation reads gameplay damage only: `NavalShipState.damageState`/list/sinkage →
   `SinkingController` (pure, `src/rendering/naval/`) → pose and emitter intensities →
   `NavalEffects` (pooled particles, instanced water columns, ocean foam table, flash light).
   Impacts reach it through `NavalFleetRenderer.notifyImpact`; nothing is written back.
-- Gameplay owns when a ship sinks: `heavilyDamaged` → `sunk` after `founderS` (`founderingS`
-  counts up in `stepShips`); sunk ships stay in the snapshot for `wreckRetentionS` so sinking
-  presentation finishes (skipped by torpedo & avoidance checks), then `removeExpiredWrecks` moves
-  them to `SimulationSnapshot.wrecks` (`tallySinkings` aggregates both for HUD/Game Over).
+- Gameplay owns when a ship sinks. A structured hull counts as lost once all bodies submerge and
+  starts wreck retention after they settle on the seabed. Other ships become `sunk` after
+  `founderS` and start `wreckRetentionS` then. `removeExpiredWrecks` moves expired hulls to
+  `SimulationSnapshot.wrecks`, and `tallySinkings` aggregates both for HUD and Game Over.
 - Naval groups (`navalGroups.ts`, `formationSteering.ts`) coordinate shared routes, moving
   formation slots, pairwise CPA collision avoidance and abstract non-omniscient group alerts
   without overriding individual vessels' lifecycles, visual views or AI FSMs.

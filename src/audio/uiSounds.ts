@@ -1,4 +1,5 @@
 import type { Disposable } from '../core/lifecycle.ts';
+import { UI_AUDIO_CUES } from './audioConfig.ts';
 
 export type UiSound = 'click' | 'relay' | 'rotary' | 'lever';
 
@@ -9,25 +10,35 @@ interface Level {
   readonly ui: () => number;
 }
 
+interface PendingLoad {
+  readonly request: XMLHttpRequest;
+  readonly promise: Promise<AudioBuffer | null>;
+}
+
 /** Minimum spacing between two identical sounds (held keys repeat orders quickly). */
 const MIN_GAP_S = 0.045;
 
 /**
- * Mechanical interface sounds, synthesized at runtime (original, no recorded assets): short
- * filtered noise transients shaped like switch clicks, relays, rotary detents and a lever.
- * The context is created lazily on the first sound, which always follows a user gesture.
+ * Mechanical interface sounds backed by recorded `.mp3` clips configured in `UI_AUDIO_CUES`
+ * (zero runtime synthesis). Any cue set to `null` or missing on disk stays gracefully silent.
+ * The `AudioContext` is created lazily on the first configured sound after a user gesture.
  */
 export class UiSounds implements Disposable {
   readonly #level: Level;
   #context: AudioContext | null = null;
-  #noise: AudioBuffer | null = null;
+  readonly #buffers = new Map<UiSound, AudioBuffer>();
+  readonly #loads = new Map<UiSound, PendingLoad>();
   readonly #last = new Map<UiSound, number>();
+  #disposed = false;
 
   constructor(level: Level) {
     this.#level = level;
   }
 
   play(kind: UiSound): void {
+    if (this.#disposed) return;
+    const file = UI_AUDIO_CUES[kind];
+    if (!file) return;
     const master = this.#level.master();
     const gainValue = master.muted ? 0 : master.volume * this.#level.ui();
     if (gainValue <= 0.001 || typeof AudioContext === 'undefined') return;
@@ -38,113 +49,90 @@ export class UiSounds implements Disposable {
       const now = ctx.currentTime;
       if (now - (this.#last.get(kind) ?? -1) < MIN_GAP_S) return;
       this.#last.set(kind, now);
-      const out = ctx.createGain();
-      out.gain.value = gainValue;
-      out.connect(ctx.destination);
-      switch (kind) {
-        case 'click':
-          this.#tick(ctx, out, now, 3200, 0.018, 0.5);
-          this.#tick(ctx, out, now + 0.028, 1900, 0.014, 0.25);
-          break;
-        case 'relay':
-          this.#tick(ctx, out, now, 1400, 0.02, 0.55);
-          this.#tick(ctx, out, now + 0.06, 2400, 0.015, 0.4);
-          this.#thump(ctx, out, now, 140, 0.05, 0.25);
-          break;
-        case 'rotary':
-          this.#tick(ctx, out, now, 4200, 0.01, 0.3);
-          break;
-        case 'lever':
-          this.#thump(ctx, out, now, 92, 0.09, 0.42);
-          this.#tick(ctx, out, now + 0.032, 980, 0.028, 0.36);
-          // Subtle metallic Maschinentelegraf detent chime
-          this.#chime(ctx, out, now + 0.036, 1240, 0.16, 0.14);
-          this.#chime(ctx, out, now + 0.038, 2510, 0.09, 0.06);
-          break;
+
+      const cached = this.#buffers.get(kind);
+      if (cached) {
+        this.#playBuffer(ctx, cached, gainValue);
+        return;
       }
-      setTimeout(() => out.disconnect(), 400);
+      void this.#loadClip(ctx, kind, file).then((buffer) => {
+        if (!buffer || this.#disposed || this.#context !== ctx) return;
+        const currentMaster = this.#level.master();
+        const currentGain = currentMaster.muted ? 0 : currentMaster.volume * this.#level.ui();
+        if (currentGain <= 0.001) return;
+        this.#playBuffer(ctx, buffer, currentGain);
+      });
     } catch {
       // UI sounds are optional.
     }
   }
 
   dispose(): void {
+    this.#disposed = true;
+    for (const pending of this.#loads.values()) pending.request.abort();
+    this.#loads.clear();
+    this.#buffers.clear();
     void this.#context?.close().catch(() => {});
     this.#context = null;
   }
 
-  #noiseBuffer(ctx: AudioContext): AudioBuffer {
-    if (this.#noise) return this.#noise;
-    const length = Math.floor(ctx.sampleRate * 0.1);
-    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    let seed = 1234567;
-    for (let i = 0; i < length; i++) {
-      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
-      data[i] = (seed / 0x7fffffff) * 2 - 1;
-    }
-    this.#noise = buffer;
-    return buffer;
+  #playBuffer(ctx: AudioContext, buffer: AudioBuffer, gainValue: number): void {
+    const source = ctx.createBufferSource();
+    const out = ctx.createGain();
+    source.buffer = buffer;
+    out.gain.value = gainValue;
+    source.connect(out);
+    out.connect(ctx.destination);
+    source.addEventListener(
+      'ended',
+      () => {
+        source.disconnect();
+        out.disconnect();
+      },
+      { once: true },
+    );
+    source.start();
   }
 
-  #tick(
-    ctx: AudioContext,
-    out: AudioNode,
-    at: number,
-    freq: number,
-    length: number,
-    level: number,
-  ): void {
-    const src = ctx.createBufferSource();
-    src.buffer = this.#noiseBuffer(ctx);
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = freq;
-    filter.Q.value = 2.5;
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(level, at);
-    env.gain.exponentialRampToValueAtTime(0.0001, at + length);
-    src.connect(filter).connect(env).connect(out);
-    src.start(at);
-    src.stop(at + length + 0.01);
-  }
-
-  #thump(
-    ctx: AudioContext,
-    out: AudioNode,
-    at: number,
-    freq: number,
-    length: number,
-    level: number,
-  ): void {
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(freq * 1.6, at);
-    osc.frequency.exponentialRampToValueAtTime(freq, at + length);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(level, at);
-    env.gain.exponentialRampToValueAtTime(0.0001, at + length);
-    osc.connect(env).connect(out);
-    osc.start(at);
-    osc.stop(at + length + 0.01);
-  }
-
-  #chime(
-    ctx: AudioContext,
-    out: AudioNode,
-    at: number,
-    freq: number,
-    length: number,
-    level: number,
-  ): void {
-    const osc = ctx.createOscillator();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(freq, at);
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(level, at);
-    env.gain.exponentialRampToValueAtTime(0.0001, at + length);
-    osc.connect(env).connect(out);
-    osc.start(at);
-    osc.stop(at + length + 0.01);
+  #loadClip(ctx: AudioContext, kind: UiSound, file: string): Promise<AudioBuffer | null> {
+    const existing = this.#loads.get(kind);
+    if (existing) return existing.promise;
+    const request = new XMLHttpRequest();
+    const promise = new Promise<AudioBuffer | null>((resolve) => {
+      request.open('GET', `${import.meta.env.BASE_URL}assets/audio/${file}`);
+      request.responseType = 'arraybuffer';
+      request.timeout = 10_000;
+      request.addEventListener(
+        'load',
+        () => {
+          this.#loads.delete(kind);
+          if (request.status !== 200 || !(request.response instanceof ArrayBuffer)) {
+            resolve(null);
+            return;
+          }
+          void ctx.decodeAudioData(request.response).then(
+            (decoded) => {
+              if (!this.#disposed && this.#context === ctx) this.#buffers.set(kind, decoded);
+              resolve(decoded);
+            },
+            () => resolve(null),
+          );
+        },
+        { once: true },
+      );
+      for (const event of ['error', 'abort', 'timeout']) {
+        request.addEventListener(
+          event,
+          () => {
+            this.#loads.delete(kind);
+            resolve(null);
+          },
+          { once: true },
+        );
+      }
+      request.send();
+    }).catch(() => null);
+    this.#loads.set(kind, { request, promise });
+    return promise;
   }
 }

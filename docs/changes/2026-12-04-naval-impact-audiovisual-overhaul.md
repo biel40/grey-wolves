@@ -1,0 +1,7 @@
+# Naval impact audiovisual overhaul (Phase 1 architecture & VFX)
+
+- What: Redesigned direct shell impacts, 3D volumetric shell water columns, persistent hull-conformed submarine damage marks, visual-only steel hull impact shudder, dedicated underwater explosions, a centralized Phase 2 audiovisual asset registry, multi-layer spatial impact audio and a dev-only `?impacttest` lab.
+- Why: Legacy shell impacts reused muzzle flashes, soft white smoke spheres for water splashes, plain box scars, lacked hull shock response, and could not host multi-variant external assets cleanly.
+- Where: `src/core/navalImpactRegistry.ts`, `src/audio/impactAudioController.ts`, `src/audio/gameAudio.ts`, `src/rendering/naval/impactEffects.ts`, `src/rendering/naval/impactTextureLoader.ts`, `src/rendering/naval/navalEffects.ts`, `src/rendering/naval/artilleryFx.ts`, `src/rendering/uboat/hullImpactResponse.ts`, `src/rendering/uboat/submarineDamageFx.ts`, `src/rendering/uboat/uboat.ts`, `src/rendering/cameraRig.ts`, `src/rendering/gameRenderer.ts`, `src/ui/impactTestPanel.ts`, `docs/NAVAL_IMPACT_AUDIOVISUAL.md`.
+- Verified: `npm run check` and `npm run build`, plus `tests/unit/navalImpactSystem.test.ts` and `tests/integration/navalImpactOverhaul.test.ts`. Live browser visual/audio feel check and Phase 2 external asset selection remain for the owner.
+- Learned: Parent persistent hull scars to `Uboat.visualRoot` rather than `Uboat.mesh` so structural steel shudder moves hull plating and damage decals together without perturbing navigation or diving poses.

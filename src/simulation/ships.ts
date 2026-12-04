@@ -1,4 +1,5 @@
 import { stepShipArtilleryDamage } from './artilleryImpacts.ts';
+import type { BathymetryConfig } from './bathymetry.ts';
 import {
   DEFAULT_SHIP_DAMAGE_CONFIG,
   type NavalGroupConfig,
@@ -11,7 +12,9 @@ import {
   stationKeepingOrders,
   type FormationGuidance,
 } from './formationSteering.ts';
+import { stepHullMotion } from './hullSinkingDynamics.ts';
 import { DEG_TO_RAD, clamp, normalizeHeadingDeg } from './math.ts';
+import { intersectShipStructure } from './shipHitGeometry.ts';
 import {
   applyStructuralShipHit,
   damagedClassConfig,
@@ -118,6 +121,7 @@ export interface ShipDebugPatch {
 
 export interface StepShipsOptions {
   readonly timeS?: number;
+  readonly bathymetry?: BathymetryConfig;
   readonly eventsByShipId?: ReadonlyMap<string, readonly VesselIntelEvent[]>;
   readonly aiController?: VesselAiController;
   readonly callbacks?: VesselFsmCallbacks;
@@ -297,7 +301,8 @@ export function sanitizeShip(ship: NavalShipState): NavalShipState {
         ? founderS
         : clamp(Number.isFinite(ship.founderingS) ? ship.founderingS : 0, 0, founderS)
       : 0;
-  const damageState: ShipDamageState = sunk || founderingS >= founderS ? 'sunk' : classified;
+  const damageState: ShipDamageState =
+    sunk || (!cls.structure && founderingS >= founderS) ? 'sunk' : classified;
   const headingDeg = normalizeHeadingDeg(Number.isFinite(ship.headingDeg) ? ship.headingDeg : 0);
   const speedMps =
     damageState === 'sunk' ? 0 : Number.isFinite(ship.speedMps) ? Math.max(0, ship.speedMps) : 0;
@@ -418,6 +423,7 @@ export function sanitizeShip(ship: NavalShipState): NavalShipState {
     ...(ship.damageTrimDeg !== undefined && Number.isFinite(ship.damageTrimDeg)
       ? { damageTrimDeg: ship.damageTrimDeg }
       : {}),
+    ...(cls.structure && ship.hullMotion ? { hullMotion: ship.hullMotion } : {}),
     ...(sunk && ship.wreckAgeS !== undefined && Number.isFinite(ship.wreckAgeS)
       ? { wreckAgeS: Math.max(0, ship.wreckAgeS) }
       : {}),
@@ -443,6 +449,7 @@ export function applyShipHit(
   timeS = 0,
   localImpactZ = 0,
   depthM = 3,
+  localImpactY?: number,
 ): NavalShipState {
   if (ship.damageState === 'sunk') return ship;
   const cls = getVesselClassConfig(ship.shipClass);
@@ -455,6 +462,7 @@ export function applyShipHit(
     kind: 'torpedo',
     localX: localImpactX,
     localZ: localImpactZ,
+    ...(localImpactY !== undefined ? { localY: localImpactY } : {}),
     depthM,
     power,
     timeS,
@@ -793,7 +801,7 @@ export function applyShipDebugPatch(
     targetSpeedMps: updatedAi.targetSpeedMps,
     ai: updatedAi,
     ...(repaired && cls.structure
-      ? { structure: createShipStructure(cls.structure), damageTrimDeg: 0 }
+      ? { structure: createShipStructure(cls.structure), damageTrimDeg: 0, hullMotion: undefined }
       : {}),
   };
 }
@@ -817,7 +825,9 @@ export function stepShips(
         ship.speedMps !== 0 ||
         ship.damageState === 'heavilyDamaged' ||
         ship.damageState === 'sunk' ||
-        (ship.structure !== undefined && ship.structure.hits > 0) ||
+        (ship.structure !== undefined &&
+          (ship.structure.hits > 0 || ship.damageState !== 'intact')) ||
+        ship.hullMotion !== undefined ||
         (ship.artilleryDamage !== undefined &&
           (ship.artilleryDamage.floodingRateMps > 0 ||
             ship.artilleryDamage.fireIntensity > 0 ||
@@ -928,13 +938,19 @@ export function stepShips(
     if (next.artilleryDamage && next.damageState !== 'sunk') {
       next = stepShipArtilleryDamage(next, dtS, timeS);
     }
-    if (next.structure && next.damageState !== 'sunk') {
+    if (next.structure && !next.hullMotion?.allResting) {
       next = stepStructuralShip(next, dtS, timeS);
+    }
+    if (next.structure) {
+      const hullMotion = stepHullMotion(next, dtS, options?.bathymetry);
+      if (hullMotion !== next.hullMotion) next = { ...next, hullMotion };
     }
 
     if (next.damageState === 'heavilyDamaged') {
       const founderingS = Math.min(next.founderS, next.founderingS + dtS);
-      const sunk = founderingS >= next.founderS;
+      const sunk = next.hullMotion
+        ? next.hullMotion.allSubmerged || next.hullMotion.allResting
+        : founderingS >= next.founderS;
       if (sunk) {
         const cls = getVesselClassConfig(next.shipClass);
         const destroyedAi = next.ai
@@ -956,7 +972,7 @@ export function stepShips(
         }
         next = {
           ...next,
-          founderingS,
+          founderingS: next.founderS,
           damageState: 'sunk',
           integrity: 0,
           speedMps: 0,
@@ -967,7 +983,7 @@ export function stepShips(
       } else {
         next = { ...next, founderingS };
       }
-    } else if (ship.damageState === 'sunk') {
+    } else if (ship.damageState === 'sunk' && (!next.hullMotion || next.hullMotion.allResting)) {
       next = { ...next, wreckAgeS: (ship.wreckAgeS ?? 0) + dtS };
     }
     return next;
@@ -985,7 +1001,9 @@ export function removeExpiredWrecks(
   retentionS: number,
 ): { readonly ships: readonly NavalShipState[]; readonly wrecks: readonly WreckRecord[] } {
   const due = (s: NavalShipState): boolean =>
-    s.damageState === 'sunk' && (s.wreckAgeS ?? 0) >= retentionS;
+    s.damageState === 'sunk' &&
+    (!s.hullMotion || s.hullMotion.allResting) &&
+    (s.wreckAgeS ?? 0) >= retentionS;
   if (!ships.some(due)) return { ships, wrecks };
   const kept: NavalShipState[] = [];
   const removed: WreckRecord[] = [...wrecks];
@@ -1037,6 +1055,7 @@ export interface ShipHitResult {
   readonly worldZ: number;
   readonly localX: number;
   readonly localZ: number;
+  readonly localY?: number;
 }
 
 /**
@@ -1054,6 +1073,15 @@ export function testSegmentShipCollision(
 ): ShipHitResult | null {
   // A sunk / destroyed ship has gone down: torpedoes run over the wreck with no floating collision box.
   if (ship.damageState === 'sunk' || ship.ai?.state === 'DESTROYED') return null;
+  if (ship.hullMotion) {
+    const contact = intersectShipStructure(x0, -depthM, z0, x1, -depthM, z1, ship, radiusM);
+    if (!contact) return null;
+    return {
+      ...contact.hit,
+      worldX: x0 + (x1 - x0) * contact.hit.t,
+      worldZ: z0 + (z1 - z0) * contact.hit.t,
+    };
+  }
   const maxHullDepth = ship.hull.draughtM + ship.damageSinkM + radiusM + 0.6;
   const minHullDepth = -ship.hull.freeboardM + ship.damageSinkM - radiusM;
   if (depthM > maxHullDepth || depthM < minHullDepth) return null;

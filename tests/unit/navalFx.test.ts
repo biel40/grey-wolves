@@ -6,12 +6,6 @@ import {
   navalDistanceGain,
 } from '../../src/audio/audioConfig.ts';
 import {
-  NAVAL_SYNTH_RATE,
-  NAVAL_SYNTH_SECONDS,
-  NAVAL_SYNTH_SOUNDS,
-  synthesizeNaval,
-} from '../../src/audio/navalSynth.ts';
-import {
   NAVAL_FX_CONFIG,
   NAVAL_FX_LAYERS,
   ballisticLandingS,
@@ -138,42 +132,6 @@ describe('naval particle textures', () => {
       ] as const) {
         expect(a.data[(cy * a.width + cx) * 4 + 3]).toBeLessThan(20);
       }
-    }
-  });
-});
-
-describe('naval sound synthesis', () => {
-  it('renders every cue deterministically, normalized and never silent', () => {
-    for (const sound of NAVAL_SYNTH_SOUNDS) {
-      const a = synthesizeNaval(sound, 3);
-      const b = synthesizeNaval(sound, 3);
-      expect(a).toEqual(b);
-      let peak = 0;
-      let energy = 0;
-      let finite = true;
-      for (const x of a) {
-        if (!Number.isFinite(x)) finite = false;
-        peak = Math.max(peak, Math.abs(x));
-        energy += x * x;
-      }
-      expect(finite).toBe(true);
-      const rms = Math.sqrt(energy / a.length);
-      expect({ sound, peak: peak <= 1 && peak > 0.5, audible: rms > 0.02 }).toEqual({
-        sound,
-        peak: true,
-        audible: true,
-      });
-      expect(a.length).toBeLessThanOrEqual(NAVAL_SYNTH_SECONDS[sound] * NAVAL_SYNTH_RATE);
-    }
-    expect(synthesizeNaval('explosion', 1)).not.toEqual(synthesizeNaval('explosion', 2));
-  });
-
-  it('makes ambience loops seamless', () => {
-    for (const sound of ['fireLoop', 'bubbleLoop'] as const) {
-      const loop = synthesizeNaval(sound);
-      const head = loop[0] ?? 0;
-      const tail = loop[loop.length - 1] ?? 0;
-      expect({ sound, seamless: Math.abs(head - tail) < 0.35 }).toEqual({ sound, seamless: true });
     }
   });
 });

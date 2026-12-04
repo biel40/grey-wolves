@@ -314,10 +314,14 @@ describe('enemy naval FSM — interruptions, terminal lifecycle & simulation tim
     ]);
     expect(sim.snapshot.ships[0]?.ai?.state).toBe('DISABLED');
 
-    // Second hit -> SINKING -> founders -> DESTROYED (with history recorded).
+    // Second hit interrupts to SINKING. Full submersion marks it DESTROYED.
     sim.step(DT, [{ type: 'debugDamageVessel', shipId: 'destroyer-1', localX: -5, localZ: 0 }]);
     expect(sim.snapshot.ships[0]?.ai?.state).toBe('SINKING');
     advance(sim, 16);
+    expect(sim.snapshot.ships[0]?.ai?.state).toBe('SINKING');
+    for (let i = 0; i < 30 * 120 && !sim.snapshot.ships[0]?.hullMotion?.allSubmerged; i++) {
+      sim.step(DT);
+    }
     dd = sim.snapshot.ships[0]!;
     expect(dd.ai?.state).toBe('DESTROYED');
     expect(dd.damageState).toBe('sunk');

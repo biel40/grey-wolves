@@ -433,12 +433,41 @@ export class ReportGenerator {
         }
       } else if (ev.kind === 'submarineHit') {
         const integrity = Math.round((sub.pressure?.hullIntegrity ?? 0) * 100);
+        const dmg = sub.damage;
+        const hitMsgKey: MessageKey =
+          ev.subHitZone === 'waterline' && ev.floodingAdded
+            ? 'report.shellHitFlooding'
+            : ev.fireIgnited
+              ? 'report.shellHitFire'
+              : 'report.shellHit';
         sink({
           timeS: t,
           source: tr('source.chief'),
-          message: tr('report.shellHit', { integrity }),
+          message: tr(hitMsgKey, { integrity }),
           category: 'alert',
         });
+        if (dmg && ev.subFaultKind === 'engines' && dmg.engines < 0.9) {
+          sink({
+            timeS: t,
+            source: tr('source.engineRoom'),
+            message: tr('report.shellHitEngines', { pct: Math.round(dmg.engines * 100) }),
+            category: 'alert',
+          });
+        } else if (dmg && ev.subFaultKind === 'diving' && dmg.diving < 0.9) {
+          sink({
+            timeS: t,
+            source: tr('source.chief'),
+            message: tr('report.shellHitDiving', { pct: Math.round(dmg.diving * 100) }),
+            category: 'alert',
+          });
+        } else if (dmg && ev.subFaultKind === 'steering' && dmg.steering < 0.9) {
+          sink({
+            timeS: t,
+            source: tr('source.helm'),
+            message: tr('report.shellHitSteering', { pct: Math.round(dmg.steering * 100) }),
+            category: 'alert',
+          });
+        }
       } else if (
         ev.kind === 'waterImpact' &&
         !isOwnDeckGun &&

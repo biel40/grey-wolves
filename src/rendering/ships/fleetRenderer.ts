@@ -239,7 +239,8 @@ export class NavalFleetRenderer {
         (prev.spawnGeneration ?? 0) === gen &&
         (prev.positionM.x !== ship.positionM.x ||
           prev.positionM.z !== ship.positionM.z ||
-          prev.headingDeg !== ship.headingDeg)
+          prev.headingDeg !== ship.headingDeg ||
+          prev.hullMotion !== ship.hullMotion)
       ) {
         this.#interpPos.x = prev.positionM.x + (ship.positionM.x - prev.positionM.x) * alpha;
         this.#interpPos.z = prev.positionM.z + (ship.positionM.z - prev.positionM.z) * alpha;
@@ -272,9 +273,11 @@ export class NavalFleetRenderer {
         else delete interp.artilleryDamage;
         if (ship.structure) interp.structure = ship.structure;
         else delete interp.structure;
+        if (ship.hullMotion) interp.hullMotion = ship.hullMotion;
+        else delete interp.hullMotion;
         if (ship.damageTrimDeg !== undefined) interp.damageTrimDeg = ship.damageTrimDeg;
         else delete interp.damageTrimDeg;
-        rec.view.update(interp, timeS, dtS, cameraPos);
+        rec.view.update(interp, timeS, dtS, cameraPos, prev.hullMotion, alpha);
       } else {
         rec.view.update(ship, timeS, dtS, cameraPos);
       }

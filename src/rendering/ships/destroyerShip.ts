@@ -16,12 +16,14 @@ import {
   componentStatus,
   deriveStructuralMetrics,
   sectionIndexAt,
+  type HullBreachSite,
   type ShipStructureState,
   type StructuralMetrics,
 } from '../../simulation/structuralDamage.ts';
 import type { NavalShipState, ShipDamageState } from '../../simulation/types.ts';
 import { getVesselClassConfig } from '../../simulation/vesselClasses.ts';
-import { HullSinkingDynamics, type HullBodyPose } from '../naval/hullSinkingDynamics.ts';
+import { HullSinkingView, type HullBodyPose } from '../naval/hullSinkingDynamics.ts';
+import type { HullMotionState } from '../../simulation/hullSinkingDynamics.ts';
 import { NAVAL_FX_CONFIG } from '../naval/navalFxConfig.ts';
 import { recoilOffsetM } from '../naval/artilleryFxConfig.ts';
 import type { LightingConfig } from '../lighting.ts';
@@ -41,14 +43,24 @@ import type { MeshData } from '../uboat/meshBuilder.ts';
 import { SurfaceWake, type SurfaceWakeConfig, type WakePose } from '../wake.ts';
 import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight, type WaveComponent } from '../waves.ts';
 import {
+  DESTROYER_DIMENSIONS,
   DESTROYER_FUNNELS,
+  DESTROYER_MATERIAL_SLOTS,
   buildDestroyerBreakup,
   buildDestroyerModel,
   destroyerDeckY,
   destroyerFunnelMouth,
   destroyerHalfWidth,
+  splitDestroyerLod,
+  type DestroyerLodData,
   type DestroyerMaterialSlot,
 } from './destroyerGeometry.ts';
+import {
+  damageDestroyerLod,
+  geometryDamageSeverity,
+  type DestroyerGeometryDamage,
+  type GeometryDamageSeverity,
+} from './destroyerDamageGeometry.ts';
 import { getDestroyerTextures } from './destroyerTextures.ts';
 import type { NavalEntityView, PreviewDamage } from './merchantShip.ts';
 import type { MerchantTextureLayer } from './merchantTextures.ts';
@@ -60,10 +72,14 @@ const BUOYANCY_HALF_LENGTH_M = 36;
 const BUOYANCY_HALF_BEAM_M = 4.6;
 const MAX_WAVE_PITCH_RAD = 0.055;
 const MAX_WAVE_ROLL_RAD = 0.11;
+const FRAGMENT_WAVE_BLEND_S = 2;
+const WAVE_COUPLING_DEPTH_M = 5;
 const MAX_IMPACT_SCARS = 6;
 const MAX_RUDDER_RAD = 0.56;
 const BORE_AXIS = new Vector3(0, 0, 1);
 const EMBER_DURATION_S = 18;
+const DEBRIS_LOD_SCALE = [1, 0.65, 0.35] as const;
+const SCAR_Z_LIMIT_M = DESTROYER_DIMENSIONS.halfLengthM - 0.75;
 
 const PREVIEW_DAMAGE: Readonly<Record<ShipDamageState, readonly [number, number]>> = {
   intact: [0, 0],
@@ -350,6 +366,13 @@ export class DestroyerShip implements NavalEntityView {
   readonly #emitter: ShipEffectsEmitter | null;
   readonly #wake: SurfaceWake;
   readonly #lodRoots: TransformNode[] = [];
+  readonly #lodMeshes = new WeakMap<
+    TransformNode,
+    Map<DestroyerMaterialSlot, { mesh: Mesh; data: MeshData }>
+  >();
+  readonly #geometrySites: (readonly HullBreachSite[] | undefined)[] = [];
+  readonly #geometrySeverity: (GeometryDamageSeverity | undefined)[] = [];
+  #geometryJoint = -1;
   readonly #animatedNodes = new Map<'propellerStbd' | 'propellerPort' | 'rudder', TransformNode>();
   readonly #guns: GunNodes[] = [];
   readonly #navLightMats: StandardMaterial[] = [];
@@ -358,7 +381,7 @@ export class DestroyerShip implements NavalEntityView {
   /** Hull bodies under the root: [whole ship / aft half, fore half after a girder failure]. */
   readonly #bodies: readonly [TransformNode, TransformNode];
   /** Section-driven sinking & breakup (null for classes without a structural layout). */
-  readonly #dynamics: HullSinkingDynamics | null;
+  readonly #dynamics: HullSinkingView | null;
   /** Split LOD roots once broken: index lod * 2 + half (0 aft, 1 fore). */
   readonly #splitRoots: TransformNode[] = [];
   readonly #bodyMatrix = new Matrix();
@@ -411,7 +434,6 @@ export class DestroyerShip implements NavalEntityView {
   #metrics: StructuralMetrics | null = null;
   #seenBreaks = 0;
   #foamFade = 0;
-  #wreckHidden = false;
   #damageState: ShipDamageState = 'intact';
   /** Delayed after-blast of a torpedo hit: tearing steel (and boiler steam), model space. */
   readonly #afterBlast = { inS: -1, x: 0, y: 0, z: 0, steam: false };
@@ -440,7 +462,7 @@ export class DestroyerShip implements NavalEntityView {
     this.#controller = new SinkingController(profile, seed);
     const cls = getVesselClassConfig(state.shipClass);
     this.#maxSpeedMps = cls.navigation.maxSpeedMps;
-    this.#dynamics = cls.structure ? new HullSinkingDynamics(cls.structure, seed) : null;
+    this.#dynamics = cls.structure ? new HullSinkingView(cls.structure) : null;
     this.#emitter = naval ? naval.createShipEmitter(profile) : null;
     const mouths = DESTROYER_FUNNELS.map((f) => {
       const m = destroyerFunnelMouth(f);
@@ -498,7 +520,7 @@ export class DestroyerShip implements NavalEntityView {
   }
 
   /** Section-driven sinking & breakup state (null for classes without a structure). */
-  get hullDynamics(): HullSinkingDynamics | null {
+  get hullDynamics(): HullSinkingView | null {
     return this.#dynamics;
   }
 
@@ -533,7 +555,7 @@ export class DestroyerShip implements NavalEntityView {
     const pwr = clamp(power, 0.25, 1.5);
     const slot = this.#breaches[this.#scarCount % MAX_IMPACT_SCARS];
     this.#scarCount++;
-    const clampedZ = clamp(localZ, -44, 44);
+    const clampedZ = clamp(localZ, -SCAR_Z_LIMIT_M, SCAR_Z_LIMIT_M);
     const side: 1 | -1 = localX >= 0 ? 1 : -1;
 
     if (slot) {
@@ -547,7 +569,8 @@ export class DestroyerShip implements NavalEntityView {
       slot.root.position.set(side * hullW, scarY, clampedZ);
       slot.root.rotation.set(0, (side > 0 ? 0 : Math.PI) - tangentYaw, 0);
       slot.root.setEnabled(true);
-      slot.ember.setEnabled(true);
+      slot.cavity.setEnabled(!this.#structured);
+      slot.ember.setEnabled(!this.#structured);
       slot.active = true;
       slot.ageS = 0;
     }
@@ -559,7 +582,6 @@ export class DestroyerShip implements NavalEntityView {
     this.#controller.applyImpact(localX, localZ, pwr);
     this.#previewSide = side;
     if (this.#structured && this.#dynamics) {
-      this.#dynamics.kick(localX, clampedZ, pwr);
       // Rending steel follows the blast; boiler and engine rooms vent steam.
       const sIdx = sectionIndexAt(this.#dynamics.layout, clampedZ);
       const comps = this.#dynamics.layout.sections[sIdx]?.components ?? [];
@@ -572,7 +594,7 @@ export class DestroyerShip implements NavalEntityView {
     }
 
     if (this.#debris) {
-      const m = this.root.getWorldMatrix();
+      const m = this.#bodyAt(clampedZ).getWorldMatrix();
       Vector3.TransformCoordinatesFromFloatsToRef(
         side * destroyerHalfWidth(clampedZ, 1.8),
         2.0,
@@ -582,7 +604,8 @@ export class DestroyerShip implements NavalEntityView {
       );
       const outX = (m.m[0] ?? 1) * side;
       const outZ = (m.m[2] ?? 0) * side;
-      const total = Math.round(22 * this.#profile.explosion.scale * pwr);
+      const detail = DEBRIS_LOD_SCALE[this.#activeLod] ?? 1;
+      const total = Math.round(22 * detail * this.#profile.explosion.scale * pwr);
       const woodTotal = Math.round(total * this.#profile.explosion.woodRatio);
       const crateCount = Math.max(0, Math.round(woodTotal * 0.25));
       const woodCount = Math.max(0, woodTotal - crateCount);
@@ -611,7 +634,7 @@ export class DestroyerShip implements NavalEntityView {
   ): void {
     if (this.#disposed) return;
     const pwr = clamp(power, 0.25, 2.0);
-    const clampedZ = clamp(localZ, -44, 44);
+    const clampedZ = clamp(localZ, -SCAR_Z_LIMIT_M, SCAR_Z_LIMIT_M);
     const side: 1 | -1 = localX >= 0 ? 1 : -1;
 
     if (
@@ -623,7 +646,7 @@ export class DestroyerShip implements NavalEntityView {
     }
     this.#controller.applyImpact(localX, clampedZ, pwr * 0.22);
     if (this.#debris) {
-      const m = this.root.getWorldMatrix();
+      const m = this.#bodyAt(clampedZ).getWorldMatrix();
       Vector3.TransformCoordinatesFromFloatsToRef(localX, localY, clampedZ, m, this.#tmpVec);
       const outX = (m.m[0] ?? 1) * side;
       const outZ = (m.m[2] ?? 0) * side;
@@ -635,7 +658,7 @@ export class DestroyerShip implements NavalEntityView {
         outZ,
         0,
         0,
-        Math.max(2, Math.round(4 * pwr)),
+        Math.max(1, Math.round(4 * pwr * (DEBRIS_LOD_SCALE[this.#activeLod] ?? 1))),
         0.72 * Math.sqrt(pwr),
       );
     }
@@ -687,18 +710,19 @@ export class DestroyerShip implements NavalEntityView {
     this.#controller = new SinkingController(this.#profile, seed, this.#forcedVariant);
     this.#emitter?.resetDamage();
     this.#wake.reset();
-    for (const slot of this.#breaches) {
-      slot.root.setEnabled(false);
-      slot.active = false;
-      slot.ageS = 0;
-    }
-    this.#scarCount = 0;
     this.#anchored = false;
-    this.#resetStructure(seed);
+    this.#resetStructure();
   }
 
   /** Updates wave buoyancy, turn heel, LODs, props, rudder, wake & sinking pose. Allocation-free. */
-  update(state: NavalShipState, timeS: number, dtS: number, cameraPos?: Vector3): void {
+  update(
+    state: NavalShipState,
+    timeS: number,
+    dtS: number,
+    cameraPos?: Vector3,
+    previousMotion?: HullMotionState,
+    alpha = 1,
+  ): void {
     if (this.#disposed) return;
     const dt = Math.max(0, dtS);
     const scaledDt = dt * this.#timeScale;
@@ -708,14 +732,22 @@ export class DestroyerShip implements NavalEntityView {
     // Structured hulls sink and break from their sections; previews & forced variants keep the
     // canned SinkingController pose (dev sandbox comparisons).
     const structure = state.structure;
+    if (this.#structure?.hits && structure?.hits === 0) this.resetPresentation();
     this.#structure = structure;
     this.#damageState = state.damageState;
     const dyn =
-      this.#dynamics && structure && this.#preview === null && this.#forcedVariant === undefined
+      this.#dynamics &&
+      structure &&
+      (state.damageState !== 'sunk' || state.hullMotion !== undefined) &&
+      this.#preview === null &&
+      this.#forcedVariant === undefined
         ? this.#dynamics
         : null;
     this.#structured = dyn !== null;
-    if (dyn && structure) this.#stepDynamics(dyn, structure, state, scaledDt);
+    if (dyn && structure) {
+      this.#stepDynamics(dyn, state.hullMotion, previousMotion, alpha, timeS);
+      this.#syncDamageGeometry(structure, dyn.brokenJoint, dyn.breakZ);
+    }
     const metrics = structure ? this.#metricsFor(structure) : null;
 
     const headingRad = state.headingDeg * DEG_TO_RAD;
@@ -728,10 +760,10 @@ export class DestroyerShip implements NavalEntityView {
     const fatal = dyn
       ? state.damageState === 'heavilyDamaged' || state.damageState === 'sunk' || dyn.broken
       : c.phase === 'UNSTABLE' || c.phase === 'SINKING' || c.phase === 'SUBMERGED';
-    if (!fatal || !this.#anchored) {
+    if (dyn || !fatal || !this.#anchored) {
       this.#anchorX = state.positionM.x;
       this.#anchorZ = state.positionM.z;
-      this.#anchored = fatal;
+      this.#anchored = !dyn && fatal;
     } else {
       const coast = state.speedMps * c.speedFactor * dt;
       this.#anchorX += sinH * coast;
@@ -785,21 +817,41 @@ export class DestroyerShip implements NavalEntityView {
     this.#rollRad += (targetRoll - this.#rollRad) * rotBlend;
 
     if (dyn) {
-      // Root = waterline frame riding the waves; each hull body carries its own sinking pose.
-      const coupling = clamp(1 - sinkMax / 4, 0, 1);
-      const turnHeelRad = (state.turnHeelDeg ?? 0) * DEG_TO_RAD * coupling;
-      this.root.position.set(x, this.#heaveM * coupling + c.vibrationY, z);
-      this.root.rotation.set(
-        this.#pitchRad * coupling + c.vibrationPitchRad,
-        headingRad,
-        this.#rollRad * coupling - turnHeelRad - c.vibrationRollRad,
+      this.root.position.set(x, 0, z);
+      this.root.rotation.set(0, headingRad, 0);
+      const turnHeelRad = (state.turnHeelDeg ?? 0) * DEG_TO_RAD;
+      const alongBody = clamp(
+        (state.hullMotion?.secondsSinceBreak ?? 0) / FRAGMENT_WAVE_BLEND_S,
+        0,
+        1,
       );
-      this.#applyBody(this.#bodies[0], dyn.aft);
-      if (dyn.fore.active) this.#applyBody(this.#bodies[1], dyn.fore);
-      const hidden = dyn.aft.resting && (!dyn.fore.active || dyn.fore.resting);
-      if (hidden !== this.#wreckHidden) {
-        this.#wreckHidden = hidden;
-        this.root.setEnabled(!hidden);
+      this.#applyBody(
+        this.#bodies[0],
+        dyn.aft,
+        turnHeelRad,
+        x,
+        z,
+        sinH,
+        cosH,
+        timeS,
+        alongBody,
+        -dyn.layout.halfLengthM,
+        dyn.broken ? dyn.breakZ : dyn.layout.halfLengthM,
+      );
+      if (dyn.fore.active) {
+        this.#applyBody(
+          this.#bodies[1],
+          dyn.fore,
+          turnHeelRad,
+          x,
+          z,
+          sinH,
+          cosH,
+          timeS,
+          alongBody,
+          dyn.breakZ,
+          dyn.layout.halfLengthM,
+        );
       }
     } else {
       // Combine wave motion, simulated outward turn heel, and sinking/shudder attitude.
@@ -831,7 +883,7 @@ export class DestroyerShip implements NavalEntityView {
     }
 
     // Animate twin bronze screws & balanced rudder when afloat/operational.
-    const effectiveSpeed = fatal ? state.speedMps * c.speedFactor : state.speedMps;
+    const effectiveSpeed = !dyn && fatal ? state.speedMps * c.speedFactor : state.speedMps;
     if (dt > 0 && effectiveSpeed > 0.05 && !submerged) {
       this.#propAngleRad = (this.#propAngleRad + effectiveSpeed * dt * 2.4) % (Math.PI * 2);
     }
@@ -974,14 +1026,7 @@ export class DestroyerShip implements NavalEntityView {
       lodNode.parent = body;
       this.#lodRoots.push(lodNode);
 
-      for (const sub of lodData.meshes) {
-        const mesh = new Mesh(`${meshName}_lod${i}_${sub.material}`, this.#scene);
-        applyMeshData(mesh, sub.data);
-        mesh.material = this.#materials.bySlot[sub.material];
-        mesh.parent = lodNode;
-        mesh.isPickable = false;
-        mesh.receiveShadows = false;
-      }
+      this.#syncLodMeshes(lodNode, lodData);
     }
 
     // Animated stern fittings (visible at LOD0 and LOD1).
@@ -1111,7 +1156,7 @@ export class DestroyerShip implements NavalEntityView {
       const slot = this.#breaches[i]!;
       if (!slot.active) continue;
       slot.ageS += dtS;
-      const alive = !submerged && slot.ageS < EMBER_DURATION_S;
+      const alive = !this.#structured && !submerged && slot.ageS < EMBER_DURATION_S;
       slot.ember.setEnabled(alive);
       if (alive) {
         const flicker = 0.72 + 0.28 * Math.sin(timeS * 14 + i * 3.1);
@@ -1121,6 +1166,76 @@ export class DestroyerShip implements NavalEntityView {
   }
 
   // --- structural damage presentation ------------------------------------------------------
+
+  /** Structure snapshots change every flooding tick; the meshes change only at damage transitions. */
+  #syncDamageGeometry(structure: ShipStructureState | undefined, joint = -1, breakZ = 0): void {
+    let changed = this.#geometryJoint !== joint;
+    this.#geometryJoint = joint;
+    const count = Math.max(this.#geometrySites.length, structure?.sections.length ?? 0);
+    for (let i = 0; i < count; i++) {
+      const sec = structure?.sections[i];
+      const sites = sec?.breachSites?.length ? sec.breachSites : undefined;
+      const severity =
+        sites && sec ? geometryDamageSeverity(sec.visualDamage, sec.breaches) : undefined;
+      if (this.#geometrySites[i] === sites && this.#geometrySeverity[i] === severity) continue;
+      this.#geometrySites[i] = sites;
+      this.#geometrySeverity[i] = severity;
+      changed = true;
+    }
+    if (!changed) return;
+
+    const wounds: DestroyerGeometryDamage[] = [];
+    for (let i = 0; i < this.#geometrySites.length; i++) {
+      const sites = this.#geometrySites[i];
+      const severity = this.#geometrySeverity[i];
+      if (sites && severity) for (const site of sites) wounds.push({ site, severity });
+    }
+    const model = buildDestroyerModel();
+    const split = this.#splitRoots.length > 0;
+    const baseSplit = split ? buildDestroyerBreakup(breakZ, joint + 1) : null;
+    for (let lod = 0; lod < model.lods.length; lod++) {
+      const intact = model.lods[lod]!;
+      const damaged = wounds.length > 0 ? damageDestroyerLod(intact, wounds) : null;
+      if (baseSplit) {
+        const halves = damaged
+          ? splitDestroyerLod(damaged, breakZ, joint + 1)
+          : baseSplit.lods[lod]!;
+        this.#syncLodMeshes(this.#splitRoots[lod * 2]!, halves.aft);
+        this.#syncLodMeshes(this.#splitRoots[lod * 2 + 1]!, halves.fore);
+      }
+      this.#syncLodMeshes(this.#lodRoots[lod]!, split ? intact : (damaged ?? intact));
+    }
+  }
+
+  #syncLodMeshes(node: TransformNode, lod: DestroyerLodData): void {
+    let meshes = this.#lodMeshes.get(node);
+    if (!meshes) {
+      meshes = new Map();
+      this.#lodMeshes.set(node, meshes);
+    }
+    for (const slot of DESTROYER_MATERIAL_SLOTS) {
+      const sub = lod.meshes.find((m) => m.material === slot);
+      const previous = meshes.get(slot);
+      if (!sub) {
+        if (previous) {
+          previous.mesh.dispose(false, false);
+          meshes.delete(slot);
+        }
+      } else if (previous) {
+        if (previous.data === sub.data) continue;
+        applyMeshData(previous.mesh, sub.data);
+        previous.data = sub.data;
+      } else {
+        const mesh = this.#makeLodMesh(
+          `${node.name}_${slot}`,
+          sub.data,
+          this.#materials.bySlot[slot],
+          node,
+        );
+        meshes.set(slot, { mesh, data: sub.data });
+      }
+    }
+  }
 
   #updateAfterBlast(dtS: number): void {
     const ab = this.#afterBlast;
@@ -1157,30 +1272,16 @@ export class DestroyerShip implements NavalEntityView {
   }
 
   #stepDynamics(
-    dyn: HullSinkingDynamics,
-    structure: ShipStructureState,
-    state: NavalShipState,
-    dtS: number,
+    dyn: HullSinkingView,
+    motion: HullMotionState | undefined,
+    previous: HullMotionState | undefined,
+    alpha: number,
+    timeS: number,
   ): void {
-    // Repaired or respawned in place: the hull is whole again.
-    if (
-      (dyn.broken && structure.brokenJoint < 0) ||
-      (dyn.aft.sinkM > 0.05 && isPristine(structure))
-    ) {
-      this.#resetStructure(hashSeed(this.id, ++this.#seedSalt));
+    if (dyn.broken && !motion?.fore) {
+      this.#resetStructure();
     }
-    dyn.update(
-      {
-        structure,
-        damageState: state.damageState,
-        founderRemainingS:
-          state.damageState === 'heavilyDamaged' || state.damageState === 'sunk'
-            ? Math.max(0, state.founderS - state.founderingS)
-            : undefined,
-        founderS: state.founderS,
-      },
-      dtS,
-    );
+    dyn.update(motion, previous, alpha, timeS);
     if (dyn.breakCount > this.#seenBreaks) {
       this.#seenBreaks = dyn.breakCount;
       this.#splitHull(dyn);
@@ -1191,7 +1292,7 @@ export class DestroyerShip implements NavalEntityView {
    * The girder failed: swaps the whole-hull LODs for the two prepared halves with fracture
    * faces, moves the fittings forward of the break onto the fore body and fires the break FX.
    */
-  #splitHull(dyn: HullSinkingDynamics): void {
+  #splitHull(dyn: HullSinkingView): void {
     if (this.#splitRoots.length > 0) return;
     const breakZ = dyn.breakZ;
     const model = buildDestroyerBreakup(breakZ, dyn.brokenJoint + 1);
@@ -1202,13 +1303,11 @@ export class DestroyerShip implements NavalEntityView {
         const node = new TransformNode(`${this.id}_split${lod}_${half}`, this.#scene);
         node.parent = this.#bodies[half]!;
         const data = half === 0 ? halves.aft : halves.fore;
-        for (const sub of data.meshes) {
-          this.#splitMesh(`${node.name}_${sub.material}`, sub.data, mats[sub.material], node);
-        }
+        this.#syncLodMeshes(node, data);
+        const face = half === 0 ? model.aftFace : model.foreFace;
+        this.#makeLodMesh(`${node.name}_fractureInterior`, face.interior, mats.damage, node);
         if (lod <= 1) {
-          const face = half === 0 ? model.aftFace : model.foreFace;
-          this.#splitMesh(`${node.name}_fractureInterior`, face.interior, mats.damage, node);
-          this.#splitMesh(`${node.name}_fracturePlating`, face.plating, mats.hull, node);
+          this.#makeLodMesh(`${node.name}_fracturePlating`, face.plating, mats.hull, node);
         }
         this.#splitRoots.push(node);
       }
@@ -1225,7 +1324,7 @@ export class DestroyerShip implements NavalEntityView {
 
     // Break FX at the joint: rending steel, a burst of fragments and spray, boiler steam when
     // the machinery spaces open to the sea.
-    const m = this.root.getWorldMatrix();
+    const m = this.#bodies[0].getWorldMatrix();
     Vector3.TransformCoordinatesFromFloatsToRef(0, 1.5, breakZ, m, this.#tmpVec);
     const wx = this.#tmpVec.x;
     const wy = this.#tmpVec.y;
@@ -1236,29 +1335,41 @@ export class DestroyerShip implements NavalEntityView {
       if (breakZ > -17.5 && breakZ < 15) {
         this.#naval.spawnStructuralBurst(wx, wy, wz, 'boilerSteam', 1.6);
       }
-      this.#naval.spawnSplash(wx, wz, 2.2);
+      if (wy > -this.#profile.hull.draughtM) this.#naval.spawnSplash(wx, wz, 2.2);
     }
     if (this.#debris) {
       const outX = m.m[0] ?? 1;
       const outZ = m.m[2] ?? 0;
+      const detail = DEBRIS_LOD_SCALE[this.#activeLod] ?? 1;
       for (const side of [1, -1] as const) {
-        this.#debris.spawnBurst(wx, wy, wz, outX * side, outZ * side, 6, 3, 14, 1.3);
+        this.#debris.spawnBurst(
+          wx,
+          wy,
+          wz,
+          outX * side,
+          outZ * side,
+          Math.round(6 * detail),
+          Math.round(3 * detail),
+          Math.round(14 * detail),
+          1.3,
+        );
       }
     }
   }
 
-  #splitMesh(name: string, data: MeshData, material: PBRMaterial, parent: TransformNode): void {
+  #makeLodMesh(name: string, data: MeshData, material: PBRMaterial, parent: TransformNode): Mesh {
     const mesh = new Mesh(name, this.#scene);
     applyMeshData(mesh, data);
     mesh.material = material;
     mesh.parent = parent;
     mesh.isPickable = false;
     mesh.receiveShadows = false;
+    return mesh;
   }
 
   /** Whole hull again (respawn / repair / presentation reset). */
-  #resetStructure(seed: number): void {
-    this.#dynamics?.reset(seed);
+  #resetStructure(): void {
+    this.#dynamics?.reset();
     this.#afterBlast.inS = -1;
     // Break counters are monotonic (audio cue semantics): only a new break splits again.
     this.#seenBreaks = this.#dynamics?.breakCount ?? 0;
@@ -1279,22 +1390,85 @@ export class DestroyerShip implements NavalEntityView {
       body.position.setAll(0);
       body.rotation.setAll(0);
     }
-    this.#bodies[1].setEnabled(false);
-    if (this.#wreckHidden) {
-      this.#wreckHidden = false;
-      this.root.setEnabled(true);
+    for (const slot of this.#breaches) {
+      slot.root.setEnabled(false);
+      slot.active = false;
+      slot.ageS = 0;
     }
+    this.#scarCount = 0;
+    this.#syncDamageGeometry(undefined);
+    this.#bodies[1].setEnabled(false);
   }
 
   /** Poses one hull body: sinkage, pitch & roll about its pivot, drift of a broken half. */
-  #applyBody(node: TransformNode, pose: HullBodyPose): void {
-    const pitch = pose.pitchRad;
-    const roll = -pose.rollRad;
+  #applyBody(
+    node: TransformNode,
+    pose: HullBodyPose,
+    turnHeelRad: number,
+    worldX: number,
+    worldZ: number,
+    sinH: number,
+    cosH: number,
+    timeS: number,
+    fragmentBlend: number,
+    lo: number,
+    hi: number,
+  ): void {
+    const coupling = pose.resting ? 0 : clamp(1 - pose.sinkM / WAVE_COUPLING_DEPTH_M, 0, 1);
+    let heave = this.#heaveM;
+    let wavePitch = this.#pitchRad;
+    let waveRoll = this.#rollRad;
+    if (fragmentBlend > 0 && coupling > 0) {
+      const middle = (lo + hi) / 2 + pose.zShift;
+      const span = (hi - lo) * 0.42;
+      const bow = sampleWaveHeight(
+        worldX + sinH * (middle + span),
+        worldZ + cosH * (middle + span),
+        timeS,
+        this.#waves,
+      );
+      const stern = sampleWaveHeight(
+        worldX + sinH * (middle - span),
+        worldZ + cosH * (middle - span),
+        timeS,
+        this.#waves,
+      );
+      const cx = worldX + sinH * middle;
+      const cz = worldZ + cosH * middle;
+      const stbd = sampleWaveHeight(
+        cx + cosH * BUOYANCY_HALF_BEAM_M,
+        cz - sinH * BUOYANCY_HALF_BEAM_M,
+        timeS,
+        this.#waves,
+      );
+      const port = sampleWaveHeight(
+        cx - cosH * BUOYANCY_HALF_BEAM_M,
+        cz + sinH * BUOYANCY_HALF_BEAM_M,
+        timeS,
+        this.#waves,
+      );
+      const localHeave = (bow + stern + stbd + port) * 0.24;
+      const localPitch = clamp(
+        Math.atan2(stern - bow, 2 * span) * 0.85,
+        -MAX_WAVE_PITCH_RAD,
+        MAX_WAVE_PITCH_RAD,
+      );
+      const localRoll = clamp(
+        Math.atan2(stbd - port, 2 * BUOYANCY_HALF_BEAM_M) * 0.82,
+        -MAX_WAVE_ROLL_RAD,
+        MAX_WAVE_ROLL_RAD,
+      );
+      heave += (localHeave - heave) * fragmentBlend;
+      wavePitch += (localPitch - wavePitch) * fragmentBlend;
+      waveRoll += (localRoll - waveRoll) * fragmentBlend;
+    }
+    const pitch = pose.pitchRad + wavePitch * coupling;
+    const roll = -pose.rollRad + (waveRoll - turnHeelRad) * coupling;
     Matrix.RotationYawPitchRollToRef(pose.yawRad, pitch, roll, this.#bodyMatrix);
     Vector3.TransformCoordinatesFromFloatsToRef(0, 0, pose.pivotZ, this.#bodyMatrix, this.#tmpVec);
     node.position.set(
       -this.#tmpVec.x,
-      -pose.sinkM - this.#tmpVec.y,
+      -pose.sinkM - this.#tmpVec.y + heave * coupling,
       pose.pivotZ + pose.zShift - this.#tmpVec.z,
     );
     node.rotation.set(pitch, pose.yawRad, roll);
@@ -1306,7 +1480,7 @@ export class DestroyerShip implements NavalEntityView {
    */
   #emitStructureEffects(
     e: ShipEffectsEmitter,
-    dyn: HullSinkingDynamics,
+    dyn: HullSinkingView,
     structure: ShipStructureState,
     sinkMax: number,
     dtS: number,
@@ -1335,8 +1509,12 @@ export class DestroyerShip implements NavalEntityView {
     e.smoke = maxLevel > 0 ? clamp(0.55 + 0.45 * maxFire, 0, 1) : 0;
     e.fire = maxFire > 0.05 ? 1 : 0;
 
+    const { aft, fore } = dyn;
+    const aftBubbleRate = aft.sinkM > 1 && aft.sinkM < 60 && !aft.resting ? aft.sinkRateMps : 0;
+    const foreBubbleRate =
+      fore.active && fore.sinkM > 1 && fore.sinkM < 60 && !fore.resting ? fore.sinkRateMps : 0;
+    e.bubbles = clamp(Math.max(aftBubbleRate, foreBubbleRate) / 1.2, 0, 1);
     const rate = dyn.sinkRateMps;
-    e.bubbles = sinkMax > 1 && sinkMax < 60 ? clamp(rate / 1.2, 0.15, 1) : 0;
     if (!dyn.allSubmerged && (rate > 0.02 || sinkMax > 0.5)) {
       this.#foamFade = clamp(0.35 + rate, 0, 1);
     } else {
@@ -1355,7 +1533,7 @@ export class DestroyerShip implements NavalEntityView {
     e: ShipEffectsEmitter,
     state: NavalShipState,
     metrics: StructuralMetrics | null,
-    dyn: HullSinkingDynamics | null,
+    dyn: HullSinkingView | null,
     speedMps: number,
     sinH: number,
     cosH: number,
@@ -1413,15 +1591,6 @@ export class DestroyerShip implements NavalEntityView {
     }
     return i;
   }
-}
-
-/** Undamaged structure: in one piece, never hit and dry. */
-function isPristine(structure: ShipStructureState): boolean {
-  if (structure.brokenJoint >= 0 || structure.hits > 0) return false;
-  for (let i = 0; i < structure.sections.length; i++) {
-    if ((structure.sections[i]?.flooding ?? 0) > 0) return false;
-  }
-  return true;
 }
 
 function applyMeshData(mesh: Mesh, data: MeshData): void {

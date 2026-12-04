@@ -35,6 +35,7 @@ export interface CameraRigOptions {
   readonly uboat?: Uboat;
 }
 
+export type CameraShakeProfile = 'blast' | 'impact' | 'underwater';
 const TWO_PI = Math.PI * 2;
 const CHASE_EASE_PER_S = 1.6;
 
@@ -57,6 +58,7 @@ export class CameraRig {
   #previousFollowMode: FollowCameraMode = 'orbit';
   #shakeAmp = 0;
   #shakeTimeS = 0;
+  #shakeProfile: CameraShakeProfile = 'blast';
   #stressVib = 0;
   #stressTimeS = 0;
   #shakeMode: CameraMode | null = null;
@@ -197,11 +199,12 @@ export class CameraRig {
     this.freeRoam.setPaused(paused);
   }
 
-  /** Adds a damped cinematic shockwave camera shake from a nearby torpedo detonation or implosion. */
-  addBlastShake(intensity: number): void {
+  /** Adds a damped cinematic shockwave camera shake from a shell impact, torpedo or depth charge. */
+  addBlastShake(intensity: number, profile: CameraShakeProfile = 'blast'): void {
     if (!(intensity > 0)) return;
     this.#shakeAmp = Math.min(1.5, this.#shakeAmp * 0.45 + intensity);
     this.#shakeTimeS = 0;
+    this.#shakeProfile = profile;
   }
 
   /** Sets subtle continuous structural stress vibration in [0, 1] (warning / dangerous / critical depth). */
@@ -345,14 +348,22 @@ export class CameraRig {
 
     if (this.#shakeAmp > 0) {
       this.#shakeTimeS += stepDt;
-      const env = this.#shakeAmp * Math.exp(-this.#shakeTimeS / 0.48);
+      const decayS =
+        this.#shakeProfile === 'impact' ? 0.34 : this.#shakeProfile === 'underwater' ? 0.62 : 0.48;
+      const env = this.#shakeAmp * Math.exp(-this.#shakeTimeS / decayS);
       if (env < 0.002) {
         this.#shakeAmp = 0;
       } else {
         const t = this.#shakeTimeS;
-        const scale = this.isStationView ? 0.008 : 0.015;
-        dx += env * scale * (Math.sin(t * 31) + 0.55 * Math.sin(t * 53 + 1.2));
-        dy += env * scale * 0.85 * (Math.sin(t * 24 + 0.7) + 0.5 * Math.sin(t * 47 + 2.1));
+        const fScale =
+          this.#shakeProfile === 'impact' ? 1.38 : this.#shakeProfile === 'underwater' ? 0.72 : 1;
+        const scale = this.isStationView ? 0.0085 : 0.0155;
+        dx += env * scale * (Math.sin(t * 31 * fScale) + 0.55 * Math.sin(t * 53 * fScale + 1.2));
+        dy +=
+          env *
+          scale *
+          0.85 *
+          (Math.sin(t * 24 * fScale + 0.7) + 0.5 * Math.sin(t * 47 * fScale + 2.1));
       }
     }
 

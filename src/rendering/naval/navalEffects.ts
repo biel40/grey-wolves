@@ -11,11 +11,20 @@ import { ParticleSystem } from '@babylonjs/core/Particles/particleSystem';
 import '@babylonjs/core/Particles/particleSystemComponent';
 import type { Scene } from '@babylonjs/core/scene';
 import type { Disposable } from '../../core/lifecycle.ts';
+import { IMPACT_PERFORMANCE_CONFIG, IMPACT_PROFILES } from '../../core/navalImpactRegistry.ts';
 import { clamp } from '../../simulation/math.ts';
+import type { CameraShakeProfile } from '../cameraRig.ts';
 import type { LightingConfig } from '../lighting.ts';
 import type { Ocean } from '../ocean.ts';
 import type { QualityProfile } from '../quality.ts';
 import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight, type WaveComponent } from '../waves.ts';
+import {
+  ImpactEffects,
+  type SurfaceImpactOptions,
+  type UnderwaterExplosionOptions,
+  type WaterColumnOptions,
+} from './impactEffects.ts';
+import type { ImpactTextureCategoryStatus } from './impactTextureLoader.ts';
 import {
   NAVAL_FX_CONFIG,
   NAVAL_FX_LAYERS,
@@ -68,7 +77,13 @@ export type NavalSoundKind =
   | 'deckGunDryClick'
   | 'shellSplash'
   | 'shellHit'
-  | 'shellHitSuperstructure';
+  | 'shellHitSuperstructure'
+  | 'impactHullLight'
+  | 'impactHullHeavy'
+  | 'impactDeck'
+  | 'impactWater'
+  | 'impactNearMiss'
+  | 'impactUnderwater';
 export type NavalSoundSink = (
   kind: NavalSoundKind,
   x: number,
@@ -384,6 +399,7 @@ export class NavalEffects implements Disposable {
     bubblesZ: 0,
   };
   readonly #plumes: WaterPlumes;
+  readonly #impacts: ImpactEffects;
   readonly #flash: PointLight;
   readonly #explosions: Explosion[] = [];
   readonly #splashes: Splash[] = [];
@@ -428,7 +444,9 @@ export class NavalEffects implements Disposable {
   #cameraZ = 0;
   #timeS = 0;
   #flashExplosion = -1;
+  #impactLightActive = false;
   #pendingShock = 0;
+  #pendingShockProfile: CameraShakeProfile = 'blast';
   #disposed = false;
 
   constructor(
@@ -533,8 +551,61 @@ export class NavalEffects implements Disposable {
     this.#fade(this.#debris, this.#debrisTint, [0, 0.9, 1], [1, 1, 0]);
     this.#debris.startPositionFunction = this.#spawnDebris;
 
-    // 9 thin-instanced volumetric elements per concurrent explosion (core, base dome, up to 6 branching jets, outer curtain).
-    this.#plumes = new WaterPlumes(scene, cfg.maxExplosions * 9, lighting);
+    // Thin-instanced volumetric elements shared across torpedo blasts, shell columns & shallow boils.
+    const plumeCapacity =
+      cfg.maxExplosions * 9 +
+      IMPACT_PERFORMANCE_CONFIG.maxWaterColumns * 7 +
+      IMPACT_PERFORMANCE_CONFIG.maxUnderwaterExplosions * 2;
+    this.#plumes = new WaterPlumes(scene, plumeCapacity, lighting);
+    this.#impacts = new ImpactEffects(
+      scene,
+      {
+        pushPlume: (x, y, z, ageS, apexM, radiusM, seed, shell, flash, leanX, leanZ) => {
+          if (this.#layers.plume) {
+            this.#plumes.push(x, y, z, ageS, apexM, radiusM, seed, shell, flash, leanX, leanZ);
+          }
+        },
+        claimOceanFoam: (x, z, scale, seed) => {
+          const foamSlot = this.#claimFoam('explosion');
+          const f = this.#foam[foamSlot];
+          if (f) {
+            f.x = x;
+            f.z = z;
+            f.cosH = 1;
+            f.sinH = 0;
+            f.aspect = 1;
+            f.turbulence = 1;
+            f.seed = seed;
+            f.ageS = 0;
+            f.scale = scale;
+          }
+        },
+        scheduleSplash: (x, z, delayS, size) => this.#scheduleSplash(x, z, delayS, size),
+        setOceanFlash: (x, y, z, intensity) => this.#ocean.setNavalFlash(x, y, z, intensity),
+        setDynamicLight: (x, y, z, intensity, rangeM, r, g, b) => {
+          this.#impactLightActive = intensity > 0.01;
+          if (!this.#impactLightActive) {
+            if (this.#flashExplosion < 0) this.#flash.intensity = 0;
+            return;
+          }
+          if (this.#flashExplosion < 0 || intensity >= this.#flash.intensity) {
+            this.#flash.position.set(x, y, z);
+            this.#flash.range = rangeM;
+            this.#flash.diffuse.set(r, g, b);
+            this.#flash.specular.set(
+              Math.min(1, r + 0.1),
+              Math.min(1, g + 0.1),
+              Math.min(1, b + 0.12),
+            );
+            this.#flash.intensity = intensity;
+          }
+        },
+      },
+      { flame, smoke: cloud, spray, bubble },
+      profile,
+      lighting,
+      waves,
+    );
 
     const flash = new PointLight('navalFlash', Vector3.Zero(), scene);
     flash.falloffType = Light.FALLOFF_STANDARD;
@@ -584,9 +655,30 @@ export class NavalEffects implements Disposable {
   }
 
   get activeParticles(): number {
-    let n = 0;
+    let n = this.#impacts.activeParticles;
     for (const system of this.#systems) n += system.getActiveCount();
     return n;
+  }
+
+  get activeSurfaceImpacts(): number {
+    return this.#impacts.activeSurfaceImpacts;
+  }
+
+  get activeWaterColumns(): number {
+    return this.#impacts.activeWaterColumns;
+  }
+
+  get activeUnderwaterExplosions(): number {
+    return this.#impacts.activeUnderwaterExplosions;
+  }
+
+  get activeMetalFragments(): number {
+    return this.#impacts.activeMetalFragments;
+  }
+
+  /** Diagnostic overview of Phase 2 impact visual texture categories. */
+  impactTextureStatus(): readonly ImpactTextureCategoryStatus[] {
+    return this.#impacts.textureStatus();
   }
 
   /** Column instances drawn this frame (core, base dome, branching jets & outer curtain). */
@@ -610,6 +702,7 @@ export class NavalEffects implements Disposable {
   setQuality(profile: QualityProfile): void {
     this.#quality = profile.navalFxScale;
     this.#lodDistanceScale = profile.lodDistanceScale;
+    this.#impacts.setQuality(profile);
   }
 
   applyLighting(lighting: LightingConfig): void {
@@ -649,6 +742,7 @@ export class NavalEffects implements Disposable {
     const d = 0.1 * tone + 0.04;
     for (const c of this.#debrisTint) c.set(d, d * 0.95, d * 0.9, c.a);
     this.#plumes.applyLighting(lighting);
+    this.#impacts.applyLighting(lighting);
   }
 
   /** Registers a ship for persistent effects. */
@@ -720,6 +814,90 @@ export class NavalEffects implements Disposable {
     // Distance-proportional blast shockwave: intense close-up, restrained rumble at combat range.
     const shock = (cueScale * 1.45) / (1 + Math.pow(dist / 85, 1.5));
     this.#pendingShock = Math.min(1.6, this.#pendingShock + shock);
+    this.#pendingShockProfile = ex.deep ? 'underwater' : 'blast';
+  }
+
+  /**
+   * Spawns a multi-phase direct shell/blast impact on a submarine, destroyer or merchant hull.
+   * Reuses pooled stretched sparks, 3D tumbling steel shards, fireball, dark smoke & dynamic light.
+   */
+  spawnSurfaceImpact(options: SurfaceImpactOptions, emitAudio = true): void {
+    if (this.#disposed) return;
+    this.#impacts.spawnSurfaceImpact(options);
+    const profile = IMPACT_PROFILES[options.profileId];
+    const sev = clamp(options.severity ?? 1, 0.35, 1.6);
+    if (emitAudio) {
+      const sound: NavalSoundKind =
+        options.profileId === 'shell-hull-light'
+          ? 'impactHullLight'
+          : options.profileId === 'shell-deck'
+            ? 'impactDeck'
+            : options.profileId === 'near-miss-water'
+              ? 'impactNearMiss'
+              : 'impactHullHeavy';
+      this.#cue(sound, options.x, options.y, options.z, sev);
+    }
+    const dist = this.#distanceTo(options.x, options.y, options.z);
+    const shock = (profile.cameraShake * sev) / (1 + Math.pow(dist / 78, 1.5));
+    if (shock > 0.01) {
+      this.#pendingShock = Math.min(1.5, this.#pendingShock + shock);
+      this.#pendingShockProfile = 'impact';
+    }
+  }
+
+  /**
+   * Spawns a sculpted 3D volumetric shell water column with ragged falling droplets, gravity
+   * collapse curtain, secondary splashes and ocean shader ripples/foam.
+   */
+  spawnWaterColumn(options: WaterColumnOptions, emitAudio = true): void {
+    if (this.#disposed) return;
+    this.#impacts.spawnWaterColumn(options);
+    const profileId = options.profileId ?? 'shell-water';
+    const profile = IMPACT_PROFILES[profileId];
+    const scale = clamp(options.scale ?? 1, 0.45, 2.2);
+    const seaY = sampleWaveHeight(options.x, options.z, this.#timeS, this.#waves);
+    if (emitAudio) {
+      this.#cue(
+        profileId === 'near-miss-water' ? 'impactNearMiss' : 'impactWater',
+        options.x,
+        seaY,
+        options.z,
+        scale,
+      );
+    }
+    const dist = this.#distanceTo(options.x, seaY, options.z);
+    const shock = (profile.cameraShake * scale) / (1 + Math.pow(dist / 80, 1.5));
+    if (shock > 0.01) {
+      this.#pendingShock = Math.min(1.5, this.#pendingShock + shock);
+      this.#pendingShockProfile = profileId === 'near-miss-water' ? 'impact' : 'blast';
+    }
+  }
+
+  /**
+   * Spawns an independent underwater explosion (depth charge / submerged detonation):
+   * Fresnel pressure-wave distortion shell, bubble clouds, cavitation turbulence & sediment.
+   */
+  spawnUnderwaterExplosion(options: UnderwaterExplosionOptions, emitAudio = true): void {
+    if (this.#disposed) return;
+    this.#impacts.spawnUnderwaterExplosion(options);
+    const profile = IMPACT_PROFILES['underwater-explosion'];
+    const scale = clamp(options.scale ?? 1, 0.45, 2.0);
+    const seaY = sampleWaveHeight(options.x, options.z, this.#timeS, this.#waves);
+    const worldY = seaY - Math.max(3, options.depthM);
+    if (emitAudio) {
+      this.#cue('impactUnderwater', options.x, worldY, options.z, scale);
+    }
+    const dist = this.#distanceTo(options.x, worldY, options.z);
+    const shock = (profile.cameraShake * scale) / (1 + Math.pow(dist / 95, 1.45));
+    if (shock > 0.01) {
+      this.#pendingShock = Math.min(1.6, this.#pendingShock + shock);
+      this.#pendingShockProfile = 'underwater';
+    }
+  }
+
+  /** Last camera shake profile associated with `consumeShockImpulse()`. */
+  get pendingShockProfile(): CameraShakeProfile {
+    return this.#pendingShockProfile;
   }
 
   /** Consumes any newly queued blast shockwave impulse for camera shake (allocation-free). */
@@ -760,6 +938,7 @@ export class NavalEffects implements Disposable {
     for (const s of this.#splashes) s.atS = -1;
     for (const b of this.#bursts) b.active = false;
     for (const system of this.#systems) system.reset();
+    this.#impacts.clear();
     this.#flash.intensity = 0;
     this.#flashExplosion = -1;
     this.#soundCount = 0;
@@ -820,6 +999,7 @@ export class NavalEffects implements Disposable {
       this.#emitShips(simDtS);
     }
     this.#updateFlash(flash);
+    this.#impacts.update(timeS, simDtS, cameraPos, this.#plumes);
     this.#updateFoam(running ? simDtS : 0);
     for (const [system, queue] of this.#queues) system.manualEmitCount = queue.total;
     const scene = this.#scene;
@@ -829,6 +1009,7 @@ export class NavalEffects implements Disposable {
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
+    this.#impacts.dispose();
     for (const system of this.#systems) system.dispose(false);
     for (const texture of this.#textures) texture.dispose();
     this.#systems.length = 0;
@@ -1250,11 +1431,15 @@ export class NavalEffects implements Disposable {
   #updateFlash(envelope: number): void {
     const ex = this.#explosions[this.#flashExplosion];
     if (!ex?.active || envelope <= 0.001 || !this.#layers.fire) {
-      this.#flash.intensity = 0;
-      this.#ocean.setNavalFlash(0, 0, 0, 0);
+      if (!this.#impactLightActive) {
+        this.#flash.intensity = 0;
+        this.#ocean.setNavalFlash(0, 0, 0, 0);
+      }
       return;
     }
     const s = Math.sqrt(ex.scale);
+    this.#flash.diffuse.set(1, 0.62, 0.3);
+    this.#flash.specular.set(1, 0.7, 0.4);
     this.#flash.position.set(ex.x + ex.outX * 4, ex.hullY + 3, ex.z + ex.outZ * 4);
     this.#flash.range = this.#cfg.flashRangeM * s;
     this.#flash.intensity = this.#cfg.flashIntensity * envelope * s;

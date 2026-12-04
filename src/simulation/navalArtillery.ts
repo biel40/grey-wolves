@@ -17,14 +17,29 @@ import {
 import {
   createBallisticShell,
   DEFAULT_PROJECTILE_CONFIG,
+  solveBallisticAim,
   stepBallisticProjectiles,
   type BallisticProjectileConfig,
   type BallisticShellState,
 } from './artilleryProjectiles.ts';
+import {
+  EMPTY_TARGET_ACQUISITION,
+  evaluateDynamicAccuracy,
+  stepTargetAcquisition,
+  ZERO_BATTERY_COMBAT_STATS,
+  type BatteryCombatStats,
+  type DynamicAccuracySolution,
+  type TargetAcquisitionState,
+} from './combatAccuracy.ts';
 import { DEFAULT_NAVAL_ARTILLERY_CONFIG, type NavalArtilleryConfig } from './config.ts';
 import type { EncounterState } from './encounters.ts';
 import { DEG_TO_RAD, RAD_TO_DEG, clamp, moveToward, shortestHeadingDeltaDeg } from './math.ts';
 import { structuralWeaponLost } from './shipStructure.ts';
+import {
+  applySubmarineShellHit,
+  type SubmarineCombatDamageState,
+  type SubmarineHitZone,
+} from './submarineDamage.ts';
 import type { WeaponFireBlockReason } from './targetingSystem.ts';
 import type { ImpactEvent, NavalShipState, SubmarineState, Vec2 } from './types.ts';
 import {
@@ -32,6 +47,8 @@ import {
   type ArtilleryLayout,
   type GunMountLayout,
 } from './vesselClasses.ts';
+import type { VesselPerceptionConfig } from './vesselPerception.ts';
+import { DEFAULT_WAVE_COMPONENTS, type WaveComponent } from './waves.ts';
 
 /**
  * Reusable naval artillery component (pure TypeScript, deterministic, arcade).
@@ -76,10 +93,20 @@ export interface ShipArtilleryState {
   /** True while the battery may lay guns on a target. */
   readonly engaged: boolean;
   readonly engagedSinceS: number | null;
-  /** Point the guns are laid on (the ship's own estimate), m. */
+  /** Point the guns are laid on (fire-control aim point), m. */
   readonly targetM: Vec2 | null;
-  /** Shots fired at the current target (drives bracketing). */
+  /** Entity currently engaged (if any). */
+  readonly selectedTargetId?: string | null;
+  /** Horizontal distance from ship center to the current target, m. */
+  readonly rangeToTargetM?: number | null;
+  /** Shots fired at the current target (drives bracketing & acquisition). */
   readonly salvo: number;
+  /** Progressive target acquisition & smoothed velocity-lead state. */
+  readonly acquisition?: TargetAcquisitionState;
+  /** Latest dynamic accuracy & dispersion solution while engaged. */
+  readonly accuracy?: DynamicAccuracySolution | null;
+  /** Cumulative gunnery hit/miss/damage statistics for debugging and balance validation. */
+  readonly stats?: BatteryCombatStats;
   /** Diagnostic explanation when the battery is not currently firing. */
   readonly fireBlockReason?: WeaponFireBlockReason;
   readonly mounts: readonly GunMountState[];
@@ -102,6 +129,10 @@ export interface ShellState {
   readonly flightS: number;
   /** Visual arc height above the straight launch-impact line at mid flight, m. */
   readonly apexM: number;
+  /** Live 3D RK2 ballistic projectile state (present on all destroyer battery shells). */
+  readonly ballistic?: BallisticShellState;
+  /** True when spawned via exact debug command (exact midships hit test). */
+  readonly exact?: boolean;
 }
 
 export type ArtilleryEventKind =
@@ -141,6 +172,10 @@ export interface ArtilleryEvent {
   readonly localZ?: number;
   /** Functional ship zone struck (shipHit). */
   readonly damageZone?: ShipDamageZone;
+  /** Functional submarine zone struck (submarineHit). */
+  readonly subHitZone?: SubmarineHitZone;
+  /** Primary submarine system fault triggered by this hit (submarineHit). */
+  readonly subFaultKind?: 'none' | 'engines' | 'steering' | 'diving' | 'periscope';
   /** True if the impact ignited a new or intensified fire on the target. */
   readonly fireIgnited?: boolean;
   /** True if the impact opened a waterline / hull flooding breach. */
@@ -151,7 +186,7 @@ export interface ArtilleryEvent {
 
 /** Development command (dev panels and tests). */
 export type ArtilleryDebugAction =
-  'auto' | 'engage' | 'hold' | 'fire' | 'disableMount' | 'repairMount';
+  'auto' | 'engage' | 'hold' | 'fire' | 'disableMount' | 'repairMount' | 'resetStats';
 
 export interface ArtilleryDebugCommand {
   readonly shipId: string;
@@ -195,7 +230,12 @@ export function createShipArtillery(ship: NavalShipState): ShipArtilleryState | 
     engaged: false,
     engagedSinceS: null,
     targetM: null,
+    selectedTargetId: null,
+    rangeToTargetM: null,
     salvo: 0,
+    acquisition: EMPTY_TARGET_ACQUISITION,
+    accuracy: null,
+    stats: ZERO_BATTERY_COMBAT_STATS,
     fireBlockReason: 'noValidTarget',
     mounts: Object.freeze(layout.mounts.map(createMount)),
   });
@@ -292,17 +332,39 @@ export function muzzlePosition(
   };
 }
 
-/** Shell position at `timeS` (frozen at the ends). Writes into `out`; returns flight progress. */
+/** Shell position at `timeS` (uses live 3D ballistic pose when present, else legacy arc). */
 export function shellPositionAt(
   shell: ShellState,
   timeS: number,
   out: { x: number; y: number; z: number },
 ): number {
+  const b = shell.ballistic;
+  if (b) {
+    const simNow = shell.firedAtS + b.ageS;
+    const dt = clamp(timeS - simNow, -0.15, 0.15);
+    out.x = b.positionM.x + b.velocityMps.x * dt;
+    out.y = b.positionM.y + b.velocityMps.y * dt;
+    out.z = b.positionM.z + b.velocityMps.z * dt;
+    return clamp(b.ageS / Math.max(0.05, shell.flightS), 0, 0.98);
+  }
   const u = clamp((timeS - shell.firedAtS) / Math.max(1e-3, shell.flightS), 0, 1);
   out.x = shell.launchM.x + (shell.impactM.x - shell.launchM.x) * u;
   out.z = shell.launchM.z + (shell.impactM.z - shell.launchM.z) * u;
   out.y = shell.launchM.y * (1 - u) + 4 * shell.apexM * u * (1 - u);
   return u;
+}
+
+/** Deterministic Box-Muller standard normal pair clamped to [-2.8, 2.8] (no extreme outliers). */
+function gaussianPair(
+  seed: number,
+  shipHash: number,
+  shotIndex: number,
+): readonly [number, number] {
+  const u1 = Math.max(1e-6, rand(seed, shipHash, shotIndex * 2 + 13));
+  const u2 = rand(seed, shipHash, shotIndex * 2 + 14);
+  const mag = Math.sqrt(-2 * Math.log(u1));
+  const ang = 2 * Math.PI * u2;
+  return [clamp(mag * Math.cos(ang), -2.8, 2.8), clamp(mag * Math.sin(ang), -2.8, 2.8)];
 }
 
 /** Deterministic hash -> [0, 1). */
@@ -360,6 +422,8 @@ export function applyArtilleryControl(
   let next: ShipArtilleryState = battery;
   if (command.action === 'auto' || command.action === 'engage' || command.action === 'hold') {
     next = Object.freeze({ ...battery, control: command.action });
+  } else if (command.action === 'resetStats') {
+    next = Object.freeze({ ...battery, stats: ZERO_BATTERY_COMBAT_STATS });
   } else {
     const disabled = command.action === 'disableMount';
     next = Object.freeze({
@@ -398,6 +462,10 @@ export interface ArtilleryStepInput {
   readonly deckGunConfig?: ArtilleryMountConfig;
   readonly projectileConfig?: BallisticProjectileConfig;
   readonly impactConfig?: ArtilleryImpactConfig;
+  /** Active perception configuration (visibility, weather, difficulty) for dynamic gunnery accuracy. */
+  readonly perception?: VesselPerceptionConfig;
+  /** Shared ocean wave spectrum used for sea-state accuracy and dynamic water impacts. */
+  readonly waves?: readonly WaveComponent[];
   readonly timeS: number;
   readonly dtS: number;
   readonly nextShellId: number;
@@ -415,6 +483,12 @@ export interface ArtilleryStepResult {
   readonly deckGun: ArtilleryMountState | undefined;
   /** Hull integrity the submarine lost this tick. */
   readonly submarineDamage: number;
+  /** Immediate water ingress (flooding fraction) added by direct shell hits this tick. */
+  readonly submarineFloodingAdded: number;
+  /** Structural stress jump added by direct shell hits this tick. */
+  readonly submarineStressAdded: number;
+  /** Updated submarine combat damage state (faults, fires, leaks, scars). */
+  readonly submarineCombatDamage: SubmarineCombatDamageState | undefined;
   readonly nextShellId: number;
   readonly nextEventId: number;
 }
@@ -437,38 +511,127 @@ export function submarinePlatformPose(
 
 interface StepContext {
   readonly config: NavalArtilleryConfig;
+  readonly projectileConfig: BallisticProjectileConfig;
+  readonly perception: VesselPerceptionConfig | undefined;
+  readonly waves: readonly WaveComponent[];
   readonly timeS: number;
   readonly submarine: SubmarineState;
   readonly shells: ShellState[];
   readonly events: ArtilleryEvent[];
+  readonly statsDelta: Map<
+    string,
+    { shots: number; directHits: number; waterImpacts: number; shipHits: number; damage: number }
+  >;
   nextShellId: number;
   nextEventId: number;
 }
 
-function spawnShell(
+function getStatsDelta(ctx: StepContext, shipId: string) {
+  let d = ctx.statsDelta.get(shipId);
+  if (!d) {
+    d = { shots: 0, directHits: 0, waterImpacts: 0, shipHits: 0, damage: 0 };
+    ctx.statsDelta.set(shipId, d);
+  }
+  return d;
+}
+
+/** Fast approximate ballistic elevation (deg) for continuous barrel training between shots. */
+function estimateBallisticElevationDeg(
+  rangeM: number,
+  launchY: number,
+  targetY: number,
+  cfg: NavalArtilleryConfig,
+  projCfg: BallisticProjectileConfig,
+): number {
+  const r = Math.max(40, rangeM);
+  const v = Math.max(80, cfg.muzzleVelocityMps);
+  const t = r / (v * (1 - clamp(cfg.dragCoeffPerM * r * 0.45, 0, 0.35)));
+  const elevRad = Math.atan2(targetY - launchY + 0.5 * projCfg.gravityMps2 * t * t, r);
+  return clamp(elevRad * RAD_TO_DEG, 0.5, cfg.maxElevationDeg);
+}
+
+/** Spawns a genuine 3D RK2 ballistic shell from a destroyer mount with Gaussian angular dispersion. */
+function spawnBallisticEnemyShell(
   ctx: StepContext,
   ship: NavalShipState,
   mountId: string,
   muzzle: ShellPoint & { readonly bearingDeg: number },
-  impactM: Vec2,
+  targetM: Vec2,
+  targetY: number,
+  accuracy: DynamicAccuracySolution,
+  shipHash: number,
+  shotIndex: number,
+  exact = false,
 ): void {
   const cfg = ctx.config;
   if (ctx.shells.length >= cfg.maxShells) return;
-  const dist = Math.hypot(impactM.x - muzzle.x, impactM.z - muzzle.z);
-  const flightS = clamp(dist / cfg.shellSpeedMps, cfg.minFlightS, cfg.maxFlightS);
+
+  const shipRad = ship.headingDeg * DEG_TO_RAD;
+  const shipVx = Math.sin(shipRad) * ship.speedMps;
+  const shipVz = Math.cos(shipRad) * ship.speedMps;
+
+  const aimSol = solveBallisticAim(
+    muzzle,
+    { x: targetM.x, y: targetY, z: targetM.z },
+    cfg.muzzleVelocityMps,
+    cfg.dragCoeffPerM,
+    shipVx,
+    shipVz,
+    ctx.projectileConfig,
+  );
+
+  const rangeM = Math.max(80, Math.hypot(targetM.x - muzzle.x, targetM.z - muzzle.z));
+  let finalAzim = aimSol.azimuthRad;
+  let finalElev = aimSol.elevationRad;
+
+  if (!exact) {
+    const [gLat, gVert] = gaussianPair(cfg.seed, shipHash, shotIndex);
+    finalAzim += (gLat * accuracy.sigmaLateralM) / rangeM;
+    finalElev = clamp(finalElev + (gVert * accuracy.sigmaVerticalM) / rangeM, -0.15, 0.72);
+  }
+
+  const cosE = Math.cos(finalElev);
+  const direction = Object.freeze({
+    x: Math.sin(finalAzim) * cosE,
+    y: Math.sin(finalElev),
+    z: Math.cos(finalAzim) * cosE,
+  });
+
   const shellId = ctx.nextShellId++;
+  const ballistic = createBallisticShell(
+    {
+      id: shellId,
+      ownerId: ship.id,
+      mountId,
+      caliberMm: cfg.caliberMm,
+      positionM: muzzle,
+      direction,
+      muzzleVelocityMps: cfg.muzzleVelocityMps,
+      platformVx: shipVx,
+      platformVz: shipVz,
+      dragCoeffPerM: cfg.dragCoeffPerM,
+      shellPower: cfg.shellPower,
+      firedAtS: ctx.timeS,
+      maxFlightS: cfg.maxFlightS,
+    },
+    ctx.projectileConfig,
+  );
+
   ctx.shells.push(
     Object.freeze({
       id: shellId,
       shipId: ship.id,
       mountId,
       launchM: Object.freeze({ x: muzzle.x, y: muzzle.y, z: muzzle.z }),
-      impactM: Object.freeze({ x: impactM.x, z: impactM.z }),
+      impactM: Object.freeze({ x: targetM.x, z: targetM.z }),
       firedAtS: ctx.timeS,
-      flightS,
-      apexM: cfg.arcApexPerS2 * flightS * flightS,
+      flightS: aimSol.flightS,
+      apexM: aimSol.apexM,
+      ballistic,
+      ...(exact ? { exact: true } : {}),
     }),
   );
+  getStatsDelta(ctx, ship.id).shots++;
   ctx.events.push(
     Object.freeze({
       id: ctx.nextEventId++,
@@ -479,30 +642,11 @@ function spawnShell(
       shellId,
       positionM: Object.freeze({ x: muzzle.x, z: muzzle.z }),
       heightM: muzzle.y,
-      bearingDeg: muzzle.bearingDeg,
+      bearingDeg: finalAzim * RAD_TO_DEG,
+      elevationDeg: finalElev * RAD_TO_DEG,
+      caliberMm: cfg.caliberMm,
     }),
   );
-}
-
-/** Aim point with bracketing dispersion, elongated along the line of fire. */
-function disperse(
-  cfg: NavalArtilleryConfig,
-  from: Vec2,
-  target: Vec2,
-  salvo: number,
-  shipHash: number,
-  shotIndex: number,
-  uncertaintyScale = 1,
-): Vec2 {
-  const range = Math.hypot(target.x - from.x, target.z - from.z);
-  const bracket = Math.max(cfg.minBracketFactor, Math.pow(cfg.bracketDecay, salvo));
-  const spread = (cfg.dispersionBaseM + range * cfg.dispersionPerM) * bracket * uncertaintyScale;
-  const along = (rand(cfg.seed, shipHash, shotIndex * 2) * 2 - 1) * spread * cfg.rangeSpreadFactor;
-  const lateral =
-    (rand(cfg.seed, shipHash, shotIndex * 2 + 1) * 2 - 1) * spread * cfg.lateralSpreadFactor;
-  const ux = range > 1e-6 ? (target.x - from.x) / range : 0;
-  const uz = range > 1e-6 ? (target.z - from.z) / range : 1;
-  return { x: target.x + ux * along + uz * lateral, z: target.z + uz * along - ux * lateral };
 }
 
 function stepBattery(
@@ -520,10 +664,12 @@ function stepBattery(
   const canFight = shipCanFight(ship);
   const shipHash = hashId(ship.id);
 
-  // Target selection: consume independent TargetingSystem in auto mode (never raw player coords,
-  // never fires guns at submerged targets). Debug `engage` may fall back to submarine position.
-  let target: Vec2 | null = null;
-  let dispersionScale = 1;
+  // Target selection: consume independent TargetingSystem in auto mode (never raw player coords
+  // without visual lock; never fires guns at submerged targets). Debug `engage` may fall back.
+  let rawTarget: Vec2 | null = null;
+  let targetEntityId: string | null = null;
+  let positionKind: 'known' | 'estimated' = 'known';
+  let visualSignal = ship.perception?.visualSignal ?? 0;
   let fireBlockReason: WeaponFireBlockReason = 'noValidTarget';
 
   if (!canFight) {
@@ -533,8 +679,11 @@ function stepBattery(
   } else if (battery.control === 'engage') {
     const sel = ship.targeting?.selectedTarget;
     const estimate = sel && sel.hasVisualLock ? sel.aimPositionM : visualContactEstimate(ship, cfg);
-    target = estimate ?? (submarineExposed(ctx.submarine, cfg) ? ctx.submarine.positionM : null);
-    fireBlockReason = target ? 'none' : 'targetSubmergedForGuns';
+    rawTarget = estimate ?? (submarineExposed(ctx.submarine, cfg) ? ctx.submarine.positionM : null);
+    targetEntityId = rawTarget ? (sel?.entityId ?? SUBMARINE_TARGET_ID) : null;
+    positionKind = sel?.positionKind ?? 'known';
+    visualSignal = Math.max(visualSignal, rawTarget ? 0.85 : 0);
+    fireBlockReason = rawTarget ? 'none' : 'targetSubmergedForGuns';
   } else if (ship.targeting !== undefined) {
     const sel = ship.targeting.selectedTarget;
     if (!sel) {
@@ -550,14 +699,17 @@ function stepBattery(
     } else if (sel.entityId === SUBMARINE_TARGET_ID && !submarineExposed(ctx.submarine, cfg)) {
       fireBlockReason = 'targetSubmergedForGuns';
     } else {
-      target = sel.aimPositionM;
-      dispersionScale = sel.positionKind === 'estimated' ? 1.35 : 1.0;
+      rawTarget = sel.aimPositionM;
+      targetEntityId = sel.entityId;
+      positionKind = sel.positionKind;
       fireBlockReason = 'none';
     }
   } else if (inHostileEngagement(ship, encounters)) {
     const estimate = visualContactEstimate(ship, cfg);
     if (estimate && submarineExposed(ctx.submarine, cfg)) {
-      target = estimate;
+      rawTarget = estimate;
+      targetEntityId = SUBMARINE_TARGET_ID;
+      positionKind = 'estimated';
       fireBlockReason = 'none';
     } else {
       fireBlockReason = submarineExposed(ctx.submarine, cfg)
@@ -565,20 +717,86 @@ function stepBattery(
         : 'targetSubmergedForGuns';
     }
   }
-  const engaged = target !== null;
+
+  const engaged = rawTarget !== null;
   const engagedSinceS = engaged ? (battery.engaged ? battery.engagedSinceS : ctx.timeS) : null;
+  const rawRangeM = rawTarget
+    ? Math.hypot(rawTarget.x - ship.positionM.x, rawTarget.z - ship.positionM.z)
+    : 0;
+
+  // Step progressive target acquisition (builds under visual lock, degrades smoothly on loss).
+  const prevAcquisition = battery.acquisition ?? EMPTY_TARGET_ACQUISITION;
+  let acquisition = stepTargetAcquisition(
+    {
+      previous: prevAcquisition,
+      hasVisualLock: engaged,
+      targetId: targetEntityId,
+      aimM: rawTarget,
+      rangeM: rawRangeM,
+      visualSignal,
+      ship,
+      submarine: ctx.submarine,
+      ...(ctx.perception ? { perception: ctx.perception } : {}),
+      shotsFiredThisTick: 0,
+      retargetResetM: cfg.retargetResetM,
+      dtS,
+    },
+    cfg.accuracy,
+  );
+
+  // Compute dynamic accuracy solution (used for both firing dispersion and debug telemetry).
+  const accuracy = engaged
+    ? evaluateDynamicAccuracy(
+        {
+          ship,
+          submarine: ctx.submarine,
+          rangeM: rawRangeM,
+          acquisition,
+          positionKind,
+          ...(ctx.perception ? { perception: ctx.perception } : {}),
+          waves: ctx.waves,
+        },
+        cfg.accuracy,
+      )
+    : null;
+
+  // Fire-control aim refinement: as rangefinding/spotting converges, remove initial sighting datum bias
+  // and lead the submarine's smoothed observed velocity (zero homing; imperfect on sudden turns).
+  let target: Vec2 | null = rawTarget;
+  if (rawTarget && accuracy) {
+    let aimX = rawTarget.x;
+    let aimZ = rawTarget.z;
+    if (targetEntityId === SUBMARINE_TARGET_ID && submarineExposed(ctx.submarine, cfg)) {
+      aimX = rawTarget.x + (ctx.submarine.positionM.x - rawTarget.x) * accuracy.aimConvergence;
+      aimZ = rawTarget.z + (ctx.submarine.positionM.z - rawTarget.z) * accuracy.aimConvergence;
+      const estFlightS = clamp(
+        rawRangeM / Math.max(120, cfg.muzzleVelocityMps * 0.9),
+        0.3,
+        cfg.maxFlightS,
+      );
+      aimX += acquisition.trackedVelocityMps.x * estFlightS * accuracy.leadQuality;
+      aimZ += acquisition.trackedVelocityMps.z * estFlightS * accuracy.leadQuality;
+    }
+    target = { x: aimX, z: aimZ };
+  }
+
+  // Target aim height above waterline (mid-casing of the exposed Type VIIC silhouette).
+  const subOriginY = 4.74 - ctx.submarine.depthM + (ctx.submarine.seaMotion?.heaveM ?? 0);
+  const targetAimY = clamp(subOriginY + 1.05, 0.25, 1.45);
+
   let salvo = engaged && battery.engaged ? battery.salvo : 0;
   if (
-    target &&
+    rawTarget &&
     battery.targetM &&
-    Math.hypot(target.x - battery.targetM.x, target.z - battery.targetM.z) > cfg.retargetResetM
+    Math.hypot(rawTarget.x - battery.targetM.x, rawTarget.z - battery.targetM.z) >
+      cfg.retargetResetM
   ) {
     salvo = 0;
   }
   const mayFire =
     engaged && engagedSinceS !== null && ctx.timeS - engagedSinceS >= cfg.firstShotDelayS;
 
-  // Torpedo damage this tick knocks out mounts near the hit.
+  // Torpedo/shell damage this tick knocks out mounts near the hit.
   const hits = impacts.filter((ev) => ev.targetId === ship.id && ev.timeS === ctx.timeS);
 
   const mounts: GunMountState[] = [];
@@ -588,6 +806,7 @@ function stepBattery(
   let firedOrReady = false;
   let sawTooClose = false;
   let sawOutOfRange = false;
+  let shotsFiredThisTick = 0;
 
   for (let i = 0; i < battery.mounts.length; i++) {
     const prev = battery.mounts[i]!;
@@ -639,7 +858,13 @@ function stepBattery(
         if (bearsOnTarget) {
           bearingCount++;
           desiredOffset = rel;
-          desiredElevation = cfg.maxElevationDeg * clamp(rangeM / cfg.maxRangeM, 0, 1);
+          desiredElevation = estimateBallisticElevationDeg(
+            rangeM,
+            mLayout.baseHeightM + layout.trunnionHeightM,
+            targetAimY,
+            cfg,
+            ctx.projectileConfig,
+          );
         }
       }
 
@@ -654,11 +879,34 @@ function stepBattery(
         elevationDeg = desiredElevation;
         const muzzle = muzzlePosition(ship, layout, mLayout, trainOffsetDeg, elevationDeg);
         const shotIndex = prev.shotsFired * 16 + i;
-        const impact = forced.exact
-          ? aimAt
-          : disperse(cfg, muzzle, aimAt, salvo, shipHash, shotIndex, dispersionScale);
-        spawnShell(ctx, ship, prev.id, muzzle, impact);
+        const shotAcc =
+          accuracy ??
+          evaluateDynamicAccuracy(
+            {
+              ship,
+              submarine: ctx.submarine,
+              rangeM,
+              acquisition,
+              positionKind: 'known',
+              ...(ctx.perception ? { perception: ctx.perception } : {}),
+              waves: ctx.waves,
+            },
+            cfg.accuracy,
+          );
+        spawnBallisticEnemyShell(
+          ctx,
+          ship,
+          prev.id,
+          muzzle,
+          aimAt,
+          targetAimY,
+          shotAcc,
+          shipHash,
+          shotIndex,
+          Boolean(forced.exact),
+        );
         shotsFired++;
+        shotsFiredThisTick++;
         lastFiredAtS = ctx.timeS;
         cooldownS = cfg.reloadS;
         status = 'RELOADING';
@@ -671,13 +919,24 @@ function stepBattery(
           Math.abs(trainOffsetDeg - desiredOffset) <= cfg.aimToleranceDeg &&
           Math.abs(elevationDeg - desiredElevation) <= cfg.aimToleranceDeg;
         if (laid) laidCount++;
-        if (engaged && laid && mayFire && cooldownS <= 0 && aimAt) {
+        if (engaged && laid && mayFire && cooldownS <= 0 && aimAt && accuracy) {
           const muzzle = muzzlePosition(ship, layout, mLayout, trainOffsetDeg, elevationDeg);
           const shotIndex = prev.shotsFired * 16 + i;
-          const impact = disperse(cfg, muzzle, aimAt, salvo, shipHash, shotIndex, dispersionScale);
-          spawnShell(ctx, ship, prev.id, muzzle, impact);
+          spawnBallisticEnemyShell(
+            ctx,
+            ship,
+            prev.id,
+            muzzle,
+            aimAt,
+            targetAimY,
+            accuracy,
+            shipHash,
+            shotIndex,
+            false,
+          );
           salvo++;
           shotsFired++;
+          shotsFiredThisTick++;
           lastFiredAtS = ctx.timeS;
           cooldownS = cfg.reloadS + rand(cfg.seed, shipHash, shotIndex + 7919) * cfg.reloadJitterS;
           status = 'RELOADING';
@@ -708,6 +967,27 @@ function stepBattery(
     );
   }
 
+  // Apply fall-of-shot spotting acquisition bonus for salvos fired this tick.
+  if (shotsFiredThisTick > 0 && engaged) {
+    acquisition = stepTargetAcquisition(
+      {
+        previous: acquisition,
+        hasVisualLock: true,
+        targetId: targetEntityId,
+        aimM: rawTarget,
+        rangeM: rawRangeM,
+        visualSignal,
+        ship,
+        submarine: ctx.submarine,
+        ...(ctx.perception ? { perception: ctx.perception } : {}),
+        shotsFiredThisTick,
+        retargetResetM: cfg.retargetResetM,
+        dtS: 0,
+      },
+      cfg.accuracy,
+    );
+  }
+
   if (engaged) {
     if (enabledCount === 0) fireBlockReason = 'allMountsDisabled';
     else if (firedOrReady) fireBlockReason = 'none';
@@ -724,6 +1004,18 @@ function stepBattery(
     fireBlockReason = 'allMountsDisabled';
   }
 
+  const prevStats = battery.stats ?? ZERO_BATTERY_COMBAT_STATS;
+  const delta = ctx.statsDelta.get(battery.shipId);
+  const stats: BatteryCombatStats = delta
+    ? Object.freeze({
+        shotsFired: prevStats.shotsFired + delta.shots,
+        directHits: prevStats.directHits + delta.directHits,
+        waterImpacts: prevStats.waterImpacts + delta.waterImpacts,
+        shipHits: prevStats.shipHits + delta.shipHits,
+        totalDamageDealt: prevStats.totalDamageDealt + delta.damage,
+      })
+    : prevStats;
+
   return Object.freeze({
     shipId: battery.shipId,
     spawnGeneration: battery.spawnGeneration,
@@ -731,7 +1023,12 @@ function stepBattery(
     engaged,
     engagedSinceS,
     targetM: target ? Object.freeze({ x: target.x, z: target.z }) : null,
+    selectedTargetId: targetEntityId,
+    rangeToTargetM: engaged ? rawRangeM : null,
     salvo,
+    acquisition,
+    accuracy,
+    stats,
     fireBlockReason,
     mounts: Object.freeze(mounts),
   });
@@ -811,29 +1108,188 @@ export function stepNavalArtillery(
   input: ArtilleryStepInput,
   config: NavalArtilleryConfig = DEFAULT_NAVAL_ARTILLERY_CONFIG,
 ): ArtilleryStepResult {
-  const ctx: StepContext = {
-    config,
-    timeS: input.timeS,
-    submarine: input.submarine,
-    shells: [],
-    events: input.events.filter((e) => input.timeS - e.timeS <= config.eventRetentionS),
-    nextShellId: input.nextShellId,
-    nextEventId: input.nextEventId,
-  };
-
-  const landed = resolveLandings(ctx, input.shells, input.ships);
-  ctx.shells.push(...landed.remaining);
-
-  let submarineDamage = landed.damage;
-  let ships: readonly NavalShipState[] = input.ships;
-  let mutableShips: NavalShipState[] | null = null;
-
-  // --- Ballistic projectile stepping & localized impact resolution -------------------------
   const projCfg = input.projectileConfig ?? DEFAULT_PROJECTILE_CONFIG;
   const impCfg = input.impactConfig ?? DEFAULT_ARTILLERY_IMPACT_CONFIG;
   const gunCfg = input.deckGunConfig ?? DEFAULT_DECK_GUN_CONFIG;
   const draughtM = input.surfacedDraughtM ?? 4.74;
+  const waves = input.waves ?? DEFAULT_WAVE_COMPONENTS;
 
+  const ctx: StepContext = {
+    config,
+    projectileConfig: projCfg,
+    perception: input.perception,
+    waves,
+    timeS: input.timeS,
+    submarine: input.submarine,
+    shells: [],
+    events: input.events.filter((e) => input.timeS - e.timeS <= config.eventRetentionS),
+    statsDelta: new Map(),
+    nextShellId: input.nextShellId,
+    nextEventId: input.nextEventId,
+  };
+
+  // Partition enemy shells into legacy synthetic shells (unit-test compatibility) and 3D ballistic shells.
+  const legacyShells: ShellState[] = [];
+  const enemyBallisticMeta = new Map<number, ShellState>();
+  const enemyBallisticIn: BallisticShellState[] = [];
+  for (let i = 0; i < input.shells.length; i++) {
+    const sh = input.shells[i];
+    if (!sh) continue;
+    if (sh.ballistic) {
+      enemyBallisticMeta.set(sh.id, sh);
+      enemyBallisticIn.push(sh.ballistic);
+    } else {
+      legacyShells.push(sh);
+    }
+  }
+
+  const landed = resolveLandings(ctx, legacyShells, input.ships);
+  ctx.shells.push(...landed.remaining);
+
+  let submarineDamage = landed.damage;
+  let submarineFloodingAdded = 0;
+  let submarineStressAdded = 0;
+  let submarineCombatDamage: SubmarineCombatDamageState | undefined = input.submarine.damage;
+  let ships: readonly NavalShipState[] = input.ships;
+  let mutableShips: NavalShipState[] | null = null;
+  const shellHitDisableZ: Array<{ readonly shipId: string; readonly localZ: number }> = [];
+
+  // Step 3D ballistic enemy destroyer shells through the shared RK2 + 3D hull/tower/wave collider!
+  if (enemyBallisticIn.length > 0) {
+    const steppedEnemy = stepBallisticProjectiles(
+      enemyBallisticIn,
+      ships,
+      input.submarine,
+      Math.max(0, input.timeS - input.dtS),
+      input.dtS,
+      projCfg,
+      waves,
+    );
+    for (let i = 0; i < steppedEnemy.active.length; i++) {
+      const b = steppedEnemy.active[i];
+      if (!b) continue;
+      const meta = enemyBallisticMeta.get(b.id);
+      if (meta) {
+        ctx.shells.push(Object.freeze({ ...meta, ballistic: b }));
+      }
+    }
+    for (let i = 0; i < steppedEnemy.impacts.length; i++) {
+      const imp = steppedEnemy.impacts[i];
+      if (!imp) continue;
+      const sh = imp.projectile;
+      const meta = enemyBallisticMeta.get(sh.id);
+      const sd = getStatsDelta(ctx, sh.ownerId);
+      if (imp.kind === 'water') {
+        sd.waterImpacts++;
+        ctx.events.push(
+          Object.freeze({
+            id: ctx.nextEventId++,
+            kind: 'waterImpact',
+            timeS: input.timeS,
+            shipId: sh.ownerId,
+            mountId: sh.mountId,
+            shellId: sh.id,
+            positionM: Object.freeze({ x: imp.positionM.x, z: imp.positionM.z }),
+            heightM: imp.positionM.y,
+            caliberMm: sh.caliberMm,
+          }),
+        );
+      } else if (imp.kind === 'submarine') {
+        const outcome = applySubmarineShellHit(
+          {
+            damage: submarineCombatDamage,
+            pressure: input.submarine.pressure,
+            baseHullDamage: config.hullHitDamage,
+            shellPower: sh.shellPower,
+            localX: imp.localX ?? 0,
+            localY: imp.localY ?? 1.1,
+            localZ: imp.localZ ?? 0,
+            timeS: input.timeS,
+            depthM: input.submarine.depthM,
+            positionM: input.submarine.positionM,
+            ...(meta?.exact ? { exactBaseDamage: true } : {}),
+          },
+          config.submarineDamage,
+        );
+        submarineCombatDamage = outcome.damage;
+        submarineDamage += outcome.hullDamage;
+        submarineFloodingAdded += outcome.floodingAdded;
+        submarineStressAdded += outcome.stressAdded;
+        sd.directHits++;
+        sd.damage += outcome.hullDamage;
+        ctx.events.push(
+          Object.freeze({
+            id: ctx.nextEventId++,
+            kind: 'submarineHit',
+            timeS: input.timeS,
+            shipId: sh.ownerId,
+            mountId: sh.mountId,
+            shellId: sh.id,
+            positionM: Object.freeze({ x: imp.positionM.x, z: imp.positionM.z }),
+            heightM: imp.positionM.y,
+            caliberMm: sh.caliberMm,
+            targetId: SUBMARINE_TARGET_ID,
+            damage: outcome.hullDamage,
+            ...(imp.localX !== undefined ? { localX: imp.localX } : {}),
+            ...(imp.localY !== undefined ? { localY: imp.localY } : {}),
+            ...(imp.localZ !== undefined ? { localZ: imp.localZ } : {}),
+            subHitZone: outcome.zone,
+            subFaultKind: outcome.faultKind,
+            fireIgnited: outcome.fireIgnited,
+            floodingAdded: outcome.floodingAdded > 0.01,
+          }),
+        );
+      } else if (imp.kind === 'ship' && imp.targetId) {
+        sd.shipHits++;
+        const idx = ships.findIndex((s) => s.id === imp.targetId);
+        const targetShip = idx >= 0 ? ships[idx] : undefined;
+        if (targetShip && targetShip.damageState !== 'sunk') {
+          const lx = imp.localX ?? 0;
+          const ly = imp.localY ?? targetShip.hull.freeboardM * 0.5;
+          const lz = imp.localZ ?? 0;
+          const outcome = resolveShipShellImpact(
+            targetShip,
+            lx,
+            ly,
+            lz,
+            imp.structure ?? 'hull',
+            sh.shellPower,
+            input.timeS,
+            impCfg,
+          );
+          if (!mutableShips) {
+            mutableShips = [...ships];
+            ships = mutableShips;
+          }
+          mutableShips[idx] = outcome.ship;
+          shellHitDisableZ.push({ shipId: targetShip.id, localZ: lz });
+          ctx.events.push(
+            Object.freeze({
+              id: ctx.nextEventId++,
+              kind: 'shipHit',
+              timeS: input.timeS,
+              shipId: sh.ownerId,
+              mountId: sh.mountId,
+              shellId: sh.id,
+              positionM: Object.freeze({ x: imp.positionM.x, z: imp.positionM.z }),
+              heightM: imp.positionM.y,
+              caliberMm: sh.caliberMm,
+              targetId: targetShip.id,
+              damage: outcome.integrityLoss,
+              localX: lx,
+              localY: ly,
+              localZ: lz,
+              damageZone: outcome.zone,
+              fireIgnited: outcome.fireIgnited,
+              floodingAdded: outcome.floodingAdded,
+            }),
+          );
+        }
+      }
+    }
+  }
+
+  // --- Player deck gun ballistic projectile stepping & localized impact resolution ---------
   const incomingBallistic = input.ballisticShells ?? [];
   const steppedProj = stepBallisticProjectiles(
     incomingBallistic,
@@ -842,9 +1298,9 @@ export function stepNavalArtillery(
     Math.max(0, input.timeS - input.dtS),
     input.dtS,
     projCfg,
+    waves,
   );
   const ballisticActive: BallisticShellState[] = [...steppedProj.active];
-  const shellHitDisableZ: Array<{ readonly shipId: string; readonly localZ: number }> = [];
 
   for (let i = 0; i < steppedProj.impacts.length; i++) {
     const imp = steppedProj.impacts[i];
@@ -910,8 +1366,25 @@ export function stepNavalArtillery(
         );
       }
     } else if (imp.kind === 'submarine') {
-      const dmg = config.hullHitDamage * sh.shellPower;
-      submarineDamage += dmg;
+      const outcome = applySubmarineShellHit(
+        {
+          damage: submarineCombatDamage,
+          pressure: input.submarine.pressure,
+          baseHullDamage: config.hullHitDamage,
+          shellPower: sh.shellPower,
+          localX: imp.localX ?? 0,
+          localY: imp.localY ?? 1.1,
+          localZ: imp.localZ ?? 0,
+          timeS: input.timeS,
+          depthM: input.submarine.depthM,
+          positionM: input.submarine.positionM,
+        },
+        config.submarineDamage,
+      );
+      submarineCombatDamage = outcome.damage;
+      submarineDamage += outcome.hullDamage;
+      submarineFloodingAdded += outcome.floodingAdded;
+      submarineStressAdded += outcome.stressAdded;
       ctx.events.push(
         Object.freeze({
           id: ctx.nextEventId++,
@@ -924,7 +1397,14 @@ export function stepNavalArtillery(
           heightM: imp.positionM.y,
           caliberMm: sh.caliberMm,
           targetId: SUBMARINE_TARGET_ID,
-          damage: dmg,
+          damage: outcome.hullDamage,
+          ...(imp.localX !== undefined ? { localX: imp.localX } : {}),
+          ...(imp.localY !== undefined ? { localY: imp.localY } : {}),
+          ...(imp.localZ !== undefined ? { localZ: imp.localZ } : {}),
+          subHitZone: outcome.zone,
+          subFaultKind: outcome.faultKind,
+          fireIgnited: outcome.fireIgnited,
+          floodingAdded: outcome.floodingAdded > 0.01,
         }),
       );
     }
@@ -1109,6 +1589,9 @@ export function stepNavalArtillery(
     ships,
     deckGun: nextDeckGun,
     submarineDamage,
+    submarineFloodingAdded,
+    submarineStressAdded,
+    submarineCombatDamage,
     nextShellId: ctx.nextShellId,
     nextEventId: ctx.nextEventId,
   };

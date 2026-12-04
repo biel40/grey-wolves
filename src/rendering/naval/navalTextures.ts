@@ -141,3 +141,92 @@ export function debrisAtlas(cellSize = 32, seed = 4505): TextureData {
     return [0.35 + 0.4 * n, inside];
   });
 }
+
+/**
+ * Directional glowing metal spark streak: incandescent hot head tapering cleanly along Y so
+ * stretched billboards read as flying molten steel sparks instead of round dots.
+ */
+export function sparkTexture(size = 64): TextureData {
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    const v = ((y + 0.5) / size) * 2 - 1; // -1..1 along streak
+    for (let x = 0; x < size; x++) {
+      const u = ((x + 0.5) / size) * 2 - 1; // -1..1 across streak
+      const lengthProfile = clamp(1 - Math.abs(v), 0, 1);
+      const halfWidth = 0.08 + 0.16 * Math.pow(lengthProfile, 1.3);
+      const across = Math.abs(u) / halfWidth;
+      const core = Math.exp(-across * across * 2.4) * Math.pow(lengthProfile, 0.75);
+      const hotTip = Math.exp(-((u * 3.8) ** 2 + ((v - 0.15) * 2.2) ** 2)) * 0.9;
+      const alpha = clamp(core + hotTip, 0, 1);
+      const o = (y * size + x) * 4;
+      data[o] = 255;
+      data[o + 1] = Math.round(clamp(0.72 + 0.28 * hotTip, 0, 1) * 255);
+      data[o + 2] = Math.round(clamp(0.32 + 0.65 * hotTip, 0, 1) * 255);
+      data[o + 3] = Math.round(alpha * 255);
+    }
+  }
+  return { data, width: size, height: size };
+}
+
+/**
+ * Turbulent dark blast / soot smoke 2x2 atlas with jagged convective edges and heavy
+ * underside self-shadowing (distinct from soft white clouds).
+ */
+export function blastSmokeAtlas(cellSize = 64, seed = 4606): TextureData {
+  return atlas(
+    cellSize,
+    seed,
+    (u, v, n, cell) => {
+      const stretch = 1 + (cell % 2) * 0.14;
+      const r = Math.hypot(u * stretch, v * (1.08 - (cell >> 1) * 0.1));
+      const ragged = 0.54 + (n - 0.5) * 0.78;
+      const body = clamp((ragged - r) / 0.26, 0, 1);
+      const alpha = Math.pow(body, 1.4) * (0.62 + 0.38 * n);
+      const lum = 0.58 + 0.36 * n - 0.26 * clamp(v * 0.55 + 0.3, 0, 1);
+      return [lum, alpha];
+    },
+    5,
+  );
+}
+
+/**
+ * Radial scorch & shell-impact hull damage texture: dark jagged inner breach surrounded by
+ * radially streaked carbon soot and blistered steel paint edge (transparent outside).
+ */
+export function hullScorchTexture(size = 128, seed = 4707): TextureData {
+  const noise = generateTileableHeightField(size, seed, 4, 6);
+  const fine = generateTileableHeightField(size, seed + 53, 3, 12);
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = ((x + 0.5) / size) * 2 - 1;
+      const v = ((y + 0.5) / size) * 2 - 1;
+      const r = Math.hypot(u, v);
+      const angle = Math.atan2(v, u);
+      const n = noise[y * size + x] ?? 0.5;
+      const f = fine[y * size + x] ?? 0.5;
+      // Radial soot streaks blasting outward from the strike point.
+      const ray = 0.5 + 0.5 * Math.sin(angle * 11 + n * 5.2) * Math.cos(angle * 7 - f * 4.1);
+      const outerLimit = 0.76 + (n - 0.5) * 0.36 + (ray - 0.5) * 0.22;
+      const soot = clamp((outerLimit - r) / 0.42, 0, 1);
+      const breachRim = Math.exp(-((r - (0.28 + (n - 0.5) * 0.14)) ** 2) / 0.008);
+      const breachCore = clamp((0.26 + (n - 0.5) * 0.12 - r) / 0.1, 0, 1);
+
+      // Dark charcoal outer soot, slightly metallic scraped steel rim, near-black breach core.
+      const sootTone = 0.07 + 0.07 * f;
+      const rimTone = 0.28 + 0.14 * f;
+      const coreTone = 0.025;
+      const base =
+        sootTone * (1 - breachCore) * (1 - breachRim * 0.65) +
+        rimTone * breachRim * 0.75 +
+        coreTone * breachCore;
+      const alpha = clamp(Math.pow(soot, 1.35) * (0.65 + 0.35 * ray) + breachCore * 0.96, 0, 1);
+      const o = (y * size + x) * 4;
+      data[o] = Math.round(clamp(base * 1.08, 0, 1) * 255);
+      data[o + 1] = Math.round(clamp(base * 0.96, 0, 1) * 255);
+      data[o + 2] = Math.round(clamp(base * 0.88, 0, 1) * 255);
+      data[o + 3] = Math.round(alpha * 255);
+    }
+  }
+  return { data, width: size, height: size };
+}

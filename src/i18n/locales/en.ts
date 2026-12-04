@@ -829,4 +829,16 @@ export const en: Messages = {
   'deckGun.reason.obstructed': 'Line of fire obstructed by own superstructure',
   'deckGun.reason.damaged': 'Mount damaged — reduced traverse & reload',
   'deckGun.reason.destroyed': 'Deck gun destroyed',
+
+  // --- Submarine combat damage reports & system status ---
+  'report.shellHitFlooding': 'Hull breach from shellfire! Taking on water — hull {integrity}%!',
+  'report.shellHitFire': 'Direct hit! Fire on the casing — hull {integrity}%!',
+  'report.shellHitEngines': 'Engine room hit by gunfire! Propulsion reduced to {pct}%.',
+  'report.shellHitDiving': 'Diving gear and ballast vents damaged! Diving impaired ({pct}%).',
+  'report.shellHitSteering': 'Steering gear damaged by shellfire! Rudder authority at {pct}%.',
+  'system.topsideFire': 'Topside fire',
+  'system.engineCondition': 'Engine condition',
+  'system.steeringCondition': 'Steering gear',
+  'value.fireActive': 'Burning ({pct}%)',
+  'value.noFire': 'Clear',
 };

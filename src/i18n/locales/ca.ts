@@ -846,4 +846,16 @@ export const ca: Messages = {
   'deckGun.reason.obstructed': 'Línia de tir obstruïda per l’estructura pròpia',
   'deckGun.reason.damaged': 'Mecanisme danyat — cadència reduïda',
   'deckGun.reason.destroyed': 'Canó de coberta destruït',
+
+  // --- Submarine combat damage reports & system status ---
+  'report.shellHitFlooding': 'Via d’aigua per impacte! Inundació en curs, casc al {integrity}%!',
+  'report.shellHitFire': 'Impacte directe! Incendi a coberta, casc al {integrity}%!',
+  'report.shellHitEngines': 'Avaria a màquines per foc enemic! Potència reduïda al {pct}%.',
+  'report.shellHitDiving': 'Danys als hidroplans i llast! Immersió dificultada ({pct}%).',
+  'report.shellHitSteering': 'Avaria al timó per impacte! Govern reduït al {pct}%.',
+  'system.topsideFire': 'Incendi a coberta',
+  'system.engineCondition': 'Estat de màquines',
+  'system.steeringCondition': 'Aparell de govern',
+  'value.fireActive': 'Actiu ({pct}%)',
+  'value.noFire': 'Sense foc',
 };

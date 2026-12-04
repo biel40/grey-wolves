@@ -18,8 +18,8 @@
   metal groans (the hull creak, pitched down) play at their world position with inverse-distance
   attenuation, air absorption, a speed-of-sound delay (faster with the camera underwater) and the
   camera's underwater low-pass; fire crackle and escaping-air loops follow the strongest source.
-  This mixes recorded impacts and creaks with remaining procedural ship effects
-  (`src/audio/navalSynth.ts`), tuned in `NAVAL_AUDIO`.
+  All cues use recorded local `.mp3` assets (tuned in `NAVAL_AUDIO`); optional slots awaiting
+  recordings (`NAVAL_EXTRA_AUDIO_CUES`, `UI_AUDIO_CUES`) stay silently disabled with zero synthesis.
 - Torpedo tube and launch cues use ten separately preloaded local PD / CC BY 4.0 recordings
   (`public/assets/audio/sfx/torpedo/`, manifest in [ASSETS](ASSETS.md#torpedo-tube--launch-audio-manifest)):
   unlock, door opening, open complete, launch impact, underwater turbulence, continuous looping

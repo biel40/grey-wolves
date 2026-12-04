@@ -49,13 +49,26 @@ transforms.
 
 ## Enemy naval batteries
 
-Enemy ship batteries (`src/simulation/navalArtillery.ts`; `DEFAULT_NAVAL_ARTILLERY_CONFIG`,
+Enemy ship batteries (`src/simulation/navalArtillery.ts`, `src/simulation/combatAccuracy.ts`,
+`src/simulation/submarineDamage.ts`; `DEFAULT_NAVAL_ARTILLERY_CONFIG`,
+`DEFAULT_NAVAL_COMBAT_ACCURACY_CONFIG`, `DEFAULT_SUBMARINE_COMBAT_DAMAGE_CONFIG`,
 `VesselClassConfig.artillery`; G-class mounts A, B, X, Y) remain active during hostile engagements:
 
 - Guns lay on `TargetingSystem`'s selected target (`ship.targeting.selectedTarget`) when a valid
-  visual/surface lock exists inside blind-arc sectors, with finite slew, wider dispersion on
-  estimated fixes, bracketing dispersion and staggered reloads; submerged boats are never fired
-  upon or hit by shells (depth charges handle submerged targets); hits damage hull integrity (and
-  can degrade the player's deck gun).
-- Dev (`?encounter`): guns engage/hold/auto, test shot, exact hit test, knock out A, repair and
-  battery readout.
+  visual/surface lock exists inside blind-arc sectors, with finite traverse/elevation and staggered
+  reloads. Shells use the shared 3D RK2 ballistic physics (`solveBallisticAim`,
+  `stepBallisticProjectiles`) and continuous swept 3D collisions against the Type VIIC hull and
+  conning tower (`getSubmarineColliderBoxes`) and dynamic ocean waves.
+- Progressive target acquisition (`NONE` → `INITIAL_CONTACT` → `BRACKETING` → `TRACKING` → `LOCKED`)
+  refines rangefinding and smoothed velocity lead over sustained visual contact and degrades
+  progressively on contact loss or aggressive submarine manoeuvres.
+- Dynamic Gaussian angular dispersion depends on distance, acquisition stage, visibility/weather,
+  sea state, submarine motion/diving, destroyer operational condition, surface exposure time and
+  difficulty — lethal at close surfaced range without guaranteed hits or artificial homing.
+- Direct hits on the surfaced submarine cause persistent hull integrity loss, localized flooding
+  and pressure-scaled breaches, engine/steering/diving/periscope faults, topside fires/smoke
+  (quenched upon diving), persistent 3D hull scars (`SubmarineDamageEffects`) and crew reports
+  (`es`/`en`/`ca`). Submerged boats are never fired upon or struck by shells.
+- Dev (`?encounter`, `?aidebug` / `?combatdebug`): guns engage/hold/auto, test shot, exact hit test,
+  mount knock-out/repair, combat accuracy breakdown, acquisition stage, hit-rate stats, 3D
+  submarine collider wireframes and live dispersion ellipse.

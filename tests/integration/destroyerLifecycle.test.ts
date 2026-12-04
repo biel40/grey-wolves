@@ -91,15 +91,16 @@ describe('G-class destroyer rendering, LOD switching, sinking & leak-free dispos
       naval.update(sim.snapshot.timeS, 1 / 30, nearCam);
     }
 
-    expect(sim.snapshot.ships[0]?.ai?.state).toBe('DESTROYED');
-    // The broken hull keeps sinking section by section until it is fully under water.
-    for (let i = 0; i < 30 * 60 && fleet.phaseOf('destroyer-1') !== 'SUBMERGED'; i++) {
+    expect(sim.snapshot.ships[0]?.ai?.state).toBe('SINKING');
+    // Both bodies must clear the waterline before combat marks the destroyer lost.
+    for (let i = 0; i < 30 * 120 && fleet.phaseOf('destroyer-1') !== 'SUBMERGED'; i++) {
       const prev = sim.snapshot;
       sim.step(1 / 30);
       fleet.update(sim.snapshot.ships, sim.snapshot.timeS, 1 / 30, prev.ships, 0.5, nearCam);
       naval.update(sim.snapshot.timeS, 1 / 30, nearCam);
     }
     expect(fleet.phaseOf('destroyer-1')).toBe('SUBMERGED');
+    expect(sim.snapshot.ships[0]?.ai?.state).toBe('DESTROYED');
     // Merchant remains intact and unaffected.
     expect(fleet.phaseOf('merchant-1')).toBe('AFLOAT');
     expect(before.ships.length).toBe(2);

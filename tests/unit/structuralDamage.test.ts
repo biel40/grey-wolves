@@ -4,8 +4,9 @@ import {
   DEFAULT_STRUCTURAL_DAMAGE_CONFIG,
   DEFAULT_SUBMARINE_CONFIG,
 } from '../../src/simulation/config.ts';
+import { kickHullMotion } from '../../src/simulation/hullSinkingDynamics.ts';
 import { applyShipHit, createGClassDestroyer, stepShips } from '../../src/simulation/ships.ts';
-import { structureMetricsOf } from '../../src/simulation/shipStructure.ts';
+import { stepStructuralShip, structureMetricsOf } from '../../src/simulation/shipStructure.ts';
 import { Simulation } from '../../src/simulation/simulation.ts';
 import {
   applyStructuralHit,
@@ -140,11 +141,60 @@ describe('torpedo outcomes depend on where and how deep the hit lands', () => {
     expect(s.brokenJoint).toBe(-1);
   });
 
+  it('distinguishes hull-relative hit depth from depth below the sea surface', () => {
+    const z = jointZ(LAYOUT, 2);
+    const hull = createShipStructure(LAYOUT);
+    const side = applyStructuralHit(LAYOUT, hull, { ...torpedo(z, 8), localY: -3.2 });
+    const underKeel = applyStructuralHit(LAYOUT, hull, { ...torpedo(z, 3.2), localY: -4.5 });
+    expect(side.brokenJoint).toBe(-1);
+    expect(underKeel.brokenJoint).toBe(2);
+  });
+
   it('two hits either side of the machinery joint break the weakened girder', () => {
     let s = applyStructuralHit(LAYOUT, createShipStructure(LAYOUT), torpedo(4));
     expect(s.brokenJoint).toBe(-1);
     s = applyStructuralHit(LAYOUT, s, torpedo(-6, 3.2, -5));
     expect(s.brokenJoint).toBe(2);
+  });
+
+  it('crushed stern frames load the adjacent joint on a second severe hit at the tip', () => {
+    const tip = LAYOUT.sections[0]!.zMinM + 0.25;
+    const first = applyStructuralHit(LAYOUT, createShipStructure(LAYOUT), torpedo(tip));
+    const afloat = run(first, 60);
+    expect(afloat.brokenJoint).toBe(-1);
+    expect(afloat.sections[0]!.flooding).toBeGreaterThan(0.9);
+    expect(deriveStructuralMetrics(LAYOUT, afloat).mortal).toBe(false);
+
+    const second = applyStructuralHit(LAYOUT, afloat, { ...torpedo(tip), timeS: 60 });
+    expect(second.brokenJoint).toBe(0);
+    expect(second.brokenAtS).toBe(60);
+    expect(second.outcomes).toContain('sectionSeparation');
+    expect(second.lossCause).toBe('broken');
+  });
+
+  it('keeps damage from two distant torpedo strikes local without forcing a fracture', () => {
+    const first = applyStructuralHit(LAYOUT, createShipStructure(LAYOUT), torpedo(-46));
+    const second = applyStructuralHit(LAYOUT, first, torpedo(43));
+    expect(second.brokenJoint).toBe(-1);
+    expect(second.sections[0]!.breaches).toBe(1);
+    expect(second.sections.at(-1)!.breaches).toBe(1);
+    expect(second.sections[2]!.integrity).toBe(1);
+    expect(second.sections[3]!.integrity).toBe(1);
+  });
+
+  it('retains the first distinct breaches and accumulates repeated local damage', () => {
+    const firstHit = { ...torpedo(-30, 3.2, 5, 0.8), localY: -1.2 };
+    const secondHit = torpedo(-24, 3.2, -5);
+    const burst = [firstHit, secondHit, torpedo(-19), torpedo(-29.5)].reduce(
+      (state, hit) => applyStructuralHit(LAYOUT, state, hit),
+      createShipStructure(LAYOUT),
+    );
+    const aft = burst.sections[1]!;
+    expect(aft.breaches).toBe(4);
+    expect(aft.breachSites).toEqual([
+      { kind: 'torpedo', localX: 5, localY: -1.2, localZ: -30, power: 1 },
+      { kind: 'torpedo', localX: -5, localY: -3.2, localZ: -24, power: 1 },
+    ]);
   });
 
   it('is deterministic', () => {
@@ -155,6 +205,22 @@ describe('torpedo outcomes depend on where and how deep the hit lands', () => {
 });
 
 describe('progression', () => {
+  it('prevents fire and impact load from crossing the fracture between bodies', () => {
+    const z = jointZ(LAYOUT, 2);
+    const separated = applyStructuralHit(LAYOUT, createShipStructure(LAYOUT), torpedo(z, 4.5));
+    const before = separated.sections.slice(3);
+    const hit = applyStructuralHit(LAYOUT, separated, torpedo(z - 1));
+    expect(hit.sections.slice(3)).toEqual(before);
+
+    const burning = {
+      ...hit,
+      sections: hit.sections.map((sec, i) => ({ ...sec, fire: i === 2 ? 1 : 0 })),
+    };
+    const after = run(burning, 15);
+    expect(after.sections[2]!.fire).toBeGreaterThan(0);
+    expect(after.sections[3]!.fire).toBe(0);
+  });
+
   it('flooding a whole machinery block exhausts reserve buoyancy (flooded loss)', () => {
     let s = createShipStructure(LAYOUT);
     s = {
@@ -220,6 +286,38 @@ describe('ship integration (gameplay consequences)', () => {
     expect(broken.ai?.state).toBe('SINKING');
     expect(broken.founderS).toBeCloseTo(dd.founderS * CFG.founderFactorBroken, 5);
     expect(broken.structure?.brokenJoint).toBe(2);
+  });
+
+  it('only downfloods submerged decks and keeps flooding after combat marks the ship sunk', () => {
+    const z = jointZ(LAYOUT, 2);
+    const ship = applyShipHit(destroyer(), 5, undefined, 1, 0, z, 4.5);
+    const motion = ship.hullMotion ?? kickHullMotion(ship, torpedo(z, 4.5));
+    const submergedFore = {
+      ...motion,
+      aft: { ...motion.aft, sinkM: -6 },
+      fore: { ...motion.fore!, sinkM: 12 },
+    };
+    const later = stepStructuralShip(
+      { ...ship, damageState: 'sunk', hullMotion: submergedFore },
+      1,
+      1,
+    );
+    expect(later.structure!.sections[0]!.flooding).toBe(0);
+    expect(later.structure!.sections[4]!.flooding).toBeCloseTo(CFG.deckFloodRatePerS);
+    expect(later.structure!.sections[4]!.floodRate).toBe(0);
+    expect(later.damageState).toBe('sunk');
+  });
+
+  it('applies new damage locally without resetting an ongoing separation', () => {
+    const z = jointZ(LAYOUT, 2);
+    const ship = applyShipHit(destroyer(), 5, undefined, 1, 0, z, 4.5);
+    const hit = applyShipHit(ship, -5, undefined, 1, 2, 43, 3.2);
+    expect(hit.damageState).toBe('heavilyDamaged');
+    expect(hit.structure!.hits).toBe(2);
+    expect(hit.structure!.brokenJoint).toBe(2);
+    expect(hit.structure!.brokenAtS).toBe(0);
+    expect(hit.structure!.sections.at(-1)!.breaches).toBe(1);
+    expect(hit.structure!.sections.slice(0, 3)).toEqual(ship.structure!.sections.slice(0, 3));
   });
 
   it('sandbox debug commands flood, ignite and collapse sections through the simulation', () => {

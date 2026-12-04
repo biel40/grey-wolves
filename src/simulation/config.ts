@@ -417,6 +417,8 @@ export interface StructuralDamageConfig {
   readonly torpedoGirderDamage: number;
   /** Distance from the hit over which joints feel the girder blow, m. */
   readonly girderRadiusM: number;
+  /** Excess damage through crushed frames transferred to the struck section's adjacent joints. */
+  readonly crushedFrameGirderFactor: number;
   /** Girder blow multiplier for a detonation under the keel (depth >= draught x this ratio). */
   readonly underKeelGirderFactor: number;
   readonly underKeelDepthRatio: number;
@@ -436,6 +438,14 @@ export interface StructuralDamageConfig {
   readonly spillRatePerS: number;
   /** Flooding rate of sections open to the sea after the hull breaks. */
   readonly brokenFloodRatePerS: number;
+  /** Maximum flood inflow through submerged deck openings on a terminal hull, 1/s. */
+  readonly deckFloodRatePerS: number;
+  /** Depth of a deck opening below the surface for full downflooding, m. */
+  readonly deckFloodDepthM: number;
+  /** Maximum persistent model-space impact scars per section. */
+  readonly maxBreachSitesPerSection: number;
+  /** Nearby impacts on the same side share one scar within this longitudinal distance, m. */
+  readonly breachMergeDistanceM: number;
   /** Fire added by a torpedo in a fuel/machinery section and elsewhere. */
   readonly torpedoFireFuel: number;
   readonly torpedoFireOther: number;
@@ -493,6 +503,7 @@ export const DEFAULT_STRUCTURAL_DAMAGE_CONFIG: StructuralDamageConfig = Object.f
   neighbourDamageShare: 0.6,
   torpedoGirderDamage: 0.7,
   girderRadiusM: 14,
+  crushedFrameGirderFactor: 1.15,
   underKeelGirderFactor: 1.6,
   underKeelDepthRatio: 0.95,
   torpedoFloodRatePerS: 0.028,
@@ -503,6 +514,10 @@ export const DEFAULT_STRUCTURAL_DAMAGE_CONFIG: StructuralDamageConfig = Object.f
   spillThreshold: 0.8,
   spillRatePerS: 0.02,
   brokenFloodRatePerS: 0.05,
+  deckFloodRatePerS: 0.04,
+  deckFloodDepthM: 1.5,
+  maxBreachSitesPerSection: 2,
+  breachMergeDistanceM: 2.5,
   torpedoFireFuel: 0.75,
   torpedoFireOther: 0.35,
   shellFire: 0.18,
@@ -533,6 +548,36 @@ export const DEFAULT_STRUCTURAL_DAMAGE_CONFIG: StructuralDamageConfig = Object.f
   founderFactorCapsize: 0.8,
 });
 
+/** Sectional hull motion. SI units except where a field explicitly uses degrees. */
+export const HULL_DYNAMICS_TUNING = Object.freeze({
+  maxStepS: 1 / 30,
+  topHeightM: 23,
+  submergeMarginM: 0.4,
+  descentAccelMps2: 0.55,
+  waterDragPerM: 0.12,
+  heaveOmega: 0.7,
+  attitudeOmega: 0.55,
+  damping: 0.9,
+  maxAfloatTrimDeg: 16,
+  maxAfloatListDeg: 25,
+  plungeTrimDeg: 48,
+  plungeDepthM: 12,
+  hingeDeg: 12,
+  hingeBuildS: 3,
+  brokenPlungeDeg: 65,
+  capsizeRollDeg: 120,
+  separationSpeedMps: 1.5,
+  separationDragPerS: 0.15,
+  bedDragPerS: 1.5,
+  bedSettleDeg: 1,
+  bedSettleDegPerS: 0.4,
+  pivotTauS: 1.5,
+  kickHeaveMps: 0.9,
+  kickRollRadPerS: 0.16,
+  kickPitchRadPerS: 0.05,
+  creakIntervalS: 6,
+});
+
 /** Shared tuning for enemy encounters (`encounters.ts`); scenarios override per encounter. */
 export interface EncounterTuning {
   /** Simulated delay between the incident and the report reaching responders, s. */
@@ -559,17 +604,192 @@ export const DEFAULT_ENCOUNTER_TUNING: EncounterTuning = Object.freeze({
 });
 
 /**
- * Fictional, arcade naval artillery balance (`navalArtillery.ts`). Not a ballistic model:
- * shells fly a fixed-speed visual arc to an aim point chosen at the moment of firing.
+ * Dynamic destroyer gunnery accuracy & progressive target acquisition tuning (pure TypeScript).
+ * All balance values live here so tuning never scatters across combat or AI code.
+ */
+export interface NavalCombatAccuracyConfig {
+  /** Progressive acquisition build rate under clean visual contact, 1/s. */
+  readonly acquisitionGainPerS: number;
+  /** Extra acquisition jump when an active salvo's fall of shot is observed. */
+  readonly acquisitionSalvoBonus: number;
+  /** Range below which optical rangefinding acquires faster, m. */
+  readonly closeRangeBoostM: number;
+  /** Progressive acquisition decay rate when visual contact is lost, 1/s. */
+  readonly acquisitionDecayPerS: number;
+  /** Acquisition erosion per second caused by aggressive submarine manoeuvring. */
+  readonly maneuverErosionPerS: number;
+  /** Acquisition progress thresholds for discrete stages. */
+  readonly bracketingThreshold: number;
+  readonly trackingThreshold: number;
+  readonly lockedThreshold: number;
+  /** Exponential smoothing rate for the fire-control director's estimated target velocity, 1/s. */
+  readonly velocitySmoothRatePerS: number;
+  /** Minimum 1-sigma vertical dispersion at target plane, m (prevents infallible 100% hits). */
+  readonly minSigmaVerticalM: number;
+  /** Minimum 1-sigma lateral dispersion at target plane, m. */
+  readonly minSigmaLateralM: number;
+  /** Base 1-sigma vertical dispersion at close range before modifiers, m. */
+  readonly baseSigmaVerticalM: number;
+  /** Base 1-sigma lateral dispersion at close range before modifiers, m. */
+  readonly baseSigmaLateralM: number;
+  /** Additional 1-sigma vertical dispersion per km of range, m/km. */
+  readonly verticalSigmaPerKmM: number;
+  /** Additional 1-sigma lateral dispersion per km of range, m/km. */
+  readonly lateralSigmaPerKmM: number;
+  /** Dispersion multiplier on initial contact (first salvos bracket wider). */
+  readonly initialContactSpreadMult: number;
+  /** Dispersion multiplier at full LOCKED acquisition. */
+  readonly lockedSpreadMult: number;
+  /** Close-range reference distance (highest precision band), m. */
+  readonly closeRangeM: number;
+  /** Distance scale over which range accuracy falls off, m. */
+  readonly rangeFalloffM: number;
+  /** Hard balance caps on estimated hit probability (never infallible, never zero when in range). */
+  readonly maxHitProbabilityCap: number;
+  readonly minHitProbabilityFloor: number;
+  /** Minimum visibility multiplier affecting gunnery optics in poor weather/night. */
+  readonly minVisibilityFactor: number;
+  /** Maximum sea-state spread penalty in rough weather/squalls. */
+  readonly maxSeaStatePenalty: number;
+  /** Maximum penalty for high target forward speed. */
+  readonly maxTargetSpeedPenalty: number;
+  /** Maximum penalty for active evasive turning / acceleration. */
+  readonly maxTargetManeuverPenalty: number;
+  /** Penalty while the submarine is actively diving / awash (reduced exposed silhouette). */
+  readonly targetDivingPenalty: number;
+  /** Maximum accuracy penalty on a heavily damaged / listing / burning destroyer. */
+  readonly maxAttackerDamagePenalty: number;
+  /** Continuous surface exposure duration (s) to reach full exposure tightening bonus. */
+  readonly exposureFullBonusS: number;
+  /** Maximum dispersion reduction fraction from sustained player exposure on the surface. */
+  readonly exposureMaxBonus: number;
+  /** Difficulty multipliers on dispersion (higher = wider / more forgiving). */
+  readonly difficultySpreadScale: Readonly<Record<'forgiving' | 'standard' | 'intense', number>>;
+  /** Difficulty multipliers on acquisition buildup rate. */
+  readonly difficultyGainScale: Readonly<Record<'forgiving' | 'standard' | 'intense', number>>;
+  /** Difficulty multipliers on velocity lead accuracy. */
+  readonly difficultyLeadScale: Readonly<Record<'forgiving' | 'standard' | 'intense', number>>;
+}
+
+export const DEFAULT_NAVAL_COMBAT_ACCURACY_CONFIG: NavalCombatAccuracyConfig = Object.freeze({
+  acquisitionGainPerS: 0.068,
+  acquisitionSalvoBonus: 0.065,
+  closeRangeBoostM: 700,
+  acquisitionDecayPerS: 0.085,
+  maneuverErosionPerS: 0.055,
+  bracketingThreshold: 0.24,
+  trackingThreshold: 0.56,
+  lockedThreshold: 0.82,
+  velocitySmoothRatePerS: 0.45,
+  minSigmaVerticalM: 1.05,
+  minSigmaLateralM: 2.3,
+  baseSigmaVerticalM: 1.75,
+  baseSigmaLateralM: 5.2,
+  verticalSigmaPerKmM: 5.8,
+  lateralSigmaPerKmM: 13.5,
+  initialContactSpreadMult: 2.25,
+  lockedSpreadMult: 0.48,
+  closeRangeM: 450,
+  rangeFalloffM: 1250,
+  maxHitProbabilityCap: 0.82,
+  minHitProbabilityFloor: 0.02,
+  minVisibilityFactor: 0.36,
+  maxSeaStatePenalty: 0.34,
+  maxTargetSpeedPenalty: 0.24,
+  maxTargetManeuverPenalty: 0.52,
+  targetDivingPenalty: 0.4,
+  maxAttackerDamagePenalty: 0.62,
+  exposureFullBonusS: 32,
+  exposureMaxBonus: 0.26,
+  difficultySpreadScale: Object.freeze({ forgiving: 1.48, standard: 1.0, intense: 0.72 }),
+  difficultyGainScale: Object.freeze({ forgiving: 0.72, standard: 1.0, intense: 1.32 }),
+  difficultyLeadScale: Object.freeze({ forgiving: 0.68, standard: 1.0, intense: 1.18 }),
+});
+
+/** Configurable consequences of direct enemy gunfire hits on the player's Type VIIC submarine. */
+export interface SubmarineCombatDamageConfig {
+  /** Base flooding jump on a hull/midships direct hit. */
+  readonly baseFloodingJump: number;
+  /** Extra flooding jump multiplier on waterline strikes. */
+  readonly waterlineFloodingMult: number;
+  /** Persistent leak rate added per hull breach, flooding fraction / s. */
+  readonly breachLeakRatePerS: number;
+  /** Extra leak rate multiplier on waterline breaches. */
+  readonly waterlineLeakMult: number;
+  /** Maximum total leak rate from cumulative breaches, flooding fraction / s. */
+  readonly maxLeakRatePerS: number;
+  /** Depth (m) over which hydrostatic pressure doubles leak ingress rate. */
+  readonly leakPressureDepthM: number;
+  /** Emergency crew leak containment decay rate per second (partially slows minor leaks). */
+  readonly leakContainmentPerS: number;
+  /** Engine health lost on stern/midships direct hit. */
+  readonly engineHitPenalty: number;
+  /** Steering gear health lost on stern direct hit. */
+  readonly steeringHitPenalty: number;
+  /** Diving system (ballast vents / planes) health lost on bow/midships/waterline hit. */
+  readonly divingHitPenalty: number;
+  /** Periscope/optics health lost on conning-tower direct hit. */
+  readonly periscopeHitPenalty: number;
+  /** Structural stress jump on any direct shell strike. */
+  readonly hitStressSpike: number;
+  /** Topside fire intensity added on a direct surface hit. */
+  readonly fireAddPerHit: number;
+  /** Passive fire containment rate while surfaced, 1/s. */
+  readonly fireDecaySurfacedPerS: number;
+  /** Hull integrity drain per second at full fire intensity while burning on surface. */
+  readonly fireHullDrainPerS: number;
+  /** Minimum propulsion power floor even when engines are critically damaged. */
+  readonly minEnginePowerFloor: number;
+  /** Minimum steering authority floor when rudders are damaged. */
+  readonly minSteeringAuthorityFloor: number;
+  /** Minimum ballast flood/blow speed factor when diving systems are damaged. */
+  readonly minBallastRateFloor: number;
+  /** Maximum persistent visual scars tracked on the submarine hull/tower. */
+  readonly maxScars: number;
+}
+
+export const DEFAULT_SUBMARINE_COMBAT_DAMAGE_CONFIG: SubmarineCombatDamageConfig = Object.freeze({
+  baseFloodingJump: 0.08,
+  waterlineFloodingMult: 1.75,
+  breachLeakRatePerS: 0.0075,
+  waterlineLeakMult: 1.9,
+  maxLeakRatePerS: 0.045,
+  leakPressureDepthM: 85,
+  leakContainmentPerS: 0,
+  engineHitPenalty: 0.22,
+  steeringHitPenalty: 0.24,
+  divingHitPenalty: 0.2,
+  periscopeHitPenalty: 0.28,
+  hitStressSpike: 0.22,
+  fireAddPerHit: 0.34,
+  fireDecaySurfacedPerS: 0.018,
+  fireHullDrainPerS: 0.0022,
+  minEnginePowerFloor: 0.28,
+  minSteeringAuthorityFloor: 0.38,
+  minBallastRateFloor: 0.42,
+  maxScars: 12,
+});
+
+/**
+ * Naval artillery balance (`navalArtillery.ts`). Enemy destroyer batteries use 3D ballistic
+ * projectiles, dynamic accuracy, progressive target acquisition and 3D hull/tower collisions.
  */
 export interface NavalArtilleryConfig {
   /** Deterministic seed for dispersion and reload jitter. */
   readonly seed: number;
+  /** Enemy main battery shell caliber, mm (120 mm = Royal Navy QF 4.7-inch). */
+  readonly caliberMm: number;
+  /** Enemy 4.7-inch ballistic muzzle velocity, m/s. */
+  readonly muzzleVelocityMps: number;
+  /** Enemy 4.7-inch quadratic aerodynamic drag coefficient, 1/m. */
+  readonly dragCoeffPerM: number;
+  /** Relative shell impact power (1.0 = standard 4.7-inch HE shell). */
+  readonly shellPower: number;
   /** Mount training (traverse) rate, deg/s. */
   readonly trainRateDegPerS: number;
   /** Barrel elevation rate, deg/s. */
   readonly elevationRateDegPerS: number;
-  /** Visual barrel elevation at `maxRangeM`, deg (linear with range; not a firing table). */
+  /** Maximum barrel elevation, deg. */
   readonly maxElevationDeg: number;
   /** A mount fires only once trained within this error, deg. */
   readonly aimToleranceDeg: number;
@@ -582,56 +802,62 @@ export interface NavalArtilleryConfig {
   readonly firstShotDelayS: number;
   readonly minRangeM: number;
   readonly maxRangeM: number;
-  /** Mean shell speed used only for the flight time, m/s. */
+  /** Mean shell speed used for legacy fallback arcs, m/s. */
   readonly shellSpeedMps: number;
   readonly minFlightS: number;
   readonly maxFlightS: number;
-  /** Visual arc apex per second squared of flight, m/s^2. */
+  /** Visual arc apex per second squared of flight (legacy fallback), m/s^2. */
   readonly arcApexPerS2: number;
-  /** Dispersion radius = (base + range * perM) * bracketing factor, m. */
+  /** Legacy dispersion parameters kept for compatibility. */
   readonly dispersionBaseM: number;
   readonly dispersionPerM: number;
-  /** Elongation of the dispersion along the line of fire (shots fall long/short). */
   readonly rangeSpreadFactor: number;
   readonly lateralSpreadFactor: number;
-  /** Each shot at the same target multiplies the dispersion by this (bracketing). */
   readonly bracketDecay: number;
   readonly minBracketFactor: number;
-  /** A target estimate jumping farther than this restarts bracketing, m. */
+  /** A target estimate jumping farther than this degrades acquisition & restarts bracketing, m. */
   readonly retargetResetM: number;
   /** Minimum visual perception signal needed to lay guns on a contact. */
   readonly minVisualSignal: number;
   /** Deepest keel depth at which shells can strike the submarine (casing/tower exposed), m. */
   readonly maxHittableKeelDepthM: number;
-  /** Arcade submarine hit box (half length/beam) plus margin, m. */
+  /** Submarine hull half-extents (m) used for legacy footprint fallback & hit margin. */
   readonly submarineHalfLengthM: number;
   readonly submarineHalfBeamM: number;
   readonly hitMarginM: number;
-  /** Hull integrity removed by one shell hit on the surfaced submarine. */
+  /** Base hull integrity removed by one direct 4.7-inch shell hit on the surfaced submarine. */
   readonly hullHitDamage: number;
-  /** A torpedo hit within this distance (along the hull) disables a mount, m. */
+  /** A torpedo/shell hit within this distance (along the hull) disables a mount, m. */
   readonly mountDisableRadiusM: number;
   /** Seconds artillery events stay in the snapshot (renderers must never miss one). */
   readonly eventRetentionS: number;
   readonly maxShells: number;
   readonly maxEvents: number;
+  /** Dynamic accuracy & progressive target acquisition balance. */
+  readonly accuracy: NavalCombatAccuracyConfig;
+  /** Submarine combat damage & system fault consequences. */
+  readonly submarineDamage: SubmarineCombatDamageConfig;
 }
 
 export const DEFAULT_NAVAL_ARTILLERY_CONFIG: NavalArtilleryConfig = Object.freeze({
   seed: 1939,
-  trainRateDegPerS: 9,
-  elevationRateDegPerS: 7,
-  maxElevationDeg: 24,
+  caliberMm: 120,
+  muzzleVelocityMps: 435,
+  dragCoeffPerM: 0.00028,
+  shellPower: 1.0,
+  trainRateDegPerS: 12,
+  elevationRateDegPerS: 9,
+  maxElevationDeg: 35,
   aimToleranceDeg: 1.5,
-  reloadS: 7,
-  reloadJitterS: 1.6,
-  staggerS: 1.3,
-  firstShotDelayS: 4,
-  minRangeM: 150,
+  reloadS: 6.5,
+  reloadJitterS: 1.4,
+  staggerS: 1.15,
+  firstShotDelayS: 3.5,
+  minRangeM: 120,
   maxRangeM: 3000,
   shellSpeedMps: 380,
-  minFlightS: 0.9,
-  maxFlightS: 7,
+  minFlightS: 0.5,
+  maxFlightS: 12,
   arcApexPerS2: 1.3,
   dispersionBaseM: 14,
   dispersionPerM: 0.035,
@@ -645,11 +871,13 @@ export const DEFAULT_NAVAL_ARTILLERY_CONFIG: NavalArtilleryConfig = Object.freez
   submarineHalfLengthM: 33.5,
   submarineHalfBeamM: 3.1,
   hitMarginM: 0.8,
-  hullHitDamage: 0.075,
+  hullHitDamage: 0.12,
   mountDisableRadiusM: 6,
   eventRetentionS: 8,
   maxShells: 32,
   maxEvents: 64,
+  accuracy: DEFAULT_NAVAL_COMBAT_ACCURACY_CONFIG,
+  submarineDamage: DEFAULT_SUBMARINE_COMBAT_DAMAGE_CONFIG,
 });
 
 /** Gameplay domain events kept in `SimulationSnapshot.gameplayEvents` (newest last). */

@@ -9,6 +9,7 @@ import type {
 } from './depthCharges.ts';
 import type { EncounterState } from './encounters.ts';
 import type { GameplayEvent } from './gameplayEvents.ts';
+import type { HullMotionState } from './hullSinkingDynamics.ts';
 import type { WeatherConditionId } from './navalAiConfig.ts';
 import type {
   ArtilleryDebugCommand,
@@ -29,6 +30,7 @@ import type { SeabedContactState } from './seabedCollision.ts';
 import type { RouteState } from './route.ts';
 import type { SteeringState } from './steering.ts';
 import type { ShipStructureState } from './structuralDamage.ts';
+import type { SubmarineCombatDamageState } from './submarineDamage.ts';
 import type { VesselTargetingState } from './targetingSystem.ts';
 import type {
   VesselAiState,
@@ -102,6 +104,8 @@ export interface SubmarineState {
   readonly steering?: SteeringState;
   /** Waypoint route and whether the route pilot is steering it (defaults to no route). */
   readonly route?: RouteState;
+  /** Persistent combat damage: system faults (engines/steering/diving/periscope), fires, leaks & scars. */
+  readonly damage?: SubmarineCombatDamageState;
 }
 
 /**
@@ -146,8 +150,8 @@ export interface DiveDynamics {
 export type ShipClass = 'merchantCargo' | 'gClassDestroyer';
 
 /**
- * Gameplay damage states for surface vessels. `heavilyDamaged` is mortal: the ship founders
- * and becomes `sunk` after `founderS`; a sunk ship is no longer a target.
+ * Gameplay damage states for surface vessels. A mortally damaged ship founders; sectional
+ * hulls become sunk when the bodies are under water or grounded. Sunk ships cannot be hit.
  */
 export type ShipDamageState = 'intact' | 'damaged' | 'heavilyDamaged' | 'sunk';
 
@@ -179,9 +183,9 @@ export interface NavalShipState {
   readonly damageListDeg: number;
   /** Extra hull sinkage induced by flooding (positive downward), metres. */
   readonly damageSinkM: number;
-  /** Seconds a mortally damaged ship stays afloat before it founders. */
+  /** Afloat duration for legacy classes and flood pacing for scripted structural losses. */
   readonly founderS: number;
-  /** Seconds since mortal damage (0 before; reaches `founderS` when sunk). */
+  /** Progress through the class foundering duration, capped at `founderS`. */
   readonly founderingS: number;
   /** Gross register tonnage (GRT) or standard displacement used for reporting. */
   readonly tonnageGrt?: number;
@@ -213,7 +217,7 @@ export interface NavalShipState {
   readonly spawnGeneration?: number;
   /** Naval group (convoy / escort group) this vessel currently sails with, if any. */
   readonly groupId?: string;
-  /** Seconds since the vessel became `sunk`; it is removed after `wreckRetentionS`. */
+  /** Seconds since sinking (or bed contact for sectional wrecks), used for retirement. */
   readonly wreckAgeS?: number;
   /** Localized shell damage zones, ongoing flooding, fires and propulsion degradation. */
   readonly artilleryDamage?: ShipArtilleryDamageState;
@@ -222,6 +226,8 @@ export interface NavalShipState {
    * flooding, fire and components, girder joints and the hull break (`structuralDamage.ts`).
    */
   readonly structure?: ShipStructureState;
+  /** Fixed-tick poses of the connected hull or both separated bodies. */
+  readonly hullMotion?: HullMotionState | undefined;
   /** Flooding trim, degrees (positive = bow down); set by the structural model. */
   readonly damageTrimDeg?: number;
 }

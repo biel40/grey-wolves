@@ -1,0 +1,101 @@
+/* Development-only audiovisual impact test panel (`?impacttest`). Lazily imported only in DEV
+   builds so production bundles exclude it completely. */
+.impact-test-panel {
+  position: absolute;
+  top: calc(max(var(--gap), env(safe-area-inset-top)) + 4.5rem);
+  right: max(var(--gap), env(safe-area-inset-right));
+  z-index: 46;
+  display: grid;
+  gap: 0.4rem;
+  width: 18.5rem;
+  max-height: calc(100vh - 9.5rem);
+  overflow-y: auto;
+  padding: 0.65rem 0.75rem 0.75rem;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  backdrop-filter: blur(6px);
+  font-size: 0.76rem;
+  pointer-events: auto;
+}
+
+.impact-test-panel header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: var(--brass);
+  font: 600 0.72rem/1.2 var(--font-instrument);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.impact-test-panel header span {
+  color: var(--signal);
+}
+
+.impact-test-panel__group {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.impact-test-panel__grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.3rem;
+}
+
+.impact-test-panel__row {
+  display: grid;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+  gap: 0.3rem;
+}
+
+.impact-test-panel label {
+  display: grid;
+  grid-template-columns: 5.5rem 1fr;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--steel-300);
+}
+
+.impact-test-panel select,
+.impact-test-panel button {
+  min-height: 1.8rem;
+  border: 1px solid var(--panel-border);
+  border-radius: 4px;
+  background: var(--steel-800);
+  color: var(--fog-100);
+  font: inherit;
+}
+
+.impact-test-panel button {
+  padding: 0.15rem 0.45rem;
+  cursor: pointer;
+}
+
+.impact-test-panel button:hover,
+.impact-test-panel button:focus-visible {
+  border-color: var(--brass);
+}
+
+.impact-test-panel__section {
+  color: var(--steel-300);
+  font-size: 0.66rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding-top: 0.25rem;
+  border-top: 1px solid var(--panel-border);
+}
+
+.impact-test-panel pre {
+  margin: 0;
+  padding-top: 0.25rem;
+  border-top: 1px solid var(--panel-border);
+  color: #b9f5c8;
+  font:
+    500 0.67rem/1.38 ui-monospace,
+    Consolas,
+    monospace;
+  white-space: pre-wrap;
+}

@@ -3,6 +3,7 @@ import { TRAINING_SCENARIO } from '../../src/gameplay/trainingScenario.ts';
 import { DEFAULT_SHIP_DAMAGE_CONFIG } from '../../src/simulation/config.ts';
 import {
   applyShipHit,
+  createGClassDestroyer,
   createMerchantShip,
   sanitizeShip,
   stepShips,
@@ -82,5 +83,41 @@ describe('ship foundering (gameplay)', () => {
     const a = run();
     expect(a.damageState).toBe('sunk');
     expect(run()).toEqual(a);
+  });
+
+  it('lets fractured destroyer bodies descend to the local seabed before wreck retirement', () => {
+    const dd = createGClassDestroyer({ positionM: { x: 100, z: 0 }, founderS: 6 });
+    const sim = new Simulation(TRAINING_SCENARIO.initialSubmarine, undefined, [dd], {
+      bathymetry: { preset: 'deep', worldSeed: 1, overrideDepthM: 120, reliefScale: 0 },
+      wreckRetentionS: 1,
+    });
+    const hit = { type: 'debugDamageVessel', shipId: dd.id, localX: 2, localZ: -49 } as const;
+    sim.step(DT, [hit]);
+    expect(sim.snapshot.ships[0]?.structure?.brokenJoint).toBe(-1);
+    for (let i = 0; i < 30; i++) sim.step(DT);
+    sim.step(DT, [hit]);
+
+    for (let i = 0; i < 30 * 180 && !sim.snapshot.ships[0]?.hullMotion?.allSubmerged; i++) {
+      sim.step(DT);
+    }
+    const waterline = sim.snapshot.ships[0]!;
+    expect(waterline.damageState).toBe('sunk');
+    expect(waterline.hullMotion?.fore?.active).toBe(true);
+    expect(waterline.hullMotion?.allResting).toBe(false);
+    expect(sim.snapshot.wrecks).toHaveLength(0);
+
+    for (let i = 0; i < 30 * 180 && !sim.snapshot.ships[0]?.hullMotion?.allResting; i++) {
+      sim.step(DT);
+    }
+    const wreck = sim.snapshot.ships[0]!.hullMotion!;
+    expect(wreck.allResting).toBe(true);
+    expect(wreck.aft.sinkM).toBeGreaterThan(70);
+    expect(wreck.fore?.sinkM).toBeGreaterThan(70);
+    expect(wreck.aft.sinkM).not.toBe(wreck.fore?.sinkM);
+    expect(sim.snapshot.wrecks).toHaveLength(0);
+
+    for (let i = 0; i < 60; i++) sim.step(DT);
+    expect(sim.snapshot.ships).toHaveLength(0);
+    expect(sim.snapshot.wrecks?.map((w) => w.id)).toEqual([dd.id]);
   });
 });

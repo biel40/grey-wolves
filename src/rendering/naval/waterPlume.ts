@@ -270,6 +270,7 @@ export class WaterPlumes {
   readonly #cameraPos = new Vector3();
   readonly #fogColor = new Color3();
   #count = 0;
+  #prevCount = -1;
 
   constructor(scene: Scene, capacity: number, lighting: LightingConfig) {
     registerShader();
@@ -388,6 +389,7 @@ export class WaterPlumes {
   /** Uploads this frame's instances and camera/fog state. */
   end(cameraPos: Vector3, fogColor: Color3, fogDensity: number): void {
     const mesh = this.mesh;
+    if (this.#count === 0 && this.#prevCount === 0) return;
     // Never drop to zero instances: that would switch the material to its non-instanced
     // variant and recompile on the next explosion. Idle = one all-zero (clipped) matrix.
     if (this.#count === 0) this.#matrices.fill(0, 0, 16);
@@ -395,6 +397,7 @@ export class WaterPlumes {
     mesh.thinInstanceBufferUpdated('matrix');
     mesh.thinInstanceBufferUpdated('plumeA');
     mesh.thinInstanceBufferUpdated('plumeB');
+    this.#prevCount = this.#count;
     this.#cameraPos.copyFrom(cameraPos);
     this.#fogColor.copyFrom(fogColor);
     this.#material.setVector3('uCameraPos', this.#cameraPos);

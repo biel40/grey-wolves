@@ -3,19 +3,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   NAVAL_AUDIO,
+  NAVAL_EXTRA_AUDIO_CUES,
   NAVAL_GUNFIRE_AUDIO_CUES,
   NAVAL_GUNFIRE_PERSPECTIVE_MIX,
   NAVAL_IMPACT_AUDIO_CUES,
   NAVAL_IMPACT_PERSPECTIVE_MIX,
   TORPEDO_AUDIO_CUES,
   TORPEDO_PERSPECTIVE_MIX,
+  UI_AUDIO_CUES,
 } from '../../src/audio/audioConfig.ts';
 import { GameAudio } from '../../src/audio/gameAudio.ts';
-import {
-  NAVAL_SYNTH_RATE,
-  NAVAL_SYNTH_SECONDS,
-  synthesizeNaval,
-} from '../../src/audio/navalSynth.ts';
+import { UiSounds } from '../../src/audio/uiSounds.ts';
 import { DEFAULT_SUBMARINE_CONFIG } from '../../src/simulation/config.ts';
 import type { SimulationSnapshot } from '../../src/simulation/types.ts';
 
@@ -127,12 +125,19 @@ class FakeContext {
   });
 }
 
-class SilentRequest extends EventTarget {
+class Mp3Request extends EventTarget {
   responseType = '';
   status = 404;
-  response = null;
-  open(): void {}
+  response: ArrayBuffer | null = null;
+  #url = '';
+  open(_method: string, url: string): void {
+    this.#url = url;
+  }
   send(): void {
+    if (this.#url.endsWith('.mp3')) {
+      this.status = 200;
+      this.response = new ArrayBuffer(8);
+    }
     this.dispatchEvent(new Event('load'));
   }
   abort(): void {}
@@ -162,7 +167,7 @@ describe('GameAudio naval cues', () => {
         return context;
       }),
     );
-    vi.stubGlobal('XMLHttpRequest', SilentRequest);
+    vi.stubGlobal('XMLHttpRequest', Mp3Request);
     audio = new GameAudio(window);
     audio.beginSession(surfaced, DEFAULT_SUBMARINE_CONFIG);
     window.dispatchEvent(new Event('pointerup'));
@@ -210,33 +215,39 @@ describe('GameAudio naval cues', () => {
     expect(context.panners).toHaveLength(0);
   });
 
-  it('fades fire and bubble ambience in and out without restarting it every frame', () => {
-    audio.setNavalAmbience(1, 100, 6, 0, 0, 0, 0, 0);
-    audio.setNavalAmbience(1, 100.5, 6, 0, 0, 0, 0, 0);
-    const loops = context.sources.filter((source) => source.loop);
-    expect(loops).toHaveLength(1);
-    const gain = context.gains.at(-1)!;
-    expect(gain.gain.setTargetAtTime).toHaveBeenCalledTimes(1);
-    audio.setNavalAmbience(0, 100, 6, 0, 0, 0, 0, 0);
-    expect(loops[0]!.stop).toHaveBeenCalled();
-    // Bubbles are mostly heard with the camera under water.
-    audio.setNavalAmbience(0, 0, 0, 0, 1, 0, -4, 0);
-    const inAir = context.gains.at(-1)!.gain.value;
-    audio.setListenerWater(1);
-    audio.setNavalAmbience(0, 0, 0, 0, 1, 0, -4, 0);
-    expect(context.gains.at(-1)!.gain.value).toBeGreaterThan(inAir);
+  it('keeps unconfigured ambience & UI slots silent with zero runtime synthesis', () => {
+    expect(NAVAL_EXTRA_AUDIO_CUES).toEqual({
+      plunge: null,
+      steam: null,
+      fireLoop: null,
+      bubbleLoop: null,
+    });
+    expect(UI_AUDIO_CUES).toEqual({
+      click: null,
+      relay: null,
+      rotary: null,
+      lever: null,
+    });
+    const before = context.sources.length;
+    audio.setNavalAmbience(1, 100, 6, 0, 1, 0, -4, 0);
+    audio.playNaval('plunge', 100, 0, 0, 1);
+    audio.playNaval('steam', 100, 0, 0, 1);
+    expect(context.sources.length).toBe(before);
+
+    const ui = new UiSounds({
+      master: () => ({ volume: 1, muted: false }),
+      ui: () => 1,
+    });
+    expect(() => {
+      ui.play('click');
+      ui.play('relay');
+      ui.play('rotary');
+      ui.play('lever');
+    }).not.toThrow();
+    ui.dispose();
   });
 
-  it('synthesizes and spatializes torpedo door open/close and pneumatic launch cues', () => {
-    for (const kind of ['torpedoDoorOpen', 'torpedoDoorClose', 'torpedoLaunch'] as const) {
-      const pcm = synthesizeNaval(kind, 1, NAVAL_SYNTH_RATE);
-      expect(pcm.length).toBe(Math.round(NAVAL_SYNTH_SECONDS[kind] * NAVAL_SYNTH_RATE));
-      let peak = 0;
-      for (let i = 0; i < pcm.length; i++) peak = Math.max(peak, Math.abs(pcm[i] ?? 0));
-      expect(peak).toBeGreaterThan(0.5);
-      expect(peak).toBeLessThanOrEqual(1);
-    }
-
+  it('spatializes recorded torpedo door open/close and pneumatic launch cues', () => {
     audio.setListenerPose(0, -2, 25, 0, 0, 1);
     audio.setListenerWater(1);
     audio.playNaval('torpedoDoorOpen', 0, -2, 30.2, 1);

@@ -333,10 +333,12 @@ describe('naval sandbox encounter (training scenario)', () => {
     ]);
     advance(sim, 15);
     sim.step(DT, [{ type: 'launchTorpedo' }]);
-    advance(sim, 40);
-    expect(sim.snapshot.impacts.some((i) => i.targetId === SANDBOX_DESTROYER_ID)).toBe(true);
+    // Both shots run toward the destroyer before it starts rolling and submerging.
+    advance(sim, 4);
     sim.step(DT, [{ type: 'launchTorpedo' }]);
-    advance(sim, 40);
+    advance(sim, 32);
+    expect(sim.snapshot.impacts.some((i) => i.targetId === SANDBOX_DESTROYER_ID)).toBe(true);
+    advance(sim, 8);
     const struck = ship(sim.snapshot, SANDBOX_DESTROYER_ID)!;
     expect(struck.hitCount).toBeGreaterThanOrEqual(2);
     expect(struck.ai?.state).toMatch(/SINKING|DESTROYED/);

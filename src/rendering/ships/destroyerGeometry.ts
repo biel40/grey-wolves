@@ -1259,7 +1259,11 @@ export interface DestroyerBreakupModel {
 
 const breakupCache = new Map<string, DestroyerBreakupModel>();
 
-function splitLod(lod: DestroyerLodData, breakZ: number, seed: number): DestroyerHalfLod {
+export function splitDestroyerLod(
+  lod: DestroyerLodData,
+  breakZ: number,
+  seed: number,
+): DestroyerHalfLod {
   const aft: DestroyerModelMesh[] = [];
   const fore: DestroyerModelMesh[] = [];
   let aftTris = 0;
@@ -1291,9 +1295,9 @@ export function buildDestroyerBreakup(breakZ: number, seed: number): DestroyerBr
   const result: DestroyerBreakupModel = {
     breakZ,
     lods: [
-      splitLod(model.lods[0], breakZ, seed),
-      splitLod(model.lods[1], breakZ, seed),
-      splitLod(model.lods[2], breakZ, seed),
+      splitDestroyerLod(model.lods[0], breakZ, seed),
+      splitDestroyerLod(model.lods[1], breakZ, seed),
+      splitDestroyerLod(model.lods[2], breakZ, seed),
     ],
     aftFace: buildFractureFace(DESTROYER_SECTION_PROFILE, breakZ, 1, amp, seed),
     foreFace: buildFractureFace(DESTROYER_SECTION_PROFILE, breakZ, -1, amp, seed),

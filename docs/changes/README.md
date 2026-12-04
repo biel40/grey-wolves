@@ -68,3 +68,6 @@ Template:
 - [2026-12-03 Ocean stability in the free camera](2026-12-03-ocean-free-camera-stability.md)
 - [2026-12-03 Submarine Position Indicator](2026-12-03-submarine-position-indicator.md)
 - [2026-12-03 Destroyer structural damage, breakup and funnel smoke](2026-12-03-destroyer-structural-damage.md)
+- [2026-12-03 Destroyer sinking continuity and persistent damage](2026-12-03-destroyer-sinking-continuity.md)
+- [2026-12-03 Destroyer combat accuracy, progressive acquisition & submarine combat damage](2026-12-03-destroyer-combat-accuracy.md)
+- [2026-12-04 Naval impact audiovisual overhaul (Phase 1 architecture & VFX)](2026-12-04-naval-impact-audiovisual-overhaul.md)

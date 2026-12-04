@@ -56,8 +56,11 @@ graphics quality:
   and lighting visibility tables, visual/smoke/explosion/sonar ranges, contact thresholds,
   targeting rules, depth-charge rack/blast parameters, staggered scheduling). Difficulty presets
   remain configurable via `setPerceptionConfig`.
-- **Debug mode (off by default)**: append `?aidebug` in dev to open the floating Naval AI debug
-  panel (`src/ui/navalAiDebugPanel.ts`, formatter in `src/ui/navalAiDebug.ts`). Displays FSM state,
-  selected target, detection channel, confidence, last known position, weapon states, invalid
-  target reason, not-firing reasons, state transitions, weather/difficulty switches, 3D sensor rings
-  (including ASDIC range) and synthetic smoke injection.
+- **Debug mode (off by default)**: append `?aidebug` (or `?combatdebug`) in dev to open the floating
+  Naval AI & Combat debug panel (`src/ui/navalAiDebugPanel.ts`, formatter in `src/ui/navalAiDebug.ts`).
+  Displays FSM state, selected target, distance, progressive acquisition stage, dynamic hit
+  probability and accuracy factor breakdown, cumulative shots/direct hits/water impacts/hit rate,
+  submarine damage & fault status, detection channel, confidence, last known position, weapon states,
+  invalid target reason, not-firing reasons, state transitions, weather/difficulty switches, 3D sensor
+  rings (including ASDIC range), live dispersion ellipse, exact 3D submarine collider wireframes and
+  synthetic smoke injection.
