@@ -69,6 +69,109 @@ const SALT = srgb(PAINT.salt);
 const SOOT = srgb(PAINT.soot);
 const HATCH = srgb(PAINT.hatchBlack);
 
+/** A weathering material: albedo, roughness, metalness and its weathering-mask weight. */
+interface Weathering {
+  readonly color: Rgb;
+  readonly rough: number;
+  readonly metal: number;
+  readonly mask: number;
+}
+
+/** Fresh orange-brown surface rust: matte, dielectric oxide. */
+const W_RUST: Weathering = { color: RUST, rough: 0.88, metal: 0, mask: 1 };
+/** Old, dark weeping rust in seams and lips. */
+const W_RUST_DARK: Weathering = { color: RUST_DARK, rough: 0.92, metal: 0, mask: 1 };
+/** Thin rust wash in streaks. */
+const W_RUST_LIGHT: Weathering = { color: RUST_LIGHT, rough: 0.84, metal: 0, mask: 0.85 };
+/** Dried sea-salt crust: chalky, rough, porous. */
+const W_SALT: Weathering = { color: SALT, rough: 0.9, metal: 0, mask: 0.8 };
+/** Zinc-lead primer under a chipped top coat. */
+const W_PRIMER: Weathering = { color: PRIMER, rough: 0.62, metal: 0, mask: 0.45 };
+/** Bare steel worn bright at a chip core or a scuffed edge. */
+const W_STEEL: Weathering = { color: [0.42, 0.42, 0.41], rough: 0.4, metal: 0.75, mask: 0.6 };
+/** Soot and accumulated dirt in recesses. */
+const W_GRIME: Weathering = { color: [0.2, 0.19, 0.16], rough: 0.8, metal: 0, mask: 0.35 };
+
+/**
+ * Art direction for localized hull wear (an operational boat a few weeks into an Atlantic
+ * patrol: roughly 90-95 % of the painted surface intact). Provisional, tune here.
+ */
+export const HULL_WEAR = Object.freeze({
+  /** Chip probability per 15 cm cell anywhere above the waterline. */
+  chipBase: 0.06,
+  chipBow: 0.35,
+  chipStern: 0.25,
+  chipDeckEdge: 0.4,
+  chipWaterline: 0.2,
+  chipAnchor: 0.6,
+  /** Half-width (m) of the corroding band along a weld bead. */
+  seamReachM: 0.035,
+  /** Noise threshold above which a stretch of seam corrodes (higher = rarer). */
+  seamThreshold: 0.6,
+  /** Reach (m) of the rusted rim around a free-flooding slot, and its strength. */
+  ventLipM: 0.06,
+  ventLipStrength: 0.8,
+  /** Dirt laid into occluded recesses. */
+  grime: 0.6,
+  /** Overall strength of the gravity streaks (rust, salt, soot) under their sources. */
+  streakStrength: 1.3,
+  /** Amplitude of the vertical rain and spray wash that breaks up the flat paint tone. */
+  rainWash: 0.22,
+});
+
+/** 0..1 corrosion along a seam at coordinate `a` (m along the seam), patchy, never uniform. */
+function seamCorrosion(a: number, salt: number, mid: Float32Array): number {
+  return smooth01((sample(mid, NOISE_N, a * 2.6, salt * 13.1) - HULL_WEAR.seamThreshold) / 0.12);
+}
+
+/** Weathering-mask weight of the Teerfirnis deck planks. */
+const WOOD_POROSITY = 0.55;
+
+/** Deterministic 0..1 hash of an integer cell. */
+function cellHash(a: number, b: number, salt: number): number {
+  const h = Math.sin(a * 127.1 + b * 311.7 + salt * 74.7) * 43758.5453;
+  return h - Math.floor(h);
+}
+
+/**
+ * Small paint chips on a jittered cell grid (cell `cellM` metres): one candidate per cell, kept
+ * with probability `density`. Returns 0 outside, 0..1 inside a chip: < 0.5 is the rusted or bare
+ * core, 0.5..1 the primer rim. Most chips are small, a few larger; each is stretched along the
+ * surface (horizontal knocks from waves, lines and fenders) with a lobed, warped outline, so they
+ * never read as round stamps. The caller clusters them by modulating `density`.
+ */
+function chipAt(
+  aM: number,
+  bM: number,
+  density: number,
+  cellM: number,
+  warp: number,
+  salt: number,
+): number {
+  if (density <= 0) return 0;
+  const ca = Math.floor(aM / cellM);
+  const cb = Math.floor(bM / cellM);
+  if (cellHash(ca, cb, salt) > density) return 0;
+  const size = cellHash(ca, cb, salt + 1);
+  const rB = cellM * 0.2 * (0.25 + 0.75 * size * size);
+  const stretch = 1.2 + cellHash(ca, cb, salt + 2) * 1.0;
+  const rA = rB * stretch;
+  const cxA = (ca + 0.5) * cellM + (cellHash(ca, cb, salt + 3) - 0.5) * (cellM - 2 * rA);
+  const cxB = (cb + 0.5) * cellM + (cellHash(ca, cb, salt + 4) - 0.5) * (cellM - 2 * rB);
+  const da = (aM - cxA) / rA;
+  const db = (bM - cxB) / rB;
+  const theta = Math.atan2(db, da);
+  const phase = cellHash(ca, cb, salt + 5) * 6.283;
+  const lobes = 1 + 0.28 * Math.sin(3 * theta + phase) + 0.16 * Math.sin(5 * theta + 2 * phase);
+  const edge = (Math.hypot(da, db) / lobes) * (0.78 + 0.44 * warp);
+  return edge < 1 ? Math.max(0.001, edge) : 0;
+}
+
+/** Low-frequency clustering of chips into worn patches (0 = none, 1 = full density). */
+function chipCluster(low: Float32Array, aM: number, bM: number): number {
+  return smooth01((sample(low, NOISE_N, aM * 1.9, bM * 1.9) - 0.42) / 0.22);
+}
+
 function smooth01(t: number): number {
   const x = Math.min(1, Math.max(0, t));
   return x * x * (3 - 2 * x);
@@ -84,6 +187,8 @@ class Canvas {
   readonly rough: Float32Array;
   readonly metal: Float32Array;
   readonly ao: Float32Array;
+  /** Weathering mask (ORM alpha): 0 intact paint, 1 rust, salt crust or bare steel. */
+  readonly mask: Float32Array;
   constructor(size: number) {
     this.size = size;
     const n = size * size;
@@ -94,6 +199,20 @@ class Canvas {
     this.rough = new Float32Array(n).fill(0.6);
     this.metal = new Float32Array(n);
     this.ao = new Float32Array(n).fill(1);
+    this.mask = new Float32Array(n);
+  }
+  /**
+   * Lays a weathering material over the paint: colour blend, physical roughness (rust and salt
+   * are matte, never polished), dielectric response and the porous-surface mask the hull wetness
+   * shader reads.
+   */
+  weather(i: number, w: Weathering, t: number): void {
+    if (t <= 0) return;
+    const k = Math.min(1, t);
+    this.mix(i, w.color, k);
+    this.rough[i] = this.rough[i]! + (w.rough - this.rough[i]!) * k;
+    this.metal[i] = this.metal[i]! + (w.metal - this.metal[i]!) * k;
+    this.mask[i] = Math.max(this.mask[i]!, k * w.mask);
   }
   set(i: number, c: Rgb): void {
     this.r[i] = c[0];
@@ -124,7 +243,7 @@ class Canvas {
       orm[i * 4] = byte(this.ao[i]!);
       orm[i * 4 + 1] = byte(this.rough[i]!);
       orm[i * 4 + 2] = byte(this.metal[i]!);
-      orm[i * 4 + 3] = 255;
+      orm[i * 4 + 3] = byte(this.mask[i]!);
     }
     return {
       size: this.size,
@@ -202,6 +321,40 @@ interface Streak {
   readonly rough: number;
 }
 
+interface PlacedStreak extends Streak {
+  readonly w: Weathering;
+}
+
+/** Furthest a meandering streak strays from its source line, in half-widths. */
+const STREAK_MEANDER_REACH = 1.45;
+
+function placeStreak(s: Streak): PlacedStreak {
+  const mask = s.color === SALT ? W_SALT.mask : s.color === SOOT ? W_GRIME.mask : 1;
+  return { ...s, w: { color: s.color, rough: s.rough, metal: 0, mask } };
+}
+
+/**
+ * Coverage of a gravity streak at hull point (z, y): water wanders as it runs down (meander),
+ * the trail thins and fades with length, and it breaks and re-forms along the way.
+ */
+function streakWeight(s: Streak, z: number, y: number, nMid: number, mid: Float32Array): number {
+  if (y > s.top || y < s.top - s.length) return 0;
+  const along = (s.top - y) / s.length;
+  const meander = Math.sin(y * 6.3 + s.z * 17.1) * 0.3 + Math.sin(y * 17 + s.z * 5.3) * 0.12;
+  const hw = s.halfWidth * (1 - 0.45 * along);
+  const across = 1 - Math.abs(z - s.z - meander * s.halfWidth) / hw;
+  if (across <= 0) return 0;
+  const breakUp = smooth01((sample(mid, NOISE_N, s.z * 9.7, y * 4.1) - 0.28) / 0.34);
+  return (
+    HULL_WEAR.streakStrength *
+    s.strength *
+    Math.pow(across, 0.8) *
+    Math.pow(1 - along, 1.2) *
+    (0.45 + 0.55 * breakUp) *
+    (0.6 + 0.8 * nMid)
+  );
+}
+
 function regionPixels(
   r: AtlasRegion,
   size: number,
@@ -245,22 +398,23 @@ function columnHeights(
   return out;
 }
 
-function hullStreaks(side: Side, rng: () => number): Streak[] {
+function hullStreaks(side: Side, rng: () => number): PlacedStreak[] {
   const streaks: Streak[] = [];
   for (const v of vents()) {
     if (v.side !== side || v.y < 0.05) continue;
     const roll = rng();
-    if (roll < 0.33) {
+    if (roll < 0.46) {
+      // Rust weeping from the cut steel lip of a free-flooding slot (thin, long, irregular).
       streaks.push({
         z: v.z + (rng() - 0.5) * v.length * 0.3,
         top: v.y - v.height / 2,
-        length: 0.25 + rng() * 1.0,
-        halfWidth: v.length * (0.15 + rng() * 0.2),
-        color: RUST,
-        strength: 0.18 + rng() * 0.25,
-        rough: 0.82,
+        length: 0.35 + rng() * 1.3,
+        halfWidth: v.length * (0.12 + rng() * 0.18),
+        color: rng() < 0.3 ? RUST_DARK : RUST,
+        strength: 0.32 + rng() * 0.34,
+        rough: 0.88,
       });
-    } else if (roll < 0.7) {
+    } else if (roll < 0.78) {
       streaks.push({
         z: v.z + (rng() - 0.5) * v.length * 0.4,
         top: v.y - v.height / 2,
@@ -274,7 +428,7 @@ function hullStreaks(side: Side, rng: () => number): Streak[] {
   }
   // Water and rust running off the deck edge and down the saddle-tank tops.
   for (let z = HULL_STERN_STATION_Z + 1; z < HULL_BOW_STATION_Z - 1; z += 0.35 + rng() * 0.9) {
-    const rust = rng() < 0.18;
+    const rust = rng() < 0.3;
     streaks.push({
       z,
       top: deckYAt(z) - 0.03,
@@ -346,7 +500,7 @@ function hullStreaks(side: Side, rng: () => number): Streak[] {
       rough: 0.84,
     });
   }
-  return streaks.sort((a, b) => a.z - b.z);
+  return streaks.sort((a, b) => a.z - b.z).map(placeStreak);
 }
 
 /** Deterministic 0..1 hash for discrete steel hull plate variation. */
@@ -369,7 +523,7 @@ function ventSignedDistance(v: ProjectedVent, z: number, y: number): number {
   const halfH = v.height * 0.5;
   const dz = Math.abs(z - v.z);
   const dy = Math.abs(y - v.y) / v.cosSlope;
-  if (dz > halfL + 0.04 || dy > halfH + 0.04) return 9;
+  if (dz > halfL + 0.08 || dy > halfH + 0.08) return 9;
   if (v.shape === 'round' || halfL <= halfH) {
     return Math.hypot(dz, dy) - halfH;
   }
@@ -424,11 +578,15 @@ function paintHullBand(c: Canvas, side: Side, region: AtlasRegion, seed: number)
     const zc = Math.min(HULL_BOW_STATION_Z, Math.max(HULL_STERN_STATION_Z, z));
     const heights = columnHeights(side, zc, region, c.size, y0, rows);
     const deckY = deckYAt(zc);
-    const nearVents = sideVents.filter((v) => Math.abs(v.z - zc) < v.length / 2 + 0.03);
+    const nearVents = sideVents.filter(
+      (v) => Math.abs(v.z - zc) < v.length / 2 + HULL_WEAR.ventLipM,
+    );
     while (si < streaks.length && streaks[si]!.z < zc - 0.2) si++;
-    const nearStreaks: Streak[] = [];
+    const nearStreaks: PlacedStreak[] = [];
     for (let k = si; k < streaks.length && streaks[k]!.z < zc + 0.2; k++) {
-      if (Math.abs(streaks[k]!.z - zc) < streaks[k]!.halfWidth) nearStreaks.push(streaks[k]!);
+      if (Math.abs(streaks[k]!.z - zc) < streaks[k]!.halfWidth * STREAK_MEANDER_REACH) {
+        nearStreaks.push(streaks[k]!);
+      }
     }
     const inDrain = zc >= drain.aftZ && zc <= drain.foreZ;
     const nearExtras = extras.filter((v) => zc < v.z + v.length && zc > v.z - 2.7);
@@ -464,15 +622,18 @@ function paintHullBand(c: Canvas, side: Side, region: AtlasRegion, seed: number)
       // Anisotropic vertical Atlantic rain/salt runoff patina & multi-scale steel mottling.
       const vStreak = sample(mid, NOISE_N, zc * 6.8, y * 0.95);
       const vFine = sample(fine, NOISE_N, zc * 19.5, y * 2.4);
-      const patina = (vStreak - 0.5) * 0.14 + (vFine - 0.5) * 0.075 + (nLow - 0.5) * 0.1;
+      const patina =
+        (vStreak - 0.5) * HULL_WEAR.rainWash + (vFine - 0.5) * 0.075 + (nLow - 0.5) * 0.1;
       // Subtle shipyard plate variation + organic marine grime/chalking (no flat plastic panels).
-      c.scale(i, 0.95 + pVar * 0.055 + patina);
+      // Plates were painted and touched up at different times: a visible, still subtle, tonal step
+      // between neighbouring plates.
+      c.scale(i, 0.93 + pVar * 0.08 + patina);
       c.rough[i] = Math.min(0.92, Math.max(0.24, c.rough[i]! + (vStreak - 0.5) * 0.12));
       // Sun-faded upper casing shoulders and dried salt spray haze.
       if (y > deckY - 0.55) {
         const topFade = Math.min(1, (y - deckY + 0.55) / 0.55);
         c.scale(i, 1.0 + 0.04 * topFade);
-        if (nLow > 0.54) c.mix(i, SALT, (nLow - 0.54) * 0.2 * topFade);
+        if (nLow > 0.54) c.weather(i, W_SALT, (nLow - 0.54) * 0.2 * topFade);
       }
       // Scum & dried mineral tide line along the operating waterline.
       const scum =
@@ -482,15 +643,12 @@ function paintHullBand(c: Canvas, side: Side, region: AtlasRegion, seed: number)
       // Subtle dried sea-salt crust & chalk flecks just above the splash zone.
       if (!below && y > 0.15 && y < 1.05 && nMid > 0.6 && nLow > 0.44) {
         const saltBand = Math.sin(((y - 0.15) / 0.9) * Math.PI);
-        const saltStrength = (nMid - 0.6) * 0.68 * saltBand;
-        c.mix(i, SALT, saltStrength);
-        c.rough[i] = Math.min(0.92, c.rough[i]! + saltStrength * 0.26);
+        c.weather(i, W_SALT, (nMid - 0.6) * 0.68 * saltBand);
       }
       // Patchy marine rust blooms along saddle-tank shoulders and upper casing weld pockets.
       if (!below && y > 0.05 && y < 1.15 && nMid > 0.74 && vStreak > 0.58) {
         const bloom = Math.min(0.42, (nMid - 0.74) * 1.8 * (vStreak - 0.5));
-        c.mix(i, nFine > 0.55 ? RUST_DARK : RUST, bloom);
-        c.rough[i] = Math.min(0.9, c.rough[i]! + bloom * 0.4);
+        c.weather(i, nFine > 0.55 ? W_RUST_DARK : W_RUST, bloom);
       }
       // Wave wash keeps the lowest strake damp: gently darker and glossier, fading upward
       // (irregular edge from the low-frequency field so it never reads as a painted stripe).
@@ -503,18 +661,34 @@ function paintHullBand(c: Canvas, side: Side, region: AtlasRegion, seed: number)
       if (below) {
         c.mix(i, [0.23, 0.27, 0.25], Math.max(0, 1 - (split - y) / 0.75) * 0.24 * nLow);
         if (zc < -29.8 && y < -0.9 && nMid > 0.5) {
-          c.mix(i, RUST, Math.min(0.48, (nMid - 0.5) * 0.88 * ((-29.8 - zc) / 3.6)));
-          c.rough[i] = Math.min(0.88, c.rough[i]! + 0.16);
+          c.weather(i, W_RUST, Math.min(0.48, (nMid - 0.5) * 0.88 * ((-29.8 - zc) / 3.6)));
         }
       }
-      // Chipped paint / exposed zinc-lead primer & bare steel on bow stem, deck margin & high-wear shoulders.
+      // Worn zinc-lead primer on the bow stem and deck margin (broad, soft abrasion).
       const bowWear = zc > 25.5 && Math.abs(y - 0.25) < 0.85 && nMid > 0.68;
       const edgeWear = y > deckY - 0.14 && nMid > 0.74 && nFine > 0.55;
       if (bowWear || edgeWear) {
         const chip = Math.min(1, (nMid - (bowWear ? 0.68 : 0.74)) * 2.6);
-        c.mix(i, PRIMER, chip * 0.72);
-        c.rough[i] = 0.44;
-        c.metal[i] = Math.min(0.48, chip * 0.55);
+        c.weather(i, W_PRIMER, chip * 0.72);
+      }
+      // Small paint chips, concentrated where the boat takes knocks: bow and stern, the deck
+      // margin, the wave-impact band at the waterline and around the anchor.
+      const girthM = ((py - y0 + 0.5) / rows) * HULL_GIRTH_M;
+      const chipDensity =
+        HULL_WEAR.chipBase +
+        HULL_WEAR.chipBow * smooth01((zc - 22) / 6) +
+        HULL_WEAR.chipStern * smooth01((-26 - zc) / 5) +
+        HULL_WEAR.chipDeckEdge * smooth01((y - deckY + 0.3) / 0.2) +
+        HULL_WEAR.chipWaterline * Math.max(0, 1 - Math.abs(y - 0.25) / 0.4) +
+        (side === ANCHOR.side
+          ? HULL_WEAR.chipAnchor * Math.max(0, 1 - Math.hypot(zc - ANCHOR.z, y - ANCHOR.y) / 1.3)
+          : 0);
+      const chip = below
+        ? 0
+        : chipAt(zc, girthM, chipDensity * chipCluster(low, zc, girthM), 0.15, nFine, seed);
+      if (chip > 0) {
+        if (chip < 0.5) c.weather(i, nMid > 0.32 ? W_RUST_DARK : W_STEEL, 0.9 - chip * 0.6);
+        else c.weather(i, W_PRIMER, 0.85 * (1 - (chip - 0.5) * 1.6));
       }
 
       // Steel plate oil-canning ("starving-horse" slight hull rippling between 60 cm internal
@@ -527,9 +701,10 @@ function paintHullBand(c: Canvas, side: Side, region: AtlasRegion, seed: number)
       // does not change scale with texture size) from the smooth `mid` field. The `fine` field's
       // per-cell top octave, bilinearly interpolated and amplified by the normal strength, read
       // as diagonal brushed hatching across the hull.
-      const girthM = ((py - y0 + 0.5) / rows) * HULL_GIRTH_M;
       const unevenness = sample(mid, NOISE_N, zc * 11, girthM * 11) - 0.5;
       let h = unevenness * 0.06 + oilCan;
+      // A chip is a shallow pit through the paint film.
+      if (chip > 0) h -= chip < 0.5 ? 0.35 : 0.12;
 
       // Plate seams (welded beads): horizontal strakes, stern chine seam and staggered butts.
       for (const sy of PLATE_SEAMS_Y) {
@@ -537,6 +712,19 @@ function paintHullBand(c: Canvas, side: Side, region: AtlasRegion, seed: number)
         if (dSeam < 0.022) {
           h += (1 - dSeam / 0.022) * 0.82;
           if (y < sy) c.ao[i] = Math.min(c.ao[i]!, 0.84 + (dSeam / 0.022) * 0.16);
+        }
+        // Weld beads above the waterline corrode in patches and weep a short trail downward.
+        if (sy > 0 && dSeam < HULL_WEAR.seamReachM + 0.4) {
+          const gate = seamCorrosion(zc, sy, mid);
+          if (gate > 0) {
+            if (dSeam < HULL_WEAR.seamReachM) {
+              c.weather(i, W_RUST_DARK, gate * 0.55 * (1 - dSeam / HULL_WEAR.seamReachM));
+            } else if (y < sy) {
+              const drip = 1 - (sy - y - HULL_WEAR.seamReachM) / 0.4;
+              const lane = Math.pow(Math.max(0, Math.sin(zc * 41 + sy * 7)), 6);
+              c.weather(i, W_RUST, gate * 0.3 * drip * lane);
+            }
+          }
         }
       }
       // Crisp horizontal stern chine lap-weld seam matching U-995.
@@ -555,6 +743,11 @@ function paintHullBand(c: Canvas, side: Side, region: AtlasRegion, seed: number)
       if (butt < 0.018 || butt > 3.032) {
         h += 0.65;
         c.ao[i] = Math.min(c.ao[i]!, 0.88);
+      }
+      const dButt = Math.min(butt, 3.05 - butt);
+      if (!below && dButt < HULL_WEAR.seamReachM) {
+        const gate = seamCorrosion(y * 1.6, plateCol + strake * 0.37, mid);
+        c.weather(i, W_RUST_DARK, gate * 0.5 * (1 - dButt / HULL_WEAR.seamReachM));
       }
       // Rivet rows along outer free-flooding upper casing frame seams.
       if (y > 0.08 && y < deckY - 0.06) {
@@ -582,10 +775,18 @@ function paintHullBand(c: Canvas, side: Side, region: AtlasRegion, seed: number)
           c.ao[i] = 0.14;
           c.rough[i] = 0.92;
           h -= 2.1;
-        } else if (sd < 0.018) {
-          const edgeT = 1 - sd / 0.018;
-          h -= 0.85 * edgeT;
-          c.ao[i] = Math.min(c.ao[i]!, 1 - 0.38 * edgeT);
+        } else {
+          if (sd < 0.018) {
+            const edgeT = 1 - sd / 0.018;
+            h -= 0.85 * edgeT;
+            c.ao[i] = Math.min(c.ao[i]!, 1 - 0.38 * edgeT);
+          }
+          // Water pools on the lower lip of each slot: the cut edge corrodes there first.
+          if (sd < HULL_WEAR.ventLipM) {
+            const lip = Math.pow(1 - sd / HULL_WEAR.ventLipM, 1.5) * (y < v.y ? 1 : 0.25);
+            const gate = 0.35 + 0.65 * smooth01((nMid - 0.3) / 0.4);
+            c.weather(i, sd < 0.02 ? W_RUST_DARK : W_RUST, lip * gate * HULL_WEAR.ventLipStrength);
+          }
         }
       }
       for (const v of nearExtras) {
@@ -659,19 +860,23 @@ function paintHullBand(c: Canvas, side: Side, region: AtlasRegion, seed: number)
       }
       // Streaks running down from their sources.
       for (const s of nearStreaks) {
-        if (y > s.top || y < s.top - s.length) continue;
-        const along = (s.top - y) / s.length;
-        const across = 1 - Math.abs(zc - s.z) / s.halfWidth;
-        const t = s.strength * Math.pow(across, 0.7) * (1 - along) * (0.6 + 0.8 * nMid);
-        c.mix(i, s.color, t);
-        c.rough[i] = c.rough[i]! + (s.rough - c.rough[i]!) * Math.min(1, t * 2);
+        const t = streakWeight(s, zc, y, nMid, mid);
+        if (t > 0) c.weather(i, s.w, t);
       }
       // Under the deck edge: occlusion.
       if (y > deckY - 0.08) c.ao[i] = Math.min(c.ao[i]!, 0.85);
+      // Dirt settles where water and air do not scour: seams, slot bevels, under the deck edge.
+      const occluded = 1 - c.ao[i]!;
+      if (!below && occluded > 0.05 && occluded < 0.6) {
+        c.weather(i, W_GRIME, occluded * HULL_WEAR.grime * (0.6 + 0.6 * nMid));
+      }
       c.height[i] = h;
     }
   }
 }
+
+/** Approximate Turm 0 skin girth (m): scales chips around the tower band. */
+const TOWER_PERIMETER_M = 2 * (TOWER.baseFrontZ - TOWER.baseAftZ) + Math.PI * TOWER.baseHalfWidth;
 
 function paintTower(c: Canvas, seed: number): void {
   const region = ATLAS.tower;
@@ -693,7 +898,7 @@ function paintTower(c: Canvas, seed: number): void {
       top: 4.84,
       length: 0.3 + rng() * 1.4,
       width: 0.01 + rng() * 0.03,
-      color: rng() < 0.25 ? RUST : SALT,
+      color: rng() < 0.4 ? RUST : SALT,
       strength: 0.05 + rng() * 0.12,
     });
   }
@@ -703,7 +908,7 @@ function paintTower(c: Canvas, seed: number): void {
       top: TOWER.sprayDeflectorY - 0.1,
       length: 0.2 + rng() * 0.9,
       width: 0.01 + rng() * 0.04,
-      color: rng() < 0.35 ? RUST : SALT,
+      color: rng() < 0.5 ? RUST : SALT,
       strength: 0.05 + rng() * 0.12,
     });
   }
@@ -765,19 +970,19 @@ function paintTower(c: Canvas, seed: number): void {
       // Vertical rain/sea-spray streaks & weathered steel patina across the tower skin.
       const tStreak = sample(mid, NOISE_N, a * 175, y * 1.15);
       const tFine = sample(fine, NOISE_N, a * 420, y * 2.8);
-      c.scale(i, 0.94 + (tStreak - 0.5) * 0.14 + (tFine - 0.5) * 0.075 + (nLow - 0.5) * 0.09);
+      c.scale(
+        i,
+        0.94 + (tStreak - 0.5) * HULL_WEAR.rainWash + (tFine - 0.5) * 0.075 + (nLow - 0.5) * 0.09,
+      );
       c.rough[i] = Math.min(0.9, Math.max(0.3, c.rough[i]! + (tStreak - 0.5) * 0.12));
       // Salt-faded lightening and spray haze on upper flanks & cheeks.
       if (y > TOWER.sprayDeflectorY + 0.15 && nLow > 0.5) {
-        c.mix(i, SALT, (nLow - 0.5) * 0.24 * (0.6 + tStreak * 0.6));
-        c.rough[i] = Math.min(0.88, c.rough[i]! + 0.06);
+        c.weather(i, W_SALT, (nLow - 0.5) * 0.24 * (0.6 + tStreak * 0.6));
       }
-      // Chipped primer & subtle metallic edge wear along the spray deflector lip and upper rim.
-      if ((Math.abs(y - TOWER.sprayDeflectorY) < 0.06 || y > 4.65) && nMid > 0.66 && nFine > 0.46) {
-        const chip = Math.min(1, (nMid - 0.66) * 2.5);
-        c.mix(i, PRIMER, chip * 0.64);
-        c.rough[i] = 0.44;
-        c.metal[i] = Math.min(0.4, chip * 0.45);
+      // Worn primer along the spray deflector lip and upper rim.
+      const atDeflector = Math.abs(y - TOWER.sprayDeflectorY) < 0.06;
+      if ((atDeflector || y > 4.65) && nMid > 0.66 && nFine > 0.46) {
+        c.weather(i, W_PRIMER, Math.min(1, (nMid - 0.66) * 2.5) * 0.64);
       }
       // Smooth `mid` unevenness (see paintHullBand: the `fine` field hatches in the normal map).
       let h = (sample(mid, NOISE_N, nx * 2, ny * 2) - 0.5) * 0.07;
@@ -786,10 +991,27 @@ function paintTower(c: Canvas, seed: number): void {
       if (y < deckY + 0.3) {
         const baseProximity = 1 - Math.max(0, y - deckY) / 0.3;
         const patch = smooth01((nMid * 0.6 + tStreak * 0.5 - 0.4) / 0.46);
-        const rustT = baseProximity * baseProximity * patch * 0.58;
-        c.mix(i, nFine > 0.38 ? RUST_DARK : RUST, rustT);
-        c.rough[i] = Math.min(0.9, c.rough[i]! + rustT * 0.32);
+        const rustT = baseProximity * baseProximity * patch * 0.62;
+        c.weather(i, nFine > 0.38 ? W_RUST_DARK : W_RUST, rustT);
         c.ao[i] = Math.min(c.ao[i]!, 1 - baseProximity * 0.22);
+      }
+      // Paint chips where boots, lines and the sea hit: the rim, the deflector lip, the foot.
+      const chipDensity =
+        HULL_WEAR.chipBase +
+        (atDeflector || y > 4.6 ? HULL_WEAR.chipDeckEdge : 0) +
+        (y < deckY + 0.5 ? HULL_WEAR.chipStern : 0);
+      const chip = chipAt(
+        a * TOWER_PERIMETER_M,
+        y,
+        chipDensity * chipCluster(low, a * TOWER_PERIMETER_M, y),
+        0.12,
+        nFine,
+        seed,
+      );
+      if (chip > 0) {
+        if (chip < 0.5) c.weather(i, nMid > 0.32 ? W_RUST_DARK : W_STEEL, 0.9 - chip * 0.6);
+        else c.weather(i, W_PRIMER, 0.85 * (1 - (chip - 0.5) * 1.6));
+        h -= chip < 0.5 ? 0.35 : 0.12;
       }
       // Horizontal weld/lap plate seams.
       h += Math.max(0, 1 - Math.abs(y - TOWER.floorY) / 0.012) * 0.65;
@@ -806,18 +1028,32 @@ function paintTower(c: Canvas, seed: number): void {
           h += 0.65 * rivetWave;
           c.ao[i] = Math.min(c.ao[i]!, 0.86);
         }
+        // Rivet lines and lap joints weep rust in places.
+        if (da < 0.004) {
+          const gate = seamCorrosion(y * 1.4, joint * 31, mid);
+          c.weather(i, W_RUST_DARK, gate * 0.45 * (1 - da / 0.004));
+        }
       }
-      // Shadow & slight rust staining under the spray deflector.
+      // Shadow & rust staining under the spray deflector, where spray collects and dries.
       if (y < TOWER.sprayDeflectorY - 0.02 && y > TOWER.sprayDeflectorY - 0.28) {
         const k = (TOWER.sprayDeflectorY - 0.02 - y) / 0.26;
         c.ao[i] = Math.min(c.ao[i]!, 0.62 + k * 0.38);
-        c.mix(i, RUST, (1 - k) * 0.14 * nMid);
+        c.weather(i, W_RUST_LIGHT, (1 - k) * 0.2 * nMid);
       }
       for (const s of near) {
         if (y > s.top || y < s.top - s.length) continue;
         const along = (s.top - y) / s.length;
         const across = 1 - angularDistance(s.phi, phiN) / (s.width * 0.6);
-        c.mix(i, s.color, s.strength * across * (1 - along) * (0.6 + 0.8 * nMid));
+        const w = s.color === RUST ? W_RUST : s.color === SALT ? W_SALT : W_GRIME;
+        c.weather(
+          i,
+          w,
+          HULL_WEAR.streakStrength * s.strength * across * (1 - along) * (0.6 + 0.8 * nMid),
+        );
+      }
+      const occluded = 1 - c.ao[i]!;
+      if (occluded > 0.05 && occluded < 0.6) {
+        c.weather(i, W_GRIME, occluded * HULL_WEAR.grime * (0.6 + 0.6 * nMid));
       }
       c.height[i] = h;
     }
@@ -870,10 +1106,9 @@ function paintGeneric(
       if (underwaterPatina) {
         c.mix(i, [0.22, 0.26, 0.24], nLow * 0.2);
       }
-      if (nMid * nLow > 1 - wear) {
-        c.mix(i, nFine > 0.52 ? RUST_DARK : RUST, 0.52);
-        c.rough[i] = 0.86;
-      }
+      // Soft-edged corrosion patches on fittings (no hard-edged round blotches).
+      const rustT = smooth01((nMid * nLow - (1 - wear)) / 0.06) * 0.55;
+      if (rustT > 0) c.weather(i, nFine > 0.52 ? W_RUST_DARK : W_RUST, rustT);
       // Smooth `mid` unevenness (see paintHullBand: the `fine` field hatches in the normal map).
       let h = (sample(mid, NOISE_N, nx * 1.5, ny * 1.5) - 0.5) * 0.08;
       const fracV = (lv * 4) % 1;
@@ -965,6 +1200,8 @@ function buildWood(size: number): TextureSet {
       c.height[i] = h;
     }
   }
+  // Weathered timber is porous: it darkens more than paint when wet (hull wetness shader).
+  c.mask.fill(WOOD_POROSITY);
   return c.toSet(size / 256);
 }
 
@@ -1042,23 +1279,53 @@ function buildDetail(size: number): { size: number; data: Uint8Array } {
   // and, tiled 32x, reads as diagonal moire hatching across the hull.
   const field = generateTileableHeightField(size, 777, 2, 32);
   const pits = generateTileableHeightField(size, 778, 2, 64);
+  const scratches = scratchField(size, 779);
   const data = new Uint8Array(size * size * 4);
   const h = (x: number, y: number): number => {
     const k = ((y + size) % size) * size + ((x + size) % size);
-    return field[k]! * 0.7 + (pits[k]! > 0.8 ? -(pits[k]! - 0.8) * 3 : 0);
+    return field[k]! * 0.7 + (pits[k]! > 0.8 ? -(pits[k]! - 0.8) * 3 : 0) - scratches[k]! * 0.5;
   };
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const i = (y * size + x) * 4;
       const dx = (h(x + 1, y) - h(x - 1, y)) * 1.6;
       const dy = (h(x, y + 1) - h(x, y - 1)) * 1.6;
-      data[i] = byte(0.5 + (field[y * size + x]! - 0.5) * 0.25);
+      const scratch = scratches[y * size + x]!;
+      // A scratch scatters light (paler) and breaks the satin paint film (rougher).
+      data[i] = byte(0.5 + (field[y * size + x]! - 0.5) * 0.25 + scratch * 0.16);
       data[i + 1] = byte(0.5 - dy * 0.5);
-      data[i + 2] = byte(0.5 + (field[y * size + x]! - 0.5) * 0.3);
+      data[i + 2] = byte(0.5 + (field[y * size + x]! - 0.5) * 0.3 + scratch * 0.12);
       data[i + 3] = byte(0.5 - dx * 0.5);
     }
   }
   return { size, data };
+}
+
+/**
+ * Tileable micro-scratches (0..1) for the detail map: short, thin, mostly horizontal strokes
+ * (lines, boots and gear dragged along the casing), varied in length and depth.
+ */
+function scratchField(size: number, seed: number): Float32Array {
+  const out = new Float32Array(size * size);
+  const rng = createRng(seed);
+  const count = Math.round(size * 0.3);
+  for (let k = 0; k < count; k++) {
+    const angle = (rng() - 0.5) * 0.9 + (rng() < 0.15 ? Math.PI / 2 : 0);
+    const length = size * (0.04 + rng() * 0.14);
+    const depth = 0.35 + rng() * 0.65;
+    const x0 = rng() * size;
+    const y0 = rng() * size;
+    const dx = Math.cos(angle);
+    const dy = Math.sin(angle);
+    for (let t = 0; t < length; t += 0.5) {
+      const fade = Math.sin((t / length) * Math.PI);
+      const px = ((Math.round(x0 + dx * t) % size) + size) % size;
+      const py = ((Math.round(y0 + dy * t) % size) + size) % size;
+      const idx = py * size + px;
+      out[idx] = Math.max(out[idx]!, depth * fade);
+    }
+  }
+  return out;
 }
 
 const cache = new Map<number, UboatTextures>();

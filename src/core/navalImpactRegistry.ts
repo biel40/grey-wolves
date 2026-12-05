@@ -108,7 +108,7 @@ export const IMPACT_AUDIO_REGISTRY: Readonly<
   'hull-impact': Object.freeze({
     id: 'hull-impact',
     targetDirectory: 'sfx/impacts/hull-impact/',
-    variants: Object.freeze(['sfx/impact/impact-transient.mp3']),
+    variants: Object.freeze(['sfx/impact/impact-transient.mp3', 'sfx/impact/impact-explosion.mp3']),
     volume: 1.35,
     volumeVariation: [0.92, 1.08] as const,
     pitchRange: [0.9, 1.1] as const,
@@ -126,7 +126,7 @@ export const IMPACT_AUDIO_REGISTRY: Readonly<
   'metal-impact': Object.freeze({
     id: 'metal-impact',
     targetDirectory: 'sfx/impacts/metal-impact/',
-    variants: Object.freeze(['sfx/impact/impact-metal.mp3']),
+    variants: Object.freeze(['sfx/impact/impact-metal.mp3', 'sfx/impact/metal-plate-hit.mp3']),
     volume: 1.28,
     volumeVariation: [0.9, 1.1] as const,
     pitchRange: [0.92, 1.14] as const,
@@ -184,8 +184,7 @@ export const IMPACT_AUDIO_REGISTRY: Readonly<
   'metal-debris': Object.freeze({
     id: 'metal-debris',
     targetDirectory: 'sfx/impacts/metal-debris/',
-    // Prepared for Phase 2: tumbling shrapnel / falling deck-plate recordings.
-    variants: Object.freeze([]),
+    variants: Object.freeze(['sfx/impact/metal-plate-hit.mp3']),
     volume: 0.88,
     volumeVariation: [0.85, 1.12] as const,
     pitchRange: [0.88, 1.18] as const,

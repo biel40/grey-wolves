@@ -23,7 +23,9 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
 
 - Naval testing sandbox (North Atlantic): procedural Type VIIC submarine (U 96, 4th patrol) with 4
   LODs, animated fittings (propellers, rudders, hydroplanes, periscopes, five outer torpedo shutters),
-  PBR materials and off-main-thread Web Worker texture generation ([TYPE_VIIC_REFERENCE](TYPE_VIIC_REFERENCE.md)).
+  PBR materials and off-main-thread Web Worker texture generation ([TYPE_VIIC_REFERENCE](TYPE_VIIC_REFERENCE.md)),
+  localized patrol weathering with a porous-surface mask and a per-fragment waterline wet film
+  ([art direction](GAME_SYSTEMS.md#art-direction)).
 - Procedural WWII merchant cargo ship (`SS Northwood`) with modular hull sections, weathered PBR
   hull/superstructure/deck/damage textures with micro-detail maps, wave buoyancy, simplified
   oriented-box collision hull, jagged 3D torpedo breaches, progressive structural breakup

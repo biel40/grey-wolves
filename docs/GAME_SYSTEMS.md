@@ -160,6 +160,16 @@ rest is shaded per pixel from the same world-anchored spectrum, faded by pixel f
 the camera never shifts or aliases the sea. Geometry too far or too deep to see fades into the
 far-field water colour (`OceanOpticsUniforms.setFarField`), never a silhouette darker than water.
 
+The Type VIIC wears Dunkelgrau 51 a few weeks into an Atlantic patrol: about 95 % of the topside
+paint intact, wear localized where it physically starts (`HULL_WEAR` in `uboatTextures.ts`). Rust
+weeps down from slot lips, patchy weld seams, the anchor pocket, bow shutters and the tower foot;
+small clustered chips (primer rim, dark rust or bare-steel core) gather at the bow, stern, deck
+margin, waterline and tower rim; salt crust, grime in recesses and tiled micro-scratches (detail
+map) finish it. Rust, salt and timber are matte and non-metallic; the ORM alpha marks them porous.
+`HullWetnessPlugin` darkens and glosses paint and deck per fragment below the local wave surface
+and through a speed-dependent splash band with an irregular edge, porous texels more and duller,
+plus the residual soak that dries after surfacing (`DEFAULT_HULL_WETNESS_CONFIG`).
+
 Dive visuals (`diveVisuals.ts` tuning, `diveEffects.ts` pools) follow only the simulated state:
 
 - Heave/pitch/roll in the sea are damped oscillators driven by the ocean field sampled along the

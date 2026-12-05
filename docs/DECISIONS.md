@@ -31,6 +31,8 @@ superseded context in [changes](changes/), not here.
 - **Offline lighting presets & procedural IBL.** Four Atlantic presets (`day`, `overcast`,
   `sunset`, `night`) update sky, lights, fog, ocean and a 32×32 procedural `RawCubeTexture` so PBR
   metals and wet clear-coat paint reflect the active sky with zero external network assets (AC-06).
+  The U-boat clear coat is reserved for a hull still streaming after a dive; everyday wetness is a
+  local waterline film (`HullWetnessPlugin`), because a hull-wide gloss read as plastic.
 - **Configurable graphics quality profiles.** `low`, `medium` and `high` (`src/rendering/quality.ts`)
   scale texture resolution, LOD hand-over distances, ocean grid subdivisions, wake/detail toggles
   and DPR cap live from the pause menu.

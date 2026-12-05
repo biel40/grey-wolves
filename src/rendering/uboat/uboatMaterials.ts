@@ -6,14 +6,14 @@ import type { Scene } from '@babylonjs/core/scene';
 import { clamp } from '../../simulation/math.ts';
 import type { QualityProfile } from '../quality.ts';
 import { attachUnderwaterOptics, type OceanOpticsUniforms } from '../underwaterOpticsPlugin.ts';
+import { HullWetnessPlugin } from './hullWetnessPlugin.ts';
 import type { MaterialSlot } from './uboatModel.ts';
 import { generateUboatTextures, type TextureSet, type UboatTextures } from './uboatTextures.ts';
 import type { TextureWorkerRequest, TextureWorkerResponse } from './uboatTextureWorker.ts';
 
 const WATER_IOR = 1.33;
-const DRY_WHITE = new Color3(1, 1, 1);
-const WET_PAINT_TINT = new Color3(0.86, 0.88, 0.9);
-const WET_WOOD_TINT = new Color3(0.78, 0.77, 0.74);
+/** Residual soak above which a streaming water sheet (clear coat) covers the whole hull. */
+const SOAK_COAT_START = 0.6;
 
 /**
  * Main-thread cache of generated texture payloads so session restarts reuse
@@ -112,7 +112,8 @@ interface MaterialTextureRefs {
 
 /**
  * Owns the three Babylon PBR materials for the Type VIIC (paint, wood, palette),
- * progressive worker texture upgrades, clear-coat wetness and underwater depth tinting.
+ * progressive worker texture upgrades, clear-coat wetness and the per-fragment waterline film
+ * (`HullWetnessPlugin`) on paint and timber.
  */
 export class UboatMaterials {
   readonly paint: PBRMaterial;
@@ -121,9 +122,8 @@ export class UboatMaterials {
   readonly bySlot: Readonly<Record<MaterialSlot, PBRMaterial>>;
 
   readonly #scene: Scene;
-  readonly #paintTint = new Color3(1, 1, 1);
-  readonly #woodTint = new Color3(1, 1, 1);
-  readonly #paletteTint = new Color3(1, 1, 1);
+  readonly #wetPaint: HullWetnessPlugin;
+  readonly #wetWood: HullWetnessPlugin;
   #refs: Record<MaterialSlot, MaterialTextureRefs | null> = {
     paint: null,
     wood: null,
@@ -132,8 +132,6 @@ export class UboatMaterials {
   #cancelWorker: (() => void) | null = null;
   #profile: QualityProfile;
   #wetness = 0.22;
-  #depthM = 0;
-  #deepColor = new Color3(0.05, 0.12, 0.14);
   #disposed = false;
 
   constructor(
@@ -159,6 +157,12 @@ export class UboatMaterials {
     attachUnderwaterOptics(this.wood, optics);
     attachUnderwaterOptics(this.palette, optics);
 
+    // Waterline film; follows the shader ocean height field when the optics model is present.
+    this.#wetPaint = new HullWetnessPlugin(this.paint);
+    this.#wetWood = new HullWetnessPlugin(this.wood);
+    this.#wetPaint.useOpticsWaves(optics !== undefined);
+    this.#wetWood.useOpticsWaves(optics !== undefined);
+
     // Enable clear-coat water film for hull/deck wetness when quality permits.
     for (const mat of [this.paint, this.wood]) {
       mat.clearCoat.indexOfRefraction = WATER_IOR;
@@ -183,19 +187,18 @@ export class UboatMaterials {
     }
   }
 
-  /** Updates hull wetness [0..1] and underwater depth tint. Allocation-free. */
-  updateSurface(wetness: number, depthM: number, deepColor: Color3): void {
+  /**
+   * Updates the residual hull soak [0..1] (clear coat and the wet film everywhere), and the
+   * waterline film: sea surface world Y at the boat, soaked band height (m) and time (s).
+   * Allocation-free.
+   */
+  updateSurface(wetness: number, seaY: number, splashBandM: number, timeS: number): void {
     const clampedWet = clamp(wetness, 0, 1);
-    if (
-      Math.abs(clampedWet - this.#wetness) < 0.005 &&
-      Math.abs(depthM - this.#depthM) < 0.05 &&
-      deepColor.equalsWithEpsilon(this.#deepColor, 0.005)
-    ) {
-      return;
+    for (const plugin of [this.#wetPaint, this.#wetWood]) {
+      plugin.wet.set(clampedWet, seaY, splashBandM, timeS);
     }
+    if (Math.abs(clampedWet - this.#wetness) < 0.005) return;
     this.#wetness = clampedWet;
-    this.#depthM = depthM;
-    this.#deepColor.copyFrom(deepColor);
     this.#applySurfaceState();
   }
 
@@ -320,26 +323,20 @@ export class UboatMaterials {
   }
 
   #applySurfaceState(): void {
+    // Wet darkening lives in HullWetnessPlugin; underwater attenuation and scattering in
+    // UnderwaterOpticsPlugin (one place each, no double attenuation at depth).
     const wet = this.#wetness;
-
-    // Wet steel/wood darkening only; underwater spectral attenuation & scattering are handled
-    // uniformly per-fragment by UnderwaterOpticsPlugin (prevents double-attenuation at depth).
-    Color3.LerpToRef(DRY_WHITE, WET_PAINT_TINT, wet, this.#paintTint);
-    this.paint.albedoColor.copyFrom(this.#paintTint);
-
-    Color3.LerpToRef(DRY_WHITE, WET_WOOD_TINT, wet, this.#woodTint);
-    this.wood.albedoColor.copyFrom(this.#woodTint);
-
-    this.#paletteTint.copyFrom(DRY_WHITE);
-    this.palette.albedoColor.copyFrom(this.#paletteTint);
-
     const coatOn = this.#profile.wetnessClearCoat && wet > 0.04;
     this.paint.clearCoat.isEnabled = coatOn;
     this.wood.clearCoat.isEnabled = coatOn;
     if (coatOn) {
-      this.paint.clearCoat.intensity = wet * 0.62;
+      // A sheet of water only over a hull still streaming after a dive. Cruising spray is local
+      // (the plugin's waterline band); a hull-wide gloss there read as plastic.
+      const t = clamp((wet - SOAK_COAT_START) / (1 - SOAK_COAT_START), 0, 1);
+      const sheet = t * t * (3 - 2 * t);
+      this.paint.clearCoat.intensity = sheet * 0.55;
       this.paint.clearCoat.roughness = 0.16 - wet * 0.09;
-      this.wood.clearCoat.intensity = wet * 0.52;
+      this.wood.clearCoat.intensity = sheet * 0.45;
       this.wood.clearCoat.roughness = 0.2 - wet * 0.1;
     }
   }

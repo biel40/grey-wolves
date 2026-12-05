@@ -71,3 +71,5 @@ Template:
 - [2026-12-03 Destroyer sinking continuity and persistent damage](2026-12-03-destroyer-sinking-continuity.md)
 - [2026-12-03 Destroyer combat accuracy, progressive acquisition & submarine combat damage](2026-12-03-destroyer-combat-accuracy.md)
 - [2026-12-04 Naval impact audiovisual overhaul (Phase 1 architecture & VFX)](2026-12-04-naval-impact-audiovisual-overhaul.md)
+- [2026-12-05 Owner-supplied klaxon, explosion and metal-hit audio](2026-12-05-owner-impact-alarm-audio.md)
+- [2026-12-05 Type VIIC hull volume, patrol weathering and waterline wet film](2026-12-05-type-viic-weathering-volume.md)

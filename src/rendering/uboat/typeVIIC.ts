@@ -188,17 +188,22 @@ const LOWER_FULLNESS_TABLE: Table = [
   [-27.5, 2.1],
   [-18, 2.02],
   [16, 2.02],
-  [27, 1.9],
-  [32.56, 1.6],
+  [27, 1.95],
+  [32.56, 1.7],
 ];
 
+/**
+ * Fullness of the upper section, pressure-hull side to casing edge. Values above 2 carry the
+ * breadth higher before rolling into the deck margin: the full shoulders that give the VIIC its
+ * heavy, broad-backed look in photographs (deck width and maximum beam stay unchanged).
+ */
 const UPPER_FULLNESS_TABLE: Table = [
-  [-33.365, 2.0],
-  [-26, 2.15],
-  [-18, 2.1],
-  [18, 2.1],
-  [27, 2.2],
-  [32.56, 2.0],
+  [-33.365, 2.05],
+  [-26, 2.45],
+  [-18, 2.6],
+  [18, 2.6],
+  [27, 2.45],
+  [32.56, 2.1],
 ];
 
 /**
@@ -370,8 +375,14 @@ export function saddleBulge(st: HullStation, y: number): number {
   const t = (y - SADDLE_TANK.centreY) / saddleHalfHeight(st);
   if (Math.abs(t) >= 1) return 0;
   const k = t < 0 ? 2.3 : 2.0;
-  return st.saddleBulgeM * Math.pow(1 - Math.pow(Math.abs(t), k), 0.5);
+  return st.saddleBulgeM * Math.pow(1 - Math.pow(Math.abs(t), k), SADDLE_SECTION_EXPONENT);
 }
+
+/**
+ * Section exponent of the saddle bean (0.5 = ellipse). Lower is fuller: rounder, heavier tank
+ * flanks for the same maximum beam, as the welded blisters read in period photographs.
+ */
+const SADDLE_SECTION_EXPONENT = 0.36;
 
 /** Vertical half-extent of the saddle tank: the bean shrinks with its tapered ends. */
 export function saddleHalfHeight(st: HullStation): number {

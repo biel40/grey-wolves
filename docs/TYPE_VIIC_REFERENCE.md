@@ -40,6 +40,11 @@ round vents in place of breakwaters).
 
 ## Estimated, not verified
 
+- Section fullness (Dec 2026 volume pass): fuller upper shoulders and a fuller saddle-tank bean
+  (`UPPER_FULLNESS_TABLE`, `SADDLE_SECTION_EXPONENT`) give the boat its broad-backed look; length,
+  beam, draught, deck width and the saddle-tank plan widths are unchanged. Midship section area
+  27.52 to 27.85 m². Art-directed within the schematic tolerance, not measured from a drawing.
+
 The [period Type VII C manual](https://www.uboatarchive.net/Manual/Manual.htm) documents four
 forward tubes, one aft tube and outer doors swinging on a vertical axis towards amidships.
 The game uses that layout and vertical-axis motion for the exterior shutters. Their outlines,

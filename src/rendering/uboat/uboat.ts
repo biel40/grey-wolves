@@ -24,6 +24,7 @@ import type { QualityProfile } from '../quality.ts';
 import { tubeBoreRadialScale } from '../torpedoKinematics.ts';
 import { attachUnderwaterOptics, type OceanOpticsUniforms } from '../underwaterOpticsPlugin.ts';
 import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight, type WaveComponent } from '../waves.ts';
+import { splashBandM } from './hullWetnessPlugin.ts';
 import { swatchUv } from './atlas.ts';
 import {
   DECK_GUN_GUNNER_EYE_LOCAL,
@@ -124,7 +125,6 @@ export class Uboat {
   #surfaceFactor = 1;
   #implosionDeform = 0;
   #impactSettled = true;
-  #deepColor = new Color3(0.05, 0.13, 0.15);
 
   constructor(
     scene: Scene,
@@ -139,7 +139,6 @@ export class Uboat {
     this.#profile = profile;
     this.#waves = waves;
     this.#visual = visual;
-    this.#deepColor.copyFrom(lighting.underwaterFog);
     this.#materials = new UboatMaterials(scene, profile, isHeadless, optics);
 
     const root = new Mesh('submarine', scene);
@@ -478,7 +477,6 @@ export class Uboat {
   }
 
   applyLighting(lighting: LightingConfig): void {
-    this.#deepColor.copyFrom(lighting.underwaterFog);
     const navOn = lighting.navLightIntensity > 0.01;
     for (let i = 0; i < this.#navLightMeshes.length; i++) {
       const m = this.#navLightMeshes[i];
@@ -606,7 +604,9 @@ export class Uboat {
     if (dt > 0) {
       this.#wetness += (targetWet - this.#wetness) * (1 - Math.exp(-dt * wetRate));
     }
-    this.#materials.updateSurface(this.#wetness, Math.max(0, submergence), this.#deepColor);
+    // Waterline film: soaked below the local waves and through a speed-dependent splash band.
+    const seaY = sampleWaveHeight(pose.x, pose.z, timeS, this.#waves);
+    this.#materials.updateSurface(this.#wetness, seaY, splashBandM(pose.speedMps), timeS);
   }
 
   dispose(): void {

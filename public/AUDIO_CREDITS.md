@@ -9,7 +9,7 @@ aboard a Type VIIC.
 
 | Runtime file | Original filename and source | Author or archive | License | Modifications |
 | --- | --- | --- | --- | --- |
-| `alarm.mp3` | [G45-15-Hornlike Sub Alarm.wav](https://freesound.org/people/craigsmith/sounds/438717/) | USC Cinema Gold Library, digitized by Craig Smith | [CC0 1.0][cc0] | Horn bursts excerpted, filtered and faded |
+| `alarm.mp3` | [WWII submarine dive klaxon.ogg](https://commons.wikimedia.org/wiki/File:WWII_submarine_dive_klaxon.ogg) | United States Navy | [Public domain][pd] (U.S. government work) | Upsampled to 44.1 kHz, attenuated 11 dB and faded; a WWII U.S. Navy klaxon, not a Type VIIC recording |
 | `hatch.mp3` | [G45-30-Submarine Hatch Opening.wav](https://freesound.org/people/craigsmith/sounds/438732/) | USC Cinema Gold Library, digitized by Craig Smith | [CC0 1.0][cc0] | Mechanism excerpt with closure assembled from recorded latch and metal impacts |
 | `valve.mp3` | [S28-20 Submarine ballast release.wav](https://freesound.org/people/craigsmith/sounds/675792/) | Sunset Editorial / USC Cinema, digitized by Craig Smith | [CC0 1.0][cc0] | Vent opening excerpt, filtered and faded |
 | `motor-start.mp3` | [G45-26-Submarine Motor Start Up.wav](https://freesound.org/people/craigsmith/sounds/438728/) | USC Cinema Gold Library, digitized by Craig Smith | [CC0 1.0][cc0] | Startup transient excerpted and tapered |
@@ -27,6 +27,13 @@ Freesound requires login to download the master files `Stereotypical sinking sub
 and `UnderWater.wav`. The two respective runtime edits use the uploader's publicly playable HQ MP3.
 The [U-Boat Aces collection](https://www.uboataces.com/ref-submarine-sounds.shtml) was an artistic reference.
 
+## Naval impacts
+
+| Runtime file | Original filename and source | Author or archive | License | Modifications |
+| --- | --- | --- | --- | --- |
+| `impact/impact-explosion.mp3` | [Real explosion recording (new year's eve, no effects)](https://freesound.org/s/784163/) | modusmogulus | [CC0 1.0][cc0] | Downmixed to mono, trimmed to 1.7 s, attenuated 1.5 dB and faded |
+| `impact/metal-plate-hit.mp3` | [Dry impact hit metal plate](https://freesound.org/s/176669/) | jorickhoofd | [CC BY 4.0][by4] | Downmixed to mono, resampled to 44.1 kHz, trimmed to 1.3 s, boosted 2.2 dB and faded |
+
 ## Naval gunfire
 
 | Runtime file | Original filename and source | Author or archive | License | Modifications |
@@ -34,5 +41,6 @@ The [U-Boat Aces collection](https://www.uboataces.com/ref-submarine-sounds.shtm
 | `gunfire/gun-report.mp3` | [Torpedo and 5" Gun Exercise aboard USS Curtis Wilbur (DDG 54).webm](https://commons.wikimedia.org/wiki/File:Torpedo_and_5%22_Gun_Exercise_aboard_USS_Curtis_Wilbur_%28DDG_54%29.webm) | U.S. Navy | [CC BY 3.0][by3] | One 5-inch gun shot from the video soundtrack, declipped, high-passed, faded and loudness-normalized |
 
 [cc0]: https://creativecommons.org/publicdomain/zero/1.0/
+[pd]: https://creativecommons.org/publicdomain/mark/1.0/
 [by3]: https://creativecommons.org/licenses/by/3.0/
 [by4]: https://creativecommons.org/licenses/by/4.0/
