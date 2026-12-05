@@ -372,7 +372,6 @@ export const es = {
   'hud.stations': 'Puestos',
   'hud.stationsHeading': 'Estaciones del submarino',
   'hud.cameraControls': 'Controles de cámara',
-  'hud.viewMode': 'Modo de vista',
   'hud.hintsLabel': 'Atajos de teclado',
   'hud.showStations': 'Mostrar todos los puestos',
   'hud.showStationsTip': 'Mostrar u ocultar los botones de puesto',

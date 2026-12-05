@@ -639,17 +639,6 @@
   gap: 0.08rem;
 }
 
-.camera-mode-eyebrow {
-  font-family: var(--font-instrument);
-  font-stretch: condensed;
-  font-size: 0.64rem;
-  font-weight: 600;
-  line-height: 1;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--gw-text-muted);
-}
-
 .camera-mode-value-row {
   display: inline-flex;
   align-items: baseline;

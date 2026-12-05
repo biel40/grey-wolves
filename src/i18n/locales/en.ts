@@ -361,7 +361,6 @@ export const en: Messages = {
   'hud.stations': 'Stations',
   'hud.stationsHeading': 'Submarine stations',
   'hud.cameraControls': 'Camera controls',
-  'hud.viewMode': 'View mode',
   'hud.hintsLabel': 'Keyboard shortcuts',
   'hud.showStations': 'Show all stations',
   'hud.showStationsTip': 'Show or hide the station buttons',

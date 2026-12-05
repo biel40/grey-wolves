@@ -369,7 +369,6 @@ export const ca: Messages = {
   'hud.stations': 'Llocs',
   'hud.stationsHeading': 'Estacions del submarí',
   'hud.cameraControls': 'Controls de càmera',
-  'hud.viewMode': 'Mode de vista',
   'hud.hintsLabel': 'Dreceres de teclat',
   'hud.showStations': 'Mostra tots els llocs',
   'hud.showStationsTip': 'Mostra o amaga els botons de lloc',

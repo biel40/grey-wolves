@@ -46,10 +46,6 @@ export class CameraControlsBar {
     const modeCopy = document.createElement('div');
     modeCopy.className = 'camera-mode-copy';
 
-    const eyebrow = document.createElement('span');
-    eyebrow.className = 'camera-mode-eyebrow';
-    eyebrow.textContent = t('hud.viewMode');
-
     const valueRow = document.createElement('span');
     valueRow.className = 'camera-mode-value-row';
 
@@ -62,7 +58,7 @@ export class CameraControlsBar {
     this.#speedReadout.dataset['cameraMode'] = 'speed';
 
     valueRow.append(this.#modeValue, this.#speedReadout);
-    modeCopy.append(eyebrow, valueRow);
+    modeCopy.append(valueRow);
     modeGroup.append(modeIconWrap, modeCopy);
 
     const divider = document.createElement('span');
