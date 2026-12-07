@@ -959,11 +959,15 @@ export class GameSession implements Disposable {
     view.submarineProjection = renderer.submarineProjection;
     view.frameDtS = frameDtS;
     view.cinematic = this.#implosionActive;
+    view.impactShock = renderer.impactShockLevel;
     const stressLevel = this.#current.submarine.pressure?.stressLevel;
+    const elecStatus = this.#current.submarine.damage?.subsystems?.electricalSystems.status;
     const emergencyLight =
       this.#current.submarine.dive.emergency ||
       stressLevel === 'dangerous' ||
-      stressLevel === 'critical';
+      stressLevel === 'critical' ||
+      elecStatus === 'critical' ||
+      elecStatus === 'inoperative';
     const illumination = emergencyLight ? 'emergency' : this.#prefs.value.illumination;
     this.#hud.update(this.#current, view, this.#hudMode, illumination);
   }

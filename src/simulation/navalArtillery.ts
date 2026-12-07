@@ -36,9 +36,12 @@ import type { EncounterState } from './encounters.ts';
 import { DEG_TO_RAD, RAD_TO_DEG, clamp, moveToward, shortestHeadingDeltaDeg } from './math.ts';
 import { structuralWeaponLost } from './shipStructure.ts';
 import {
+  applySubmarineNearMiss,
   applySubmarineShellHit,
   type SubmarineCombatDamageState,
+  type SubmarineHitSurfaceKind,
   type SubmarineHitZone,
+  type SubmarineSubsystemId,
 } from './submarineDamage.ts';
 import type { WeaponFireBlockReason } from './targetingSystem.ts';
 import type { ImpactEvent, NavalShipState, SubmarineState, Vec2 } from './types.ts';
@@ -166,16 +169,28 @@ export interface ArtilleryEvent {
   readonly targetId?: string;
   /** Hull integrity removed from the submarine (submarineHit) or target ship (shipHit). */
   readonly damage?: number;
-  /** Ship-local 3D hit coordinates for localized VFX & scars (shipHit). */
+  /** Ship-local 3D hit coordinates for localized VFX & scars (shipHit / submarineHit). */
   readonly localX?: number;
   readonly localY?: number;
   readonly localZ?: number;
+  /** World-space outward surface normal at the exact collision point. */
+  readonly normalX?: number;
+  readonly normalY?: number;
+  readonly normalZ?: number;
   /** Functional ship zone struck (shipHit). */
   readonly damageZone?: ShipDamageZone;
   /** Functional submarine zone struck (submarineHit). */
   readonly subHitZone?: SubmarineHitZone;
+  /** Direct hull vs superficial external element hit (submarineHit). */
+  readonly subSurfaceKind?: SubmarineHitSurfaceKind;
   /** Primary submarine system fault triggered by this hit (submarineHit). */
   readonly subFaultKind?: 'none' | 'engines' | 'steering' | 'diving' | 'periscope';
+  /** Specific submarine subsystems affected by this impact or near-miss. */
+  readonly affectedSubsystems?: readonly SubmarineSubsystemId[];
+  /** True when a water impact detonated within near-miss blast range of the submarine. */
+  readonly nearMiss?: boolean;
+  /** Normalized shock intensity in (0, 1] for a near-miss water blast. */
+  readonly nearMissIntensity?: number;
   /** True if the impact ignited a new or intensified fire on the target. */
   readonly fireIgnited?: boolean;
   /** True if the impact opened a waterline / hull flooding breach. */
@@ -1181,6 +1196,38 @@ export function stepNavalArtillery(
       const sd = getStatsDelta(ctx, sh.ownerId);
       if (imp.kind === 'water') {
         sd.waterImpacts++;
+        let nearMiss = false;
+        let nearMissIntensity = 0;
+        let affectedSubsystems: readonly SubmarineSubsystemId[] | undefined;
+        if (
+          !input.submarine.pressure?.imploded &&
+          input.submarine.depthM <= 18 &&
+          sh.ownerId !== SUBMARINE_TARGET_ID
+        ) {
+          const distM = Math.hypot(
+            imp.positionM.x - input.submarine.positionM.x,
+            imp.positionM.z - input.submarine.positionM.z,
+          );
+          const nm = applySubmarineNearMiss(
+            {
+              damage: submarineCombatDamage,
+              pressure: input.submarine.pressure,
+              distanceM: distM,
+              shellPower: sh.shellPower,
+              timeS: input.timeS,
+            },
+            config.submarineDamage,
+          );
+          if (nm.triggered) {
+            nearMiss = true;
+            nearMissIntensity = nm.intensity;
+            submarineCombatDamage = nm.damage;
+            submarineDamage += nm.hullDamage;
+            submarineFloodingAdded += nm.floodingAdded;
+            submarineStressAdded += nm.stressAdded;
+            if (nm.affectedSubsystems.length > 0) affectedSubsystems = nm.affectedSubsystems;
+          }
+        }
         ctx.events.push(
           Object.freeze({
             id: ctx.nextEventId++,
@@ -1192,6 +1239,8 @@ export function stepNavalArtillery(
             positionM: Object.freeze({ x: imp.positionM.x, z: imp.positionM.z }),
             heightM: imp.positionM.y,
             caliberMm: sh.caliberMm,
+            ...(nearMiss ? { nearMiss: true, nearMissIntensity } : {}),
+            ...(affectedSubsystems ? { affectedSubsystems } : {}),
           }),
         );
       } else if (imp.kind === 'submarine') {
@@ -1204,6 +1253,7 @@ export function stepNavalArtillery(
             localX: imp.localX ?? 0,
             localY: imp.localY ?? 1.1,
             localZ: imp.localZ ?? 0,
+            ...(imp.subPart === 'external' ? { surfaceKind: 'external' as const } : {}),
             timeS: input.timeS,
             depthM: input.submarine.depthM,
             positionM: input.submarine.positionM,
@@ -1233,8 +1283,13 @@ export function stepNavalArtillery(
             ...(imp.localX !== undefined ? { localX: imp.localX } : {}),
             ...(imp.localY !== undefined ? { localY: imp.localY } : {}),
             ...(imp.localZ !== undefined ? { localZ: imp.localZ } : {}),
+            ...(imp.normalX !== undefined ? { normalX: imp.normalX } : {}),
+            ...(imp.normalY !== undefined ? { normalY: imp.normalY } : {}),
+            ...(imp.normalZ !== undefined ? { normalZ: imp.normalZ } : {}),
             subHitZone: outcome.zone,
+            subSurfaceKind: outcome.surfaceKind,
             subFaultKind: outcome.faultKind,
+            affectedSubsystems: outcome.affectedSubsystems,
             fireIgnited: outcome.fireIgnited,
             floodingAdded: outcome.floodingAdded > 0.01,
           }),
@@ -1279,6 +1334,9 @@ export function stepNavalArtillery(
               localX: lx,
               localY: ly,
               localZ: lz,
+              ...(imp.normalX !== undefined ? { normalX: imp.normalX } : {}),
+              ...(imp.normalY !== undefined ? { normalY: imp.normalY } : {}),
+              ...(imp.normalZ !== undefined ? { normalZ: imp.normalZ } : {}),
               damageZone: outcome.zone,
               fireIgnited: outcome.fireIgnited,
               floodingAdded: outcome.floodingAdded,

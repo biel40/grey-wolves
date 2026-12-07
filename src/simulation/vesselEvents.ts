@@ -13,6 +13,7 @@ export const VESSEL_AI_STATES = [
   'SUSPICIOUS',
   'INVESTIGATING',
   'ENGAGING',
+  'REEVALUATING',
   'SEARCHING',
   'RETURNING_TO_PATROL',
   'DISABLED',
@@ -34,6 +35,8 @@ export const VESSEL_INTEL_KINDS = [
   'damageImpact',
   /** Abstract report that a ship was lost near a datum (radio distress / sighted sinking). */
   'distressReport',
+  /** Tactical signal that an ASW depth-charge attack run stick has completed. */
+  'attackRunCompleted',
 ] as const;
 export type VesselIntelKind = (typeof VESSEL_INTEL_KINDS)[number];
 
@@ -49,6 +52,8 @@ export type VesselTransitionReason =
   | 'targetReacquired'
   | 'targetDestroyed'
   | 'contactLost'
+  | 'attackRunCompleted'
+  | 'reevaluationExpired'
   | 'alertExpired'
   | 'searchExpired'
   | 'patrolResumed'
@@ -130,6 +135,7 @@ const DEFAULT_CONFIDENCE_BY_KIND: Readonly<Record<VesselIntelKind, number>> = Ob
   allClear: 0,
   damageImpact: 0.72,
   distressReport: 0.6,
+  attackRunCompleted: 0,
 });
 
 export function isVesselAiState(value: string): value is VesselAiState {
@@ -170,6 +176,14 @@ export function applyIntelEventToKnowledge(
       lastKnownPositionM: null,
       lastKnownBearingDeg: null,
       datumPositionM: null,
+    });
+  }
+
+  if (event.kind === 'attackRunCompleted') {
+    return Object.freeze({
+      ...current,
+      lastIntelKind: 'attackRunCompleted',
+      lastIntelTimeS: timeS,
     });
   }
 

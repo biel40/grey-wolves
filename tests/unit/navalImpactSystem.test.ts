@@ -113,7 +113,14 @@ describe('centralized naval impact registry and classification', () => {
       'component-vibration',
       'metal-debris',
       'water-impact',
+      'near-miss-blast',
       'underwater-explosion',
+      'hull-creak',
+      'water-ingress',
+      'electrical-fault',
+      'damage-alarm',
+      'depth-charge-drop',
+      'depth-charge-splash',
     ]);
     expect(IMPACT_TEXTURE_CATEGORIES).toEqual([
       'impact-flash',

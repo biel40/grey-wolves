@@ -91,7 +91,13 @@ export interface ProjectileImpact {
   readonly localX?: number;
   readonly localY?: number;
   readonly localZ?: number;
+  /** Outward surface normal in world space at the exact impact point. */
+  readonly normalX?: number;
+  readonly normalY?: number;
+  readonly normalZ?: number;
   readonly structure?: ShipHitStructure;
+  /** Submarine collider volume struck (distinguishes main hull vs external fittings). */
+  readonly subPart?: 'hull' | 'conningTower' | 'external';
 }
 
 export interface SpawnBallisticShellInput {
@@ -272,9 +278,26 @@ function testShipCollision(
   return null;
 }
 
+/** Transforms a local outward surface normal into world space using vessel heading. */
+function vesselLocalNormalToWorld(
+  nx: number,
+  ny: number,
+  nz: number,
+  headingDeg: number,
+): { readonly x: number; readonly y: number; readonly z: number } {
+  const rad = headingDeg * DEG_TO_RAD;
+  const sinH = Math.sin(rad);
+  const cosH = Math.cos(rad);
+  return {
+    x: nx * cosH + nz * sinH,
+    y: ny,
+    z: -nx * sinH + nz * cosH,
+  };
+}
+
 /** Local-space bounding box of one submarine collision volume (origin on design waterline). */
 export interface SubmarineColliderBox {
-  readonly part: 'hull' | 'conningTower';
+  readonly part: 'hull' | 'conningTower' | 'external';
   readonly minX: number;
   readonly maxX: number;
   readonly minY: number;
@@ -329,11 +352,25 @@ export function getSubmarineColliderBoxes(
         minZ: -3.5,
         maxZ: 5.6,
       },
+      {
+        part: 'external',
+        minX: -0.65,
+        maxX: 0.65,
+        minY: cfg.subDeckTopM,
+        maxY: cfg.subDeckTopM + 1.15,
+        minZ: 9.8,
+        maxZ: 12.2,
+      },
     ],
   };
 }
 
-/** Checks swept segment `(A -> B)` against a surfaced submarine (hull + conning tower). */
+interface SubmarineBoxHit {
+  readonly hit: SegmentBoxHit;
+  readonly part: 'hull' | 'conningTower' | 'external';
+}
+
+/** Checks swept segment `(A -> B)` against a surfaced submarine (hull + conning tower + external fittings). */
 function testSubmarineCollision(
   ax: number,
   ay: number,
@@ -343,7 +380,7 @@ function testSubmarineCollision(
   bz: number,
   sub: SubmarineState,
   cfg: BallisticProjectileConfig,
-): SegmentBoxHit | null {
+): SubmarineBoxHit | null {
   const collider = getSubmarineColliderBoxes(sub, cfg);
   if (!collider.active) return null;
   const rad = collider.headingDeg * DEG_TO_RAD;
@@ -371,38 +408,29 @@ function testSubmarineCollision(
     cosH,
   );
 
-  const hullBox = collider.boxes[0]!;
-  const towerBox = collider.boxes[1]!;
-  const hullHit = intersectSegmentAABB(
-    la.x,
-    la.y,
-    la.z,
-    lb.x,
-    lb.y,
-    lb.z,
-    hullBox.minX,
-    hullBox.maxX,
-    hullBox.minY,
-    hullBox.maxY,
-    hullBox.minZ,
-    hullBox.maxZ,
-  );
-  const towerHit = intersectSegmentAABB(
-    la.x,
-    la.y,
-    la.z,
-    lb.x,
-    lb.y,
-    lb.z,
-    towerBox.minX,
-    towerBox.maxX,
-    towerBox.minY,
-    towerBox.maxY,
-    towerBox.minZ,
-    towerBox.maxZ,
-  );
-  if (hullHit && towerHit) return towerHit.t < hullHit.t ? towerHit : hullHit;
-  return hullHit ?? towerHit;
+  let best: SubmarineBoxHit | null = null;
+  for (let i = 0; i < collider.boxes.length; i++) {
+    const box = collider.boxes[i];
+    if (!box) continue;
+    const h = intersectSegmentAABB(
+      la.x,
+      la.y,
+      la.z,
+      lb.x,
+      lb.y,
+      lb.z,
+      box.minX,
+      box.maxX,
+      box.minY,
+      box.maxY,
+      box.minZ,
+      box.maxZ,
+    );
+    if (h && (!best || h.t < best.hit.t)) {
+      best = { hit: h, part: box.part };
+    }
+  }
+  return best;
 }
 
 /** Finds exact intersection fraction `t in [0, 1]` with the dynamic wave surface via bisection. */
@@ -531,6 +559,12 @@ export function stepBallisticProjectiles(
         const hit = testShipCollision(px, py, pz, nx, ny, nz, ship);
         if (hit && hit.hit.t < bestT) {
           bestT = hit.hit.t;
+          const wn = vesselLocalNormalToWorld(
+            hit.hit.normalX ?? 0,
+            hit.hit.normalY ?? 1,
+            hit.hit.normalZ ?? 0,
+            ship.headingDeg,
+          );
           bestImpact = {
             projectile: shell,
             kind: 'ship',
@@ -544,6 +578,9 @@ export function stepBallisticProjectiles(
             localX: hit.hit.localX,
             localY: hit.hit.localY,
             localZ: hit.hit.localZ,
+            normalX: wn.x,
+            normalY: wn.y,
+            normalZ: wn.z,
             structure: hit.structure,
           };
         }
@@ -552,8 +589,14 @@ export function stepBallisticProjectiles(
       // 2. Surfaced submarine (only when fired by another vessel)
       if (shell.ownerId !== 'submarine') {
         const subHit = testSubmarineCollision(px, py, pz, nx, ny, nz, submarine, config);
-        if (subHit && subHit.t < bestT) {
-          bestT = subHit.t;
+        if (subHit && subHit.hit.t < bestT) {
+          bestT = subHit.hit.t;
+          const wn = vesselLocalNormalToWorld(
+            subHit.hit.normalX ?? 0,
+            subHit.hit.normalY ?? 1,
+            subHit.hit.normalZ ?? 0,
+            submarine.headingDeg,
+          );
           bestImpact = {
             projectile: shell,
             kind: 'submarine',
@@ -564,9 +607,13 @@ export function stepBallisticProjectiles(
               z: pz + (nz - pz) * bestT,
             }),
             targetId: 'submarine',
-            localX: subHit.localX,
-            localY: subHit.localY,
-            localZ: subHit.localZ,
+            localX: subHit.hit.localX,
+            localY: subHit.hit.localY,
+            localZ: subHit.hit.localZ,
+            normalX: wn.x,
+            normalY: wn.y,
+            normalZ: wn.z,
+            subPart: subHit.part,
           };
         }
       }

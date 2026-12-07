@@ -20,10 +20,14 @@ import { disengageRoute, EMPTY_ROUTE, engageRoute, sanitizeRoute, stepRoute } fr
 import { STEERING_AT_REST, stepSteering, type SteeringState } from './steering.ts';
 import {
   INTACT_SUBMARINE_DAMAGE,
+  isPeriscopeOperational,
   stepSubmarineCombatDamage,
   submarineBallastRateScale,
+  submarineBilgePumpScale,
   submarineDivingControlScale,
-  submarineEnginePowerScale,
+  submarinePeriscopeRateScale,
+  submarinePressureSafetyScale,
+  submarinePropulsionScale,
   submarineSteeringAuthority,
 } from './submarineDamage.ts';
 import { stepTorpedoSystems, toggleTorpedoDoorState } from './torpedoes.ts';
@@ -348,8 +352,11 @@ export function applyHelmCommand(
       if (targetDepthM === state.targetDepthM && emergency === state.dive.emergency) return state;
       return { ...state, targetDepthM, dive: { ...state.dive, emergency } };
     }
-    case 'setPeriscope':
-      return { ...state, periscopeRaised: Boolean(command.raised) };
+    case 'setPeriscope': {
+      const raised = Boolean(command.raised);
+      if (raised && !isPeriscopeOperational(state.damage)) return state;
+      return { ...state, periscopeRaised: raised };
+    }
     case 'toggleTorpedoDoor':
       return toggleTorpedoDoorState(state, config);
     case 'launchTorpedo':
@@ -369,6 +376,9 @@ export function applyHelmCommand(
     case 'debugSpawnSmoke':
     case 'triggerEncounter':
     case 'debugArtillery':
+    case 'debugSubmarineDamage':
+    case 'debugDepthCharge':
+    case 'debugSpawnEscort':
       return state;
   }
 }
@@ -427,7 +437,8 @@ export function stepSubmarine(
   const prevSteering = state.steering ?? STEERING_AT_REST;
   const prevPropulsion = propulsionOf(state, config);
   const combatDamage = state.damage;
-  const enginePowerScale = submarineEnginePowerScale(combatDamage);
+  const activeMode = propulsionMode(state.dive.phase);
+  const enginePowerScale = submarinePropulsionScale(combatDamage, activeMode);
   const steerAuthority = submarineSteeringAuthority(combatDamage);
   const ballastRateScale = submarineBallastRateScale(combatDamage);
   const divingControlScale = submarineDivingControlScale(combatDamage);
@@ -436,7 +447,7 @@ export function stepSubmarine(
     {
       speedMps: state.speedMps,
       targetSpeedMps: imploded ? 0 : targetSpeedFor(prevPropulsion, state.dive.phase, config),
-      mode: propulsionMode(state.dive.phase),
+      mode: activeMode,
       submergence,
       yawRateRadPerS: prevSteering.yawRateDegPerS * DEG_TO_RAD,
       imploded,
@@ -485,9 +496,7 @@ export function stepSubmarine(
       imploded,
     },
   );
-  const periscopeRateScale = combatDamage
-    ? clamp(0.35 + 0.65 * combatDamage.periscope, 0.35, 1)
-    : 1;
+  const periscopeRateScale = submarinePeriscopeRateScale(combatDamage);
   const periscopeExtension = imploded
     ? state.periscopeExtension
     : stepPeriscope(state, config, dtS * periscopeRateScale);
@@ -548,6 +557,8 @@ export function stepSubmarine(
       timeS,
       externalHullDamage: seabed.hullDamage + damageStep.fireHullDamage,
       externalFloodRatePerS: damageStep.effectiveLeakRatePerS,
+      safetyMarginScale: submarinePressureSafetyScale(nextDamage),
+      bilgePumpScale: submarineBilgePumpScale(nextDamage),
       externalDamageCause: seabed.hullDamage > 0 ? 'seabedImpact' : 'gunfire',
       dtS,
     },

@@ -33,22 +33,29 @@ graphics quality:
    `'estimated'` position fixes, recommends `'guns'`, `'depthCharges'` or `'none'`, and records
    explicit invalid-target (`TargetInvalidReason`) and weapon fire-block (`WeaponFireBlockReason`)
    diagnostics.
-5. **Six-state destroyer FSM & tactics** (`src/simulation/vesselFsm.ts`, `vesselAi.ts`,
-   `vesselEvents.ts`): `PATROL`, `SUSPICIOUS`, `INVESTIGATING`, `ENGAGING`, `SEARCHING`,
-   `RETURNING_TO_PATROL` (plus `IDLE` and damage interrupts `DISABLED`, `SINKING`, `DESTROYED`),
-   with dwell hysteresis, cooldowns and perception-driven transitions. Structural damage feeds in:
-   an immobilized hull goes `DISABLED`, a badly damaged one withdraws (`damageWithdraw`) from
-   fresh threats at its reduced speed ([naval damage](NAVAL_DAMAGE.md)). In `ENGAGING`, surface
-   targets drive a broadside standoff orbit (`encounterStandoffM` > gun `minRangeM`) while
-   submerged targets drive ASW depth-charge runs.
+5. **Seven-state destroyer FSM & tactics** (`src/simulation/vesselFsm.ts`, `vesselAi.ts`,
+   `vesselEvents.ts`): `PATROL`, `SUSPICIOUS`, `INVESTIGATING`, `ENGAGING`, `REEVALUATING`,
+   `SEARCHING`, `RETURNING_TO_PATROL` (plus `IDLE` and damage interrupts `DISABLED`, `SINKING`,
+   `DESTROYED`), with dwell hysteresis, cooldowns and perception-driven transitions. After
+   completing a depth-charge stick, escorts enter `REEVALUATING` to clear ASDIC wake turbulence
+   before re-engaging or shifting to `SEARCHING`. Structural damage feeds in: an immobilized hull
+   goes `DISABLED`, a badly damaged one withdraws (`damageWithdraw`) from fresh threats at its
+   reduced speed ([naval damage](NAVAL_DAMAGE.md)). In `ENGAGING`, surface targets drive a
+   broadside standoff orbit (`encounterStandoffM` > gun `minRangeM`) while submerged targets drive
+   ASW depth-charge runs.
 6. **Combat integration** (`src/simulation/navalArtillery.ts`, `depthCharges.ts`):
    - **4.7-inch batteries**: read `ship.targeting.selectedTarget`, require a valid visual/surface
-     lock (guns never fire at submerged boats), widen dispersion on `'estimated'` fixes, and reuse
-     existing turret animations, shell ballistics, hull damage and spatial audio.
-   - **Stern depth charges**: `stepDepthCharges` drops timed sticks over submerged hostile contacts,
-     clamps sink depth above the shared seabed (`getSeabedDepthAt`), applies 3D underwater blast
-     damage (`SubmarineLossCause: 'depthCharge'`) and triggers existing `NavalEffects` water
-     explosions and crew reports (`es`/`en`/`ca`).
+     lock (guns never fire at submerged boats), widen dispersion on `'estimated'` fixes, compute
+     world-space impact normals, distinguish direct hull vs external strikes and close water
+     near-misses, and reuse existing turret animations, shell ballistics, hull damage and spatial
+     audio.
+   - **Depth-charge entities**: `stepDepthCharges` deploys independent entities from stern chutes
+     and K-gun throwers progressing through `DEPLOYED` → `SUBMERGED` → `ACTIVE` → `DETONATED` →
+     `REMOVED`, rendered via pooled thin-instanced 3D drums (`DepthChargeRenderer`), clamping sink
+     depth above the shared seabed (`getSeabedDepthAt`), masking ASDIC briefly after detonations,
+     applying 3D concussion & 10-subsystem submarine damage (`SubmarineLossCause: 'depthCharge'`)
+     and triggering underwater explosions, temporary underwater visibility turbidity and spatial
+     audio.
 
 ## Configuration and debugging
 

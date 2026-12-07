@@ -1,6 +1,7 @@
 import { DEFAULT_SUBMARINE_CONFIG, type SubmarineConfig } from './config.ts';
 import { DEG_TO_RAD, clamp, moveToward, normalizeHeadingDeg } from './math.ts';
 import { applyShipHit, testSegmentShipCollision } from './ships.ts';
+import { areTorpedoTubesOperational, submarineTorpedoTubeScale } from './submarineDamage.ts';
 import type {
   ImpactEvent,
   NavalShipState,
@@ -32,6 +33,7 @@ export function toggleTorpedoDoorState(
 ): SubmarineState {
   if (state.torpedoDoorState === 'CLOSED') {
     if (isTorpedoDepthExceeded(state.depthM, config)) return state;
+    if (!areTorpedoTubesOperational(state.damage)) return state;
     return { ...state, torpedoDoorState: 'OPENING' };
   }
   if (state.torpedoDoorState === 'OPEN') {
@@ -69,6 +71,10 @@ export function stepTorpedoSystems(
       ? 1 / config.torpedoDoorCloseDurationS
       : config.torpedoDoorRatePerS;
 
+  const tubeScale = submarineTorpedoTubeScale(state.damage);
+  const effectiveOpenRate = openRate * (tubeScale > 0 ? tubeScale : 0);
+  const effectiveCloseRate = closeRate * Math.max(0.25, tubeScale);
+
   if (
     (forceClose || isTorpedoDepthExceeded(currentDepthM, config)) &&
     (doorState === 'OPEN' || doorState === 'OPENING')
@@ -77,13 +83,15 @@ export function stepTorpedoSystems(
   }
 
   if (doorState === 'OPENING') {
-    progress = clamp(moveToward(progress, 1, openRate * dtS), 0, 1);
-    if (progress >= 1) {
-      progress = 1;
-      doorState = 'OPEN';
+    if (effectiveOpenRate > 0) {
+      progress = clamp(moveToward(progress, 1, effectiveOpenRate * dtS), 0, 1);
+      if (progress >= 1) {
+        progress = 1;
+        doorState = 'OPEN';
+      }
     }
   } else if (doorState === 'CLOSING') {
-    progress = clamp(moveToward(progress, 0, closeRate * dtS), 0, 1);
+    progress = clamp(moveToward(progress, 0, effectiveCloseRate * dtS), 0, 1);
     if (progress <= 0) {
       progress = 0;
       doorState = 'CLOSED';
@@ -94,7 +102,8 @@ export function stepTorpedoSystems(
     progress = 0;
   }
 
-  const torpedoCooldownS = Math.max(0, state.torpedoCooldownS - dtS);
+  const cooldownScale = Math.max(0.35, tubeScale);
+  const torpedoCooldownS = Math.max(0, state.torpedoCooldownS - dtS * cooldownScale);
   return { torpedoDoorState: doorState, torpedoDoorProgress: progress, torpedoCooldownS };
 }
 
@@ -108,6 +117,7 @@ export function canLaunchTorpedo(
 ): boolean {
   return (
     !isTorpedoDepthExceeded(state.depthM, config) &&
+    areTorpedoTubesOperational(state.damage) &&
     state.torpedoDoorState === 'OPEN' &&
     state.torpedoesRemaining > 0 &&
     state.torpedoCooldownS <= 0
@@ -124,6 +134,7 @@ export function canLaunchSternTorpedo(
 ): boolean {
   return (
     !isTorpedoDepthExceeded(state.depthM, config) &&
+    areTorpedoTubesOperational(state.damage) &&
     state.torpedoDoorState === 'OPEN' &&
     state.sternTorpedoesRemaining > 0 &&
     state.torpedoCooldownS <= 0

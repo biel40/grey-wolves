@@ -143,6 +143,88 @@ export class NavalAiDebugPanel implements Disposable {
 
     panel.append(bar);
 
+    const combatBar = document.createElement('div');
+    combatBar.style.cssText = 'display:flex;flex-wrap:wrap;gap:0.25rem;align-items:center;';
+    const addCombatBtn = (label: string, testId: string, cmd: Command): void => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mech';
+      btn.style.fontSize = '0.6rem';
+      btn.textContent = label;
+      btn.dataset['testid'] = testId;
+      this.#bag.listen(btn, 'click', () => {
+        this.#host.issue(cmd);
+        onFocusBack();
+      });
+      combatBar.append(btn);
+    };
+
+    addCombatBtn('Hit: Bow', 'combat-hit-bow', {
+      type: 'debugSubmarineDamage',
+      action: 'shellHit',
+      zone: 'bow',
+    });
+    addCombatBtn('Hit: Waterline', 'combat-hit-waterline', {
+      type: 'debugSubmarineDamage',
+      action: 'shellHit',
+      zone: 'waterline',
+    });
+    addCombatBtn('Hit: Stern', 'combat-hit-stern', {
+      type: 'debugSubmarineDamage',
+      action: 'shellHit',
+      zone: 'stern',
+    });
+    addCombatBtn('Hit: Tower', 'combat-hit-tower', {
+      type: 'debugSubmarineDamage',
+      action: 'shellHit',
+      zone: 'conningTower',
+    });
+    addCombatBtn('Hit: External', 'combat-hit-external', {
+      type: 'debugSubmarineDamage',
+      action: 'shellHit',
+      zone: 'midships',
+      surfaceKind: 'external',
+    });
+    addCombatBtn('Near Miss', 'combat-near-miss', {
+      type: 'debugSubmarineDamage',
+      action: 'nearMiss',
+    });
+    addCombatBtn('DC Stick', 'combat-dc-stick', {
+      type: 'debugDepthCharge',
+      action: 'dropStick',
+    });
+    addCombatBtn('DC Blast', 'combat-dc-blast', {
+      type: 'debugDepthCharge',
+      action: 'detonateNear',
+    });
+    addCombatBtn('Kill Diesel', 'combat-kill-diesel', {
+      type: 'debugSubmarineDamage',
+      action: 'subsystem',
+      subsystem: 'dieselEngines',
+    });
+    addCombatBtn('Kill Elec', 'combat-kill-elec', {
+      type: 'debugSubmarineDamage',
+      action: 'subsystem',
+      subsystem: 'electricMotors',
+    });
+    addCombatBtn('Flood +25%', 'combat-flood', {
+      type: 'debugSubmarineDamage',
+      action: 'flooding',
+      delta: 0.25,
+    });
+    addCombatBtn('Spawn Escort', 'combat-spawn-escort', {
+      type: 'debugSpawnEscort',
+    });
+    addCombatBtn('Destroy Sub', 'combat-destroy-sub', {
+      type: 'debugSubmarineDamage',
+      action: 'destroy',
+    });
+    addCombatBtn('Repair All', 'combat-repair-all', {
+      type: 'debugSubmarineDamage',
+      action: 'repairAll',
+    });
+    panel.append(combatBar);
+
     const readout = document.createElement('pre');
     readout.dataset['testid'] = 'naval-ai-debug-readout';
     readout.style.cssText = 'margin:0;white-space:pre-wrap;word-break:break-word;';

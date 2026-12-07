@@ -706,8 +706,14 @@ export const DEFAULT_NAVAL_COMBAT_ACCURACY_CONFIG: NavalCombatAccuracyConfig = O
   difficultyLeadScale: Object.freeze({ forgiving: 0.68, standard: 1.0, intense: 1.18 }),
 });
 
-/** Configurable consequences of direct enemy gunfire hits on the player's Type VIIC submarine. */
+/** Configurable consequences of direct enemy gunfire, near-misses and depth charges on the submarine. */
 export interface SubmarineCombatDamageConfig {
+  /** Health threshold below which a subsystem enters `damaged` state. */
+  readonly damagedThreshold: number;
+  /** Health threshold below which a subsystem enters `critical` state. */
+  readonly criticalThreshold: number;
+  /** Health threshold at or below which a subsystem enters `inoperative` state. */
+  readonly inoperativeThreshold: number;
   /** Base flooding jump on a hull/midships direct hit. */
   readonly baseFloodingJump: number;
   /** Extra flooding jump multiplier on waterline strikes. */
@@ -724,31 +730,56 @@ export interface SubmarineCombatDamageConfig {
   readonly leakContainmentPerS: number;
   /** Engine health lost on stern/midships direct hit. */
   readonly engineHitPenalty: number;
-  /** Steering gear health lost on stern direct hit. */
+  /** Electric motor health lost on stern/depth-charge concussion. */
+  readonly electricMotorHitPenalty: number;
+  /** Battery health lost on midships/waterline/depth-charge shock. */
+  readonly batteryHitPenalty: number;
+  /** Steering gear / rudder health lost on stern direct hit. */
   readonly steeringHitPenalty: number;
-  /** Diving system (ballast vents / planes) health lost on bow/midships/waterline hit. */
+  /** Diving system & watertightness health lost on bow/midships/waterline hit. */
   readonly divingHitPenalty: number;
   /** Periscope/optics health lost on conning-tower direct hit. */
   readonly periscopeHitPenalty: number;
+  /** Hydrophone array health lost on bow/depth-charge shock. */
+  readonly hydrophoneHitPenalty: number;
+  /** Torpedo tube mechanism health lost on bow/stern direct hit or concussion. */
+  readonly torpedoTubeHitPenalty: number;
+  /** Electrical distribution system health lost on midships/tower/depth-charge shock. */
+  readonly electricalHitPenalty: number;
   /** Structural stress jump on any direct shell strike. */
   readonly hitStressSpike: number;
+  /** Hull integrity & flooding reduction factor for superficial external element hits. */
+  readonly externalHitHullFactor: number;
+  /** Maximum horizontal distance (m) at which a shell water impact registers as a near-miss. */
+  readonly nearMissRadiusM: number;
+  /** Peak structural stress spike on an adjacent near-miss shell detonation. */
+  readonly nearMissMaxStress: number;
+  /** Peak hull integrity loss on a point-blank near-miss shell water detonation. */
+  readonly nearMissMaxHullDamage: number;
   /** Topside fire intensity added on a direct surface hit. */
   readonly fireAddPerHit: number;
   /** Passive fire containment rate while surfaced, 1/s. */
   readonly fireDecaySurfacedPerS: number;
   /** Hull integrity drain per second at full fire intensity while burning on surface. */
   readonly fireHullDrainPerS: number;
-  /** Minimum propulsion power floor even when engines are critically damaged. */
+  /** Minimum propulsion power floor when engines are damaged (drops to 0 when inoperative). */
   readonly minEnginePowerFloor: number;
   /** Minimum steering authority floor when rudders are damaged. */
   readonly minSteeringAuthorityFloor: number;
+  /** Emergency hand-steering authority when rudders are inoperative. */
+  readonly inoperativeSteeringFloor: number;
   /** Minimum ballast flood/blow speed factor when diving systems are damaged. */
   readonly minBallastRateFloor: number;
+  /** Configurable factor controlling how strongly watertightness/hull damage reduces safe depth margin. */
+  readonly pressureSafetyMarginImpact: number;
   /** Maximum persistent visual scars tracked on the submarine hull/tower. */
   readonly maxScars: number;
 }
 
 export const DEFAULT_SUBMARINE_COMBAT_DAMAGE_CONFIG: SubmarineCombatDamageConfig = Object.freeze({
+  damagedThreshold: 0.78,
+  criticalThreshold: 0.4,
+  inoperativeThreshold: 0.1,
   baseFloodingJump: 0.08,
   waterlineFloodingMult: 1.75,
   breachLeakRatePerS: 0.0075,
@@ -757,16 +788,27 @@ export const DEFAULT_SUBMARINE_COMBAT_DAMAGE_CONFIG: SubmarineCombatDamageConfig
   leakPressureDepthM: 85,
   leakContainmentPerS: 0,
   engineHitPenalty: 0.22,
+  electricMotorHitPenalty: 0.24,
+  batteryHitPenalty: 0.22,
   steeringHitPenalty: 0.24,
   divingHitPenalty: 0.2,
   periscopeHitPenalty: 0.28,
+  hydrophoneHitPenalty: 0.26,
+  torpedoTubeHitPenalty: 0.24,
+  electricalHitPenalty: 0.24,
   hitStressSpike: 0.22,
+  externalHitHullFactor: 0.45,
+  nearMissRadiusM: 28,
+  nearMissMaxStress: 0.18,
+  nearMissMaxHullDamage: 0.035,
   fireAddPerHit: 0.34,
   fireDecaySurfacedPerS: 0.018,
   fireHullDrainPerS: 0.0022,
   minEnginePowerFloor: 0.28,
   minSteeringAuthorityFloor: 0.38,
+  inoperativeSteeringFloor: 0.14,
   minBallastRateFloor: 0.42,
+  pressureSafetyMarginImpact: 0.35,
   maxScars: 12,
 });
 

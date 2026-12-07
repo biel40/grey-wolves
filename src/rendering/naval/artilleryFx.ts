@@ -64,6 +64,7 @@ export type SubmarineShellHitHandler = (
   profileId: ImpactProfileId,
   severity: number,
 ) => void;
+export type SubmarineNearMissHandler = (event: ArtilleryEvent, intensity: number) => void;
 
 interface FlashSlot {
   readonly node: TransformNode;
@@ -302,6 +303,7 @@ export class ArtilleryEffects implements Disposable {
     alpha = 1,
     onShipShellHit?: ShipShellHitHandler,
     onSubmarineShellHit?: SubmarineShellHitHandler,
+    onSubmarineNearMiss?: SubmarineNearMissHandler,
   ): void {
     if (this.#disposed) return;
     this.#cameraX = cameraPos.x;
@@ -319,7 +321,16 @@ export class ArtilleryEffects implements Disposable {
         const ev = events[i]!;
         if (ev.id <= this.#lastEventId) continue;
         this.#lastEventId = ev.id;
-        if (this.#primed) this.#onEvent(ev, timeS, muzzle, onShipShellHit, onSubmarineShellHit);
+        if (this.#primed) {
+          this.#onEvent(
+            ev,
+            timeS,
+            muzzle,
+            onShipShellHit,
+            onSubmarineShellHit,
+            onSubmarineNearMiss,
+          );
+        }
       }
     }
     this.#primed = true;
@@ -363,6 +374,7 @@ export class ArtilleryEffects implements Disposable {
     muzzle: MuzzleResolver,
     onShipShellHit?: ShipShellHitHandler,
     onSubmarineShellHit?: SubmarineShellHitHandler,
+    onSubmarineNearMiss?: SubmarineNearMissHandler,
   ): void {
     const cfg = this.#cfg;
     const isSubDeckGun = ev.shipId === SUBMARINE_TARGET_ID;
@@ -423,26 +435,35 @@ export class ArtilleryEffects implements Disposable {
       const isSub = ev.kind === 'submarineHit';
       const zone = isSub ? ev.subHitZone : ev.damageZone;
       const isWaterline = zone === 'waterline';
-      const { profileId, severity } = classifyShellImpact({
+      const classified = classifyShellImpact({
         ...(ev.damage !== undefined ? { damage: ev.damage } : {}),
         ...(ev.caliberMm !== undefined ? { caliberMm: ev.caliberMm } : {}),
         ...(zone !== undefined ? { zone } : {}),
         ...(ev.fireIgnited !== undefined ? { fireIgnited: ev.fireIgnited } : {}),
         ...(ev.floodingAdded !== undefined ? { floodingAdded: ev.floodingAdded } : {}),
       });
+      const profileId: ImpactProfileId =
+        isSub && ev.subSurfaceKind === 'external' ? 'shell-deck' : classified.profileId;
+      const severity =
+        isSub && ev.subSurfaceKind === 'external'
+          ? Math.max(0.55, classified.severity * 0.8)
+          : classified.severity;
       const sideBias =
         ev.localX !== undefined && Math.abs(ev.localX) > 0.3 ? Math.sign(ev.localX) : 0;
       const isDeck =
         zone === 'deck' || (isSub && (ev.localY ?? 1) >= 1.5 && zone !== 'conningTower');
+      const nx = ev.normalX ?? (isDeck ? 0 : sideBias * 0.72);
+      const ny = ev.normalY ?? (isDeck ? 1 : 0.68);
+      const nz = ev.normalZ ?? 0;
       this.#naval.spawnSurfaceImpact(
         {
           profileId,
           x,
           y,
           z,
-          nx: isDeck ? 0 : sideBias * 0.72,
-          ny: isDeck ? 1 : 0.68,
-          nz: 0,
+          nx,
+          ny,
+          nz,
           severity,
           waterline: isWaterline,
           seed: ev.shellId * 71 + ev.id,
@@ -466,21 +487,38 @@ export class ArtilleryEffects implements Disposable {
     }
 
     // Water impact: 3D volumetric sculpted water column locked to dynamic ocean waves + ripples.
+    // Near-misses close to the submarine use the heavier `near-miss-water` shock profile.
     const [minCol, maxCol] = cfg.columnScaleRange;
     const h = (((ev.shellId * 2654435761) >>> 0) & 0xffff) / 0xffff;
     const varScale = minCol + h * (maxCol - minCol);
+    const isNearMiss = Boolean(ev.nearMiss);
+    const nmIntensity = clamp(ev.nearMissIntensity ?? 0.6, 0.25, 1.2);
     this.#naval.spawnWaterColumn(
       {
-        profileId: 'shell-water',
+        profileId: isNearMiss ? 'near-miss-water' : 'shell-water',
         x,
         z,
-        scale: caliberScale * varScale,
+        scale: caliberScale * varScale * (isNearMiss ? 1.08 : 1),
         seed: ev.shellId * 131 + ev.id,
       },
       false,
     );
-    this.#cue('shellSplash', x, seaY, z, caliberScale * (0.85 + 0.25 * varScale));
-    this.#pendingShock += cfg.nearShock * caliberScale * varScale * falloff;
+    if (isNearMiss) {
+      onSubmarineNearMiss?.(ev, nmIntensity);
+    }
+    this.#cue(
+      'shellSplash',
+      x,
+      seaY,
+      z,
+      caliberScale * (0.85 + 0.25 * varScale) * (isNearMiss ? 1.2 : 1),
+    );
+    this.#pendingShock +=
+      cfg.nearShock *
+      caliberScale *
+      varScale *
+      (isNearMiss ? 1.45 + nmIntensity * 0.6 : 1) *
+      falloff;
   }
 
   #spawnFlash(pos: Vector3, dir: Vector3, scale: number): void {

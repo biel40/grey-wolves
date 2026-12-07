@@ -139,3 +139,16 @@ Mono 44.1 kHz 96 kbps MP3 in `public/assets/audio/sfx/impact/`, offline-precache
 | --------------- | ----------------------------------------------------- | --------------------------------------------------- | ------------ | --------- | ----------------------------------------------------------------------------------------------------------------------------- |
 | Real explosion  | `public/assets/audio/sfx/impact/impact-explosion.mp3` | [Freesound 784163](https://freesound.org/s/784163/) | modusmogulus | CC0 1.0   | 1.70 s, 21 KB; `hull-impact` variant                                                                                          |
 | Metal plate hit | `public/assets/audio/sfx/impact/metal-plate-hit.mp3`  | [Freesound 176669](https://freesound.org/s/176669/) | jorickhoofd  | CC BY 4.0 | 1.30 s, 16 KB; `metal-impact` and `metal-debris` variant. Attribution: "Dry impact hit metal plate" by jorickhoofd, CC BY 4.0 |
+
+### Pending combat & submarine damage audio slots (no procedural synthesis)
+
+The following categories are wired in `IMPACT_AUDIO_REGISTRY` (`src/core/navalImpactRegistry.ts`)
+and stay gracefully silent until licensed recordings (CC0, Public Domain, or CC BY 3.0/4.0) are
+placed in their directories and registered in `variants`:
+
+| Category              | Target directory                                       | Expected recording                                                            | Status  |
+| --------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------------- | ------- |
+| `component-vibration` | `public/assets/audio/sfx/impacts/component-vibration/` | Interior steel valves, gauges and bulkhead rattle under blast shock           | Pending |
+| `water-ingress`       | `public/assets/audio/sfx/impacts/water-ingress/`       | Pressurized seawater spraying/gushing through a hull breach                   | Pending |
+| `electrical-fault`    | `public/assets/audio/sfx/impacts/electrical-fault/`    | Heavy DC breaker trip, electrical arc crackle or fuse blowout                 | Pending |
+| `depth-charge-drop`   | `public/assets/audio/sfx/impacts/depth-charge-drop/`   | Heavy steel drum rolling off stern rails and K-gun depth-charge thrower thump | Pending |

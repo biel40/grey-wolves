@@ -504,6 +504,35 @@ export const DEFAULT_VESSEL_AI_CONTROLLER: VesselAiController = Object.freeze({
         break;
       }
 
+      case 'REEVALUATING': {
+        // Post-attack ASW reevaluation: open clear of depth-charge wake turbulence, then sweep back.
+        const reevalSpeed = Math.min(
+          nav.maxSpeedMps,
+          nav.cruiseSpeedMps * (fsmCfg.reevaluateSpeedFactor ?? 1.08),
+        );
+        const clearRangeM = fsmCfg.reevaluateClearRangeM ?? 280;
+        const datum =
+          targeting?.selectedTarget?.aimPositionM ??
+          nextFsm.knowledge.datumPositionM ??
+          nextFsm.knowledge.lastKnownPositionM;
+        if (datum) {
+          const dist = Math.hypot(datum.x - ctx.positionM.x, datum.z - ctx.positionM.z);
+          const bearingToDatum = bearingToWaypointDeg(ctx.positionM, datum);
+          if (dist < clearRangeM) {
+            // Open distance smoothly off the churned blast zone so ASDIC clears.
+            targetHeadingDeg = normalizeHeadingDeg(bearingToDatum + 155);
+          } else {
+            // Swing back onto a broad ASW listening arc toward the last known datum.
+            targetHeadingDeg = normalizeHeadingDeg(bearingToDatum + 42);
+          }
+          targetSpeedMps = reevalSpeed * damageSpeedScale;
+        } else {
+          targetHeadingDeg = ctx.headingDeg;
+          targetSpeedMps = reevalSpeed * 0.85 * damageSpeedScale;
+        }
+        break;
+      }
+
       case 'SEARCHING': {
         const searchSpeed = Math.min(
           nav.maxSpeedMps,

@@ -9,6 +9,10 @@ export interface SegmentBoxHit {
   readonly localX: number;
   readonly localY: number;
   readonly localZ: number;
+  /** Outward surface normal in the box's local coordinate frame. */
+  readonly normalX?: number;
+  readonly normalY?: number;
+  readonly normalZ?: number;
 }
 
 /** Undo the hull body's yaw, pitch and list around its translating waterline pivot. */
@@ -156,6 +160,9 @@ export function intersectSegmentAABB(
 
   let tMin = 0;
   let tMax = 1;
+  let hitNx = 0;
+  let hitNy = 1;
+  let hitNz = 0;
 
   // X slab
   if (Math.abs(dx) < 1e-9) {
@@ -164,12 +171,19 @@ export function intersectSegmentAABB(
     const inv = 1 / dx;
     let t1 = (minX - ax) * inv;
     let t2 = (maxX - ax) * inv;
+    let faceNx = -1;
     if (t1 > t2) {
       const tmp = t1;
       t1 = t2;
       t2 = tmp;
+      faceNx = 1;
     }
-    if (t1 > tMin) tMin = t1;
+    if (t1 > tMin) {
+      tMin = t1;
+      hitNx = faceNx;
+      hitNy = 0;
+      hitNz = 0;
+    }
     if (t2 < tMax) tMax = t2;
     if (tMin > tMax) return null;
   }
@@ -181,12 +195,19 @@ export function intersectSegmentAABB(
     const inv = 1 / dy;
     let t1 = (minY - ay) * inv;
     let t2 = (maxY - ay) * inv;
+    let faceNy = -1;
     if (t1 > t2) {
       const tmp = t1;
       t1 = t2;
       t2 = tmp;
+      faceNy = 1;
     }
-    if (t1 > tMin) tMin = t1;
+    if (t1 > tMin) {
+      tMin = t1;
+      hitNx = 0;
+      hitNy = faceNy;
+      hitNz = 0;
+    }
     if (t2 < tMax) tMax = t2;
     if (tMin > tMax) return null;
   }
@@ -198,12 +219,19 @@ export function intersectSegmentAABB(
     const inv = 1 / dz;
     let t1 = (minZ - az) * inv;
     let t2 = (maxZ - az) * inv;
+    let faceNz = -1;
     if (t1 > t2) {
       const tmp = t1;
       t1 = t2;
       t2 = tmp;
+      faceNz = 1;
     }
-    if (t1 > tMin) tMin = t1;
+    if (t1 > tMin) {
+      tMin = t1;
+      hitNx = 0;
+      hitNy = 0;
+      hitNz = faceNz;
+    }
     if (t2 < tMax) tMax = t2;
     if (tMin > tMax) return null;
   }
@@ -213,5 +241,8 @@ export function intersectSegmentAABB(
     localX: ax + dx * tMin,
     localY: ay + dy * tMin,
     localZ: az + dz * tMin,
+    normalX: hitNx,
+    normalY: hitNy,
+    normalZ: hitNz,
   };
 }

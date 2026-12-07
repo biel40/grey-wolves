@@ -660,8 +660,28 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
     }
 
     if (sonarActive) {
+      // Recent depth-charge detonations churn water with aerated bubbles, masking ASDIC returns.
+      let asdicMask = 1;
+      for (let e = 0; e < stimuli.explosions.length; e++) {
+        const exp = stimuli.explosions[e];
+        if (!exp || exp.kind !== 'depthCharge') continue;
+        const ageS = timeS - exp.createdAtS;
+        if (ageS < 0 || ageS > 12) continue;
+        const dSub = Math.hypot(
+          exp.positionM.x - subCues.positionM.x,
+          exp.positionM.z - subCues.positionM.z,
+        );
+        if (dSub <= 160) {
+          const strength = (1 - ageS / 12) * (1 - dSub / 160);
+          asdicMask = Math.min(asdicMask, clamp(1 - strength * 0.68, 0.32, 1));
+        }
+      }
+      const effSonarSignal = sonarSignal * asdicMask;
+      const maskUncMult = 1 + (1 - asdicMask) * 0.85;
       const sonarUnc = clamp(
-        (sonarCfg.baseUncertaintyM + (1 - sonarSignal) * 90) * diff.uncertaintyScale,
+        (sonarCfg.baseUncertaintyM + (1 - effSonarSignal) * 90) *
+          diff.uncertaintyScale *
+          maskUncMult,
         28,
         config.maxUncertaintyM,
       );
@@ -674,7 +694,8 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
       );
       const depthJitter =
         deterministicUnitOffset((config.seed + 113) ^ shipHash, bucket * 5 + 1) *
-        sonarCfg.depthEstimateErrorM;
+        sonarCfg.depthEstimateErrorM *
+        maskUncMult;
       obsBuffer.push({
         correlationKey: TARGET_SUBMARINE_ENTITY_ID,
         identifiedEntityId: TARGET_SUBMARINE_ENTITY_ID,
@@ -685,8 +706,8 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
         estimatedDepthM: Math.max(sonarCfg.minTargetDepthM, submarine.depthM + depthJitter),
         uncertaintyRadiusM: sonarUnc,
         confidenceGain:
-          config.baseGainPerS * diff.gainRateScale * (0.42 + 1.4 * sonarSignal) * evalDtS,
-        confidenceCeiling: clamp(0.45 + sonarSignal * 0.88, 0.45, 0.96),
+          config.baseGainPerS * diff.gainRateScale * (0.42 + 1.4 * effSonarSignal) * evalDtS,
+        confidenceCeiling: clamp(0.45 + effSonarSignal * 0.88, 0.45, 0.96),
         visualLock: false,
         submergedTrack: true,
         impliesHostile: true,

@@ -338,6 +338,16 @@ export interface DepthChargeConfig {
   readonly maxTriggerDepthM: number;
   /** Depth-charge sinking speed through water, m/s. */
   readonly sinkRateMps: number;
+  /** Depth at which the hydrostatic pistol arms (`SUBMERGED` -> `ACTIVE`), m. */
+  readonly armingDepthM: number;
+  /** Stern rail release height above mean sea level (`DEPLOYED` initial altitude), m. */
+  readonly launchHeightM: number;
+  /** Lateral ejection speed for K-gun side throwers, m/s. */
+  readonly throwerLateralSpeedMps: number;
+  /** Upward ejection speed for K-gun side throwers, m/s. */
+  readonly throwerUpwardSpeedMps: number;
+  /** Underwater horizontal drag decay rate, 1/s. */
+  readonly waterDragPerS: number;
   /** Maximum 3D blast damage radius, m. */
   readonly blastRadiusM: number;
   /** Inner severe-damage radius, m. */
@@ -363,14 +373,19 @@ export const DEFAULT_DEPTH_CHARGE_CONFIG: DepthChargeConfig = Object.freeze({
   minTriggerDepthM: 18,
   maxTriggerDepthM: 140,
   sinkRateMps: 3.2,
-  blastRadiusM: 34,
+  armingDepthM: 6,
+  launchHeightM: 2.3,
+  throwerLateralSpeedMps: 9.5,
+  throwerUpwardSpeedMps: 5.2,
+  waterDragPerS: 2.8,
+  blastRadiusM: 36,
   lethalRadiusM: 10,
   maxHullDamage: 0.24,
-  patternCount: 3,
-  dropIntervalS: 1.4,
+  patternCount: 4,
+  dropIntervalS: 1.35,
   salvoCooldownS: 26,
   depthSpreadM: 8,
-  maxActiveCharges: 24,
+  maxActiveCharges: 28,
   eventRetentionS: 8,
 });
 

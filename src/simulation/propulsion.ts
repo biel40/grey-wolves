@@ -236,7 +236,7 @@ export interface SurgeInput {
   readonly yawRateRadPerS: number;
   /** Hull imploded: the shafts stop and the wreck loses way. */
   readonly imploded: boolean;
-  /** Optional engine operational power scale in (0, 1] (degraded by combat damage, default 1). */
+  /** Optional engine operational power scale in [0, 1] (degraded by combat damage; 0 when inoperative, default 1). */
   readonly powerScale?: number;
   readonly dtS: number;
 }
@@ -272,9 +272,9 @@ export function stepPropulsion(
 ): SurgeResult {
   const { speedMps: u, submergence, mode, dtS } = input;
   const drive = driveConfig(mode, cfg);
-  const powerScale = clamp(input.powerScale ?? 1, 0.15, 1);
+  const powerScale = clamp(input.powerScale ?? 1, 0, 1);
   // Effective shaft RPM limit scales with cube root of available engine power (P ~ rpm^3).
-  const rpmPowerScale = powerScale >= 0.999 ? 1 : Math.cbrt(powerScale);
+  const rpmPowerScale = powerScale <= 0 ? 0 : powerScale >= 0.999 ? 1 : Math.cbrt(powerScale);
   const limit = maxRpm(mode, cfg) * rpmPowerScale;
   const targetRpm = input.imploded
     ? 0

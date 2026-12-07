@@ -12,7 +12,11 @@ import {
   type NavalGroupConfig,
   type SubmarineConfig,
 } from './config.ts';
-import { stepDepthCharges, syncDepthChargeRacks } from './depthCharges.ts';
+import {
+  createDeployedDepthCharge,
+  stepDepthCharges,
+  syncDepthChargeRacks,
+} from './depthCharges.ts';
 import {
   createEncounterState,
   dispatchEncounterIntel,
@@ -38,15 +42,22 @@ import {
   stepWorldStimuli,
   type WorldStimuliState,
 } from './navalStimuli.ts';
-import { applyExternalHullDamage } from './pressure.ts';
+import { applyExternalHullDamage, createPressureState } from './pressure.ts';
 import {
   applyShipDebugPatch,
   applyShipHit,
+  createGClassDestroyer,
   removeExpiredWrecks,
   sanitizeShip,
   stepShips,
 } from './ships.ts';
 import { applyStructureDebug } from './shipStructure.ts';
+import {
+  INTACT_SUBMARINE_DAMAGE,
+  applyDirectSubsystemDamage,
+  applySubmarineNearMiss,
+  applySubmarineShellHit,
+} from './submarineDamage.ts';
 import { withWeaponBlockReasons } from './targetingSystem.ts';
 import {
   canLaunchSternTorpedo,
@@ -127,6 +138,7 @@ export class Simulation {
   #nextArtilleryEventId = 1;
   #nextDepthChargeId = 1;
   #nextDepthChargeEventId = 1;
+  readonly #pendingShipIntel = new Map<string, VesselIntelEvent[]>();
 
   constructor(
     initialState: SubmarineState,
@@ -336,6 +348,268 @@ export class Simulation {
         } else {
           artillery = applyArtilleryControl(syncArtilleryBatteries(artillery, ships), command);
         }
+      } else if (command.type === 'debugSubmarineDamage') {
+        const eventTimeS = paused ? previous.timeS : previous.timeS + dtS;
+        if (command.action === 'repairAll') {
+          submarine = {
+            ...submarine,
+            damage: INTACT_SUBMARINE_DAMAGE,
+            pressure: createPressureState({
+              depthM: submarine.depthM,
+              vesselSeed: this.vesselSeed,
+              initialHullIntegrity: 1,
+              physics: this.config.pressurePhysics,
+              hull: this.config.pressureHull,
+            }),
+          };
+        } else if (command.action === 'destroy' && submarine.pressure) {
+          submarine = {
+            ...submarine,
+            pressure: applyExternalHullDamage(
+              submarine.pressure,
+              1,
+              'gunfire',
+              eventTimeS,
+              submarine.depthM,
+              submarine.positionM,
+              { floodingAdded: 1, stressAdded: 1 },
+            ),
+          };
+        } else if (command.action === 'flooding' && submarine.pressure) {
+          const floodAdd = command.delta ?? 0.25;
+          submarine = {
+            ...submarine,
+            damage: applyDirectSubsystemDamage(
+              submarine.damage,
+              'watertightness',
+              floodAdd * 0.8,
+              eventTimeS,
+              this.#artilleryConfig.submarineDamage,
+            ),
+            pressure: applyExternalHullDamage(
+              submarine.pressure,
+              0,
+              'gunfire',
+              eventTimeS,
+              submarine.depthM,
+              submarine.positionM,
+              { floodingAdded: floodAdd, stressAdded: 0.12 },
+            ),
+          };
+        } else if (command.action === 'subsystem' && command.subsystem) {
+          const nextDmg = applyDirectSubsystemDamage(
+            submarine.damage,
+            command.subsystem,
+            command.delta ?? 0.95,
+            eventTimeS,
+            this.#artilleryConfig.submarineDamage,
+          );
+          submarine = { ...submarine, damage: nextDmg };
+        } else if (command.action === 'nearMiss') {
+          const distM = 10;
+          const rad = submarine.headingDeg * DEG_TO_RAD;
+          const wx = submarine.positionM.x + Math.cos(rad) * distM;
+          const wz = submarine.positionM.z - Math.sin(rad) * distM;
+          const nm = applySubmarineNearMiss(
+            {
+              damage: submarine.damage,
+              pressure: submarine.pressure,
+              distanceM: distM,
+              shellPower: 1.0,
+              timeS: eventTimeS,
+            },
+            this.#artilleryConfig.submarineDamage,
+          );
+          submarine = {
+            ...submarine,
+            damage: nm.damage,
+            ...(submarine.pressure
+              ? {
+                  pressure: applyExternalHullDamage(
+                    submarine.pressure,
+                    nm.hullDamage,
+                    'gunfire',
+                    eventTimeS,
+                    submarine.depthM,
+                    submarine.positionM,
+                    { floodingAdded: nm.floodingAdded, stressAdded: nm.stressAdded },
+                  ),
+                }
+              : {}),
+          };
+          artilleryEvents = [
+            ...artilleryEvents,
+            Object.freeze({
+              id: this.#nextArtilleryEventId++,
+              kind: 'waterImpact' as const,
+              timeS: eventTimeS,
+              shipId: 'dev-sandbox',
+              mountId: 'dev',
+              shellId: this.#nextShellId++,
+              positionM: Object.freeze({ x: wx, z: wz }),
+              heightM: 0,
+              caliberMm: 120,
+              nearMiss: true,
+              nearMissIntensity: nm.intensity,
+            }),
+          ];
+        } else if (command.action === 'shellHit') {
+          const zone = command.zone ?? 'midships';
+          const coords =
+            zone === 'bow'
+              ? { lx: 1.7, ly: 0.9, lz: 18 }
+              : zone === 'stern'
+                ? { lx: -1.7, ly: 0.9, lz: -18 }
+                : zone === 'waterline'
+                  ? { lx: 2.3, ly: 0.1, lz: 2 }
+                  : zone === 'conningTower'
+                    ? { lx: 1.1, ly: 3.1, lz: 0.5 }
+                    : { lx: 2.2, ly: 1.0, lz: 0 };
+          const outcome = applySubmarineShellHit(
+            {
+              damage: submarine.damage,
+              pressure: submarine.pressure,
+              baseHullDamage: this.#artilleryConfig.hullHitDamage,
+              shellPower: 1.0,
+              localX: coords.lx,
+              localY: coords.ly,
+              localZ: coords.lz,
+              ...(command.surfaceKind ? { surfaceKind: command.surfaceKind } : {}),
+              timeS: eventTimeS,
+              depthM: submarine.depthM,
+              positionM: submarine.positionM,
+            },
+            this.#artilleryConfig.submarineDamage,
+          );
+          const rad = submarine.headingDeg * DEG_TO_RAD;
+          const sinH = Math.sin(rad);
+          const cosH = Math.cos(rad);
+          const wx = submarine.positionM.x + coords.lx * cosH + coords.lz * sinH;
+          const wz = submarine.positionM.z - coords.lx * sinH + coords.lz * cosH;
+          const wy = 4.74 - submarine.depthM + coords.ly;
+          const nx = Math.sign(coords.lx || 1) * cosH;
+          const nz = -Math.sign(coords.lx || 1) * sinH;
+          submarine = {
+            ...submarine,
+            damage: outcome.damage,
+            ...(submarine.pressure
+              ? {
+                  pressure: applyExternalHullDamage(
+                    submarine.pressure,
+                    outcome.hullDamage,
+                    'gunfire',
+                    eventTimeS,
+                    submarine.depthM,
+                    submarine.positionM,
+                    { floodingAdded: outcome.floodingAdded, stressAdded: outcome.stressAdded },
+                  ),
+                }
+              : {}),
+          };
+          artilleryEvents = [
+            ...artilleryEvents,
+            Object.freeze({
+              id: this.#nextArtilleryEventId++,
+              kind: 'submarineHit' as const,
+              timeS: eventTimeS,
+              shipId: 'dev-sandbox',
+              mountId: 'dev',
+              shellId: this.#nextShellId++,
+              positionM: Object.freeze({ x: wx, z: wz }),
+              heightM: wy,
+              caliberMm: 120,
+              targetId: 'submarine',
+              damage: outcome.hullDamage,
+              localX: coords.lx,
+              localY: coords.ly,
+              localZ: coords.lz,
+              normalX: nx,
+              normalY: 0.25,
+              normalZ: nz,
+              subHitZone: outcome.zone,
+              subSurfaceKind: outcome.surfaceKind,
+              subFaultKind: outcome.faultKind,
+              affectedSubsystems: outcome.affectedSubsystems,
+              fireIgnited: outcome.fireIgnited,
+              floodingAdded: outcome.floodingAdded > 0.01,
+            }),
+          ];
+        }
+      } else if (command.type === 'debugDepthCharge') {
+        const eventTimeS = paused ? previous.timeS : previous.timeS + dtS;
+        const baseDepth = Math.max(18, command.triggerDepthM ?? Math.max(22, submarine.depthM));
+        const offsetM = command.offsetM ?? 14;
+        const rad = submarine.headingDeg * DEG_TO_RAD;
+        const count = command.action === 'dropStick' ? 4 : 1;
+        const spawned: (typeof depthCharges)[number][] = [];
+        const newEvents: (typeof depthChargeEvents)[number][] = [];
+        for (let k = 0; k < count; k++) {
+          const along = (k - (count - 1) * 0.5) * 18;
+          const lat = k === 1 ? -offsetM : k === 2 ? offsetM : 6;
+          const px = submarine.positionM.x + Math.sin(rad) * along + Math.cos(rad) * lat;
+          const pz = submarine.positionM.z + Math.cos(rad) * along - Math.sin(rad) * lat;
+          const id = this.#nextDepthChargeId++;
+          const launchMode = k === 1 ? 'throwerPort' : k === 2 ? 'throwerStarboard' : 'sternRail';
+          const triggerM =
+            command.action === 'detonateNear'
+              ? Math.max(18, submarine.depthM)
+              : baseDepth + (k - (count - 1) * 0.5) * 6;
+          const baseCharge = createDeployedDepthCharge({
+            id,
+            shipId: ships.find((s) => s.role !== 'merchant')?.id ?? 'dev-escort',
+            positionM: { x: px, z: pz },
+            headingDeg: submarine.headingDeg,
+            shipSpeedMps: 6,
+            triggerDepthM: triggerM,
+            launchMode,
+            timeS: eventTimeS,
+            config: this.#aiConfig.depthCharges,
+          });
+          const charge =
+            command.action === 'detonateNear'
+              ? Object.freeze({
+                  ...baseCharge,
+                  state: 'ACTIVE' as const,
+                  depthM: Math.max(8, triggerM - 0.5),
+                  velocityMps: Object.freeze({ x: 0, y: baseCharge.sinkRateMps, z: 0 }),
+                })
+              : baseCharge;
+          spawned.push(charge);
+          newEvents.push(
+            Object.freeze({
+              id: this.#nextDepthChargeEventId++,
+              kind: 'drop' as const,
+              timeS: eventTimeS,
+              shipId: charge.shipId,
+              chargeId: charge.id,
+              positionM: charge.positionM,
+              depthM: charge.depthM,
+              launchMode,
+            }),
+          );
+        }
+        depthCharges = Object.freeze([...depthCharges, ...spawned]);
+        depthChargeEvents = Object.freeze([...depthChargeEvents, ...newEvents]);
+      } else if (command.type === 'debugSpawnEscort') {
+        const escortIndex = ships.filter((s) => s.shipClass === 'gClassDestroyer').length + 1;
+        const rad = submarine.headingDeg * DEG_TO_RAD;
+        const spawnX = submarine.positionM.x + Math.cos(rad) * 650 - Math.sin(rad) * 320;
+        const spawnZ = submarine.positionM.z - Math.sin(rad) * 650 - Math.cos(rad) * 320;
+        const escort = sanitizeShip(
+          createGClassDestroyer({
+            id: `destroyer-dev-${escortIndex}`,
+            name: `HMS Garland H37 #${escortIndex}`,
+            positionM: { x: spawnX, z: spawnZ },
+            headingDeg: (submarine.headingDeg + 270) % 360,
+            speedMps: 8,
+            waypoints: [
+              { x: submarine.positionM.x + 250, z: submarine.positionM.z + 250 },
+              { x: submarine.positionM.x - 250, z: submarine.positionM.z - 250 },
+            ],
+            loopPatrol: true,
+          }),
+        );
+        ships = [...ships, escort];
       } else if (command.type === 'debugRemoveVessel') {
         ships = ships.filter((s) => s.id !== command.shipId);
       } else if (command.type === 'debugDeckGun') {
@@ -489,6 +763,18 @@ export class Simulation {
           }
         }
       }
+      if (this.#pendingShipIntel.size > 0) {
+        for (const [shipId, evs] of this.#pendingShipIntel) {
+          vesselEventsByShipId ??= new Map();
+          let list = vesselEventsByShipId.get(shipId);
+          if (!list) {
+            list = [];
+            vesselEventsByShipId.set(shipId, list);
+          }
+          list.push(...evs);
+        }
+        this.#pendingShipIntel.clear();
+      }
       ships = stepShips(ships, dtS, {
         timeS: nextTimeS,
         bathymetry: this.bathymetry,
@@ -547,7 +833,12 @@ export class Simulation {
       }
       this.#nextShellId = gunnery.nextShellId;
       this.#nextArtilleryEventId = gunnery.nextEventId;
-      if (gunnery.submarineDamage > 0 && submarine.pressure) {
+      if (
+        (gunnery.submarineDamage > 0 ||
+          gunnery.submarineFloodingAdded > 0 ||
+          gunnery.submarineStressAdded > 0) &&
+        submarine.pressure
+      ) {
         submarine = {
           ...submarine,
           pressure: applyExternalHullDamage(
@@ -576,6 +867,7 @@ export class Simulation {
           dtS,
           nextChargeId: this.#nextDepthChargeId,
           nextEventId: this.#nextDepthChargeEventId,
+          damageConfig: this.#artilleryConfig.submarineDamage,
         },
         this.#aiConfig.depthCharges,
       );
@@ -584,7 +876,27 @@ export class Simulation {
       depthChargeEvents = dcResult.events;
       this.#nextDepthChargeId = dcResult.nextChargeId;
       this.#nextDepthChargeEventId = dcResult.nextEventId;
-      if (dcResult.submarineDamage > 0 && submarine.pressure) {
+      if (dcResult.stickCompletedShipIds.length > 0) {
+        for (let i = 0; i < dcResult.stickCompletedShipIds.length; i++) {
+          const shipId = dcResult.stickCompletedShipIds[i];
+          if (!shipId) continue;
+          let list = this.#pendingShipIntel.get(shipId);
+          if (!list) {
+            list = [];
+            this.#pendingShipIntel.set(shipId, list);
+          }
+          list.push(Object.freeze({ kind: 'attackRunCompleted', source: 'depthChargeRack' }));
+        }
+      }
+      if (dcResult.submarineCombatDamage) {
+        submarine = { ...submarine, damage: dcResult.submarineCombatDamage };
+      }
+      if (
+        (dcResult.submarineDamage > 0 ||
+          dcResult.submarineFloodingAdded > 0 ||
+          dcResult.submarineStressAdded > 0) &&
+        submarine.pressure
+      ) {
         submarine = {
           ...submarine,
           pressure: applyExternalHullDamage(
@@ -594,6 +906,10 @@ export class Simulation {
             nextTimeS,
             submarine.depthM,
             submarine.positionM,
+            {
+              floodingAdded: dcResult.submarineFloodingAdded,
+              stressAdded: dcResult.submarineStressAdded,
+            },
           ),
         };
       }

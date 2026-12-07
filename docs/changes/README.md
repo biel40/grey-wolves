@@ -73,3 +73,5 @@ Template:
 - [2026-12-04 Naval impact audiovisual overhaul (Phase 1 architecture & VFX)](2026-12-04-naval-impact-audiovisual-overhaul.md)
 - [2026-12-05 Owner-supplied klaxon, explosion and metal-hit audio](2026-12-05-owner-impact-alarm-audio.md)
 - [2026-12-05 Type VIIC hull volume, patrol weathering and waterline wet film](2026-12-05-type-viic-weathering-volume.md)
+- [2026-12-06 Naval combat and submarine damage overhaul](2026-12-06-naval-combat-damage-overhaul.md)
+- [2026-12-06 Closed Tube V housing and aged propeller bronze](2026-12-06-stern-tube-propeller-aging.md)

@@ -504,7 +504,7 @@ describe('Sandbox acceptance scenarios — destroyer combat realism & balance', 
     const run = runCombatSandbox({ rangeM: 380, seconds: 25 });
     const col = getSubmarineColliderBoxes(run.snap.submarine);
     expect(col.active).toBe(true);
-    expect(col.boxes.map((b) => b.part)).toEqual(['hull', 'conningTower']);
+    expect(col.boxes.map((b) => b.part)).toEqual(['hull', 'conningTower', 'external']);
 
     const debugText = formatNavalAiDebugLines(run.snap, 'dd-1').join('\n');
     expect(debugText).toContain('Target');

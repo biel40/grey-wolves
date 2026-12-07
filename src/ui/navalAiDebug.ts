@@ -1,5 +1,6 @@
-import type { ShipDepthChargeRackState } from '../simulation/depthCharges.ts';
+import type { DepthChargeState, ShipDepthChargeRackState } from '../simulation/depthCharges.ts';
 import type { ShipArtilleryState } from '../simulation/navalArtillery.ts';
+import { getSubmarineSubsystems } from '../simulation/submarineDamage.ts';
 import type { NavalShipState, SimulationSnapshot, Vec2 } from '../simulation/types.ts';
 import { mpsToKnots } from './units.ts';
 
@@ -31,7 +32,13 @@ export function formatNavalAiDebugLines(
 ): readonly string[] {
   const ship = selectInspectShip(snapshot.ships, shipId);
   if (!ship) {
-    return ['DEV · NAVAL AI DEBUG', 'No operational naval vessels present'];
+    return [
+      'DEV · NAVAL AI DEBUG',
+      'No operational naval vessels present',
+      ...formatSubmarineDamageDebug(snapshot),
+      ...formatDepthChargeDebug(undefined, snapshot.depthCharges ?? [], undefined),
+      `Entities   ships=0 · shells=${(snapshot.shells?.length ?? 0) + (snapshot.ballisticShells?.length ?? 0)} · torps=${snapshot.torpedoes.length} · depthChg=${snapshot.depthCharges?.length ?? 0}`,
+    ];
   }
 
   const ai = ship.ai;
@@ -114,9 +121,12 @@ export function formatNavalAiDebugLines(
   lines.push(
     ...formatDepthChargeDebug(
       dcRack,
-      snapshot.depthCharges?.length ?? 0,
+      snapshot.depthCharges ?? [],
       targeting?.depthChargeBlockReason,
     ),
+  );
+  lines.push(
+    `Entities   ships=${snapshot.ships.length} · shells=${(snapshot.shells?.length ?? 0) + (snapshot.ballisticShells?.length ?? 0)} · torps=${snapshot.torpedoes.length} · depthChg=${snapshot.depthCharges?.length ?? 0}`,
   );
 
   // Chronological FSM transitions
@@ -183,23 +193,37 @@ function formatSubmarineDamageDebug(snapshot: SimulationSnapshot): string[] {
   const sub = snapshot.submarine;
   const p = sub.pressure;
   const d = sub.damage;
+  const subs = getSubmarineSubsystems(d);
   const hullPct = fmtPct(p?.hullIntegrity ?? 1);
   const floodPct = fmtPct(p?.flooding ?? 0);
   const colliderActive = !p?.imploded && sub.depthM <= 6.5;
+  const fmtSub = (k: keyof typeof subs): string =>
+    `${fmtPct(subs[k].health)}(${subs[k].status[0]!.toUpperCase()})`;
   return [
-    `SubDamage  hull=${hullPct} · flood=${floodPct} · collider=${colliderActive ? 'EXPOSED(3D)' : 'SUBMERGED'} · hits=${d?.hitCount ?? 0} · lastZone=${d?.lastHitZone ?? '—'}`,
-    `  systems  eng=${fmtPct(d?.engines ?? 1)} · steer=${fmtPct(d?.steering ?? 1)} · dive=${fmtPct(d?.diving ?? 1)} · scope=${fmtPct(d?.periscope ?? 1)} · fire=${fmtPct(d?.fireIntensity ?? 0)} · leak=${((d?.leakRatePerS ?? 0) * 100).toFixed(2)}%/s`,
+    `SubDamage  hull=${hullPct} · flood=${floodPct} · stress=${p?.stressLevel ?? 'none'} · collider=${colliderActive ? 'EXPOSED(3D)' : 'SUBMERGED'} · hits=${d?.hitCount ?? 0} dc=${d?.depthChargeHitCount ?? 0} nm=${d?.nearMissCount ?? 0} · fire=${fmtPct(d?.fireIntensity ?? 0)} · leak=${((d?.leakRatePerS ?? 0) * 100).toFixed(2)}%/s`,
+    `  subsys1  hull=${fmtSub('pressureHull')} wt=${fmtSub('watertightness')} dsl=${fmtSub('dieselEngines')} elcM=${fmtSub('electricMotors')} bat=${fmtSub('batteries')}`,
+    `  subsys2  rud=${fmtSub('rudders')} scp=${fmtSub('periscopes')} hyd=${fmtSub('hydrophones')} torp=${fmtSub('torpedoTubes')} elec=${fmtSub('electricalSystems')}`,
   ];
 }
 
 function formatDepthChargeDebug(
   rack: ShipDepthChargeRackState | undefined,
-  activeCharges: number,
+  charges: readonly DepthChargeState[],
   targetingBlockReason: string | undefined,
 ): string[] {
-  if (!rack) return ['DepthChg   none'];
+  let dep = 0;
+  let sub = 0;
+  let act = 0;
+  for (let i = 0; i < charges.length; i++) {
+    const st = charges[i]?.state;
+    if (st === 'DEPLOYED') dep++;
+    else if (st === 'SUBMERGED') sub++;
+    else if (st === 'ACTIVE') act++;
+  }
+  const counts = `live=${charges.length}(D:${dep}/S:${sub}/A:${act})`;
+  if (!rack) return [`DepthChg   none · ${counts}`];
   const reason = rack.fireBlockReason ?? targetingBlockReason ?? 'noValidTarget';
   return [
-    `DepthChg   ${rack.status} · ammo=${rack.ammoRemaining}/${rack.maxAmmo} · cd=${rack.salvoCooldownS.toFixed(1)}s · sinking=${activeCharges} · notDropping=${reason}`,
+    `DepthChg   ${rack.status} · ammo=${rack.ammoRemaining}/${rack.maxAmmo} · cd=${rack.salvoCooldownS.toFixed(1)}s · ${counts} · notDropping=${reason}`,
   ];
 }

@@ -30,7 +30,12 @@ import type { SeabedContactState } from './seabedCollision.ts';
 import type { RouteState } from './route.ts';
 import type { SteeringState } from './steering.ts';
 import type { ShipStructureState } from './structuralDamage.ts';
-import type { SubmarineCombatDamageState } from './submarineDamage.ts';
+import type {
+  SubmarineCombatDamageState,
+  SubmarineHitSurfaceKind,
+  SubmarineHitZone,
+  SubmarineSubsystemId,
+} from './submarineDamage.ts';
 import type { VesselTargetingState } from './targetingSystem.ts';
 import type {
   VesselAiState,
@@ -382,6 +387,26 @@ export type Command =
       readonly encounterId: string;
       /** Incident datum; defaults to the encounter's first trigger ship still present. */
       readonly datumM?: Vec2;
+    }
+  | {
+      /** Development sandbox command: reproducible submarine hits, near-misses, subsystem faults & repair. */
+      readonly type: 'debugSubmarineDamage';
+      readonly action: 'shellHit' | 'nearMiss' | 'subsystem' | 'flooding' | 'destroy' | 'repairAll';
+      readonly zone?: SubmarineHitZone;
+      readonly surfaceKind?: SubmarineHitSurfaceKind;
+      readonly subsystem?: SubmarineSubsystemId;
+      readonly delta?: number;
+    }
+  | {
+      /** Development sandbox command: spawns real 3D depth-charge entities or near underwater blasts. */
+      readonly type: 'debugDepthCharge';
+      readonly action: 'dropStick' | 'dropSingle' | 'detonateNear';
+      readonly triggerDepthM?: number;
+      readonly offsetM?: number;
+    }
+  | {
+      /** Development sandbox command: spawns an additional hostile escort destroyer for multi-ship tests. */
+      readonly type: 'debugSpawnEscort';
     };
 
 export type CommandType = Command['type'];

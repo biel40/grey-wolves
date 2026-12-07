@@ -63,6 +63,10 @@ export interface VesselFsmConfig {
   readonly alertArrivalRadiusM: number;
   /** Seconds without fresh positive contact in `ENGAGING` before transitioning to `SEARCHING`. */
   readonly encounterLostS: number;
+  /** Maximum seconds spent opening range & re-sweeping in `REEVALUATING` after an attack run. */
+  readonly reevaluateDurationS?: number;
+  /** Target stand-off clearance distance from churned detonation datum during `REEVALUATING`, m. */
+  readonly reevaluateClearRangeM?: number;
   /** Maximum seconds spent sweeping in `SEARCHING` before returning to patrol. */
   readonly searchDurationS: number;
   /** Base half-size of the deterministic expanding-box search pattern around the datum, m. */
@@ -80,6 +84,7 @@ export interface VesselFsmConfig {
   readonly suspiciousSpeedFactor: number;
   readonly alertSpeedFactor: number;
   readonly encounterSpeedFactor: number;
+  readonly reevaluateSpeedFactor?: number;
   readonly searchSpeedFactor: number;
   readonly returnSpeedFactor: number;
 
@@ -101,6 +106,7 @@ export const DEFAULT_VESSEL_FSM_CONFIG: VesselFsmConfig = Object.freeze({
     SUSPICIOUS: 4,
     INVESTIGATING: 6,
     ENGAGING: 8,
+    REEVALUATING: 8,
     SEARCHING: 10,
     RETURNING_TO_PATROL: 4,
     DISABLED: 0,
@@ -115,6 +121,8 @@ export const DEFAULT_VESSEL_FSM_CONFIG: VesselFsmConfig = Object.freeze({
   alertTransitMaxS: 0,
   alertArrivalRadiusM: 150,
   encounterLostS: 14,
+  reevaluateDurationS: 16,
+  reevaluateClearRangeM: 280,
   searchDurationS: 45,
   searchLegLengthM: 180,
   searchMaxLegs: 6,
@@ -124,6 +132,7 @@ export const DEFAULT_VESSEL_FSM_CONFIG: VesselFsmConfig = Object.freeze({
   suspiciousSpeedFactor: 0.96,
   alertSpeedFactor: 1.25,
   encounterSpeedFactor: 1.5,
+  reevaluateSpeedFactor: 1.08,
   searchSpeedFactor: 0.92,
   returnSpeedFactor: 1.0,
   maxTransitionHistory: 24,
@@ -299,6 +308,7 @@ export function stepVesselFsm(input: VesselFsmStepInput): VesselFsmStepOutput {
   let hasConfirmedIntel = false;
   let hasContactLost = false;
   let hasAllClear = false;
+  let hasAttackRunCompleted = false;
   let primaryTrigger: VesselIntelKind | undefined;
 
   for (let i = 0; i < events.length; i++) {
@@ -314,6 +324,9 @@ export function stepVesselFsm(input: VesselFsmStepInput): VesselFsmStepOutput {
     if (ev.kind === 'allClear') {
       hasAllClear = true;
       primaryTrigger = ev.kind;
+    } else if (ev.kind === 'attackRunCompleted') {
+      hasAttackRunCompleted = true;
+      primaryTrigger ??= ev.kind;
     } else if (ev.kind === 'contactLost') {
       hasContactLost = true;
       primaryTrigger ??= ev.kind;
@@ -375,6 +388,7 @@ export function stepVesselFsm(input: VesselFsmStepInput): VesselFsmStepOutput {
       from === 'SUSPICIOUS' ||
       from === 'INVESTIGATING' ||
       from === 'ENGAGING' ||
+      from === 'REEVALUATING' ||
       from === 'SEARCHING'
     ) {
       targetState = input.hasPatrolRoute ? 'RETURNING_TO_PATROL' : 'IDLE';
@@ -386,6 +400,7 @@ export function stepVesselFsm(input: VesselFsmStepInput): VesselFsmStepOutput {
     (from === 'SUSPICIOUS' ||
       from === 'INVESTIGATING' ||
       from === 'ENGAGING' ||
+      from === 'REEVALUATING' ||
       from === 'SEARCHING')
   ) {
     // Priority 1: Explicit all-clear stands the vessel down smoothly.
@@ -499,6 +514,10 @@ export function stepVesselFsm(input: VesselFsmStepInput): VesselFsmStepOutput {
           targetState = input.hasPatrolRoute ? 'RETURNING_TO_PATROL' : 'IDLE';
           reason = 'targetDestroyed';
           triggerKind = undefined;
+        } else if (hasAttackRunCompleted) {
+          targetState = 'REEVALUATING';
+          reason = 'attackRunCompleted';
+          triggerKind = 'attackRunCompleted';
         } else {
           const lostByEvent = hasContactLost && dwellMet && !input.hasValidHostileTarget;
           const lostByExpiry =
@@ -512,6 +531,26 @@ export function stepVesselFsm(input: VesselFsmStepInput): VesselFsmStepOutput {
             reason = 'contactLost';
             triggerKind = hasContactLost ? 'contactLost' : undefined;
           }
+        }
+        break;
+      }
+
+      case 'REEVALUATING': {
+        const reevalMaxS = config.reevaluateDurationS ?? 16;
+        if (input.targetDestroyed) {
+          targetState = input.hasPatrolRoute ? 'RETURNING_TO_PATROL' : 'IDLE';
+          reason = 'targetDestroyed';
+          triggerKind = undefined;
+        } else if (dwellMet && reEncounterS <= 0 && canEngageNow) {
+          targetState = 'ENGAGING';
+          reason = input.hasValidHostileTarget ? 'targetReacquired' : 'intelConfirmed';
+        } else if (
+          dwellMet &&
+          (nextStateTimeS >= reevalMaxS || (hasContactLost && deescalationS <= 0))
+        ) {
+          targetState = 'SEARCHING';
+          reason = hasContactLost ? 'contactLost' : 'reevaluationExpired';
+          triggerKind = hasContactLost ? 'contactLost' : undefined;
         }
         break;
       }
@@ -565,13 +604,14 @@ export function stepVesselFsm(input: VesselFsmStepInput): VesselFsmStepOutput {
   // 4. Execute state-exit / state-entry actions & emit lifecycle events when transitioning.
   if (targetState !== from && reason !== null) {
     // Exit actions (cooldowns & cleanup).
-    if (from === 'ENGAGING' && targetState === 'SEARCHING') {
+    if (from === 'ENGAGING' && (targetState === 'SEARCHING' || targetState === 'REEVALUATING')) {
       reEncounterS = Math.max(reEncounterS, config.reEncounterCooldownS);
     }
     if (
       (from === 'SUSPICIOUS' ||
         from === 'INVESTIGATING' ||
         from === 'SEARCHING' ||
+        from === 'REEVALUATING' ||
         from === 'ENGAGING') &&
       (targetState === 'RETURNING_TO_PATROL' || targetState === 'IDLE')
     ) {

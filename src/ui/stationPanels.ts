@@ -4,6 +4,12 @@ import { formatInteger, t, type MessageKey } from '../i18n/index.ts';
 import type { GraphicsQuality } from '../core/visualSettings.ts';
 import { DEFAULT_SUBMARINE_CONFIG, type SubmarineConfig } from '../simulation/config.ts';
 import { isSubmergedPhase } from '../simulation/diving.ts';
+import {
+  SUBMARINE_SUBSYSTEM_IDS,
+  getSubmarineSubsystems,
+  submarineHydrophoneEfficiency,
+  type SubsystemStatus,
+} from '../simulation/submarineDamage.ts';
 import { tallySinkings } from '../simulation/ships.ts';
 import {
   canLaunchSternTorpedo,
@@ -63,6 +69,8 @@ export interface HudView {
   frameDtS?: number;
   /** True during cinematic sequences where HUD aids must stay disabled. */
   cinematic?: boolean;
+  /** Decaying impact/concussion shock level in [0, 1] for mechanical instrument tremor. */
+  impactShock?: number;
 }
 
 export interface PanelContext {
@@ -1107,6 +1115,34 @@ export class CompartmentPanel implements StationPanel {
         this.#lines.push({ line, chip });
       }
       hull.append(statusChip('unavailable', t('crew.repairNotSimulated')));
+
+      const subsystemsCard = card(t('subsystems.cardTitle'), this.#detail);
+      for (const subId of SUBMARINE_SUBSYSTEM_IDS) {
+        const subLine: SystemLine = {
+          name: t(`subsystem.${subId}` as MessageKey),
+          read: (s) => {
+            const st = getSubmarineSubsystems(s.submarine.damage)[subId];
+            const pct = Math.round(st.health * 100);
+            const badge: SystemStatus =
+              st.status === 'inoperative'
+                ? 'unavailable'
+                : st.status === 'critical'
+                  ? 'critical'
+                  : st.status === 'damaged'
+                    ? 'degraded'
+                    : 'operational';
+            return [badge, t(`subsystemStatus.${st.status}` as MessageKey, { pct })];
+          },
+        };
+        const r = document.createElement('div');
+        r.className = 'status-row';
+        r.append(subLine.name);
+        const chip = statusChip('operational', '');
+        chip.style.marginLeft = 'auto';
+        r.append(chip);
+        subsystemsCard.append(r);
+        this.#lines.push({ line: subLine, chip });
+      }
     }
   }
 
@@ -1163,8 +1199,25 @@ export class HydrophonePanel implements StationPanel {
 
   update(snapshot: SimulationSnapshot): void {
     const submerged = isSubmergedPhase(snapshot.diveState);
-    setText(this.#state, t(submerged ? 'hydrophone.manned' : 'hydrophone.surfaced'));
-    if (this.#lamp) setLamp(this.#lamp, 'off');
+    const eff = submarineHydrophoneEfficiency(snapshot.submarine.damage);
+    const status: SubsystemStatus = getSubmarineSubsystems(snapshot.submarine.damage).hydrophones
+      .status;
+    if (status === 'inoperative') {
+      setText(this.#state, t('subsystemStatus.inoperative'));
+      if (this.#lamp) setLamp(this.#lamp, 'alert');
+      return;
+    }
+    const baseText = t(submerged ? 'hydrophone.manned' : 'hydrophone.surfaced');
+    setText(
+      this.#state,
+      status === 'operational' ? baseText : `${baseText} (${Math.round(eff * 100)}%)`,
+    );
+    if (this.#lamp) {
+      setLamp(
+        this.#lamp,
+        status === 'critical' ? 'alert' : status === 'damaged' ? 'warn' : submerged ? 'ok' : 'off',
+      );
+    }
   }
 }
 

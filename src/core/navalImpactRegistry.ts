@@ -23,7 +23,14 @@ export const IMPACT_AUDIO_CATEGORIES = [
   'component-vibration',
   'metal-debris',
   'water-impact',
+  'near-miss-blast',
   'underwater-explosion',
+  'hull-creak',
+  'water-ingress',
+  'electrical-fault',
+  'damage-alarm',
+  'depth-charge-drop',
+  'depth-charge-splash',
 ] as const;
 
 export type ImpactAudioCategory = (typeof IMPACT_AUDIO_CATEGORIES)[number];
@@ -221,6 +228,24 @@ export const IMPACT_AUDIO_REGISTRY: Readonly<
     }),
   }),
 
+  'near-miss-blast': Object.freeze({
+    id: 'near-miss-blast',
+    targetDirectory: 'sfx/impacts/near-miss-blast/',
+    variants: Object.freeze(['sfx/impact/water-displacement.mp3', 'sfx/impact/impact-rumble.mp3']),
+    volume: 1.32,
+    volumeVariation: [0.92, 1.08] as const,
+    pitchRange: [0.88, 1.06] as const,
+    refDistanceM: 82,
+    maxConcurrent: 5,
+    dedupeWindowS: 0.05,
+    baseCutoffHz: 6400,
+    perspective: Object.freeze({
+      aboveWater: Object.freeze({ gain: 1.0, cutoffHz: 6400 }),
+      underwater: Object.freeze({ gain: 1.15, cutoffHz: 950 }),
+      interior: Object.freeze({ gain: 1.05, cutoffHz: 1100 }),
+    }),
+  }),
+
   'underwater-explosion': Object.freeze({
     id: 'underwater-explosion',
     targetDirectory: 'sfx/impacts/underwater-explosion/',
@@ -239,6 +264,121 @@ export const IMPACT_AUDIO_REGISTRY: Readonly<
       aboveWater: Object.freeze({ gain: 0.85, cutoffHz: 920 }),
       underwater: Object.freeze({ gain: 1.48, cutoffHz: 620 }),
       interior: Object.freeze({ gain: 1.38, cutoffHz: 540 }),
+    }),
+  }),
+
+  'hull-creak': Object.freeze({
+    id: 'hull-creak',
+    targetDirectory: 'sfx/impacts/hull-creak/',
+    variants: Object.freeze(['sfx/submarine/hull-creak.mp3', 'sfx/submarine/hull-deform.mp3']),
+    volume: 1.08,
+    volumeVariation: [0.88, 1.1] as const,
+    pitchRange: [0.84, 1.06] as const,
+    refDistanceM: 42,
+    maxConcurrent: 3,
+    dedupeWindowS: 0.45,
+    baseCutoffHz: 2400,
+    hullConducted: true,
+    perspective: Object.freeze({
+      aboveWater: Object.freeze({ gain: 0.42, cutoffHz: 1800 }),
+      underwater: Object.freeze({ gain: 0.92, cutoffHz: 1400 }),
+      interior: Object.freeze({ gain: 1.35, cutoffHz: 2200 }),
+    }),
+  }),
+
+  'water-ingress': Object.freeze({
+    id: 'water-ingress',
+    targetDirectory: 'sfx/impacts/water-ingress/',
+    // Prepared slot awaiting licensed CC0/CC-BY pressurized hull leak / spraying water recording.
+    variants: Object.freeze([]),
+    volume: 1.0,
+    volumeVariation: [0.9, 1.08] as const,
+    pitchRange: [0.92, 1.08] as const,
+    refDistanceM: 28,
+    maxConcurrent: 2,
+    dedupeWindowS: 1.2,
+    baseCutoffHz: 5600,
+    hullConducted: true,
+    perspective: Object.freeze({
+      aboveWater: Object.freeze({ gain: 0.25, cutoffHz: 3200 }),
+      underwater: Object.freeze({ gain: 0.55, cutoffHz: 1800 }),
+      interior: Object.freeze({ gain: 1.28, cutoffHz: 5200 }),
+    }),
+  }),
+
+  'electrical-fault': Object.freeze({
+    id: 'electrical-fault',
+    targetDirectory: 'sfx/impacts/electrical-fault/',
+    // Prepared slot awaiting licensed CC0/CC-BY electrical arc / breaker trip recording.
+    variants: Object.freeze([]),
+    volume: 0.96,
+    volumeVariation: [0.9, 1.1] as const,
+    pitchRange: [0.9, 1.12] as const,
+    refDistanceM: 26,
+    maxConcurrent: 2,
+    dedupeWindowS: 0.9,
+    baseCutoffHz: 6800,
+    hullConducted: true,
+    perspective: Object.freeze({
+      aboveWater: Object.freeze({ gain: 0.18, cutoffHz: 3400 }),
+      underwater: Object.freeze({ gain: 0.4, cutoffHz: 1600 }),
+      interior: Object.freeze({ gain: 1.25, cutoffHz: 6400 }),
+    }),
+  }),
+
+  'damage-alarm': Object.freeze({
+    id: 'damage-alarm',
+    targetDirectory: 'sfx/impacts/damage-alarm/',
+    variants: Object.freeze(['sfx/submarine/alarm.mp3']),
+    volume: 0.82,
+    volumeVariation: [0.96, 1.04] as const,
+    pitchRange: [0.98, 1.02] as const,
+    refDistanceM: 35,
+    maxConcurrent: 1,
+    dedupeWindowS: 6.0,
+    baseCutoffHz: 5200,
+    hullConducted: true,
+    perspective: Object.freeze({
+      aboveWater: Object.freeze({ gain: 0.45, cutoffHz: 3800 }),
+      underwater: Object.freeze({ gain: 0.72, cutoffHz: 1900 }),
+      interior: Object.freeze({ gain: 1.12, cutoffHz: 4800 }),
+    }),
+  }),
+
+  'depth-charge-drop': Object.freeze({
+    id: 'depth-charge-drop',
+    targetDirectory: 'sfx/impacts/depth-charge-drop/',
+    // Prepared slot awaiting licensed CC0/CC-BY steel rack roll / K-gun mortar thump recording.
+    variants: Object.freeze([]),
+    volume: 1.05,
+    volumeVariation: [0.92, 1.08] as const,
+    pitchRange: [0.92, 1.08] as const,
+    refDistanceM: 80,
+    maxConcurrent: 4,
+    dedupeWindowS: 0.12,
+    baseCutoffHz: 5800,
+    perspective: Object.freeze({
+      aboveWater: Object.freeze({ gain: 1.0, cutoffHz: 5800 }),
+      underwater: Object.freeze({ gain: 0.65, cutoffHz: 1200 }),
+      interior: Object.freeze({ gain: 0.48, cutoffHz: 950 }),
+    }),
+  }),
+
+  'depth-charge-splash': Object.freeze({
+    id: 'depth-charge-splash',
+    targetDirectory: 'sfx/impacts/depth-charge-splash/',
+    variants: Object.freeze(['sfx/impact/water-splash.mp3', 'sfx/impact/water-displacement.mp3']),
+    volume: 1.08,
+    volumeVariation: [0.88, 1.1] as const,
+    pitchRange: [0.86, 1.08] as const,
+    refDistanceM: 75,
+    maxConcurrent: 6,
+    dedupeWindowS: 0.08,
+    baseCutoffHz: 6200,
+    perspective: Object.freeze({
+      aboveWater: Object.freeze({ gain: 1.0, cutoffHz: 6200 }),
+      underwater: Object.freeze({ gain: 0.88, cutoffHz: 1150 }),
+      interior: Object.freeze({ gain: 0.68, cutoffHz: 980 }),
     }),
   }),
 });
@@ -644,16 +784,16 @@ export const IMPACT_PROFILES: Readonly<Record<ImpactProfileId, NavalImpactProfil
       damageMarkScale: 0,
       audioLayers: Object.freeze([
         Object.freeze({
-          category: 'hull-impact',
+          category: 'near-miss-blast',
           delayS: 0,
-          gain: 0.92,
-          pitchScale: 0.98,
+          gain: 1.15,
+          pitchScale: 0.96,
         }),
         Object.freeze({
           category: 'water-impact',
           variantIndex: 0,
           delayS: 0.03,
-          gain: 1.18,
+          gain: 1.12,
           pitchScale: 1.06,
         }),
         Object.freeze({

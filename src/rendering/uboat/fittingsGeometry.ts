@@ -1121,7 +1121,8 @@ function sternTubeHousingAndSkeg(detail: number, b: MaterialBuilders): void {
   const midAft = tubeRing(z + 0.85, radiusM + 0.025, 0.02);
   const mid = tubeRing(z + 2.2, radiusM + 0.06, 0.04);
   const fore = tubeRing(-27.6, radiusM + 0.1, 0.06);
-  const first = loft(b.paint, [rear, midAft, mid, fore], { closed: true, flip: true });
+  // Faces point outward: an inside-out fairing is culled from outside and bares the bore.
+  const first = loft(b.paint, [rear, midAft, mid, fore], { closed: true, orientOutward: true });
   b.paint.mapUvs(lowerHull, first);
   b.paint.shade(() => 0.84, first);
 
@@ -1133,7 +1134,7 @@ function sternTubeHousingAndSkeg(detail: number, b: MaterialBuilders): void {
       vec3(Math.cos(a) * MUZZLE_RIM_RADIUS_M, y + Math.sin(a) * MUZZLE_RIM_RADIUS_M, z),
     );
   }
-  const bevel = loft(b.paint, [rear, rimInner], { closed: true });
+  const bevel = loft(b.paint, [rear, rimInner], { closed: true, flip: true });
   b.paint.mapUvs(lowerHull, bevel);
 
   // Fairing fillet blending the upper flanks of Tube V smoothly into the curved hull underside.
@@ -1240,7 +1241,7 @@ function buildSternTorpedoDoor(
   cap(door.paint, dome, normal, paintUv);
   door.paint.shade(() => 0.84, first);
 
-  const edgeFirst = loft(door.palette, [face, back], { closed: true, flip: true });
+  const edgeFirst = loft(door.palette, [face, back], { closed: true, orientOutward: true });
   swatch(door.palette, edgeFirst, 'bareSteel');
   const backCap = cap(door.palette, back, vec3(0, 0, 1));
   swatch(door.palette, backCap, 'rubber');
@@ -1955,7 +1956,19 @@ export function buildFittings(
     const g = group(side > 0 ? 'propellerStarboard' : 'propellerPort', pivot);
     const m = mark(g);
     const first = propeller(g.palette, d, side);
-    swatch(g.palette, first, 'bronze');
+    // Disc projection across most of the aged-bronze cell (screws are built around the origin,
+    // axis +Z), so tarnish and verdigris vary over each blade instead of one flat swatch colour.
+    const [su, sv] = swatchUv('propellerBronze');
+    const spread = 0.05 / PROPELLERS.radius;
+    g.palette.mapUvs(
+      (px, py, pz) => [su + px * spread * side, sv + py * spread + pz * 0.02],
+      first,
+    );
+    // Fouled, darker roots and boss; flow-scoured tips stay a touch brighter.
+    g.palette.shade(
+      (px, py) => 0.62 + 0.38 * Math.min(1, Math.hypot(px, py) / PROPELLERS.radius),
+      first,
+    );
     moveBack(g, m, pivot);
   }
   {

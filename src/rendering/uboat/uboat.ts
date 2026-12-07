@@ -668,7 +668,8 @@ export class Uboat {
    */
   #buildPropellerBlur(optics: OceanOpticsUniforms | undefined): StandardMaterial {
     const mat = new StandardMaterial('uboat_propellerBlur', this.#scene);
-    mat.diffuseColor.set(0.42, 0.31, 0.19);
+    // Matches the tarnished propellerBronze swatch so the blur never brightens the screws.
+    mat.diffuseColor.set(0.34, 0.27, 0.18);
     mat.specularColor.set(0.08, 0.07, 0.05);
     mat.backFaceCulling = false;
     mat.alpha = 0;

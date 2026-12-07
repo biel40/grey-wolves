@@ -1,22 +1,46 @@
 import { getSeabedDepthAt, type BathymetryConfig } from './bathymetry.ts';
+import {
+  DEFAULT_SUBMARINE_COMBAT_DAMAGE_CONFIG,
+  type SubmarineCombatDamageConfig,
+} from './config.ts';
 import { DEG_TO_RAD, clamp } from './math.ts';
 import { DEFAULT_DEPTH_CHARGE_CONFIG, type DepthChargeConfig } from './navalAiConfig.ts';
 import { structuralWeaponLost } from './shipStructure.ts';
+import {
+  applySubmarineDepthChargeBlast,
+  type SubmarineCombatDamageState,
+  type SubmarineSubsystemId,
+} from './submarineDamage.ts';
 import { TARGET_SUBMARINE_ENTITY_ID, type WeaponFireBlockReason } from './targetingSystem.ts';
 import type { NavalShipState, SubmarineState, Vec2 } from './types.ts';
 import { getVesselClassConfig, type DepthChargeLayout } from './vesselClasses.ts';
 
 /**
- * Deterministic Depth Charge anti-submarine weapon system (pure TypeScript).
+ * Deterministic Depth Charge anti-submarine weapon entity system (pure TypeScript).
  *
- * Connects directly to each warship's independent `TargetingSystem`:
- * - Only drops charges on validated hostile submerged tracks (`recommendedWeapon === 'depthCharges'`).
- * - Releases realistic multi-charge sticks from the stern chutes as the escort passes within
- *   `dropRangeM` of the estimated submerged datum (never omniscient raw player coordinates).
- * - Charges sink at finite speed, detonate at preset depth (clamped above seabed), emit
- *   `DepthChargeEvent`s for existing `NavalEffects` underwater explosions & audio, and apply
- *   3D blast damage through the existing pressure-hull damage contract.
+ * Each depth charge is an independent world entity with its own lifecycle:
+ *   `DEPLOYED` (airborne off stern rails / K-gun throwers)
+ *   -> `SUBMERGED` (splashed into the sea, decelerating horizontally, sinking)
+ *   -> `ACTIVE` (hydrostatic pistol armed past `armingDepthM`, sinking toward preset depth)
+ *   -> `DETONATED` (detonated at trigger depth or seabed, emitting shockwave & blast damage)
+ *   -> `REMOVED` (cleanly purged from active entities)
+ *
+ * Connects directly to each warship's independent `TargetingSystem` — escorts only drop
+ * patterns over validated submerged hostile tracks (`recommendedWeapon === 'depthCharges'`)
+ * and never teleport charges to raw player coordinates.
  */
+
+export const DEPTH_CHARGE_LIFECYCLE_STATES = [
+  'DEPLOYED',
+  'SUBMERGED',
+  'ACTIVE',
+  'DETONATED',
+  'REMOVED',
+] as const;
+
+export type DepthChargeLifecycleState = (typeof DEPTH_CHARGE_LIFECYCLE_STATES)[number];
+
+export type DepthChargeLaunchMode = 'sternRail' | 'throwerPort' | 'throwerStarboard';
 
 export type DepthChargeRackStatus = 'READY' | 'DROPPING' | 'RELOADING' | 'EMPTY' | 'DISABLED';
 
@@ -40,19 +64,34 @@ export interface ShipDepthChargeRackState {
   readonly fireBlockReason: WeaponFireBlockReason;
 }
 
+export interface DepthChargeVelocity {
+  readonly x: number;
+  /** Positive = downward (increasing depthM), m/s. */
+  readonly y: number;
+  readonly z: number;
+}
+
 export interface DepthChargeState {
   readonly id: number;
   readonly shipId: string;
+  readonly state: DepthChargeLifecycleState;
+  readonly launchMode: DepthChargeLaunchMode;
   readonly positionM: Vec2;
-  /** Current underwater depth (positive downward), m. */
+  /**
+   * Depth below mean sea level (positive downward, negative while airborne above water in `DEPLOYED`), m.
+   */
   readonly depthM: number;
+  readonly velocityMps: DepthChargeVelocity;
   /** Hydrostatic detonation depth setting, m. */
   readonly triggerDepthM: number;
   readonly sinkRateMps: number;
+  readonly armingDepthM: number;
   readonly droppedAtS: number;
+  readonly ageS: number;
+  readonly detonatedAtS?: number;
 }
 
-export type DepthChargeEventKind = 'drop' | 'detonation';
+export type DepthChargeEventKind = 'drop' | 'waterEntry' | 'detonation';
 
 export interface DepthChargeEvent {
   readonly id: number;
@@ -62,8 +101,13 @@ export interface DepthChargeEvent {
   readonly chargeId: number;
   readonly positionM: Vec2;
   readonly depthM: number;
+  readonly launchMode?: DepthChargeLaunchMode;
   /** Hull integrity damage inflicted on the submarine (detonation only, > 0 when within blast). */
   readonly damage?: number;
+  /** Normalized 3D concussion shock factor on the submarine in (0, 1] (detonation only). */
+  readonly shockFactor?: number;
+  /** Submarine subsystems affected by this detonation. */
+  readonly affectedSubsystems?: readonly SubmarineSubsystemId[];
 }
 
 export interface DepthChargeStepInput {
@@ -77,6 +121,7 @@ export interface DepthChargeStepInput {
   readonly dtS: number;
   readonly nextChargeId: number;
   readonly nextEventId: number;
+  readonly damageConfig?: SubmarineCombatDamageConfig;
 }
 
 export interface DepthChargeStepResult {
@@ -84,9 +129,16 @@ export interface DepthChargeStepResult {
   readonly charges: readonly DepthChargeState[];
   readonly events: readonly DepthChargeEvent[];
   readonly submarineDamage: number;
+  readonly submarineFloodingAdded: number;
+  readonly submarineStressAdded: number;
+  readonly submarineCombatDamage: SubmarineCombatDamageState | undefined;
+  /** Ships that completed an attack-run stick this tick (signals AI reevaluation). */
+  readonly stickCompletedShipIds: readonly string[];
   readonly nextChargeId: number;
   readonly nextEventId: number;
 }
+
+const GRAVITY_MPS2 = 9.81;
 
 export function depthChargeLayoutFor(ship: NavalShipState): DepthChargeLayout | undefined {
   return getVesselClassConfig(ship.shipClass).depthCharges;
@@ -139,49 +191,174 @@ function shipOperational(ship: NavalShipState): boolean {
   return s !== 'DISABLED' && s !== 'SINKING' && s !== 'DESTROYED';
 }
 
-function sternChuteWorld(ship: NavalShipState, chuteLocalZ: number): Vec2 {
+function sternChuteWorld(ship: NavalShipState, chuteLocalZ: number, lateralM = 0): Vec2 {
   const rad = ship.headingDeg * DEG_TO_RAD;
+  const sinH = Math.sin(rad);
+  const cosH = Math.cos(rad);
   return Object.freeze({
-    x: ship.positionM.x + Math.sin(rad) * chuteLocalZ,
-    z: ship.positionM.z + Math.cos(rad) * chuteLocalZ,
+    x: ship.positionM.x + sinH * chuteLocalZ + cosH * lateralM,
+    z: ship.positionM.z + cosH * chuteLocalZ - sinH * lateralM,
+  });
+}
+
+function launchModeForStickIndex(stickIndex: number, patternCount: number): DepthChargeLaunchMode {
+  if (patternCount >= 4) {
+    if (stickIndex === 1) return 'throwerPort';
+    if (stickIndex === 2) return 'throwerStarboard';
+  }
+  return 'sternRail';
+}
+
+/** Creates one deployed depth-charge entity rolling off a ship's stern rails or K-gun thrower. */
+export function createDeployedDepthCharge(options: {
+  readonly id: number;
+  readonly shipId: string;
+  readonly positionM: Vec2;
+  readonly headingDeg: number;
+  readonly shipSpeedMps: number;
+  readonly triggerDepthM: number;
+  readonly launchMode: DepthChargeLaunchMode;
+  readonly timeS: number;
+  readonly config?: DepthChargeConfig;
+}): DepthChargeState {
+  const cfg = options.config ?? DEFAULT_DEPTH_CHARGE_CONFIG;
+  const rad = options.headingDeg * DEG_TO_RAD;
+  const sinH = Math.sin(rad);
+  const cosH = Math.cos(rad);
+  // Inherit partial forward ship velocity so charges trail naturally astern.
+  const carry = options.shipSpeedMps * 0.55;
+  let vx = sinH * carry;
+  let vz = cosH * carry;
+  let vy = 0.6; // downward positive
+
+  if (options.launchMode === 'throwerPort' || options.launchMode === 'throwerStarboard') {
+    const side = options.launchMode === 'throwerStarboard' ? 1 : -1;
+    vx += cosH * side * cfg.throwerLateralSpeedMps;
+    vz += -sinH * side * cfg.throwerLateralSpeedMps;
+    vy = -cfg.throwerUpwardSpeedMps; // launches upward in a brief arc before falling into the sea
+  } else {
+    // Stern chute rolls slightly aft of the moving transom.
+    vx -= sinH * 1.4;
+    vz -= cosH * 1.4;
+  }
+
+  return Object.freeze({
+    id: options.id,
+    shipId: options.shipId,
+    state: 'DEPLOYED',
+    launchMode: options.launchMode,
+    positionM: Object.freeze({ x: options.positionM.x, z: options.positionM.z }),
+    depthM: -cfg.launchHeightM,
+    velocityMps: Object.freeze({ x: vx, y: vy, z: vz }),
+    triggerDepthM: clamp(options.triggerDepthM, cfg.minTriggerDepthM, cfg.maxTriggerDepthM),
+    sinkRateMps: cfg.sinkRateMps,
+    armingDepthM: cfg.armingDepthM,
+    droppedAtS: options.timeS,
+    ageS: 0,
   });
 }
 
 /**
- * Steps all active sinking depth charges, detonates those reaching trigger depth or seabed,
- * applies 3D blast damage to the submarine, and releases new charges from escorts over
- * validated submerged hostile targets.
+ * Advances all live depth-charge entities through their physical lifecycle
+ * (`DEPLOYED` -> `SUBMERGED` -> `ACTIVE` -> `DETONATED` -> `REMOVED`), resolves 3D blast
+ * damage and subsystem concussion on the submarine, and releases new patterns from escorts
+ * over validated submerged hostile tracks.
  */
 export function stepDepthCharges(
   input: DepthChargeStepInput,
   config: DepthChargeConfig = DEFAULT_DEPTH_CHARGE_CONFIG,
 ): DepthChargeStepResult {
   const { ships, submarine, bathymetry, timeS, dtS } = input;
+  const dmgCfg = input.damageConfig ?? DEFAULT_SUBMARINE_COMBAT_DAMAGE_CONFIG;
   const events: DepthChargeEvent[] = input.events.filter(
     (e) => timeS - e.timeS <= config.eventRetentionS,
   );
   let nextChargeId = input.nextChargeId;
   let nextEventId = input.nextEventId;
   let submarineDamage = 0;
+  let submarineFloodingAdded = 0;
+  let submarineStressAdded = 0;
+  let submarineCombatDamage: SubmarineCombatDamageState | undefined = submarine.damage;
+  const stickCompletedShipIds: string[] = [];
 
-  // 1. Advance sinking depth charges and detonate those reaching trigger depth or seabed.
+  // 1. Advance active depth charges through airborne drop -> water entry -> sinking -> detonation -> removal.
   const remainingCharges: DepthChargeState[] = [];
   for (let i = 0; i < input.charges.length; i++) {
     const charge = input.charges[i];
     if (!charge) continue;
-    const nextDepthM = charge.depthM + charge.sinkRateMps * dtS;
-    const seabedM = getSeabedDepthAt(charge.positionM.x, charge.positionM.z, bathymetry);
+    // Purge already-detonated or removed charges cleanly (zero entity accumulation).
+    if (charge.state === 'DETONATED' || charge.state === 'REMOVED') {
+      continue;
+    }
+
+    let state: DepthChargeLifecycleState = charge.state ?? 'ACTIVE';
+    let px = charge.positionM.x;
+    let pz = charge.positionM.z;
+    let depthM = charge.depthM;
+    let vx = charge.velocityMps?.x ?? 0;
+    let vy = charge.velocityMps?.y ?? charge.sinkRateMps;
+    let vz = charge.velocityMps?.z ?? 0;
+    const ageS = (charge.ageS ?? 0) + dtS;
+    const armingDepthM = charge.armingDepthM ?? config.armingDepthM;
+
+    if (state === 'DEPLOYED') {
+      // Airborne gravity arc from stern rail / K-gun thrower down to the sea surface (depthM = 0).
+      vy += GRAVITY_MPS2 * dtS;
+      px += vx * dtS;
+      pz += vz * dtS;
+      depthM += vy * dtS;
+
+      if (depthM >= 0) {
+        depthM = Math.max(0.05, depthM);
+        state = 'SUBMERGED';
+        // Water impact absorbs most horizontal momentum & damps vertical entry speed toward sink rate.
+        vx *= 0.42;
+        vz *= 0.42;
+        vy = clamp(vy * 0.55, config.sinkRateMps * 0.75, config.sinkRateMps * 1.45);
+        events.push(
+          Object.freeze({
+            id: nextEventId++,
+            kind: 'waterEntry',
+            timeS,
+            shipId: charge.shipId,
+            chargeId: charge.id,
+            positionM: Object.freeze({ x: px, z: pz }),
+            depthM: 0,
+            launchMode: charge.launchMode ?? 'sternRail',
+          }),
+        );
+      }
+    } else {
+      // Underwater hydrodynamic drag on horizontal drift + smooth terminal sink velocity.
+      const drag = Math.exp(-config.waterDragPerS * dtS);
+      vx *= drag;
+      vz *= drag;
+      const sinkBlend = 1 - Math.exp(-3.2 * dtS);
+      vy += (charge.sinkRateMps - vy) * sinkBlend;
+      px += vx * dtS;
+      pz += vz * dtS;
+      depthM += vy * dtS;
+
+      if (state === 'SUBMERGED' && depthM >= armingDepthM) {
+        state = 'ACTIVE';
+      }
+    }
+
+    const seabedM = getSeabedDepthAt(px, pz, bathymetry);
     const detonateAtM = Math.min(charge.triggerDepthM, Math.max(8, seabedM - 1));
 
-    if (nextDepthM >= detonateAtM) {
+    if (state !== 'DEPLOYED' && depthM >= detonateAtM) {
       let dmg = 0;
+      let shockFactor = 0;
+      let affectedSubsystems: readonly SubmarineSubsystemId[] | undefined;
+
       if (!submarine.pressure?.imploded) {
-        const dx = submarine.positionM.x - charge.positionM.x;
-        const dz = submarine.positionM.z - charge.positionM.z;
+        const dx = submarine.positionM.x - px;
+        const dz = submarine.positionM.z - pz;
         const dy = submarine.depthM - detonateAtM;
         const dist3D = Math.hypot(dx, dz, dy);
         if (dist3D <= config.blastRadiusM) {
-          const factor =
+          shockFactor =
             dist3D <= config.lethalRadiusM
               ? 1
               : Math.pow(
@@ -190,10 +367,35 @@ export function stepDepthCharges(
                       Math.max(1, config.blastRadiusM - config.lethalRadiusM),
                   1.6,
                 );
-          dmg = clamp(config.maxHullDamage * factor, 0, config.maxHullDamage);
-          submarineDamage += dmg;
+          dmg = clamp(config.maxHullDamage * shockFactor, 0, config.maxHullDamage);
+
+          // Project blast origin into submarine-local longitudinal axis (+Z bow, -Z stern).
+          const subRad = submarine.headingDeg * DEG_TO_RAD;
+          const relX = px - submarine.positionM.x;
+          const relZ = pz - submarine.positionM.z;
+          const localZ = relX * Math.sin(subRad) + relZ * Math.cos(subRad);
+
+          const outcome = applySubmarineDepthChargeBlast(
+            {
+              damage: submarineCombatDamage,
+              pressure: submarine.pressure,
+              shockFactor,
+              hullDamage: dmg,
+              localZ,
+              timeS,
+            },
+            dmgCfg,
+          );
+          submarineCombatDamage = outcome.damage;
+          submarineDamage += outcome.hullDamage;
+          submarineFloodingAdded += outcome.floodingAdded;
+          submarineStressAdded += outcome.stressAdded;
+          if (outcome.affectedSubsystems.length > 0) {
+            affectedSubsystems = outcome.affectedSubsystems;
+          }
         }
       }
+
       events.push(
         Object.freeze({
           id: nextEventId++,
@@ -201,13 +403,37 @@ export function stepDepthCharges(
           timeS,
           shipId: charge.shipId,
           chargeId: charge.id,
-          positionM: charge.positionM,
+          positionM: Object.freeze({ x: px, z: pz }),
           depthM: detonateAtM,
+          launchMode: charge.launchMode ?? 'sternRail',
           ...(dmg > 0 ? { damage: dmg } : {}),
+          ...(shockFactor > 0 ? { shockFactor } : {}),
+          ...(affectedSubsystems ? { affectedSubsystems } : {}),
+        }),
+      );
+      // Lifecycle transitions to DETONATED briefly and is removed on the next tick.
+      remainingCharges.push(
+        Object.freeze({
+          ...charge,
+          state: 'DETONATED',
+          positionM: Object.freeze({ x: px, z: pz }),
+          depthM: detonateAtM,
+          velocityMps: Object.freeze({ x: 0, y: 0, z: 0 }),
+          ageS,
+          detonatedAtS: timeS,
         }),
       );
     } else {
-      remainingCharges.push(Object.freeze({ ...charge, depthM: nextDepthM }));
+      remainingCharges.push(
+        Object.freeze({
+          ...charge,
+          state,
+          positionM: Object.freeze({ x: px, z: pz }),
+          depthM,
+          velocityMps: Object.freeze({ x: vx, y: vy, z: vz }),
+          ageS,
+        }),
+      );
     }
   }
 
@@ -254,50 +480,70 @@ export function stepDepthCharges(
       sel.recommendedWeapon === 'depthCharges' &&
       sel.hasSubmergedTrack;
 
+    const deployOneCharge = (stickIndex: number, stickCount: number): void => {
+      const launchMode = launchModeForStickIndex(stickIndex, stickCount);
+      const lateralM =
+        launchMode === 'throwerStarboard'
+          ? ship.hull.halfBeamM * 0.85
+          : launchMode === 'throwerPort'
+            ? -ship.hull.halfBeamM * 0.85
+            : 0;
+      const localZ = launchMode === 'sternRail' ? layout.chuteLocalZ : layout.chuteLocalZ + 8;
+      const dropPos = sternChuteWorld(ship, localZ, lateralM);
+      const depthOffset = (stickIndex - (stickCount - 1) * 0.5) * config.depthSpreadM;
+      const triggerDepthM = clamp(
+        activePresetDepthM + depthOffset,
+        config.minTriggerDepthM,
+        config.maxTriggerDepthM,
+      );
+      const chargeId = nextChargeId++;
+      remainingCharges.push(
+        createDeployedDepthCharge({
+          id: chargeId,
+          shipId: ship.id,
+          positionM: dropPos,
+          headingDeg: ship.headingDeg,
+          shipSpeedMps: ship.speedMps,
+          triggerDepthM,
+          launchMode,
+          timeS,
+          config,
+        }),
+      );
+      events.push(
+        Object.freeze({
+          id: nextEventId++,
+          kind: 'drop',
+          timeS,
+          shipId: ship.id,
+          chargeId,
+          positionM: dropPos,
+          depthM: -config.launchHeightM,
+          launchMode,
+        }),
+      );
+      ammoRemaining--;
+      totalDropped++;
+      lastDropAtS = timeS;
+    };
+
     if (ammoRemaining <= 0) {
       patternRemaining = 0;
       fireBlockReason = 'depthChargeOutOfAmmo';
     } else if (patternRemaining > 0) {
       // Continue releasing charges in the active drop stick.
       if (nextDropS <= 0 && remainingCharges.length < config.maxActiveCharges) {
-        const dropPos = sternChuteWorld(ship, layout.chuteLocalZ);
+        const stickCount = Math.min(
+          config.patternCount,
+          ammoRemaining + (config.patternCount - patternRemaining),
+        );
         const stickIndex = Math.max(0, config.patternCount - patternRemaining);
-        const depthOffset = (stickIndex - (config.patternCount - 1) * 0.5) * config.depthSpreadM;
-        const triggerDepthM = clamp(
-          activePresetDepthM + depthOffset,
-          config.minTriggerDepthM,
-          config.maxTriggerDepthM,
-        );
-        const chargeId = nextChargeId++;
-        remainingCharges.push(
-          Object.freeze({
-            id: chargeId,
-            shipId: ship.id,
-            positionM: dropPos,
-            depthM: 2,
-            triggerDepthM,
-            sinkRateMps: config.sinkRateMps,
-            droppedAtS: timeS,
-          }),
-        );
-        events.push(
-          Object.freeze({
-            id: nextEventId++,
-            kind: 'drop',
-            timeS,
-            shipId: ship.id,
-            chargeId,
-            positionM: dropPos,
-            depthM: 2,
-          }),
-        );
-        ammoRemaining--;
-        totalDropped++;
-        lastDropAtS = timeS;
+        deployOneCharge(stickIndex, Math.max(1, Math.min(config.patternCount, stickCount)));
         patternRemaining = ammoRemaining > 0 ? patternRemaining - 1 : 0;
         nextDropS = patternRemaining > 0 ? config.dropIntervalS : 0;
         if (patternRemaining === 0) {
           salvoCooldownS = config.salvoCooldownS;
+          stickCompletedShipIds.push(ship.id);
         }
       }
       fireBlockReason = 'none';
@@ -323,42 +569,12 @@ export function stepDepthCharges(
           config.minTriggerDepthM,
           config.maxTriggerDepthM,
         );
-        const depthOffset = -(stickCount - 1) * 0.5 * config.depthSpreadM;
-        const triggerDepthM = clamp(
-          activePresetDepthM + depthOffset,
-          config.minTriggerDepthM,
-          config.maxTriggerDepthM,
-        );
-        const chargeId = nextChargeId++;
-        remainingCharges.push(
-          Object.freeze({
-            id: chargeId,
-            shipId: ship.id,
-            positionM: chutePos,
-            depthM: 2,
-            triggerDepthM,
-            sinkRateMps: config.sinkRateMps,
-            droppedAtS: timeS,
-          }),
-        );
-        events.push(
-          Object.freeze({
-            id: nextEventId++,
-            kind: 'drop',
-            timeS,
-            shipId: ship.id,
-            chargeId,
-            positionM: chutePos,
-            depthM: 2,
-          }),
-        );
-        ammoRemaining--;
-        totalDropped++;
-        lastDropAtS = timeS;
+        deployOneCharge(0, stickCount);
         patternRemaining = stickCount - 1;
         nextDropS = patternRemaining > 0 ? config.dropIntervalS : 0;
         if (patternRemaining === 0) {
           salvoCooldownS = config.salvoCooldownS;
+          stickCompletedShipIds.push(ship.id);
         }
         fireBlockReason = 'none';
       }
@@ -396,6 +612,10 @@ export function stepDepthCharges(
     charges: Object.freeze(remainingCharges),
     events: Object.freeze(events),
     submarineDamage,
+    submarineFloodingAdded,
+    submarineStressAdded,
+    submarineCombatDamage,
+    stickCompletedShipIds: Object.freeze(stickCompletedShipIds),
     nextChargeId,
     nextEventId,
   };

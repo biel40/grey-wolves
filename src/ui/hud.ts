@@ -6,6 +6,7 @@ import type { SubmarineConfig } from '../simulation/config.ts';
 import type { Command, DiveState, SimulationSnapshot } from '../simulation/types.ts';
 import { CameraControlsBar } from './cameraControls.ts';
 import { ChartStation, TrackRecorder } from './chartStation.ts';
+import { CombatNotificationBanner } from './combatNotifications.ts';
 import { CommsLog } from './commsLog.ts';
 import { DeckGunPanel } from './deckGunHud.ts';
 import {
@@ -121,6 +122,8 @@ export class Hud implements Disposable {
   readonly #telegraph: TelegraphInstrument;
   readonly #depth: DepthGaugeInstrument;
   readonly #diveControls: DiveControlsBar;
+  readonly #instruments: HTMLElement;
+  readonly #combatAlerts: CombatNotificationBanner;
   readonly #strip: HTMLElement;
   readonly #stationLayer: HTMLElement;
   readonly #stationNav: StationNav;
@@ -152,6 +155,9 @@ export class Hud implements Disposable {
   #lastMagnification = -1;
   #lastBinoculars: boolean | null = null;
   #stripInsetPx = 0;
+  #shockPhase = 0;
+  #shockApplied = false;
+  #lastElectricalFault = '';
 
   constructor(container: HTMLElement, options: HudOptions) {
     this.#options = options;
@@ -172,6 +178,9 @@ export class Hud implements Disposable {
 
     // --- Communications log (top left) ---
     this.log = new CommsLog(options.prefs, signal);
+
+    // --- Tactical combat & damage notifications (top center) ---
+    this.#combatAlerts = new CombatNotificationBanner();
 
     // --- Placards (top right) ---
     const placards = document.createElement('div');
@@ -243,6 +252,7 @@ export class Hud implements Disposable {
     const instruments = document.createElement('section');
     instruments.className = 'strip-instruments';
     instruments.setAttribute('aria-label', t('hud.instruments'));
+    this.#instruments = instruments;
 
     const dialsRow = document.createElement('div');
     dialsRow.className = 'instruments-row';
@@ -346,6 +356,7 @@ export class Hud implements Disposable {
       this.#submarineIndicator.element,
       this.#stationLayer,
       this.log.element,
+      this.#combatAlerts.element,
       placards,
       strip,
       restore,
@@ -454,6 +465,7 @@ export class Hud implements Disposable {
   ): void {
     const sub = snapshot.submarine;
     this.#reports.observe(snapshot, this.#onReport);
+    this.#combatAlerts.update(snapshot);
     this.#track.record(sub.positionM.x, sub.positionM.z);
     this.#ensureLog().track(snapshot);
 
@@ -509,6 +521,28 @@ export class Hud implements Disposable {
         : depthDisplayUnits(sub.targetDepthM);
     this.#depth.update(depth, depthOrder, formatDepth, sub.depthM, rawDepthOrderM, frameDtS);
     this.#diveControls.update(snapshot);
+
+    // Contextual mechanical instrument shock & electrical-system flicker feedback.
+    const shock = !snapshot.paused ? Math.min(1, Math.max(0, view.impactShock ?? 0)) : 0;
+    if (shock > 0.015) {
+      this.#shockPhase += Math.max(0.016, frameDtS) * 48;
+      const sx = (Math.sin(this.#shockPhase) * 2.8 * shock).toFixed(2);
+      const sy = (Math.cos(this.#shockPhase * 1.37) * 2.2 * shock).toFixed(2);
+      const sr = (Math.sin(this.#shockPhase * 0.91 + 0.5) * 0.55 * shock).toFixed(2);
+      this.#instruments.style.transform = `translate(${sx}px, ${sy}px) rotate(${sr}deg)`;
+      this.#shockApplied = true;
+    } else if (this.#shockApplied) {
+      this.#instruments.style.transform = '';
+      this.#shockApplied = false;
+    }
+    const elecStatus = sub.damage?.subsystems?.electricalSystems.status ?? 'operational';
+    const elecFlag =
+      elecStatus === 'inoperative' ? 'offline' : elecStatus === 'critical' ? 'critical' : '';
+    if (elecFlag !== this.#lastElectricalFault) {
+      this.#lastElectricalFault = elecFlag;
+      if (elecFlag) this.#instruments.dataset['electricalFault'] = elecFlag;
+      else delete this.#instruments.dataset['electricalFault'];
+    }
     if (Number.isFinite(this.#lastSpeedOrder) && speedOrder !== this.#lastSpeedOrder)
       this.#host.playUi?.('lever');
     if (Number.isFinite(this.#lastHeadingOrder) && headingOrder !== this.#lastHeadingOrder)

@@ -1,5 +1,5 @@
 import { DisposableBag, type Disposable } from '../core/lifecycle.ts';
-import type { ImpactProfileId } from '../core/navalImpactRegistry.ts';
+import type { ImpactAudioCategory, ImpactProfileId } from '../core/navalImpactRegistry.ts';
 import type { SubmarineConfig } from '../simulation/config.ts';
 import { reserveImmersion } from '../simulation/diving.ts';
 import { clamp } from '../simulation/math.ts';
@@ -204,6 +204,12 @@ export class GameAudio implements Disposable {
   #stressVoice: Voice | null = null;
   #implosionPlayed = false;
   #lastSeabedImpactTimeS = -10;
+  #lastDepthChargeAudioEventId = 0;
+  #primedDepthChargeAudio = false;
+  #lastLeakRatePerS = 0;
+  #lastElectricalHealth = 1;
+  #lastCriticalAlarmTimeS = -20;
+  #lastDamageHullIntegrity = 1;
 
   constructor(host: Window) {
     this.#host = host;
@@ -285,6 +291,12 @@ export class GameAudio implements Disposable {
     this.#stressNextCueTimeS = snapshot.timeS;
     this.#implosionPlayed = Boolean(sub.pressure?.imploded);
     this.#lastSeabedImpactTimeS = -10;
+    this.#lastDepthChargeAudioEventId = 0;
+    this.#primedDepthChargeAudio = false;
+    this.#lastLeakRatePerS = sub.damage?.leakRatePerS ?? 0;
+    this.#lastElectricalHealth = sub.damage?.subsystems?.electricalSystems.health ?? 1;
+    this.#lastCriticalAlarmTimeS = -20;
+    this.#lastDamageHullIntegrity = sub.pressure?.hullIntegrity ?? 1;
     this.update(snapshot);
     this.#applyListenerFilter();
     this.#syncTransport();
@@ -320,6 +332,7 @@ export class GameAudio implements Disposable {
         pressure?.stressLevel ?? 'none',
         pressure?.structuralStress ?? 0,
       );
+      this.#updateCombatDamageAudio(snapshot);
       this.#syncSubmarineMix();
 
       const seabed = snapshot.submarine.seabedContact;
@@ -388,6 +401,85 @@ export class GameAudio implements Disposable {
       phase === 'surfacing' && flow < -SUBMARINE_AUDIO.minBallastFlowPerS
         ? clamp(-flow / navigation.dive.blowRatePerS, 0, 1) * (0.5 + 0.5 * ballast)
         : 0;
+  }
+
+  #updateCombatDamageAudio(snapshot: SimulationSnapshot): void {
+    const sub = snapshot.submarine;
+    const subX = sub.positionM?.x ?? 0;
+    const subY = -(sub.depthM ?? 0) + 2.0;
+    const subZ = sub.positionM?.z ?? 0;
+
+    // 1. Spatial depth-charge deployment & water-entry audio events.
+    const dcEvents = snapshot.depthChargeEvents;
+    if (dcEvents && dcEvents.length > 0) {
+      if (!this.#primedDepthChargeAudio) {
+        this.#primedDepthChargeAudio = true;
+        const last = dcEvents[dcEvents.length - 1];
+        if (last) this.#lastDepthChargeAudioEventId = last.id;
+      } else {
+        for (let i = 0; i < dcEvents.length; i++) {
+          const ev = dcEvents[i];
+          if (!ev || ev.id <= this.#lastDepthChargeAudioEventId) continue;
+          this.#lastDepthChargeAudioEventId = ev.id;
+          if (ev.kind === 'drop') {
+            this.playImpactCategory(
+              'depth-charge-drop',
+              ev.positionM.x,
+              Math.max(0.5, -ev.depthM),
+              ev.positionM.z,
+              ev.launchMode === 'sternRail' ? 0.85 : 1.05,
+            );
+          } else if (ev.kind === 'waterEntry') {
+            this.playImpactCategory(
+              'depth-charge-splash',
+              ev.positionM.x,
+              0,
+              ev.positionM.z,
+              ev.launchMode === 'sternRail' ? 0.8 : 1.0,
+            );
+          } else if (ev.kind === 'detonation' && (ev.shockFactor ?? 0) > 0.25) {
+            this.playImpactCategory(
+              'hull-creak',
+              subX,
+              subY,
+              subZ,
+              0.75 + (ev.shockFactor ?? 0) * 0.5,
+            );
+          }
+        }
+      }
+    } else if (!this.#primedDepthChargeAudio) {
+      this.#primedDepthChargeAudio = true;
+    }
+
+    // 2. Submarine leak, electrical fault, hull creak and critical damage alarm cues.
+    const dmg = sub.damage;
+    const hullIntegrity = sub.pressure?.hullIntegrity ?? 1;
+    if (dmg && !sub.pressure?.imploded) {
+      if (dmg.leakRatePerS > this.#lastLeakRatePerS + 0.001) {
+        this.playImpactCategory('water-ingress', subX, subY, subZ, 0.95);
+      }
+      this.#lastLeakRatePerS = dmg.leakRatePerS;
+
+      const elecHealth = dmg.subsystems?.electricalSystems.health ?? 1;
+      if (elecHealth < this.#lastElectricalHealth - 0.05) {
+        this.playImpactCategory('electrical-fault', subX, subY, subZ, 0.9);
+      }
+      this.#lastElectricalHealth = elecHealth;
+
+      if (hullIntegrity < this.#lastDamageHullIntegrity - 0.04) {
+        this.playImpactCategory('hull-creak', subX, subY, subZ, 0.85);
+      }
+      if (
+        hullIntegrity <= 0.38 &&
+        hullIntegrity < this.#lastDamageHullIntegrity &&
+        snapshot.timeS - this.#lastCriticalAlarmTimeS >= 10
+      ) {
+        this.#lastCriticalAlarmTimeS = snapshot.timeS;
+        this.playImpactCategory('damage-alarm', subX, subY, subZ, 0.95);
+      }
+    }
+    this.#lastDamageHullIntegrity = hullIntegrity;
   }
 
   #updatePressureStressAudio(timeS: number, level: StructuralStressLevel, stress: number): void {
@@ -717,6 +809,37 @@ export class GameAudio implements Disposable {
         this.#fadeStopVoice(tracked.voice, TORPEDO_AUDIO_CONFIG.emitterStopFadeS);
       }
     }
+  }
+
+  /**
+   * Plays a single spatial audio category from `IMPACT_AUDIO_REGISTRY` at world `(x, y, z)`.
+   * Silently no-ops when a prepared Phase 2 slot has no registered/loaded assets yet.
+   */
+  playImpactCategory(
+    category: ImpactAudioCategory,
+    x: number,
+    y: number,
+    z: number,
+    intensity = 1,
+  ): boolean {
+    const context = this.#context;
+    if (!this.#playing || !context) return false;
+    const targetAir = this.#outsideSfx ?? this.#sfxBus ?? this.#master;
+    const targetDirect = this.#sfxBus ?? this.#master;
+    if (!targetAir || !targetDirect) return false;
+    return this.#impactAudio.playCategory(
+      context,
+      targetAir,
+      targetDirect,
+      category,
+      x,
+      y,
+      z,
+      intensity,
+      this.#perspective,
+      this.#listener,
+      this.#listenerBlend,
+    );
   }
 
   /**

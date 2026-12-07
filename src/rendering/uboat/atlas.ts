@@ -122,7 +122,7 @@ export const SWATCHES = Object.freeze({
   gunSteel: { cell: 0, color: [98, 104, 110], roughness: 0.36, metallic: 0.84 },
   /** Galvanised wire rope (jumping wires, railing wires). */
   wireRope: { cell: 1, color: [128, 132, 134], roughness: 0.48, metallic: 0.8 },
-  /** Manganese bronze propellers, sea-dulled warm olive-bronze. */
+  /** Sea-dulled warm olive-bronze fittings (guide rails, gun cradle, gear rings). */
   bronze: { cell: 2, color: [162, 122, 74], roughness: 0.44, metallic: 0.88 },
   /** Brown-glazed porcelain insulators. */
   porcelain: { cell: 3, color: [126, 78, 52], roughness: 0.22, metallic: 0 },
@@ -153,6 +153,11 @@ export const SWATCHES = Object.freeze({
   gratingDark: { cell: 17, color: [74, 79, 84], roughness: 0.68, metallic: 0.52 },
   /** Off-white canvas securing straps on the lifebuoy. */
   canvasWhite: { cell: 18, color: [204, 200, 192], roughness: 0.84, metallic: 0 },
+  /**
+   * Manganese-bronze screws after months at sea: brown tarnish, verdigris and dark oxide
+   * mottling, salt specks; only the flow-scoured blade faces keep a dull metallic sheen.
+   */
+  propellerBronze: { cell: 19, color: [124, 90, 58], roughness: 0.6, metallic: 0.62 },
 } satisfies Record<string, Swatch>);
 
 export type SwatchName = keyof typeof SWATCHES;

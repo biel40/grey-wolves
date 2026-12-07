@@ -417,4 +417,93 @@ describe('enemy naval FSM — interruptions, terminal lifecycle & simulation tim
     expect(stillFrozen.stateTimeS).toBe(frozen.stateTimeS);
     expect(stillFrozen.knowledge.confidence).toBe(frozen.knowledge.confidence);
   });
+
+  it('transitions ENGAGING -> REEVALUATING after an ASW attack run and returns to SEARCHING or ENGAGING', () => {
+    const cfg = DEFAULT_VESSEL_FSM_CONFIG;
+    const snap = createInitialFsmSnapshot('ENGAGING');
+    const afterStick = stepVesselFsm({
+      current: snap,
+      positionM: { x: 0, z: 0 },
+      damageState: 'intact',
+      integrity: 1,
+      disabledIntegrityThreshold: 0.35,
+      hasPatrolRoute: true,
+      patrolCompleted: false,
+      searchCompleted: false,
+      returnPointReached: false,
+      timeS: 10,
+      dtS: 1,
+      events: [{ kind: 'attackRunCompleted' }],
+      config: cfg,
+    });
+    expect(afterStick.next.state).toBe('REEVALUATING');
+    expect(afterStick.transition?.reason).toBe('attackRunCompleted');
+
+    // During reevaluation dwell, does not immediately re-engage even with fresh sonar.
+    const duringDwell = stepVesselFsm({
+      current: afterStick.next,
+      positionM: { x: 50, z: 0 },
+      damageState: 'intact',
+      integrity: 1,
+      disabledIntegrityThreshold: 0.35,
+      hasPatrolRoute: true,
+      patrolCompleted: false,
+      searchCompleted: false,
+      returnPointReached: false,
+      hasValidHostileTarget: true,
+      timeS: 12,
+      dtS: 1,
+      events: [],
+      config: cfg,
+    });
+    expect(duringDwell.next.state).toBe('REEVALUATING');
+
+    // After dwell + cooldown with confirmed target -> re-engages cleanly.
+    const reengaged = stepVesselFsm({
+      current: {
+        ...afterStick.next,
+        stateTimeS: 10,
+        cooldowns: { ...afterStick.next.cooldowns, reEncounterS: 0 },
+      },
+      positionM: { x: 300, z: 0 },
+      damageState: 'intact',
+      integrity: 1,
+      disabledIntegrityThreshold: 0.35,
+      hasPatrolRoute: true,
+      patrolCompleted: false,
+      searchCompleted: false,
+      returnPointReached: false,
+      hasValidHostileTarget: true,
+      timeS: 20,
+      dtS: 1,
+      events: [],
+      config: cfg,
+    });
+    expect(reengaged.next.state).toBe('ENGAGING');
+    expect(reengaged.transition?.reason).toBe('targetReacquired');
+
+    // Without fresh target once reevaluation duration expires -> shifts to SEARCHING.
+    const searched = stepVesselFsm({
+      current: {
+        ...afterStick.next,
+        stateTimeS: (cfg.reevaluateDurationS ?? 16) + 1,
+        cooldowns: { ...afterStick.next.cooldowns, reEncounterS: 0 },
+      },
+      positionM: { x: 300, z: 0 },
+      damageState: 'intact',
+      integrity: 1,
+      disabledIntegrityThreshold: 0.35,
+      hasPatrolRoute: true,
+      patrolCompleted: false,
+      searchCompleted: false,
+      returnPointReached: false,
+      hasValidHostileTarget: false,
+      timeS: 28,
+      dtS: 1,
+      events: [],
+      config: cfg,
+    });
+    expect(searched.next.state).toBe('SEARCHING');
+    expect(searched.transition?.reason).toBe('reevaluationExpired');
+  });
 });

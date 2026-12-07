@@ -35,6 +35,7 @@ import { Environment } from './environment.ts';
 import { ImplosionEffects } from './implosionFx.ts';
 import { getLightingConfig } from './lighting.ts';
 import { ArtilleryEffects } from './naval/artilleryFx.ts';
+import { DepthChargeRenderer } from './naval/depthChargeRenderer.ts';
 import { NavalEffects, type NavalAmbience, type NavalSoundSink } from './naval/navalEffects.ts';
 import { NavalSandbox } from './naval/navalSandbox.ts';
 import type { SinkingPhase } from './naval/sinkingController.ts';
@@ -148,6 +149,7 @@ export class GameRenderer implements Disposable {
   #cameraDepthM = 0;
   readonly #naval: NavalEffects;
   readonly #artillery: ArtilleryEffects;
+  readonly #depthCharges: DepthChargeRenderer;
   readonly #fleet: NavalFleetRenderer;
   readonly #torpedoes: TorpedoRenderer;
   readonly #tubes: TorpedoTubeController;
@@ -177,6 +179,10 @@ export class GameRenderer implements Disposable {
   #lastDoorState: TorpedoDoorState | null = null;
   #lastDepthChargeEventId = 0;
   #primedDepthCharges = false;
+  /** Decaying impact/concussion shock level in [0, 1] exposed for HUD instrument tremor. */
+  #impactShockLevel = 0;
+  /** Temporary underwater turbidity/visibility kick in [0, 1] after a nearby underwater blast. */
+  #uwBlastTurbidity = 0;
   #sandbox: NavalSandbox | null = null;
   #quality: GraphicsQuality;
   #lighting: LightingPreset;
@@ -233,6 +239,7 @@ export class GameRenderer implements Disposable {
     this.#implosionFx = new ImplosionEffects(scene, profile, lighting);
     this.#naval = new NavalEffects(scene, this.#ocean, profile, lighting);
     this.#artillery = new ArtilleryEffects(scene, this.#naval, profile, lighting);
+    this.#depthCharges = new DepthChargeRenderer(scene, profile, lighting, DEFAULT_WAVE_COMPONENTS);
     this.#fleet = new NavalFleetRenderer(
       scene,
       profile,
@@ -342,6 +349,16 @@ export class GameRenderer implements Disposable {
   /** Live naval explosions (diagnostics and tests). */
   get navalExplosions(): number {
     return this.#naval.activeExplosions;
+  }
+
+  /** Active 3D rendered depth-charge drums (diagnostics & tests). */
+  get activeDepthChargeMeshes(): number {
+    return this.#depthCharges.activeCount;
+  }
+
+  /** Current decaying hull/concussion shock level in [0, 1] for HUD instrument vibration. */
+  get impactShockLevel(): number {
+    return this.#impactShockLevel;
   }
 
   /** Current audiovisual impact telemetry (dev impact test panel & tests). */
@@ -752,6 +769,15 @@ export class GameRenderer implements Disposable {
       ev.localZ ?? 0,
       false,
     );
+    this.#impactShockLevel = Math.min(1, Math.max(this.#impactShockLevel, impulse * 0.95));
+  };
+
+  readonly #onSubmarineNearMiss = (ev: ArtilleryEvent, intensity: number): void => {
+    const dx = ev.positionM.x - this.#pose.x;
+    const dz = ev.positionM.z - this.#pose.z;
+    const impulse = IMPACT_PROFILES['near-miss-water'].hullImpulse * (0.45 + 0.65 * intensity);
+    this.#submarine.applyImpactImpulse(impulse, dx * 0.25, -0.5, dz * 0.25, false);
+    this.#impactShockLevel = Math.min(1, Math.max(this.#impactShockLevel, impulse * 0.8));
   };
 
   /** Debug vectors (velocity, thrust, wave sampling points); developer tool only. */
@@ -784,6 +810,7 @@ export class GameRenderer implements Disposable {
     this.#implosionFx.setQuality(profile);
     this.#naval.setQuality(profile);
     this.#artillery.setQuality(profile);
+    this.#depthCharges.setQuality(profile);
     this.#fleet.setQuality(profile);
     this.#torpedoes.setQuality(profile);
   }
@@ -805,6 +832,7 @@ export class GameRenderer implements Disposable {
     this.#implosionFx.applyLighting(lighting);
     this.#naval.applyLighting(lighting);
     this.#artillery.applyLighting(lighting);
+    this.#depthCharges.applyLighting(lighting);
     this.#fleet.applyLighting(lighting);
     this.#torpedoes.applyLighting(lighting);
   }
@@ -915,10 +943,16 @@ export class GameRenderer implements Disposable {
       opticsCfg,
       this.#depthLight,
     );
-    const extraFog = Math.min(
-      DEFAULT_DIVE_VISUAL_CONFIG.maxExtraUnderwaterFog,
-      Math.max(0, cameraDepthM) * DEFAULT_DIVE_VISUAL_CONFIG.underwaterFogPerM,
-    );
+    if (this.#uwBlastTurbidity > 0 && simDt > 0) {
+      this.#uwBlastTurbidity *= Math.exp(-simDt * 0.42);
+      if (this.#uwBlastTurbidity < 0.005) this.#uwBlastTurbidity = 0;
+    }
+    const extraFog =
+      Math.min(
+        DEFAULT_DIVE_VISUAL_CONFIG.maxExtraUnderwaterFog,
+        Math.max(0, cameraDepthM) * DEFAULT_DIVE_VISUAL_CONFIG.underwaterFogPerM,
+      ) +
+      this.#uwBlastTurbidity * 0.022;
     this.#environment.setAtmosphere(
       blend.water,
       depthLight.scalar,
@@ -982,6 +1016,7 @@ export class GameRenderer implements Disposable {
       alpha,
       this.#onShipShellHit,
       this.#onSubmarineShellHit,
+      this.#onSubmarineNearMiss,
     );
     const deckKick = this.#artillery.consumeDeckGunKick();
     if (deckKick > 0 && !current.paused) {
@@ -1036,7 +1071,16 @@ export class GameRenderer implements Disposable {
       this.#tubeAudioEventCount = idx + 1;
     });
 
-    // Depth-charge underwater detonations reuse the existing NavalEffects explosion & shock pipeline.
+    this.#depthCharges.update(
+      previous.depthCharges,
+      current.depthCharges,
+      alpha,
+      timeS,
+      simDt,
+      depthLight.scalar,
+    );
+
+    // Depth-charge water entries and underwater detonations drive splashes, blast VFX, turbidity and hull shock.
     const dcEvents = current.depthChargeEvents;
     if (dcEvents && dcEvents.length > 0) {
       if (!this.#primedDepthCharges) {
@@ -1048,7 +1092,13 @@ export class GameRenderer implements Disposable {
           const ev = dcEvents[i];
           if (!ev || ev.id <= this.#lastDepthChargeEventId) continue;
           this.#lastDepthChargeEventId = ev.id;
-          if (ev.kind === 'detonation') {
+          if (ev.kind === 'waterEntry') {
+            this.#naval.spawnSplash(
+              ev.positionM.x,
+              ev.positionM.z,
+              ev.launchMode === 'sternRail' ? 0.55 : 0.78,
+            );
+          } else if (ev.kind === 'detonation') {
             this.#naval.spawnUnderwaterExplosion({
               x: ev.positionM.x,
               depthM: ev.depthM,
@@ -1056,18 +1106,25 @@ export class GameRenderer implements Disposable {
               scale: 0.95,
               seed: ev.chargeId * 131 + 17,
             });
+            const camDx = ev.positionM.x - camPos.x;
+            const camDz = ev.positionM.z - camPos.z;
+            const camDy = -ev.depthM - camPos.y;
+            const camDist = Math.hypot(camDx, camDz, camDy);
+            if (camDist < 120 && blend.water > 0.15) {
+              const turbAdd = Math.pow(1 - camDist / 120, 1.35) * blend.water;
+              this.#uwBlastTurbidity = Math.min(1, Math.max(this.#uwBlastTurbidity, turbAdd));
+            }
             const dx = ev.positionM.x - pose.x;
             const dz = ev.positionM.z - pose.z;
             const dy = ev.depthM - pose.depthM;
             const dist3D = Math.hypot(dx, dz, dy);
             if (dist3D < 95) {
               const atten = Math.pow(1 - dist3D / 95, 1.4);
-              this.#submarine.applyImpactImpulse(
-                IMPACT_PROFILES['underwater-explosion'].hullImpulse * atten,
-                dx * 0.15,
-                -dy * 0.25,
-                dz * 0.15,
-                true,
+              const dcImpulse = IMPACT_PROFILES['underwater-explosion'].hullImpulse * atten;
+              this.#submarine.applyImpactImpulse(dcImpulse, dx * 0.15, -dy * 0.25, dz * 0.15, true);
+              this.#impactShockLevel = Math.min(
+                1,
+                Math.max(this.#impactShockLevel, dcImpulse * 1.05),
               );
             }
           }
@@ -1075,6 +1132,11 @@ export class GameRenderer implements Disposable {
       }
     } else if (!this.#primedDepthCharges) {
       this.#primedDepthCharges = true;
+    }
+
+    if (this.#impactShockLevel > 0 && simDt > 0) {
+      this.#impactShockLevel *= Math.exp(-simDt * 2.4);
+      if (this.#impactShockLevel < 0.005) this.#impactShockLevel = 0;
     }
 
     // Explosions, splashes, smoke, fire, bubbles and foam for everything updated above.
@@ -1168,6 +1230,7 @@ export class GameRenderer implements Disposable {
     this.#navigationGizmos.dispose();
     this.#torpedoes.dispose();
     this.#fleet.dispose();
+    this.#depthCharges.dispose();
     this.#artillery.dispose();
     this.#naval.dispose();
     this.#seabed.dispose();

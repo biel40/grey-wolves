@@ -271,6 +271,8 @@ export const PICTOGRAMS: Readonly<Record<string, string>> = {
   playCircle: '<circle cx="12" cy="12" r="8.5"/><path d="M10 8.5l6 3.5-6 3.5z"/>',
   trimSub:
     '<path d="M3 13.5h14.5c2 0 3.5-.7 3.5-1.5s-1.5-1.5-3.5-1.5H13l-1-3H9.5l-.8 3H4.5L3 11.5z"/>',
+  comms:
+    '<rect x="3.5" y="7" width="17" height="12" rx="1.5"/><path d="M8 7V4.5M12 7V3.5M16 7V5"/><circle cx="8.5" cy="13" r="2.2"/><path d="M13 11h4.5M13 13.5h4.5M13 16h3"/>',
 };
 
 export function pictogram(name: string): SVGSVGElement {

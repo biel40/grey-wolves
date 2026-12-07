@@ -79,7 +79,7 @@ export const EMPTY_WORLD_STIMULI: WorldStimuliState = Object.freeze({
 
 export interface DepthChargeStimulusEvent {
   readonly id: number;
-  readonly kind: 'drop' | 'detonation';
+  readonly kind: 'drop' | 'waterEntry' | 'detonation';
   readonly shipId: string;
   readonly positionM: Vec2;
   readonly depthM: number;

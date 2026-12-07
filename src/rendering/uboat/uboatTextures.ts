@@ -85,6 +85,15 @@ const W_RUST_DARK: Weathering = { color: RUST_DARK, rough: 0.92, metal: 0, mask:
 const W_RUST_LIGHT: Weathering = { color: RUST_LIGHT, rough: 0.84, metal: 0, mask: 0.85 };
 /** Dried sea-salt crust: chalky, rough, porous. */
 const W_SALT: Weathering = { color: SALT, rough: 0.9, metal: 0, mask: 0.8 };
+/** Blue-green copper carbonate bloom on long-immersed bronze: matte, dielectric. */
+const W_VERDIGRIS: Weathering = { color: srgb([82, 112, 94]), rough: 0.86, metal: 0.08, mask: 1 };
+/** Dark brown-black cuprous oxide tarnish on bronze. */
+const W_BRONZE_TARNISH: Weathering = {
+  color: srgb([58, 42, 30]),
+  rough: 0.78,
+  metal: 0.3,
+  mask: 1,
+};
 /** Zinc-lead primer under a chipped top coat. */
 const W_PRIMER: Weathering = { color: PRIMER, rough: 0.62, metal: 0, mask: 0.45 };
 /** Bare steel worn bright at a chip core or a scuffed edge. */
@@ -1253,6 +1262,18 @@ function buildPalette(size: number): TextureSet {
         c.mix(i, [0.22, 0.24, 0.18], Math.max(0, nMid - 0.62) * 0.45);
         c.rough[i] = Math.min(0.82, s.roughness + (nMid - 0.5) * 0.16);
         h = (brush - 0.5) * 0.32;
+      } else if (s.name === 'propellerBronze') {
+        // Aged screw bronze: tarnish clouds, verdigris blooms, salt specks and pitting. Sampled
+        // finer than the cell so the propeller UV spread shows several patches per blade.
+        const cloud = sample(mid, NOISE_N, px * 2.4, py * 2.4);
+        const bloom = sample(fine, NOISE_N, px * 0.9 + 97, py * 0.9 + 41);
+        const streak = sample(fine, NOISE_N, px * 0.4, py * 2.6);
+        c.weather(i, W_BRONZE_TARNISH, 0.2 + Math.max(0, cloud - 0.4) * 2.2);
+        c.weather(i, W_VERDIGRIS, Math.max(0, bloom - 0.52) * 2.8);
+        c.scale(i, 0.86 + streak * 0.2);
+        if (n > 0.86) c.weather(i, W_SALT, (n - 0.86) * 4);
+        c.ao[i] = 0.82 + cloud * 0.18;
+        h = (streak - 0.5) * 0.3 - Math.max(0, n - 0.8) * 1.2;
       } else if (s.name === 'gunSteel' || s.name === 'bareSteel' || s.name === 'periscopeSteel') {
         const brush = sample(fine, NOISE_N, px * 0.3, py * 1.9);
         h = (brush - 0.5) * 0.28;

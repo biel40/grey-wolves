@@ -184,4 +184,50 @@ describe('ArtilleryProjectileSystem ballistics and continuous collisions', () =>
     expect(r60).toEqual(r30);
     expect(r120).toEqual(r30);
   });
+
+  it('computes outward world-space surface normals and distinguishes submarine hull vs external fittings', () => {
+    const sub = {
+      ...SUB,
+      positionM: { x: 0, z: 0 },
+      headingDeg: 0,
+      depthM: DEFAULT_SUBMARINE_CONFIG.dive.surfacedDraughtM,
+    };
+    // Shell approaching submarine starboard hull side (+X -> -X) at y = 0.8 m, z = 0 m
+    const hullShell = createBallisticShell({
+      id: 101,
+      ownerId: 'dd-1',
+      mountId: 'A',
+      caliberMm: 120,
+      positionM: { x: 25, y: 0.9, z: 0 },
+      direction: { x: -1, y: 0, z: 0 },
+      muzzleVelocityMps: 250,
+      dragCoeffPerM: 0,
+      shellPower: 1,
+      firedAtS: 0,
+    });
+    const hullRes = stepBallisticProjectiles([hullShell], [], sub, 0, 0.2);
+    expect(hullRes.impacts).toHaveLength(1);
+    const hullImp = hullRes.impacts[0]!;
+    expect(hullImp.kind).toBe('submarine');
+    expect(hullImp.subPart).toBe('hull');
+    expect(hullImp.normalX).toBeGreaterThan(0.9);
+    expect(Math.abs(hullImp.normalY ?? 1)).toBeLessThan(0.1);
+
+    // Shell approaching forward external deck-gun fittings (+X -> -X at y = 2.6 m, z = 11 m)
+    const extShell = createBallisticShell({
+      id: 102,
+      ownerId: 'dd-1',
+      mountId: 'A',
+      caliberMm: 120,
+      positionM: { x: 20, y: 2.6, z: 11 },
+      direction: { x: -1, y: 0, z: 0 },
+      muzzleVelocityMps: 250,
+      dragCoeffPerM: 0,
+      shellPower: 1,
+      firedAtS: 0,
+    });
+    const extRes = stepBallisticProjectiles([extShell], [], sub, 0, 0.2);
+    expect(extRes.impacts).toHaveLength(1);
+    expect(extRes.impacts[0]!.subPart).toBe('external');
+  });
 });
