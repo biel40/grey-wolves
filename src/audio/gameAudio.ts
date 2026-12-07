@@ -23,6 +23,7 @@ import {
   SUBMARINE_TRANSIENTS,
   TORPEDO_AUDIO_CONFIG,
   TORPEDO_AUDIO_CUES,
+  TORPEDO_FEEDBACK_AUDIO,
   TORPEDO_PERSPECTIVE_MIX,
   navalAbsorptionHz,
   navalArrivalDelayS,
@@ -37,6 +38,7 @@ import {
   type SubmarineLoop,
   type SubmarineTransient,
   type TorpedoAudioCue,
+  type TorpedoFeedbackCue,
 } from './audioConfig.ts';
 import type { StructuralStressLevel } from '../simulation/pressure.ts';
 import { ImpactAudioController, type ImpactAudioCategoryStatus } from './impactAudioController.ts';
@@ -154,6 +156,7 @@ export class GameAudio implements Disposable {
   readonly #tubeMoveVoices = new Map<number, Voice>();
   readonly #submarineTubeVoices = new Map<number, Set<Voice>>();
   readonly #tubeLastCueTime = new Map<string, number>();
+  readonly #torpedoFeedbackLastTime = new Map<TorpedoFeedbackCue, number>();
   readonly #propulsionEmitters = new Map<number, TrackedPropulsion>();
   readonly #seenPropulsionIds = new Set<number>();
   readonly #voices = new Set<Voice>();
@@ -206,6 +209,8 @@ export class GameAudio implements Disposable {
   #lastSeabedImpactTimeS = -10;
   #lastDepthChargeAudioEventId = 0;
   #primedDepthChargeAudio = false;
+  #lastTorpedoAudioEventId = 0;
+  #primedTorpedoAudio = false;
   #lastLeakRatePerS = 0;
   #lastElectricalHealth = 1;
   #lastCriticalAlarmTimeS = -20;
@@ -293,6 +298,9 @@ export class GameAudio implements Disposable {
     this.#lastSeabedImpactTimeS = -10;
     this.#lastDepthChargeAudioEventId = 0;
     this.#primedDepthChargeAudio = false;
+    this.#lastTorpedoAudioEventId = 0;
+    this.#primedTorpedoAudio = false;
+    this.#torpedoFeedbackLastTime.clear();
     this.#lastLeakRatePerS = sub.damage?.leakRatePerS ?? 0;
     this.#lastElectricalHealth = sub.damage?.subsystems?.electricalSystems.health ?? 1;
     this.#lastCriticalAlarmTimeS = -20;
@@ -333,6 +341,7 @@ export class GameAudio implements Disposable {
         pressure?.structuralStress ?? 0,
       );
       this.#updateCombatDamageAudio(snapshot);
+      this.#updateTorpedoFeedbackAudio(snapshot);
       this.#syncSubmarineMix();
 
       const seabed = snapshot.submarine.seabedContact;
@@ -701,6 +710,96 @@ export class GameAudio implements Disposable {
     if (bound) {
       for (const voice of bound) {
         if (voice !== moveVoice && voice.panner) setPannerPosition(voice.panner, x, y, z);
+      }
+    }
+  }
+
+  /**
+   * Plays a differentiated hull-conducted mechanical/hydrostatic feedback cue for torpedo
+   * reload and launch-block events, reusing existing recorded audio buffers (no synthesis).
+   * Returns true if at least one voice started.
+   */
+  playTorpedoFeedback(kind: TorpedoFeedbackCue): boolean {
+    const context = this.#context;
+    const target = this.#hullFilter ?? this.#sfxBus;
+    if (!this.#playing || !context || !target) return false;
+    const spec = TORPEDO_FEEDBACK_AUDIO[kind];
+    const now = context.currentTime;
+    const lastAt = this.#torpedoFeedbackLastTime.get(kind);
+    if (lastAt !== undefined && now - lastAt < spec.cooldownS) return false;
+
+    let started = false;
+    for (let i = 0; i < spec.layers.length; i++) {
+      const layer = spec.layers[i]!;
+      const buffer =
+        layer.bank === 'submarine'
+          ? this.#submarineBuffers.get(layer.cue as SubmarineCue)
+          : this.#torpedoBuffers.get(layer.cue as TorpedoAudioCue);
+      if (!buffer) continue;
+      const source = context.createBufferSource();
+      const gain = context.createGain();
+      source.buffer = buffer;
+      if (source.playbackRate) {
+        source.playbackRate.value = layer.playbackRate * (1 + (this.#nextVariation() - 0.5) * 0.03);
+      }
+      gain.gain.value = layer.level;
+      source.connect(gain);
+      gain.connect(target);
+      const voice: Voice = {
+        source,
+        gain,
+        naval: false,
+        onEnded: () => this.#releaseVoice(voice),
+      };
+      source.addEventListener('ended', voice.onEnded, { once: true });
+      this.#voices.add(voice);
+      source.start(now + (layer.delayS ?? 0));
+      started = true;
+    }
+    if (started) this.#torpedoFeedbackLastTime.set(kind, now);
+    return started;
+  }
+
+  #updateTorpedoFeedbackAudio(snapshot: SimulationSnapshot): void {
+    const events = snapshot.torpedoEvents;
+    if (!this.#primedTorpedoAudio) {
+      this.#primedTorpedoAudio = true;
+      if (events && events.length > 0) {
+        const last = events[events.length - 1];
+        if (last) this.#lastTorpedoAudioEventId = last.id;
+      }
+      return;
+    }
+    if (!events || events.length === 0) return;
+    for (let i = 0; i < events.length; i++) {
+      const ev = events[i];
+      if (!ev || ev.id <= this.#lastTorpedoAudioEventId) continue;
+      this.#lastTorpedoAudioEventId = ev.id;
+      switch (ev.kind) {
+        case 'reloadStarted':
+          this.playTorpedoFeedback('reloadStart');
+          break;
+        case 'reloadCompleted':
+          this.playTorpedoFeedback('reloadComplete');
+          break;
+        case 'noTubeReady':
+          this.playTorpedoFeedback('noTubeReady');
+          break;
+        case 'ammoDepleted':
+          this.playTorpedoFeedback('ammoDepleted');
+          break;
+        case 'depthBlocked':
+          this.playTorpedoFeedback('depthBlocked');
+          break;
+        case 'doorsNotOpen':
+          this.playTorpedoFeedback('doorsNotOpen');
+          break;
+        case 'tubesDisabled':
+          this.playTorpedoFeedback('tubesDisabled');
+          break;
+        case 'launched':
+          // Spatial launch sequence is handled by TorpedoTubeController -> playTorpedoTubeCue.
+          break;
       }
     }
   }

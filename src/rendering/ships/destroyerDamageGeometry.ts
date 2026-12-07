@@ -2,7 +2,7 @@ import { clamp } from '../../simulation/math.ts';
 import type { HullBreachSite } from '../../simulation/structuralDamage.ts';
 import type { MeshData } from '../uboat/meshBuilder.ts';
 import { DESTROYER_SECTION_PROFILE, type DestroyerLodData } from './destroyerGeometry.ts';
-import { cutMeshOpening, type MeshOpening } from './hullFracture.ts';
+import { cutMeshOpening, mergeMeshData, type MeshOpening } from './hullFracture.ts';
 
 const DAMAGE_GEOMETRY = Object.freeze({
   deckDamageThreshold: 0.62,
@@ -83,7 +83,7 @@ export function damageDestroyerLod(
     }
     if (data) meshes.push(data === mesh.data ? mesh : { material: mesh.material, data });
   }
-  if (torn.length > 0) meshes.push({ material: 'damage' as const, data: mergeTornPlate(torn) });
+  if (torn.length > 0) meshes.push({ material: 'damage' as const, data: mergeMeshData(torn) });
   const triangles = meshes.reduce((sum, mesh) => sum + mesh.data.indices.length / 3, 0);
   return { meshes, triangles };
 }
@@ -156,25 +156,4 @@ function damageFittings(
     }
   }
   return { ...data, positions, colors, indices: Uint32Array.from(kept) };
-}
-
-/** Adds one damage-material draw per hull body, even when it contains several openings. */
-function mergeTornPlate(parts: readonly MeshData[]): MeshData {
-  const count = parts.reduce((sum, part) => sum + part.positions.length / 3, 0);
-  const positions = new Float32Array(count * 3);
-  const normals = new Float32Array(count * 3);
-  const uvs = new Float32Array(count * 2);
-  const colors = new Float32Array(count * 4);
-  const indices = new Uint32Array(parts.reduce((sum, part) => sum + part.indices.length, 0));
-  let vertex = 0;
-  let index = 0;
-  for (const part of parts) {
-    positions.set(part.positions, vertex * 3);
-    normals.set(part.normals, vertex * 3);
-    uvs.set(part.uvs, vertex * 2);
-    colors.set(part.colors, vertex * 4);
-    for (const i of part.indices) indices[index++] = i + vertex;
-    vertex += part.positions.length / 3;
-  }
-  return { positions, normals, uvs, colors, indices };
 }

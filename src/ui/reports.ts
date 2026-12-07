@@ -3,6 +3,8 @@ import type { SubmarineConfig } from '../simulation/config.ts';
 import { isSubmergedPhase } from '../simulation/diving.ts';
 import { SUBMARINE_TARGET_ID } from '../simulation/navalArtillery.ts';
 import type { StructuralStressLevel } from '../simulation/pressure.ts';
+import { shipSurvivalStateOf } from '../simulation/shipStructure.ts';
+import type { ShipSurvivalState } from '../simulation/structuralDamage.ts';
 import { isTorpedoDepthExceeded } from '../simulation/torpedoes.ts';
 import { ENGINE_ORDER_IDS } from '../simulation/propulsion.ts';
 import type { DiveState, SimulationSnapshot, SubmarineState } from '../simulation/types.ts';
@@ -73,6 +75,14 @@ const PHASE_REPORTS: Partial<Record<DiveState, readonly [MessageKey, MessageKey,
     ascending: ['source.chief', 'report.ascending', 'report'],
   };
 
+const SURVIVAL_RANK: Readonly<Record<ShipSurvivalState, number>> = Object.freeze({
+  OPERATIONAL: 0,
+  DAMAGED: 1,
+  CRITICAL: 2,
+  DOOMED: 3,
+  SUNK: 4,
+});
+
 interface Pending {
   value: number;
   sinceS: number;
@@ -91,8 +101,11 @@ export class ReportGenerator {
   #lastStressLevel: StructuralStressLevel = 'none';
   #wasGrounded = false;
   readonly #seenImpacts = new Set<number>();
+  readonly #reportedShipStage = new Map<string, { generation: number; rank: number }>();
   #lastArtilleryEventId = 0;
   #lastDepthChargeEventId = 0;
+  #lastTorpedoEventId = 0;
+  #lastTorpedoRejectS = new Map<string, number>();
   #lastEnemyFireS = Number.NEGATIVE_INFINITY;
   #lastDepthChargeReportS = Number.NEGATIVE_INFINITY;
   #lastNearMissS = Number.NEGATIVE_INFINITY;
@@ -118,11 +131,20 @@ export class ReportGenerator {
       this.#lastStressLevel = sub.pressure?.stressLevel ?? 'none';
       this.#wasGrounded = Boolean(sub.seabedContact?.grounded);
       for (const impact of snapshot.impacts) this.#seenImpacts.add(impact.id);
+      for (const ship of snapshot.ships) {
+        this.#reportedShipStage.set(ship.id, {
+          generation: ship.spawnGeneration ?? 0,
+          rank: SURVIVAL_RANK[shipSurvivalStateOf(ship)],
+        });
+      }
       for (const ev of snapshot.artilleryEvents ?? []) {
         this.#lastArtilleryEventId = Math.max(this.#lastArtilleryEventId, ev.id);
       }
       for (const ev of snapshot.depthChargeEvents ?? []) {
         this.#lastDepthChargeEventId = Math.max(this.#lastDepthChargeEventId, ev.id);
+      }
+      for (const ev of snapshot.torpedoEvents ?? []) {
+        this.#lastTorpedoEventId = Math.max(this.#lastTorpedoEventId, ev.id);
       }
       return;
     }
@@ -226,14 +248,15 @@ export class ReportGenerator {
         sub.torpedoDoorState === 'CLOSING' &&
         (p.torpedoDoorState === 'OPEN' || p.torpedoDoorState === 'OPENING') &&
         isTorpedoDepthExceeded(sub.depthM, this.#config)
-      )
+      ) {
+        this.#lastTorpedoRejectS.set('depthBlocked', t);
         sink({
           timeS: t,
           source: tr('source.torpedoRoom'),
           message: formatTorpedoDepthLimitMessage(this.#config.maxTorpedoOperationalDepth),
           category: 'alert',
         });
-      else
+      } else
         sink({
           timeS: t,
           source: tr('source.torpedoRoom'),
@@ -241,22 +264,7 @@ export class ReportGenerator {
           category: 'order',
         });
     }
-    if (sub.torpedoesRemaining < p.torpedoesRemaining) {
-      sink({
-        timeS: t,
-        source: tr('source.torpedoRoom'),
-        message: tr('report.bowFired', { remaining: sub.torpedoesRemaining }),
-        category: 'event',
-      });
-    }
-    if (sub.sternTorpedoesRemaining < p.sternTorpedoesRemaining) {
-      sink({
-        timeS: t,
-        source: tr('source.torpedoRoom'),
-        message: tr('report.sternFired', { remaining: sub.sternTorpedoesRemaining }),
-        category: 'event',
-      });
-    }
+    this.#torpedoEventReports(snapshot, p, t, sink);
     for (const impact of snapshot.impacts) {
       if (this.#seenImpacts.has(impact.id)) continue;
       this.#seenImpacts.add(impact.id);
@@ -268,16 +276,31 @@ export class ReportGenerator {
       });
     }
     for (const ship of snapshot.ships) {
-      const before = prev.ships.find((s) => s.id === ship.id);
-      if (!before || before.damageState === ship.damageState) continue;
-      if (ship.damageState === 'heavilyDamaged') {
+      const gen = ship.spawnGeneration ?? 0;
+      const survival = shipSurvivalStateOf(ship);
+      const rank = SURVIVAL_RANK[survival];
+      const tracked = this.#reportedShipStage.get(ship.id);
+      if (!tracked || tracked.generation !== gen) {
+        this.#reportedShipStage.set(ship.id, { generation: gen, rank });
+        continue;
+      }
+      if (rank <= tracked.rank) continue;
+      tracked.rank = rank;
+      if (survival === 'CRITICAL') {
+        sink({
+          timeS: t,
+          source: tr('source.bridge'),
+          message: tr('report.targetCritical'),
+          category: 'event',
+        });
+      } else if (survival === 'DOOMED') {
         sink({
           timeS: t,
           source: tr('source.soundRoom'),
           message: tr('report.breakingUp'),
           category: 'event',
         });
-      } else if (ship.damageState === 'sunk') {
+      } else if (survival === 'SUNK') {
         sink({
           timeS: t,
           source: tr('source.soundRoom'),
@@ -557,5 +580,144 @@ export class ReportGenerator {
       message = tr('report.periscopeAye', { depth: depthM });
     else message = tr('report.depthAye', { depth: Math.round(depthM) });
     return { timeS: t, source: tr('source.chief'), message, category: 'order' };
+  }
+
+  #torpedoEventReports(
+    snapshot: SimulationSnapshot,
+    prevSub: SubmarineState,
+    t: number,
+    sink: Sink,
+  ): void {
+    const sub = snapshot.submarine;
+    const events = snapshot.torpedoEvents;
+    const roman = ['', 'I', 'II', 'III', 'IV', 'V'] as const;
+    let sawBowLaunch = false;
+    let sawSternLaunch = false;
+
+    const allowReject = (key: string, cooldownS: number): boolean => {
+      const last = this.#lastTorpedoRejectS.get(key);
+      if (last !== undefined && t - last < cooldownS) return false;
+      this.#lastTorpedoRejectS.set(key, t);
+      return true;
+    };
+
+    if (events && events.length > 0) {
+      for (let i = 0; i < events.length; i++) {
+        const ev = events[i];
+        if (!ev || ev.id <= this.#lastTorpedoEventId) continue;
+        this.#lastTorpedoEventId = ev.id;
+        const tubeLabel = ev.tubeId ? (roman[ev.tubeId] ?? String(ev.tubeId)) : '';
+        switch (ev.kind) {
+          case 'launched':
+            if (ev.location === 'stern') {
+              sawSternLaunch = true;
+              sink({
+                timeS: t,
+                source: tr('source.torpedoRoom'),
+                message: tr('report.sternFired', { remaining: sub.sternTorpedoesRemaining }),
+                category: 'event',
+              });
+            } else {
+              sawBowLaunch = true;
+              sink({
+                timeS: t,
+                source: tr('source.torpedoRoom'),
+                message: tr('report.bowTubeFired', {
+                  tube: tubeLabel,
+                  remaining: sub.torpedoesRemaining,
+                }),
+                category: 'event',
+              });
+            }
+            break;
+          case 'reloadStarted':
+            sink({
+              timeS: t,
+              source: tr('source.torpedoRoom'),
+              message: tr('report.torpedoReloadStarted', {
+                tube: tubeLabel,
+                reserve: ev.reserveAmmo ?? sub.torpedoSystem?.reserveAmmo ?? 0,
+              }),
+              category: 'order',
+            });
+            break;
+          case 'reloadCompleted':
+            sink({
+              timeS: t,
+              source: tr('source.torpedoRoom'),
+              message: tr('report.torpedoReloadCompleted', { tube: tubeLabel }),
+              category: 'report',
+            });
+            break;
+          case 'noTubeReady':
+            if (allowReject('noTubeReady', 2.5)) {
+              sink({
+                timeS: t,
+                source: tr('source.torpedoRoom'),
+                message: tr('report.torpedoNoTubeReady'),
+                category: 'report',
+              });
+            }
+            break;
+          case 'ammoDepleted':
+            if (allowReject('ammoDepleted', 3.0)) {
+              sink({
+                timeS: t,
+                source: tr('source.torpedoRoom'),
+                message: tr('report.torpedoAmmoDepleted'),
+                category: 'alert',
+              });
+            }
+            break;
+          case 'depthBlocked':
+            if (allowReject('depthBlocked', 2.5)) {
+              sink({
+                timeS: t,
+                source: tr('source.torpedoRoom'),
+                message: formatTorpedoDepthLimitMessage(this.#config.maxTorpedoOperationalDepth),
+                category: 'alert',
+              });
+            }
+            break;
+          case 'doorsNotOpen':
+            if (allowReject('doorsNotOpen', 2.5)) {
+              sink({
+                timeS: t,
+                source: tr('source.torpedoRoom'),
+                message: tr('report.torpedoDoorsClosed'),
+                category: 'report',
+              });
+            }
+            break;
+          case 'tubesDisabled':
+            if (allowReject('tubesDisabled', 3.0)) {
+              sink({
+                timeS: t,
+                source: tr('source.torpedoRoom'),
+                message: tr('report.torpedoTubesDisabled'),
+                category: 'alert',
+              });
+            }
+            break;
+        }
+      }
+    }
+
+    if (!sawBowLaunch && sub.torpedoesRemaining < prevSub.torpedoesRemaining) {
+      sink({
+        timeS: t,
+        source: tr('source.torpedoRoom'),
+        message: tr('report.bowFired', { remaining: sub.torpedoesRemaining }),
+        category: 'event',
+      });
+    }
+    if (!sawSternLaunch && sub.sternTorpedoesRemaining < prevSub.sternTorpedoesRemaining) {
+      sink({
+        timeS: t,
+        source: tr('source.torpedoRoom'),
+        message: tr('report.sternFired', { remaining: sub.sternTorpedoesRemaining }),
+        category: 'event',
+      });
+    }
   }
 }

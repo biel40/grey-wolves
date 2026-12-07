@@ -9,6 +9,7 @@ import {
   NAVAL_IMPACT_AUDIO_CUES,
   NAVAL_IMPACT_PERSPECTIVE_MIX,
   TORPEDO_AUDIO_CUES,
+  TORPEDO_FEEDBACK_AUDIO,
   TORPEDO_PERSPECTIVE_MIX,
   UI_AUDIO_CUES,
 } from '../../src/audio/audioConfig.ts';
@@ -506,6 +507,51 @@ describe('GameAudio naval gunfire clip', () => {
     expect(context.filters.at(-1)!.frequency.value).toBeLessThanOrEqual(
       NAVAL_GUNFIRE_PERSPECTIVE_MIX.interior.cutoffHz,
     );
+    audio.dispose();
+  });
+
+  it('plays differentiated recorded torpedo reload and launch-block feedback with anti-spam cooldowns', async () => {
+    const { audio, context } = await start(/\.mp3$/);
+
+    // Every feedback cue references existing recorded submarine/torpedo banks (zero synthesis).
+    expect(Object.keys(TORPEDO_FEEDBACK_AUDIO)).toEqual(
+      expect.arrayContaining([
+        'reloadStart',
+        'reloadComplete',
+        'noTubeReady',
+        'ammoDepleted',
+        'depthBlocked',
+      ]),
+    );
+
+    const beforeStart = context.sources.length;
+    expect(audio.playTorpedoFeedback('reloadStart')).toBe(true);
+    expect(context.sources.length - beforeStart).toBe(1);
+    // Immediate repeat within cooldown is suppressed.
+    expect(audio.playTorpedoFeedback('reloadStart')).toBe(false);
+
+    // Reload complete and depthBlocked trigger distinct layer counts (depthBlocked layers creak + unlock).
+    const beforeDepth = context.sources.length;
+    expect(audio.playTorpedoFeedback('depthBlocked')).toBe(true);
+    expect(context.sources.length - beforeDepth).toBe(2);
+
+    // Snapshot torpedoEvents drive reloadComplete & ammoDepleted automatically without duplicates.
+    const beforeEvents = context.sources.length;
+    const withEvents: SimulationSnapshot = {
+      ...surfaced,
+      tick: 2,
+      timeS: 1,
+      torpedoEvents: [
+        { id: 10, timeS: 1, kind: 'reloadCompleted', tubeId: 1, location: 'bow' },
+        { id: 11, timeS: 1, kind: 'ammoDepleted', location: 'bow' },
+      ],
+    };
+    audio.update(withEvents);
+    expect(context.sources.length - beforeEvents).toBe(2);
+    // Re-observing the same event IDs never replays audio.
+    const afterEvents = context.sources.length;
+    audio.update(withEvents);
+    expect(context.sources.length).toBe(afterEvents);
     audio.dispose();
   });
 });

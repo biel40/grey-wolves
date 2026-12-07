@@ -1,4 +1,5 @@
 import { t } from '../i18n/index.ts';
+import type { TorpedoTubeStatus } from '../simulation/torpedoSystem.ts';
 import type { DiveState, TorpedoDoorState } from '../simulation/types.ts';
 import { mpsToKnots } from './units.ts';
 
@@ -64,6 +65,25 @@ export function formatTorpedoCount(remaining: number, total: number): string {
 
 export function formatSternTorpedoCount(remaining: number, total: number): string {
   return t('torpedo.sternCount', { remaining, total });
+}
+
+export function formatTorpedoTubeStatus(status: TorpedoTubeStatus): string {
+  switch (status) {
+    case 'READY':
+      return t('tube.ready');
+    case 'FIRING':
+      return t('tube.firing');
+    case 'RELOADING':
+      return t('tube.reloading');
+    case 'DISABLED':
+      return t('tube.disabled');
+    case 'EMPTY':
+      return t('tube.empty');
+  }
+}
+
+export function formatTorpedoReserve(reserve: number): string {
+  return `${t('hud.torpedoes.reserve')}: ${Math.max(0, Math.round(reserve))}`;
 }
 
 /** Contextual warning displayed when actual submarine depth meets or exceeds torpedo depth limit. */

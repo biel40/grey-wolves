@@ -11,6 +11,7 @@ import {
   weaponLostAt,
   type HullStructureLayout,
   type ShipStructureState,
+  type ShipSurvivalState,
   type StructuralHit,
   type StructuralMetrics,
 } from './structuralDamage.ts';
@@ -38,6 +39,25 @@ export function structureMetricsOf(
   const layout = getVesselClassConfig(ship.shipClass).structure;
   if (!layout || !ship.structure) return null;
   return deriveStructuralMetrics(layout, ship.structure, config);
+}
+
+/**
+ * Single authoritative survival state resolver for any surface vessel.
+ * Derived strictly from simulation damage & flooding state (never visual estimates).
+ */
+export function shipSurvivalStateOf(
+  ship: NavalShipState,
+  config: StructuralDamageConfig = DEFAULT_STRUCTURAL_DAMAGE_CONFIG,
+): ShipSurvivalState {
+  if (ship.damageState === 'sunk' || ship.ai?.state === 'DESTROYED') return 'SUNK';
+  if (ship.damageState === 'heavilyDamaged' || ship.ai?.state === 'SINKING') return 'DOOMED';
+  if (ship.survivalState) return ship.survivalState;
+  const metrics = structureMetricsOf(ship, config);
+  if (metrics) return metrics.survivalState;
+  if (ship.damageState === 'intact') return 'OPERATIONAL';
+  const integrity = ship.integrity ?? clamp(1 - ship.hitCount / Math.max(1, ship.maxHits), 0, 1);
+  if (integrity <= config.criticalIntegrity || ship.ai?.state === 'DISABLED') return 'CRITICAL';
+  return 'DAMAGED';
 }
 
 /**
@@ -115,11 +135,15 @@ export function projectStructure(
     }
   }
 
+  const survivalState: ShipSurvivalState =
+    damageState === 'sunk' ? 'SUNK' : damageState === 'heavilyDamaged' ? 'DOOMED' : m.survivalState;
+
   return {
     ...ship,
     structure,
     integrity,
     damageState,
+    survivalState,
     founderS,
     founderingS,
     damageListDeg,
@@ -169,7 +193,8 @@ export function stepStructuralShip(
     (ship.damageState === 'heavilyDamaged' || ship.damageState === 'sunk') &&
     current.lossCause === 'none'
   ) {
-    const rate = 1.3 / Math.max(5, ship.founderS);
+    const reserveFraction = layout.reserveBuoyancy / Math.max(0.1, layout.floodCapacityScale);
+    const rate = reserveFraction / Math.max(5, ship.founderS * 0.72);
     current = scuttleStructure(current, rate);
   }
   const downflooding = deckFloodRates(ship, layout, current, timeS, config);

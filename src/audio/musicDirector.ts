@@ -1,4 +1,5 @@
 import type { DiveState, NavalShipState, SimulationSnapshot } from '../simulation/types.ts';
+import type { VesselAiState } from '../simulation/vesselAi.ts';
 import { MUSIC_DIRECTOR, MUSIC_MOODS, type MusicMood } from './audioConfig.ts';
 
 type Stinger = keyof typeof MUSIC_DIRECTOR.holdS;
@@ -11,6 +12,12 @@ const PRIORITY = (Object.keys(MUSIC_MOODS) as MusicMood[]).filter(
 
 const SURFACE_PHASES: ReadonlySet<DiveState> = new Set(['surfaced', 'surfacing']);
 const DEG = Math.PI / 180;
+/** AI states in which a destroyer is fighting or still hunting the boat. */
+const COMBAT_STATES: ReadonlySet<VesselAiState> = new Set([
+  'ENGAGING',
+  'REEVALUATING',
+  'SEARCHING',
+]);
 
 function isLive(ship: NavalShipState): boolean {
   return ship.damageState === 'intact' || ship.damageState === 'damaged';
@@ -18,8 +25,8 @@ function isLive(ship: NavalShipState): boolean {
 
 /**
  * Picks the patrol music mood from the simulation, with no audio or DOM. One-off events (a dive,
- * a contact, a kill) latch a stinger for a while; sustained situations (a torpedo running, open
- * tube doors, a chase, an overstressed hull) keep their music until they have been over for a
+ * a contact, a kill) latch a stinger for a while; sustained situations (a destroyer fighting, a
+ * torpedo running, open tube doors, a chase, an overstressed hull) keep their music until they have been over for a
  * release time, so the score does not flip-flop. Time is real (unpaused) seconds passed in by
  * the caller, not simulated time, so time compression does not rush the music.
  */
@@ -29,6 +36,7 @@ export class MusicDirector {
   #stinger: { mood: Stinger; untilS: number } | null = null;
   readonly #lastActiveS: Record<Sustained, number> = {
     hullDanger: -Infinity,
+    destroyerCombat: -Infinity,
     attack: -Infinity,
     tension: -Infinity,
     chase: -Infinity,
@@ -84,6 +92,9 @@ export class MusicDirector {
     const subVz = Math.cos(sub.headingDeg * DEG) * sub.speedMps;
     for (const ship of snapshot.ships) {
       if (!isLive(ship)) continue;
+      if (ship.shipClass === 'gClassDestroyer' && ship.ai && COMBAT_STATES.has(ship.ai.state)) {
+        this.#lastActiveS.destroyerCombat = now;
+      }
       const dx = ship.positionM.x - sub.positionM.x;
       const dz = ship.positionM.z - sub.positionM.z;
       const distance = Math.hypot(dx, dz);

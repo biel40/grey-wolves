@@ -254,8 +254,8 @@ describe('Modular convoy & escort system (naval groups)', () => {
     for (let i = 0; i < 40 * 5; i++) sim.step(0.2);
     const baselineSpeed = sim.snapshot.groups![0]!.speedMps;
 
-    // Non-fatal torpedo hit on lead merchant (maxHits = 2 -> hitCount = 1, 'damaged').
-    sim.step(0.2, [{ type: 'debugDamageVessel', shipId: 'merchant-1', localX: 6, localZ: 5 }]);
+    // Non-fatal torpedo hit on lead merchant's forward cargo hold (damaged, still mobile).
+    sim.step(0.2, [{ type: 'debugDamageVessel', shipId: 'merchant-1', localX: 6, localZ: 25 }]);
 
     const damagedMerchant = sim.snapshot.ships.find((s) => s.id === 'merchant-1')!;
     expect(damagedMerchant.damageState).toBe('damaged');
@@ -332,6 +332,7 @@ describe('Modular convoy & escort system (naval groups)', () => {
     const sim = new Simulation(farQuietSubmarine(), DEFAULT_SUBMARINE_CONFIG, ships, {
       groups: [group],
       perception: { enabled: false },
+      bathymetry: { preset: 'shallow', worldSeed: 1, overrideDepthM: 55, reliefScale: 0 },
       wreckRetentionS: 10,
     });
 
@@ -342,16 +343,24 @@ describe('Modular convoy & escort system (naval groups)', () => {
     ]);
     expect(sim.snapshot.ships.find((s) => s.id === 'm-1')?.damageState).toBe('heavilyDamaged');
 
-    // Step 7 seconds: m-1 founders to 'sunk' and leaves active group membership immediately.
-    for (let i = 0; i < 35; i++) sim.step(0.2);
+    // Step until m-1 physically submerges ('sunk') and leaves active group membership immediately.
+    for (
+      let i = 0;
+      i < 400 && sim.snapshot.ships.find((s) => s.id === 'm-1')?.damageState !== 'sunk';
+      i++
+    ) {
+      sim.step(0.2);
+    }
     const sunkM1 = sim.snapshot.ships.find((s) => s.id === 'm-1');
     expect(sunkM1?.damageState).toBe('sunk');
     expect(sunkM1?.groupId).toBeUndefined();
     expect(sim.snapshot.groups![0]?.members.map((m) => m.shipId)).toEqual(['dd-1']);
     expect(sim.snapshot.groups![0]?.events.some((e) => e.kind === 'memberLost')).toBe(true);
 
-    // Step 11 more seconds (past wreckRetentionS = 10s): m-1 is removed from ships into wrecks.
-    for (let i = 0; i < 55; i++) sim.step(0.2);
+    // Step until m-1 settles on the seabed and passes wreckRetentionS = 10s, retiring into wrecks.
+    for (let i = 0; i < 600 && sim.snapshot.ships.some((s) => s.id === 'm-1'); i++) {
+      sim.step(0.2);
+    }
     expect(sim.snapshot.ships.find((s) => s.id === 'm-1')).toBeUndefined();
     expect(sim.snapshot.wrecks).toHaveLength(1);
     expect(sim.snapshot.wrecks![0]?.id).toBe('m-1');

@@ -1927,6 +1927,11 @@ export class NavalEffects implements Disposable {
           e.foamZ + Math.cos(e.headingRad) * along + (Math.random() - 0.5) * hull.beamM,
         );
         size *= 1.5 + Math.random() * 2;
+      } else if (this.#pickSubmergedPoint(e, out)) {
+        // Air venting from a flooded breach.
+        out.x += (Math.random() - 0.5) * 1.6;
+        out.y += (Math.random() - 0.5) * 1.2;
+        out.z += (Math.random() - 0.5) * 1.6;
       } else {
         // Air escaping through hull openings below the waterline.
         Vector3.TransformCoordinatesFromFloatsToRef(
@@ -1993,6 +1998,22 @@ export class NavalEffects implements Disposable {
       );
     }
   };
+
+  /**
+   * Most bubbles leave through a submerged damage point (a flooded breach). Writes one into
+   * `out` with a fixed probability; false leaves the caller's hull-wide fallback.
+   */
+  #pickSubmergedPoint(e: ShipEffectsEmitter, out: Vector3): boolean {
+    if (e.pointCount <= 0 || e.aboveCount >= e.pointCount || Math.random() > 0.65) return false;
+    const k = Math.floor(Math.random() * e.pointCount);
+    if (e.above[k] === 1) return false;
+    out.set(
+      e.worldPoints[k * 3] ?? 0,
+      e.worldPoints[k * 3 + 1] ?? 0,
+      e.worldPoints[k * 3 + 2] ?? 0,
+    );
+    return true;
+  }
 
   /** Writes a random above-water damage point of `e` into `out`; false if none. */
   #pickAbovePoint(e: ShipEffectsEmitter, out: Vector3): boolean {

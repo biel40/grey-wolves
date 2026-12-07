@@ -31,6 +31,13 @@ export interface NavalPreviewSettings {
   readonly variant: SinkingVariant | undefined;
 }
 
+/**
+ * Dev sandbox torpedo hit depths (m below the surface; negative = above it). The high hit
+ * puts most of the hull opening above the waterline so the interior is visible from the surface.
+ */
+const DEV_HIT_DEPTH_M = 3.2;
+const DEV_HIGH_HIT_DEPTH_M = -2.5;
+
 interface ViewRecord {
   readonly view: NavalEntityView;
   readonly shipClass: ShipClass;
@@ -77,7 +84,8 @@ export class NavalFleetRenderer {
   #quality: QualityProfile;
   #lighting: LightingConfig;
   #preview: NavalPreviewSettings | null = null;
-  #lastDevExplosion: (ExplosionOptions & { localX: number; localZ: number }) | null = null;
+  #lastDevExplosion:
+    (ExplosionOptions & { localX: number; localZ: number; impactDepthM: number }) | null = null;
   #devSeed = 0;
   #disposed = false;
   #debugMarkers = false;
@@ -263,6 +271,8 @@ export class NavalFleetRenderer {
         interp.hitCount = ship.hitCount;
         interp.maxHits = ship.maxHits;
         interp.damageState = ship.damageState;
+        if (ship.survivalState) interp.survivalState = ship.survivalState;
+        else delete interp.survivalState;
         interp.damageListDeg = ship.damageListDeg;
         interp.damageSinkM = ship.damageSinkM;
         interp.founderS = ship.founderS;
@@ -327,8 +337,11 @@ export class NavalFleetRenderer {
     view.resetPresentation();
   }
 
-  /** Cosmetic explosion at a seeded point along the test vessel's side. */
-  previewExplosion(): void {
+  /**
+   * Cosmetic explosion at a seeded point along the test vessel's side. `aboveWaterline`
+   * raises the hull opening so the exposed interior is visible from the surface.
+   */
+  previewExplosion(aboveWaterline = false): void {
     const view = this.testVessel;
     if (!view) return;
     const seed = hashSeed(view.id, 1000 + ++this.#devSeed);
@@ -342,9 +355,10 @@ export class NavalFleetRenderer {
     // Model-space point on the waterline at the hull side -> world (no allocation needed).
     const x = localX * (m[0] ?? 0) + localZ * (m[8] ?? 0) + (m[12] ?? 0);
     const z = localX * (m[2] ?? 0) + localZ * (m[10] ?? 0) + (m[14] ?? 0);
-    const options = this.#explosionAt(view, x, z, localX, 3.2, seed);
-    this.#lastDevExplosion = { ...options, localX, localZ };
-    view.registerImpact(localX, localZ, 3.2);
+    const options = this.#explosionAt(view, x, z, localX, DEV_HIT_DEPTH_M, seed);
+    const impactDepthM = aboveWaterline ? DEV_HIGH_HIT_DEPTH_M : DEV_HIT_DEPTH_M;
+    this.#lastDevExplosion = { ...options, localX, localZ, impactDepthM };
+    view.registerImpact(localX, localZ, impactDepthM);
     this.#naval.spawnExplosion(options);
   }
 
@@ -356,7 +370,7 @@ export class NavalFleetRenderer {
       this.previewExplosion();
       return;
     }
-    view.registerImpact(last.localX, last.localZ, last.depthM);
+    view.registerImpact(last.localX, last.localZ, last.impactDepthM);
     this.#naval.spawnExplosion(last);
   }
 
@@ -373,9 +387,11 @@ export class NavalFleetRenderer {
       const localX = hull.beamM * 0.5;
       const x = localX * (m[0] ?? 0) + localZ * (m[8] ?? 0) + (m[12] ?? 0);
       const z = localX * (m[2] ?? 0) + localZ * (m[10] ?? 0) + (m[14] ?? 0);
-      const options = this.#explosionAt(view, x, z, localX, 3.2, seed);
-      if (i === 1) this.#lastDevExplosion = { ...options, localX, localZ };
-      view.registerImpact(localX, localZ, 3.2);
+      const options = this.#explosionAt(view, x, z, localX, DEV_HIT_DEPTH_M, seed);
+      if (i === 1) {
+        this.#lastDevExplosion = { ...options, localX, localZ, impactDepthM: DEV_HIT_DEPTH_M };
+      }
+      view.registerImpact(localX, localZ, DEV_HIT_DEPTH_M);
       this.#naval.spawnExplosion(options);
     }
   }

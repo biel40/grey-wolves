@@ -60,11 +60,19 @@ import {
 } from './submarineDamage.ts';
 import { withWeaponBlockReasons } from './targetingSystem.ts';
 import {
-  canLaunchSternTorpedo,
-  canLaunchTorpedo,
   createLaunchedTorpedo,
+  evaluateTorpedoLaunch,
+  isTorpedoDepthExceeded,
   stepTorpedoes,
 } from './torpedoes.ts';
+import {
+  EMPTY_TORPEDO_EVENTS,
+  mergeTorpedoEvents,
+  sanitizeTorpedoArmamentState,
+  stepTorpedoArmament,
+  totalRemainingBowTorpedoes,
+  type TorpedoEvent,
+} from './torpedoSystem.ts';
 import type {
   Command,
   ImpactEvent,
@@ -138,6 +146,7 @@ export class Simulation {
   #nextArtilleryEventId = 1;
   #nextDepthChargeId = 1;
   #nextDepthChargeEventId = 1;
+  #nextTorpedoEventId = 1;
   readonly #pendingShipIntel = new Map<string, VesselIntelEvent[]>();
 
   constructor(
@@ -188,6 +197,7 @@ export class Simulation {
       depthChargeRacks: syncDepthChargeRacks([], ships),
       depthCharges: [],
       depthChargeEvents: [],
+      torpedoEvents: EMPTY_TORPEDO_EVENTS,
     };
   }
 
@@ -219,6 +229,12 @@ export class Simulation {
     let depthChargeRacks = previous.depthChargeRacks ?? [];
     let depthCharges = previous.depthCharges ?? [];
     let depthChargeEvents = previous.depthChargeEvents ?? [];
+    const prevTorpedoEvents = previous.torpedoEvents ?? EMPTY_TORPEDO_EVENTS;
+    let addedTorpedoEvents: TorpedoEvent[] | null = null;
+    const pushTorpedoEvent = (ev: Omit<TorpedoEvent, 'id'>): void => {
+      addedTorpedoEvents ??= [];
+      addedTorpedoEvents.push(Object.freeze({ id: this.#nextTorpedoEventId++, ...ev }));
+    };
     let artilleryFire: ArtilleryDebugCommand[] | null = null;
     let deckGunFireRequested = false;
 
@@ -654,25 +670,57 @@ export class Simulation {
       } else if (command.type === 'fireDeckGun') {
         if (!paused) deckGunFireRequested = true;
       } else if (command.type === 'launchTorpedo' || command.type === 'launchSternTorpedo') {
-        const isStern = command.type === 'launchSternTorpedo';
-        const allowed = isStern
-          ? canLaunchSternTorpedo(submarine, this.config)
-          : canLaunchTorpedo(submarine, this.config);
-        if (!paused && allowed) {
-          const launched = createLaunchedTorpedo(
-            this.#nextTorpedoId++,
-            submarine,
-            this.config,
-            isStern ? 'stern' : 'bow',
-          );
-          submarine = launched.submarine;
-          if (!mutableTorpedoes) {
-            mutableTorpedoes = [...torpedoes];
-            torpedoes = mutableTorpedoes;
+        if (!paused) {
+          const isStern = command.type === 'launchSternTorpedo';
+          const location = isStern ? 'stern' : 'bow';
+          const check = evaluateTorpedoLaunch(submarine, this.config, location);
+          const eventTimeS = previous.timeS + dtS;
+          if (check.allowed) {
+            const launched = createLaunchedTorpedo(
+              this.#nextTorpedoId++,
+              submarine,
+              this.config,
+              location,
+            );
+            submarine = launched.submarine;
+            if (!mutableTorpedoes) {
+              mutableTorpedoes = [...torpedoes];
+              torpedoes = mutableTorpedoes;
+            }
+            mutableTorpedoes.push(launched.torpedo);
+            pushTorpedoEvent({
+              timeS: eventTimeS,
+              kind: 'launched',
+              tubeId: check.tubeId,
+              location,
+              remainingLoaded: submarine.torpedoSystem?.loadedCount ?? 0,
+              reserveAmmo: submarine.torpedoSystem?.reserveAmmo ?? 0,
+            });
+          } else if (check.reason !== 'cooldown') {
+            pushTorpedoEvent({
+              timeS: eventTimeS,
+              kind: check.reason,
+              location,
+              remainingLoaded: submarine.torpedoSystem?.loadedCount ?? 0,
+              reserveAmmo: submarine.torpedoSystem?.reserveAmmo ?? 0,
+            });
           }
-          mutableTorpedoes.push(launched.torpedo);
         }
       } else {
+        if (
+          !paused &&
+          command.type === 'toggleTorpedoDoor' &&
+          submarine.torpedoDoorState === 'CLOSED' &&
+          isTorpedoDepthExceeded(submarine.depthM, this.config)
+        ) {
+          pushTorpedoEvent({
+            timeS: previous.timeS + dtS,
+            kind: 'depthBlocked',
+            location: 'bow',
+            remainingLoaded: submarine.torpedoSystem?.loadedCount ?? 0,
+            reserveAmmo: submarine.torpedoSystem?.reserveAmmo ?? 0,
+          });
+        }
         submarine = applyHelmCommand(submarine, command, this.config);
       }
     }
@@ -688,6 +736,41 @@ export class Simulation {
       const prevX = submarine.positionM.x;
       const prevZ = submarine.positionM.z;
       submarine = stepSubmarine(submarine, this.config, dtS, nextTimeS, this.bathymetry);
+      if (!submarine.pressure?.imploded) {
+        const currentArmament = sanitizeTorpedoArmamentState(
+          submarine.torpedoSystem,
+          submarine.torpedoesRemaining,
+          submarine.torpedoCooldownS,
+          this.config,
+          submarine.damage,
+        );
+        const armStep = stepTorpedoArmament(
+          currentArmament,
+          this.config,
+          dtS,
+          nextTimeS,
+          this.#nextTorpedoEventId,
+          submarine.damage,
+        );
+        this.#nextTorpedoEventId = armStep.nextEventId;
+        if (armStep.events.length > 0) {
+          addedTorpedoEvents ??= [];
+          for (let i = 0; i < armStep.events.length; i++) {
+            addedTorpedoEvents.push(armStep.events[i]!);
+          }
+        }
+        if (
+          armStep.system !== submarine.torpedoSystem ||
+          armStep.system.launchCooldownS !== submarine.torpedoCooldownS
+        ) {
+          submarine = {
+            ...submarine,
+            torpedoSystem: armStep.system,
+            torpedoCooldownS: armStep.system.launchCooldownS,
+            torpedoesRemaining: totalRemainingBowTorpedoes(armStep.system),
+          };
+        }
+      }
       const stepDistM = Math.hypot(submarine.positionM.x - prevX, submarine.positionM.z - prevZ);
       patrol = {
         maxDepthReachedM: Math.max(prevPatrol.maxDepthReachedM, submarine.depthM),
@@ -980,6 +1063,11 @@ export class Simulation {
       depthChargeRacks,
       depthCharges,
       depthChargeEvents,
+      torpedoEvents: mergeTorpedoEvents(
+        prevTorpedoEvents,
+        addedTorpedoEvents ?? EMPTY_TORPEDO_EVENTS,
+        nextTimeS,
+      ),
     };
     return this.#snapshot;
   }

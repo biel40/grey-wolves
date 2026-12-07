@@ -6,6 +6,7 @@ import { DEFAULT_SUBMARINE_CONFIG, type SubmarineConfig } from '../simulation/co
 import { isSubmergedPhase } from '../simulation/diving.ts';
 import {
   SUBMARINE_SUBSYSTEM_IDS,
+  areTorpedoTubesOperational,
   getSubmarineSubsystems,
   submarineHydrophoneEfficiency,
   type SubsystemStatus,
@@ -16,7 +17,9 @@ import {
   canLaunchTorpedo,
   isTorpedoDepthExceeded,
 } from '../simulation/torpedoes.ts';
+import { findNextReadyBowTube } from '../simulation/torpedoSystem.ts';
 import type { SimulationSnapshot, SubmarineState } from '../simulation/types.ts';
+import type { CameraLookPose } from './contactStatusModel.ts';
 import type { CommsLog } from './commsLog.ts';
 import {
   formatClock,
@@ -71,6 +74,8 @@ export interface HudView {
   cinematic?: boolean;
   /** Decaying impact/concussion shock level in [0, 1] for mechanical instrument tremor. */
   impactShock?: number;
+  /** Active camera eye and look direction in world space (reused renderer object). */
+  cameraPose?: Readonly<CameraLookPose>;
 }
 
 export interface PanelContext {
@@ -171,15 +176,25 @@ function setStatus(chip: HTMLElement, status: SystemStatus, text: string): void 
   setText(chip, text);
 }
 
-/** Bow tube that fires next (mirrors `createLaunchedTorpedo`: I, II, III, IV in turn). */
+/** Bow tube that fires next (first READY bow tube I–IV, or 0 if none loaded). */
 export function nextBowTube(sub: SubmarineState, initialBow: number): number {
+  if (sub.torpedoSystem) {
+    return findNextReadyBowTube(sub.torpedoSystem)?.id ?? 0;
+  }
   return (Math.max(0, initialBow - sub.torpedoesRemaining) % 4) + 1;
 }
 
 const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V'];
 
 export type TubeGroupState =
-  'ready' | 'doorsShut' | 'doorsMoving' | 'interval' | 'depthLocked' | 'empty';
+  | 'ready'
+  | 'doorsShut'
+  | 'doorsMoving'
+  | 'interval'
+  | 'reloading'
+  | 'depthLocked'
+  | 'disabled'
+  | 'empty';
 
 /** Firing readiness of a tube group, derived from the same rules the simulation checks. */
 export function tubeGroupState(
@@ -187,12 +202,23 @@ export function tubeGroupState(
   stern: boolean,
   config: Pick<SubmarineConfig, 'maxTorpedoOperationalDepth'> = DEFAULT_SUBMARINE_CONFIG,
 ): TubeGroupState {
+  if (!areTorpedoTubesOperational(sub.damage)) return 'disabled';
   const remaining = stern ? sub.sternTorpedoesRemaining : sub.torpedoesRemaining;
   if (remaining <= 0) return 'empty';
   if (isTorpedoDepthExceeded(sub.depthM, config)) return 'depthLocked';
   if (sub.torpedoDoorState === 'OPENING' || sub.torpedoDoorState === 'CLOSING')
     return 'doorsMoving';
   if (sub.torpedoDoorState !== 'OPEN') return 'doorsShut';
+  if (!stern && sub.torpedoSystem) {
+    if (sub.torpedoSystem.bowTubes.every((slot) => slot.state === 'DISABLED')) return 'disabled';
+    if (sub.torpedoCooldownS > 0) return 'interval';
+    if (sub.torpedoSystem.loadedCount <= 0) {
+      return sub.torpedoSystem.reloadingCount > 0 || sub.torpedoSystem.reserveAmmo > 0
+        ? 'reloading'
+        : 'empty';
+    }
+    return canLaunchTorpedo(sub, config) ? 'ready' : 'doorsShut';
+  }
   if (sub.torpedoCooldownS > 0) return 'interval';
   return (stern ? canLaunchSternTorpedo(sub, config) : canLaunchTorpedo(sub, config))
     ? 'ready'
@@ -208,7 +234,9 @@ const TUBE_STATE_LAMP: Readonly<Record<TubeGroupState, LampState>> = {
   doorsShut: 'off',
   doorsMoving: 'warn',
   interval: 'warn',
+  reloading: 'warn',
   depthLocked: 'alert',
+  disabled: 'alert',
   empty: 'alert',
 };
 
@@ -272,7 +300,7 @@ class TubeRows {
         r.name,
         r.stern
           ? t('tube.sternName', { count })
-          : t('tube.bowName', { tube: ROMAN[nextBow] ?? '', count }),
+          : t('tube.bowName', { tube: ROMAN[nextBow] || '—', count }),
       );
       setText(r.state, tubeStateText(st));
       setDisabled(r.fire, st !== 'ready');
@@ -569,9 +597,11 @@ export class WeaponsPanel implements StationPanel {
   readonly #depthNotice: HTMLElement;
   readonly #interval: { output: HTMLOutputElement; lamp: HTMLSpanElement | null };
   readonly #intervalMeter: HTMLSpanElement;
+  readonly #bowLoaded: HTMLOutputElement;
   readonly #bow: HTMLOutputElement;
   readonly #stern: HTMLOutputElement;
   readonly #next: HTMLOutputElement;
+  readonly #reload: HTMLOutputElement;
   #lastKey = '';
 
   constructor(ctx: PanelContext) {
@@ -611,9 +641,11 @@ export class WeaponsPanel implements StationPanel {
     const grid = document.createElement('div');
     grid.className = 'station-grid';
     const inventory = card(t('weapons.inventory'), grid);
+    this.#bowLoaded = row(t('weapons.bowLoaded'), inventory).output;
     this.#bow = row(t('weapons.bowReserve'), inventory).output;
     this.#stern = row(t('weapons.sternReserve'), inventory).output;
     this.#next = row(t('weapons.nextBow'), inventory).output;
+    this.#reload = row(t('system.torpedoReload'), inventory).output;
     const doors = card(t('weapons.outerDoors'), grid);
     this.#doorState = row(t('weapons.doors'), doors, true);
     const meter = document.createElement('div');
@@ -659,17 +691,30 @@ export class WeaponsPanel implements StationPanel {
   update(snapshot: SimulationSnapshot): void {
     const sub = snapshot.submarine;
     this.#rows.update(sub);
+    const arm = sub.torpedoSystem;
     const depthLocked = isTorpedoDepthExceeded(sub.depthM, this.#config);
-    const key = `${sub.torpedoesRemaining}|${sub.sternTorpedoesRemaining}|${sub.torpedoDoorState}|${sub.torpedoDoorProgress.toFixed(2)}|${sub.torpedoCooldownS.toFixed(1)}|${depthLocked}`;
+    const tubeSummary = arm
+      ? arm.bowTubes.map((slot) => `${slot.state}:${Math.ceil(slot.reloadRemainingS)}`).join(',')
+      : '';
+    const key = `${sub.torpedoesRemaining}|${sub.sternTorpedoesRemaining}|${sub.torpedoDoorState}|${sub.torpedoDoorProgress.toFixed(2)}|${sub.torpedoCooldownS.toFixed(1)}|${depthLocked}|${tubeSummary}|${arm?.reserveAmmo ?? -1}`;
     if (key === this.#lastKey) return;
     this.#lastKey = key;
-    setText(this.#bow, String(sub.torpedoesRemaining));
+    const loadedBow = arm ? arm.loadedCount : Math.min(4, sub.torpedoesRemaining);
+    const reserveBow = arm ? arm.reserveAmmo : Math.max(0, sub.torpedoesRemaining - loadedBow);
+    setText(this.#bowLoaded, `${loadedBow}/4`);
+    setText(this.#bow, String(reserveBow));
     setText(this.#stern, String(sub.sternTorpedoesRemaining));
+    const nextIdx = nextBowTube(sub, this.#initialBow);
+    setText(this.#next, nextIdx > 0 ? t('weapons.tube', { tube: ROMAN[nextIdx] ?? '' }) : '—');
+    const reloadingSlot = arm?.bowTubes.find((slot) => slot.state === 'RELOADING');
     setText(
-      this.#next,
-      sub.torpedoesRemaining > 0
-        ? t('weapons.tube', { tube: ROMAN[nextBowTube(sub, this.#initialBow)] ?? '' })
-        : '—',
+      this.#reload,
+      reloadingSlot
+        ? t('weapons.reloadingTube', {
+            tube: ROMAN[reloadingSlot.id] ?? '',
+            seconds: Math.max(1, Math.ceil(reloadingSlot.reloadRemainingS)),
+          })
+        : t('weapons.reloadIdle'),
     );
     const lockedClosed = depthLocked && sub.torpedoDoorState === 'CLOSED';
     setText(
@@ -707,19 +752,35 @@ export class WeaponsPanel implements StationPanel {
       '--v',
       String(interval > 0 ? 1 - sub.torpedoCooldownS / interval : 1),
     );
-    const next = nextBowTube(sub, this.#initialBow) - 1;
-    const bowState = tubeGroupState(sub, false, this.#config);
     this.#tubes.forEach((tube, i) => {
       const stern = i === 4;
-      const st = stern ? tubeGroupState(sub, true, this.#config) : bowState;
-      const state =
-        st === 'empty'
-          ? 'empty'
-          : st === 'ready' && (stern || i === next)
+      let state = '';
+      if (stern) {
+        const st = tubeGroupState(sub, true, this.#config);
+        state =
+          st === 'empty'
+            ? 'empty'
+            : st === 'disabled'
+              ? 'disabled'
+              : st === 'ready'
+                ? 'ready'
+                : st === 'interval'
+                  ? 'loading'
+                  : '';
+      } else if (arm?.bowTubes[i]) {
+        const slot = arm.bowTubes[i]!;
+        state =
+          slot.state === 'READY'
             ? 'ready'
-            : st === 'interval'
+            : slot.state === 'RELOADING' || slot.state === 'FIRING'
               ? 'loading'
-              : '';
+              : slot.state === 'DISABLED'
+                ? 'disabled'
+                : 'empty';
+      } else {
+        const st = tubeGroupState(sub, false, this.#config);
+        state = st === 'empty' ? 'empty' : st === 'ready' ? 'ready' : '';
+      }
       if (tube.dataset['state'] !== state) tube.dataset['state'] = state;
     });
     const door =
@@ -855,7 +916,32 @@ function systemsFor(id: string, config: SubmarineConfig): readonly SystemLine[] 
     case 'officers':
       return [notSim('system.hydrophone'), notSim('system.radio')];
     case 'forward':
-      return [notSim('system.torpedoReload')];
+      return [
+        {
+          name: t('system.torpedoReload'),
+          read: (s) => {
+            const arm = s.submarine.torpedoSystem;
+            if (!arm) return ['operational', t('weapons.reloadIdle')];
+            if (!areTorpedoTubesOperational(s.submarine.damage)) {
+              return ['critical', t('tube.disabled').toLowerCase()];
+            }
+            const active = arm.bowTubes.find((slot) => slot.state === 'RELOADING');
+            if (active) {
+              return [
+                'operational',
+                t('weapons.reloadingTube', {
+                  tube: ROMAN[active.id] ?? '',
+                  seconds: Math.max(1, Math.ceil(active.reloadRemainingS)),
+                }),
+              ];
+            }
+            return [
+              arm.reserveAmmo > 0 ? 'operational' : 'degraded',
+              `${t('hud.torpedoes.reserve')}: ${arm.reserveAmmo}`,
+            ];
+          },
+        },
+      ];
     case 'bow':
       return [
         {
@@ -1376,7 +1462,10 @@ export class LogPanel implements StationPanel {
       setText(s['time']!, formatClock(snapshot.timeS));
       setText(s['distance']!, `${(distM / 1852).toFixed(2)} ${t('unit.nm')}`);
       setText(s['maxDepth']!, `${Math.round(maxDepthM)} m`);
-      setText(s['bow']!, String(this.#ctx.initialBow - sub.torpedoesRemaining));
+      setText(
+        s['bow']!,
+        String(sub.torpedoSystem?.launchedCount ?? this.#ctx.initialBow - sub.torpedoesRemaining),
+      );
       setText(s['stern']!, String(this.#ctx.initialStern - sub.sternTorpedoesRemaining));
       setText(s['hits']!, String(tally.hits));
       setText(s['sunk']!, String(tally.sunk));

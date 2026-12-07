@@ -73,6 +73,18 @@ describe('PatrolMusic', () => {
     expect(elements[0]!.paused).toBe(true);
   });
 
+  it('does not restart a looping track shared by the next mood', () => {
+    const { music, elements, run } = setup();
+    music.setPlaying(true);
+    music.setMood('destroyerCombat');
+    run(3);
+    music.setMood('hullDanger');
+    music.setMood('destroyerCombat');
+    expect(elements).toHaveLength(1);
+    expect(elements[0]!.src).toContain('goliath');
+    expect(music.mood).toBe('destroyerCombat');
+  });
+
   it('moves through a sequence pool and resumes the rotation on the next visit', () => {
     const { music, elements, run } = setup();
     music.setPlaying(true);

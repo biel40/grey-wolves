@@ -175,7 +175,6 @@ export class GameSession implements Disposable {
   #implosionElapsedS = 0;
   #gameOverShown = false;
   #lastTorpedoDepthLocked: boolean | null = null;
-  #lastTorpedoDepthWarnS = Number.NEGATIVE_INFINITY;
   readonly #prefs: UiPreferenceStore;
   readonly #view: HudView = {
     cameraMode: 'orbit',
@@ -253,7 +252,9 @@ export class GameSession implements Disposable {
           scenarioTitle: deps.scenario.title,
           scenarioSummary: deps.scenario.summary,
           config,
-          totalTorpedoes: deps.scenario.initialSubmarine.torpedoesRemaining,
+          totalTorpedoes:
+            deps.scenario.initialSubmarine.torpedoSystem?.initialTotal ??
+            deps.scenario.initialSubmarine.torpedoesRemaining,
           totalSternTorpedoes: deps.scenario.initialSubmarine.sternTorpedoesRemaining,
           bindings,
           controls: helpReference(bindings),
@@ -584,10 +585,6 @@ export class GameSession implements Disposable {
   /** Queues a simulation command from an on-screen control (ignored while paused). */
   issue(command: Command): void {
     if (this.#disposed || this.#current.paused) return;
-    if (this.#isRejectedTorpedoCommand(command)) {
-      this.#notifyTorpedoDepthExceeded();
-      return;
-    }
     this.#pending.push(command);
   }
 
@@ -652,30 +649,18 @@ export class GameSession implements Disposable {
   /** Queues a torpedo shutter open/close toggle for the next simulation tick. */
   toggleTorpedoDoor(): void {
     if (this.#disposed || this.#current.paused) return;
-    if (this.#isRejectedTorpedoCommand({ type: 'toggleTorpedoDoor' })) {
-      this.#notifyTorpedoDepthExceeded();
-      return;
-    }
     this.#pending.push({ type: 'toggleTorpedoDoor' });
   }
 
   /** Queues a bow test torpedo launch order for the next simulation tick. */
   launchTorpedo(): void {
     if (this.#disposed || this.#current.paused) return;
-    if (this.#isRejectedTorpedoCommand({ type: 'launchTorpedo' })) {
-      this.#notifyTorpedoDepthExceeded();
-      return;
-    }
     this.#pending.push({ type: 'launchTorpedo' });
   }
 
   /** Queues a stern (Tube V) test torpedo launch order for the next simulation tick. */
   launchSternTorpedo(): void {
     if (this.#disposed || this.#current.paused) return;
-    if (this.#isRejectedTorpedoCommand({ type: 'launchSternTorpedo' })) {
-      this.#notifyTorpedoDepthExceeded();
-      return;
-    }
     this.#pending.push({ type: 'launchSternTorpedo' });
   }
 
@@ -699,15 +684,6 @@ export class GameSession implements Disposable {
       this.#pending.length = 0;
       commands = buffer;
     }
-    if (!this.#current.paused && !imploded && commands.length > 0) {
-      for (let i = 0; i < commands.length; i++) {
-        const cmd = commands[i];
-        if (cmd && this.#isRejectedTorpedoCommand(cmd)) {
-          this.#notifyTorpedoDepthExceeded();
-          break;
-        }
-      }
-    }
     this.#previous = this.#current;
     this.#current = this.simulation.step(dtS, commands);
     if (
@@ -717,7 +693,6 @@ export class GameSession implements Disposable {
       this.#current.submarine.torpedoDoorState === 'CLOSING' &&
       isTorpedoDepthExceeded(this.#current.submarine.depthM, this.simulation.config)
     ) {
-      this.#lastTorpedoDepthWarnS = this.#current.timeS;
       this.#deps.uiSounds?.play('relay');
     }
     this.#syncTorpedoDepthLock();
@@ -960,6 +935,7 @@ export class GameSession implements Disposable {
     view.frameDtS = frameDtS;
     view.cinematic = this.#implosionActive;
     view.impactShock = renderer.impactShockLevel;
+    view.cameraPose = renderer.listenerPose;
     const stressLevel = this.#current.submarine.pressure?.stressLevel;
     const elecStatus = this.#current.submarine.damage?.subsystems?.electricalSystems.status;
     const emergencyLight =
@@ -970,29 +946,6 @@ export class GameSession implements Disposable {
       elecStatus === 'inoperative';
     const illumination = emergencyLight ? 'emergency' : this.#prefs.value.illumination;
     this.#hud.update(this.#current, view, this.#hudMode, illumination);
-  }
-
-  /** True when `command` is a torpedo open/launch attempt blocked by actual depth >= operational limit. */
-  #isRejectedTorpedoCommand(command: Command): boolean {
-    const sub = this.#current.submarine;
-    if (sub.pressure?.imploded) return false;
-    if (!isTorpedoDepthExceeded(sub.depthM, this.simulation.config)) return false;
-    if (command.type === 'launchTorpedo' || command.type === 'launchSternTorpedo') return true;
-    return command.type === 'toggleTorpedoDoor' && sub.torpedoDoorState === 'CLOSED';
-  }
-
-  /** Emits the contextual depth-limit alert and mechanical lock-out sound with anti-spam cooldown. */
-  #notifyTorpedoDepthExceeded(): void {
-    const nowS = this.#current.timeS;
-    if (nowS - this.#lastTorpedoDepthWarnS < 2.5) return;
-    this.#lastTorpedoDepthWarnS = nowS;
-    this.#deps.uiSounds?.play('relay');
-    this.#hud.report(
-      t('source.torpedoRoom'),
-      formatTorpedoDepthLimitMessage(this.simulation.config.maxTorpedoOperationalDepth),
-      nowS,
-      'alert',
-    );
   }
 
   /** Synchronizes touch torpedo control locks strictly on state transitions (zero per-frame calls). */
@@ -1185,6 +1138,7 @@ export class GameSession implements Disposable {
       setDamage: (damage) => sandbox.setDamage(damage === 'gameplay' ? null : damage),
       setTimeScale: (scale) => sandbox.setTimeScale(scale),
       explode: () => sandbox.explode(),
+      explodeHigh: () => sandbox.explodeHigh(),
       replay: () => sandbox.replay(),
       salvo: () => sandbox.salvo(),
       isLayerEnabled: (layer) =>

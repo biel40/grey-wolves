@@ -23,40 +23,42 @@ function step(ships: readonly NavalShipState[], seconds: number): readonly Naval
 }
 
 describe('ship foundering (gameplay)', () => {
-  it('founders a mortally damaged ship after founderS and stops it', () => {
+  it('founders a mortally damaged ship through progressive flooding and stops it', () => {
     const mortal = applyShipHit(applyShipHit(ship(), 4), 4);
     expect(mortal.damageState).toBe('heavilyDamaged');
+    expect(mortal.survivalState).toBe('DOOMED');
     expect(mortal.founderingS).toBe(0);
-    const almost = step([{ ...mortal, speedMps: 3 }], 59)[0]!;
-    expect(almost.damageState).toBe('heavilyDamaged');
-    expect(almost.founderingS).toBeCloseTo(59, 5);
-    const sunk = step([almost], 1.1)[0]!;
+    const descending = step([{ ...mortal, speedMps: 3 }], 10)[0]!;
+    expect(descending.damageState).toBe('heavilyDamaged');
+    expect(descending.speedMps).toBeLessThan(3);
+    const sunk = step([descending], 120)[0]!;
     expect(sunk.damageState).toBe('sunk');
-    expect(sunk.founderingS).toBe(60);
+    expect(sunk.survivalState).toBe('SUNK');
     expect(sunk.speedMps).toBe(0);
   });
 
-  it('keeps a damaged (not mortal) ship afloat indefinitely', () => {
-    const damaged = applyShipHit(ship(), -4);
-    const ships = [damaged];
-    expect(step(ships, 600)).toBe(ships); // nothing changes, no allocation
-    expect(damaged.damageState).toBe('damaged');
+  it('keeps an intact stationary ship allocation-free and a lightly damaged ship afloat', () => {
+    const intact = [ship()];
+    expect(step(intact, 60)).toBe(intact); // nothing changes, no allocation
+    const bowHit = applyShipHit(ship(), -4, undefined, 0.75, 0, 48, 3.2);
+    const later = step([bowHit], 180)[0]!;
+    expect(later.damageState).toBe('damaged');
+    expect(later.survivalState).toBe('DAMAGED');
   });
 
   it('lets further hits cut the remaining afloat time, never resetting it', () => {
-    const mortal = step([applyShipHit(applyShipHit(ship(), 4), 4)], 20)[0]!;
+    const mortal = step([applyShipHit(applyShipHit(ship(), 4), 4)], 15)[0]!;
     const cut = DEFAULT_SHIP_DAMAGE_CONFIG.extraHitFounderCut;
     const hitAgain = applyShipHit(mortal, -4);
     expect(hitAgain.hitCount).toBe(3);
     expect(hitAgain.damageState).toBe('heavilyDamaged');
-    expect(hitAgain.founderingS).toBeCloseTo(20 + (60 - 20) * cut, 5);
-    expect(hitAgain.damageListDeg).toBe(mortal.damageListDeg);
+    expect(hitAgain.founderingS).toBeCloseTo(15 + (mortal.founderS - 15) * cut, 5);
   });
 
   it('ignores torpedoes once sunk', () => {
     const afloat = ship();
     expect(testSegmentShipCollision(80, 0, 120, 0, 3, 0.27, afloat)).not.toBeNull();
-    const sunk = step([applyShipHit(applyShipHit(afloat, 4), 4)], 61)[0]!;
+    const sunk = step([applyShipHit(applyShipHit(afloat, 4), 4)], 120)[0]!;
     expect(sunk.damageState).toBe('sunk');
     expect(testSegmentShipCollision(80, 0, 120, 0, 3, 0.27, sunk)).toBeNull();
     expect(applyShipHit(sunk, 4)).toBe(sunk);
@@ -77,7 +79,7 @@ describe('ship foundering (gameplay)', () => {
     const mortal = applyShipHit(applyShipHit(ship(), 4), 4);
     const run = (): NavalShipState => {
       const sim = new Simulation(TRAINING_SCENARIO.initialSubmarine, undefined, [mortal]);
-      for (let i = 0; i < 61 * 30; i++) sim.step(DT);
+      for (let i = 0; i < 120 * 30; i++) sim.step(DT);
       return sim.snapshot.ships[0]!;
     };
     const a = run();

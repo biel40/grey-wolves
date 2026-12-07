@@ -3,10 +3,12 @@ import { MUSIC_DIRECTOR, MUSIC_MOODS } from '../../src/audio/audioConfig.ts';
 import { MusicDirector } from '../../src/audio/musicDirector.ts';
 import type {
   DiveState,
+  ShipClass,
   ShipDamageState,
   SimulationSnapshot,
   TorpedoDoorState,
 } from '../../src/simulation/types.ts';
+import type { VesselAiState } from '../../src/simulation/vesselAi.ts';
 
 interface Scene {
   phase?: DiveState;
@@ -17,7 +19,13 @@ interface Scene {
   torpedoes?: number;
   stress?: 'none' | 'warning' | 'dangerous' | 'critical';
   imploded?: boolean;
-  ship?: { x: number; z: number; damage?: ShipDamageState } | null;
+  ship?: {
+    x: number;
+    z: number;
+    damage?: ShipDamageState;
+    shipClass?: ShipClass;
+    ai?: VesselAiState;
+  } | null;
 }
 
 function snap(scene: Scene = {}): SimulationSnapshot {
@@ -41,6 +49,8 @@ function snap(scene: Scene = {}): SimulationSnapshot {
             headingDeg: 0,
             speedMps: 0,
             damageState: ship.damage ?? 'intact',
+            shipClass: ship.shipClass ?? 'merchantCargo',
+            ai: { state: ship.ai ?? 'PATROL' },
           },
         ]
       : [],
@@ -160,6 +170,33 @@ describe('MusicDirector', () => {
       director.update(snap({ phase: 'submerged', stress: 'warning', torpedoes: 1 }), 0.1),
     ).toBe('hullDanger');
     expect(director.update(snap({ phase: 'submerged', imploded: true }), 0.1)).toBe('lost');
+  });
+
+  it('plays the destroyer theme while a destroyer fights or hunts the boat', () => {
+    const escort = { x: 0, z: 2000, shipClass: 'gClassDestroyer' as const };
+    const director = started({ ship: escort });
+    expect(director.update(snap({ ship: escort }), 0.1)).toBe('surfaceCalm');
+    for (const ai of ['ENGAGING', 'REEVALUATING', 'SEARCHING'] as const) {
+      expect(director.update(snap({ ship: { ...escort, ai } }), 0.1)).toBe('destroyerCombat');
+    }
+    // A crash dive, open doors and a running torpedo do not cut the theme.
+    const fight = { ship: { ...escort, ai: 'ENGAGING' as const }, torpedoes: 1 };
+    expect(director.update(snap({ ...fight, phase: 'crashDiving', doors: 'OPEN' }), 0.1)).toBe(
+      'destroyerCombat',
+    );
+    // It holds for the release time after the destroyer gives up.
+    expect(director.update(snap({ ship: escort }), 0.1)).toBe('destroyerCombat');
+    for (let t = 0; t < MUSIC_DIRECTOR.releaseS.destroyerCombat + 1; t += 0.25) {
+      director.update(snap({ ship: escort }), 0.25);
+    }
+    expect(director.update(snap({ ship: escort }), 0.1)).toBe('surfaceCalm');
+  });
+
+  it('keeps the destroyer theme for live destroyers only', () => {
+    const merchant = { x: 0, z: 2000, ai: 'ENGAGING' as const };
+    expect(started().update(snap({ ship: merchant }), 0.1)).toBe('surfaceCalm');
+    const wreck = { ...merchant, shipClass: 'gClassDestroyer' as const, damage: 'sunk' as const };
+    expect(started({ ship: wreck }).update(snap({ ship: wreck }), 0.1)).toBe('surfaceCalm');
   });
 
   it('counts at most a short step per frame so a hidden tab does not skip cues', () => {

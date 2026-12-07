@@ -433,6 +433,14 @@ export function stepShipArtilleryDamage(
   if (integrity <= 0 && damageState !== 'heavilyDamaged') {
     damageState = 'heavilyDamaged';
   }
+  const survivalState =
+    damageState === 'heavilyDamaged'
+      ? 'DOOMED'
+      : ship.survivalState === 'DOOMED' || ship.survivalState === 'SUNK'
+        ? ship.survivalState
+        : integrity <= 0.62 || fireIntensity >= 0.52
+          ? 'CRITICAL'
+          : (ship.survivalState ?? (damageState === 'damaged' ? 'DAMAGED' : 'OPERATIONAL'));
 
   // Propulsion penalty caps speed for wounded ships with machinery damage.
   const maxAllowedSpeed = cls.navigation.maxSpeedMps * dmg.propulsionFactor;
@@ -460,6 +468,7 @@ export function stepShipArtilleryDamage(
     ...ship,
     integrity,
     damageState,
+    survivalState,
     damageSinkM,
     damageListDeg,
     speedMps,

@@ -30,7 +30,8 @@
   `interior` station listening).
 - The patrol score is the owner's soundtrack ([ASSETS](ASSETS.md#soundtrack)), streamed on media
   elements by `PatrolMusic` with crossfades. `MusicDirector` (pure, real time, unpaused) picks a
-  mood each frame, strongest first: submarine lost → hull overstressed → ship mortally hit → torpedo
+  mood each frame, strongest first: submarine lost → hull overstressed → ship mortally hit → destroyer
+  combat ("Goliath", while a live destroyer engages or hunts the boat) → torpedo
   running → alarm dive → dive from the surface → periscope contact → tube doors open → closing on a
   ship → calm (surface or submerged). One-off cues hold for a while; sustained ones let go only
   after a release time. Calm and tension pools rotate track by track. Pausing freezes the score,

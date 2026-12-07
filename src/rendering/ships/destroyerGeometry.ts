@@ -18,8 +18,10 @@ import {
   type HullSectionProfile,
 } from './hullFracture.ts';
 import { pchip, smoothstep } from '../uboat/typeVIIC.ts';
+import type { InteriorKind, ShipInteriorSpec } from './shipInteriors.ts';
 import {
   G_CLASS_DESTROYER_ARTILLERY,
+  G_CLASS_DESTROYER_STRUCTURE,
   type ArtilleryLayout,
   type GunMountLayout,
 } from '../../simulation/vesselClasses.ts';
@@ -1305,3 +1307,28 @@ export function buildDestroyerBreakup(breakZ: number, seed: number): DestroyerBr
   breakupCache.set(key, result);
   return result;
 }
+
+const DESTROYER_INTERIOR_KINDS: Readonly<Record<string, InteriorKind>> = Object.freeze({
+  stern: 'steering',
+  aft: 'magazine',
+  engineRoom: 'engineRoom',
+  boilerRooms: 'boilerRoom',
+  forward: 'accommodation',
+  bow: 'stores',
+});
+
+/** Destroyer interior: one compartment per watertight section of the structural layout. */
+export const DESTROYER_INTERIOR_SPEC: ShipInteriorSpec = Object.freeze({
+  id: 'gClassDestroyer',
+  profile: DESTROYER_SECTION_PROFILE,
+  compartments: G_CLASS_DESTROYER_STRUCTURE.sections.map((s) => ({
+    id: s.id,
+    // The extreme ends are too fine to hold anything.
+    zMinM: Math.max(s.zMinM, -48.2),
+    zMaxM: Math.min(s.zMaxM, 46.8),
+    kind: DESTROYER_INTERIOR_KINDS[s.id] ?? 'stores',
+  })),
+  tweenDeckFraction: 0.52,
+  tankTopM: 0.7,
+  seed: 31,
+});

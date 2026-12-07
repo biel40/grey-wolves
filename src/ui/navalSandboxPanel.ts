@@ -20,6 +20,8 @@ export interface NavalSandboxControls {
   setDamage(damage: SandboxDamage): void;
   setTimeScale(scale: number): void;
   explode(): void;
+  /** Hit with the hull opening above the waterline (interior visible from the surface). */
+  explodeHigh(): void;
   replay(): void;
   salvo(): void;
   isLayerEnabled(layer: string): boolean;
@@ -96,6 +98,7 @@ export class NavalSandboxPanel implements Disposable {
           <button type="button" data-sandbox="replay">Replay</button>
           <button type="button" data-sandbox="salvo">Salvo ×3</button>
         </div>
+        <button type="button" data-sandbox="highHit">Hit above waterline</button>
         <div class="naval-sandbox__row">
           <button type="button" data-sandbox="damaged">Damage</button>
           <button type="button" data-sandbox="sink">Sink</button>
@@ -147,6 +150,7 @@ export class NavalSandboxPanel implements Disposable {
 
     const buttons: Record<string, () => void> = {
       explode: () => controls.explode(),
+      highHit: () => controls.explodeHigh(),
       replay: () => controls.replay(),
       salvo: () => controls.salvo(),
       damaged: () => controls.setDamage('damaged'),

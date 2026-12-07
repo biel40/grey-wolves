@@ -167,6 +167,7 @@ export const MUSIC_MOODS = {
   lost: { tracks: ['riseAbove'], mode: 'once', fadeInS: 4, fadeOutS: 3 },
   hullDanger: { tracks: ['goliath'], mode: 'loop', fadeInS: 2, fadeOutS: 5 },
   victory: { tracks: ['icarus'], mode: 'once', fadeInS: 1.5, fadeOutS: 6 },
+  destroyerCombat: { tracks: ['goliath'], mode: 'loop', fadeInS: 2, fadeOutS: 5 },
   attack: { tracks: ['escapeVelocity'], mode: 'loop', fadeInS: 1.5, fadeOutS: 5 },
   crashDive: { tracks: ['simulacra'], mode: 'once', fadeInS: 0.6, fadeOutS: 5 },
   dive: { tracks: ['hunted'], mode: 'once', fadeInS: 1, fadeOutS: 5 },
@@ -194,7 +195,7 @@ export const MUSIC_DIRECTOR = {
   /** How long a one-off cue (stinger) holds before the music settles again. */
   holdS: { victory: 110, crashDive: 90, dive: 80, contact: 60 },
   /** How long a situation must be over before its music lets go (avoids flip-flopping). */
-  releaseS: { hullDanger: 12, attack: 10, tension: 15, chase: 20 },
+  releaseS: { hullDanger: 12, destroyerCombat: 20, attack: 10, tension: 15, chase: 20 },
   /** A live ship seen through the raised periscope within this range is a contact. */
   contactRangeM: 6000,
   /** Minimum time between two contact cues. */
@@ -370,6 +371,90 @@ export const TORPEDO_AUDIO_CONFIG = Object.freeze({
   /** Max audible range (m) for continuous torpedo propulsion tracking. */
   propulsionMaxDistanceM: 700,
 });
+
+export type TorpedoFeedbackCue =
+  | 'reloadStart'
+  | 'reloadComplete'
+  | 'noTubeReady'
+  | 'ammoDepleted'
+  | 'depthBlocked'
+  | 'doorsNotOpen'
+  | 'tubesDisabled';
+
+export interface TorpedoFeedbackLayer {
+  readonly bank: 'submarine' | 'torpedo';
+  readonly cue: AudioCue | TorpedoAudioCue;
+  readonly level: number;
+  readonly playbackRate: number;
+  readonly delayS?: number;
+}
+
+export interface TorpedoFeedbackSpec {
+  readonly cooldownS: number;
+  readonly layers: readonly TorpedoFeedbackLayer[];
+}
+
+/**
+ * Differentiated non-launch torpedo armament feedback using only existing recorded `.mp3`
+ * assets (zero runtime synthesis, zero unverified external assets).
+ */
+export const TORPEDO_FEEDBACK_AUDIO: Readonly<Record<TorpedoFeedbackCue, TorpedoFeedbackSpec>> =
+  Object.freeze({
+    reloadStart: Object.freeze({
+      cooldownS: 0.25,
+      layers: Object.freeze([
+        Object.freeze({ bank: 'submarine', cue: 'valve', level: 0.34, playbackRate: 1.14 }),
+      ]),
+    }),
+    reloadComplete: Object.freeze({
+      cooldownS: 0.25,
+      layers: Object.freeze([
+        Object.freeze({
+          bank: 'torpedo',
+          cue: 'torpedoCloseComplete',
+          level: 0.56,
+          playbackRate: 1.16,
+        }),
+      ]),
+    }),
+    noTubeReady: Object.freeze({
+      cooldownS: 1.1,
+      layers: Object.freeze([
+        Object.freeze({ bank: 'torpedo', cue: 'torpedoUnlock', level: 0.44, playbackRate: 0.86 }),
+      ]),
+    }),
+    ammoDepleted: Object.freeze({
+      cooldownS: 1.4,
+      layers: Object.freeze([
+        Object.freeze({ bank: 'submarine', cue: 'hatch', level: 0.52, playbackRate: 0.78 }),
+      ]),
+    }),
+    depthBlocked: Object.freeze({
+      cooldownS: 1.5,
+      layers: Object.freeze([
+        Object.freeze({ bank: 'submarine', cue: 'creak', level: 0.46, playbackRate: 0.94 }),
+        Object.freeze({
+          bank: 'torpedo',
+          cue: 'torpedoUnlock',
+          level: 0.34,
+          playbackRate: 0.72,
+          delayS: 0.04,
+        }),
+      ]),
+    }),
+    doorsNotOpen: Object.freeze({
+      cooldownS: 1.0,
+      layers: Object.freeze([
+        Object.freeze({ bank: 'torpedo', cue: 'torpedoUnlock', level: 0.36, playbackRate: 1.06 }),
+      ]),
+    }),
+    tubesDisabled: Object.freeze({
+      cooldownS: 1.4,
+      layers: Object.freeze([
+        Object.freeze({ bank: 'submarine', cue: 'hatch', level: 0.48, playbackRate: 0.68 }),
+      ]),
+    }),
+  });
 
 /** Spatial naval sound cues (explosions, falling water, creaking, fire, bubbles and torpedoes). */
 export const NAVAL_SOUNDS = [

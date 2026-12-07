@@ -1,5 +1,11 @@
 import type { Disposable } from '../core/lifecycle.ts';
-import { MUSIC_MOODS, SOUNDTRACK, type MusicMood, type SoundtrackTrack } from './audioConfig.ts';
+import {
+  MUSIC_MOODS,
+  SOUNDTRACK,
+  type MusicMood,
+  type MusicMoodConfig,
+  type SoundtrackTrack,
+} from './audioConfig.ts';
 import { menuChannelVolume, stepFade, type MenuAudioElement } from './menuMusic.ts';
 
 /** The subset of HTMLAudioElement the patrol score needs (a fake in tests). */
@@ -67,6 +73,10 @@ export class PatrolMusic implements Disposable {
     if (this.#disposed || mood === this.#mood) return;
     const fadeOutS = this.#mood ? MUSIC_MOODS[this.#mood].fadeOutS : 0;
     this.#mood = mood;
+    // Looping moods that share a track hand it over without restarting it.
+    const next: MusicMoodConfig | null = mood ? MUSIC_MOODS[mood] : null;
+    const current = this.#current;
+    if (current?.element.loop && next?.mode === 'loop' && next.tracks[0] === current.track) return;
     // While stopped nothing is audible, so nothing needs to fade out.
     if (!this.#playing) this.#releaseAll();
     for (const deck of this.#decks) this.#fade(deck, 0, fadeOutS);

@@ -29,7 +29,8 @@ import type { EngineOrderId, PropulsionState } from './propulsion.ts';
 import type { SeabedContactState } from './seabedCollision.ts';
 import type { RouteState } from './route.ts';
 import type { SteeringState } from './steering.ts';
-import type { ShipStructureState } from './structuralDamage.ts';
+import type { ShipStructureState, ShipSurvivalState } from './structuralDamage.ts';
+export { SHIP_SURVIVAL_STATES, type ShipSurvivalState } from './structuralDamage.ts';
 import type {
   SubmarineCombatDamageState,
   SubmarineHitSurfaceKind,
@@ -37,6 +38,7 @@ import type {
   SubmarineSubsystemId,
 } from './submarineDamage.ts';
 import type { VesselTargetingState } from './targetingSystem.ts';
+import type { TorpedoArmamentState, TorpedoEvent } from './torpedoSystem.ts';
 import type {
   VesselAiState,
   VesselAiStateData,
@@ -93,6 +95,8 @@ export interface SubmarineState {
   readonly sternTorpedoesRemaining: number;
   /** Remaining launch cooldown in seconds (0 = ready). */
   readonly torpedoCooldownS: number;
+  /** Authoritative bow torpedo tube states, finite reserve inventory and sequential reload queue. */
+  readonly torpedoSystem?: TorpedoArmamentState;
   /** Vertical dynamics: ballast, inertia, attitude and the dive state machine. */
   readonly dive: DiveDynamics;
   /** Hydrostatic pressure load, hull integrity, structural stress and implosion state. */
@@ -184,6 +188,8 @@ export interface NavalShipState {
   readonly hitCount: number;
   readonly maxHits: number;
   readonly damageState: ShipDamageState;
+  /** Authoritative 5-state survival status derived from real structural damage & flooding. */
+  readonly survivalState?: ShipSurvivalState;
   /** Visual list angle induced by hull damage (degrees, positive = starboard down). */
   readonly damageListDeg: number;
   /** Extra hull sinkage induced by flooding (positive downward), metres. */
@@ -464,4 +470,6 @@ export interface SimulationSnapshot {
   readonly depthCharges?: readonly DepthChargeState[];
   /** Recent depth-charge drop & detonation events (retained for renderers/audio). */
   readonly depthChargeEvents?: readonly DepthChargeEvent[];
+  /** Recent torpedo launch, reload and block feedback events (retained for audio/UI). */
+  readonly torpedoEvents?: readonly TorpedoEvent[];
 }

@@ -44,7 +44,9 @@ import { SurfaceWake, type SurfaceWakeConfig, type WakePose } from '../wake.ts';
 import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight, type WaveComponent } from '../waves.ts';
 import {
   DESTROYER_DIMENSIONS,
+  DESTROYER_FRACTURE_AMPLITUDE_M,
   DESTROYER_FUNNELS,
+  DESTROYER_INTERIOR_SPEC,
   DESTROYER_MATERIAL_SLOTS,
   buildDestroyerBreakup,
   buildDestroyerModel,
@@ -66,6 +68,12 @@ import type { NavalEntityView, PreviewDamage } from './merchantShip.ts';
 import type { MerchantTextureLayer } from './merchantTextures.ts';
 import { ScorchWaterline } from './scorchWaterline.ts';
 import type { ShipDebrisPool } from './shipDebris.ts';
+import {
+  createInteriorMaterial,
+  ShipInteriorView,
+  type InteriorPlacement,
+} from './shipInteriorView.ts';
+import { buildShipInterior, exposedCompartments, type InteriorOpening } from './shipInteriors.ts';
 
 /** Wave sampling arms across the sleek 98.5 m x 10.1 m fleet destroyer hull. */
 const BUOYANCY_HALF_LENGTH_M = 36;
@@ -113,6 +121,8 @@ export class DestroyerMaterialSet {
   readonly bySlot: Readonly<Record<DestroyerMaterialSlot, PBRMaterial>>;
   readonly scorchMaterial: StandardMaterial;
   readonly emberMaterial: StandardMaterial;
+  /** Exposed compartments, machinery and passages (shared by every destroyer). */
+  readonly interiorMaterial: PBRMaterial;
   readonly #textures: RawTexture[] = [];
   #disposed = false;
 
@@ -215,6 +225,12 @@ export class DestroyerMaterialSet {
     ember.emissiveColor = new Color3(0.95, 0.34, 0.06);
     attachUnderwaterOptics(ember, ocean.optics);
     this.emberMaterial = ember;
+    this.interiorMaterial = createInteriorMaterial(
+      'destroyerInteriorMat',
+      scene,
+      panelDetailTex,
+      ocean.optics,
+    );
 
     this.setQuality(profile);
   }
@@ -229,6 +245,7 @@ export class DestroyerMaterialSet {
     }
     this.bySlot.hull.clearCoat.isEnabled = profile.wetnessClearCoat;
     this.bySlot.deck.clearCoat.isEnabled = profile.wetnessClearCoat;
+    this.interiorMaterial.detailMap.isEnabled = profile.detailMap;
   }
 
   dispose(): void {
@@ -237,6 +254,7 @@ export class DestroyerMaterialSet {
     for (const mat of Object.values(this.bySlot)) mat.dispose(false, false);
     this.scorchMaterial.dispose(false, false);
     this.emberMaterial.dispose(false, false);
+    this.interiorMaterial.dispose(false, false);
     for (const tex of this.#textures) tex.dispose();
     this.#textures.length = 0;
   }
@@ -433,6 +451,9 @@ export class DestroyerShip implements NavalEntityView {
   #metricsOf: ShipStructureState | null = null;
   #metrics: StructuralMetrics | null = null;
   #seenBreaks = 0;
+  readonly #interior: ShipInteriorView;
+  readonly #interiorOpenings: InteriorOpening[] = [];
+  readonly #exposure: boolean[] = [];
   #foamFade = 0;
   #damageState: ShipDamageState = 'intact';
   /** Delayed after-blast of a torpedo hit: tearing steel (and boiler steam), model space. */
@@ -500,6 +521,14 @@ export class DestroyerShip implements NavalEntityView {
     }
     this.#buildNavLights();
     this.#buildBreaches();
+    // Interiors are built at load (cached per class), never at the first hit.
+    this.#interior = new ShipInteriorView(
+      scene,
+      meshName,
+      buildShipInterior(DESTROYER_INTERIOR_SPEC),
+      materials.interiorMaterial,
+      this.#interiorPlacement,
+    );
     this.applyLighting(lighting);
     this.#setActiveLod(0);
     this.update(state, 0, 0);
@@ -514,7 +543,13 @@ export class DestroyerShip implements NavalEntityView {
     if (!this.#structured || !dyn) return this.#controller.phase;
     // Structured hulls report the phase of their sectional sinking.
     if (dyn.allSubmerged) return 'SUBMERGED';
-    if (dyn.broken || dyn.sinkRateMps > 0.05) return 'SINKING';
+    if (
+      dyn.broken ||
+      ((this.#damageState === 'heavilyDamaged' || this.#damageState === 'sunk') &&
+        dyn.sinkRateMps > 0.05)
+    ) {
+      return 'SINKING';
+    }
     if (this.#damageState === 'heavilyDamaged' || this.#damageState === 'sunk') return 'UNSTABLE';
     return this.#damageState === 'damaged' ? 'DAMAGED' : 'AFLOAT';
   }
@@ -1190,6 +1225,7 @@ export class DestroyerShip implements NavalEntityView {
       const severity = this.#geometrySeverity[i];
       if (sites && severity) for (const site of sites) wounds.push({ site, severity });
     }
+    this.#syncInteriorExposure(wounds, joint >= 0 ? breakZ : null);
     const model = buildDestroyerModel();
     const split = this.#splitRoots.length > 0;
     const baseSplit = split ? buildDestroyerBreakup(breakZ, joint + 1) : null;
@@ -1320,6 +1356,22 @@ export class DestroyerShip implements NavalEntityView {
       if (marker.position.z > breakZ) marker.parent = fore;
     }
     for (const slot of this.#breaches) if (slot.root.position.z > breakZ) slot.root.parent = fore;
+    // Compartments are cut with the hull; the open fracture shows them.
+    this.#interior.splitAt(
+      breakZ,
+      DESTROYER_FRACTURE_AMPLITUDE_M,
+      dyn.brokenJoint + 1,
+      { parent: this.#bodies[0], origin: [0, 0, 0] },
+      { parent: fore, origin: [0, 0, 0] },
+    );
+    this.#interiorOpenings.push({ zM: breakZ, radiusM: DESTROYER_FRACTURE_AMPLITUDE_M + 1 });
+    this.#interior.setExposed(
+      exposedCompartments(
+        DESTROYER_INTERIOR_SPEC.compartments,
+        this.#interiorOpenings,
+        this.#exposure,
+      ),
+    );
     this.#setActiveLod(Math.max(0, this.#activeLod));
 
     // Break FX at the joint: rending steel, a burst of fragments and spray, boiler steam when
@@ -1355,6 +1407,31 @@ export class DestroyerShip implements NavalEntityView {
         );
       }
     }
+  }
+
+  /** Compartments currently drawn (diagnostics, tests). */
+  get exposedInteriorCount(): number {
+    return this.#interior.exposedCount;
+  }
+
+  readonly #interiorPlacement = (): InteriorPlacement => ({
+    parent: this.#bodies[0],
+    origin: [0, 0, 0],
+  });
+
+  /** Shows the compartments behind every opening and, once broken, at the fracture. */
+  #syncInteriorExposure(wounds: readonly DestroyerGeometryDamage[], breakZ: number | null): void {
+    const list = this.#interiorOpenings;
+    list.length = 0;
+    for (const { site } of wounds) {
+      list.push({ zM: site.localZ, radiusM: site.kind === 'torpedo' ? 4.2 : 0.8 });
+    }
+    if (breakZ !== null && this.#splitRoots.length > 0) {
+      list.push({ zM: breakZ, radiusM: DESTROYER_FRACTURE_AMPLITUDE_M + 1 });
+    }
+    this.#interior.setExposed(
+      exposedCompartments(DESTROYER_INTERIOR_SPEC.compartments, list, this.#exposure),
+    );
   }
 
   #makeLodMesh(name: string, data: MeshData, material: PBRMaterial, parent: TransformNode): Mesh {
@@ -1396,6 +1473,7 @@ export class DestroyerShip implements NavalEntityView {
       slot.ageS = 0;
     }
     this.#scarCount = 0;
+    this.#interior.reset(this.#interiorPlacement);
     this.#syncDamageGeometry(undefined);
     this.#bodies[1].setEnabled(false);
   }
@@ -1566,7 +1644,10 @@ export class DestroyerShip implements NavalEntityView {
   }
 
   #syncNavLights(): void {
-    const on = this.#navLightsLit && this.#controller.lightsOn;
+    const alive = this.#structured
+      ? this.#damageState !== 'heavilyDamaged' && this.#damageState !== 'sunk'
+      : this.#controller.lightsOn;
+    const on = this.#navLightsLit && alive;
     for (let i = 0; i < this.#navLightMeshes.length; i++) {
       this.#navLightMeshes[i]?.setEnabled(on);
     }

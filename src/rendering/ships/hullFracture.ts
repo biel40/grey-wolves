@@ -186,6 +186,27 @@ export interface MeshOpening {
   readonly seed: number;
 }
 
+/**
+ * Visual style of torn hull openings (provisional, tune freely). The aperture is the
+ * intersection of `apertureSides` jittered half-planes, so every seed gives a different,
+ * asymmetric outline; torn steel along its contour then breaks the silhouette further.
+ */
+export const HULL_BREACH_STYLE = Object.freeze({
+  apertureSides: 11,
+  /** Angular jitter of each tear plane, radians. */
+  angleJitterRad: 0.16,
+  /** Plane distance range in units of the opening radii. */
+  distanceMin: 0.68,
+  distanceSpread: 0.46,
+  /** Visible plate thickness at the torn edge, m (exaggerated so it reads at distance). */
+  plateThicknessM: 0.11,
+  /** Share of contour edges carrying an inward-folded plate petal, then a jagged tooth. */
+  petalShare: 0.52,
+  toothShare: 0.3,
+  /** Tooth reach into the opening, m. */
+  toothReachM: [0.18, 0.7] as const,
+});
+
 type OpeningPlane = readonly [u: number, v: number, distance: number];
 
 function openingDistance(
@@ -213,10 +234,17 @@ export function cutMeshOpening(
   opening: MeshOpening,
 ): { shell: MeshData | null; torn: MeshData | null } {
   const rng = createRng(opening.seed);
-  const planes: OpeningPlane[] = Array.from({ length: 8 }, (_, i) => {
-    const angle = ((i + 0.4) * Math.PI) / 4;
-    return [Math.cos(angle), Math.sin(angle), 0.76 + 0.28 * rng()];
+  const style = HULL_BREACH_STYLE;
+  const sides = style.apertureSides;
+  const phase = rng() * Math.PI * 2;
+  const planes: OpeningPlane[] = Array.from({ length: sides }, (_, i) => {
+    const angle = phase + (i * Math.PI * 2) / sides + (rng() - 0.5) * 2 * style.angleJitterRad;
+    return [Math.cos(angle), Math.sin(angle), style.distanceMin + style.distanceSpread * rng()];
   });
+  // Inward shell normal: torn steel and the plate edge are pushed into the hull.
+  const inX = opening.axis === 'x' ? -opening.side : 0;
+  const inY = opening.axis === 'y' ? -opening.side : 0;
+  const thick = style.plateThicknessM;
   const shell = new Sink();
   const torn = new MeshBuilder();
   const normalAxis = opening.axis === 'x' ? 0 : 1;
@@ -301,7 +329,19 @@ export function cutMeshOpening(
         continue;
       const u = vec3(inside[start]!, inside[start + 1]!, inside[start + 2]!);
       const v = vec3(inside[end]!, inside[end + 1]!, inside[end + 2]!);
-      if (Math.hypot(u.x - v.x, u.y - v.y, u.z - v.z) < 0.02) continue;
+      const edgeLength = Math.hypot(u.x - v.x, u.y - v.y, u.z - v.z);
+      if (edgeLength < 0.02) continue;
+      // Plate thickness: the torn edge shows a narrow band of bare steel.
+      twoSidedQuad(
+        torn,
+        [
+          u,
+          v,
+          vec3(v.x + inX * thick, v.y + inY * thick, v.z),
+          vec3(u.x + inX * thick, u.y + inY * thick, u.z),
+        ],
+        0.92,
+      );
       const folded = (p: Vec3): Vec3 => {
         const inset = opening.side * opening.depthM * (0.25 + 0.75 * rng());
         const reach = 0.14 + 0.35 * rng();
@@ -311,7 +351,28 @@ export function cutMeshOpening(
           p.z + (opening.zM - p.z) * reach,
         );
       };
-      twoSidedQuad(torn, [u, v, folded(v), folded(u)], 0.76);
+      const pick = rng();
+      if (pick < style.petalShare) {
+        twoSidedQuad(torn, [u, v, folded(v), folded(u)], 0.76);
+      } else if (pick < style.petalShare + style.toothShare && edgeLength > 0.25) {
+        // Jagged tooth of plating reaching into the opening, bent inboard.
+        const t = 0.3 + 0.4 * rng();
+        const mx = u.x + (v.x - u.x) * t;
+        const my = u.y + (v.y - u.y) * t;
+        const mz = u.z + (v.z - u.z) * t;
+        const [rMin, rMax] = style.toothReachM;
+        const reach = rMin + (rMax - rMin) * rng();
+        const ct = opening.transverseM - (opening.axis === 'x' ? my : mx);
+        const cz = opening.zM - mz;
+        const len = Math.hypot(ct, cz) || 1;
+        const bend = opening.depthM * (0.1 + 0.5 * rng());
+        const tip = vec3(
+          opening.axis === 'x' ? mx + inX * bend : mx + (ct / len) * reach,
+          opening.axis === 'y' ? my + inY * bend : my + (ct / len) * reach,
+          mz + (cz / len) * reach,
+        );
+        twoSidedTriangle(torn, u, v, tip, 0.7);
+      }
     }
   }
 
@@ -330,6 +391,17 @@ function twoSidedQuad(b: MeshBuilder, q: readonly Vec3[], shade: number): void {
     }
     if (back) b.quad(first + 3, first + 2, first + 1, first);
     else b.quad(first, first + 1, first + 2, first + 3);
+  }
+}
+
+/** Triangle visible from both sides. */
+function twoSidedTriangle(b: MeshBuilder, p: Vec3, q: Vec3, r: Vec3, shade: number): void {
+  for (const back of [false, true]) {
+    const first = b.vertex(p.x, p.y, p.z, 0, 0, shade);
+    b.vertex(q.x, q.y, q.z, 1, 0, shade);
+    b.vertex(r.x, r.y, r.z, 0.5, 1, shade * 0.85);
+    if (back) b.triangle(first + 2, first + 1, first);
+    else b.triangle(first, first + 1, first + 2);
   }
 }
 
@@ -426,4 +498,25 @@ export function buildFractureFace(
   }
   plating.computeNormals();
   return { interior: interior.toMeshData(), plating: plating.toMeshData() };
+}
+
+/** Concatenates mesh data, e.g. one torn-steel draw per hull body however many openings. */
+export function mergeMeshData(parts: readonly MeshData[]): MeshData {
+  const count = parts.reduce((sum, part) => sum + part.positions.length / 3, 0);
+  const positions = new Float32Array(count * 3);
+  const normals = new Float32Array(count * 3);
+  const uvs = new Float32Array(count * 2);
+  const colors = new Float32Array(count * 4);
+  const indices = new Uint32Array(parts.reduce((sum, part) => sum + part.indices.length, 0));
+  let vertex = 0;
+  let index = 0;
+  for (const part of parts) {
+    positions.set(part.positions, vertex * 3);
+    normals.set(part.normals, vertex * 3);
+    uvs.set(part.uvs, vertex * 2);
+    colors.set(part.colors, vertex * 4);
+    for (const i of part.indices) indices[index++] = i + vertex;
+    vertex += part.positions.length / 3;
+  }
+  return { positions, normals, uvs, colors, indices };
 }

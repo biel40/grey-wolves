@@ -577,11 +577,11 @@ export class GameRenderer implements Disposable {
 
   readonly #onTorpedoLaunched = (tube: TorpedoTubeIndex): void => {
     const snap = this.#tubes.getTube(tube);
-    if (snap.state === 'EMPTY_OPEN') {
-      // Sandbox reserve cycle (e.g., 5th/6th bow shot reusing Tubes I-II).
-      this.#tubes.reloadTube(tube);
-    } else if (snap.state === 'CLOSED' || snap.state === 'OPENING') {
+    if (snap.state === 'CLOSED' || snap.state === 'OPENING') {
       this.#tubes.snapToState(tube, true, true);
+    } else if (snap.state === 'EMPTY_OPEN') {
+      // Defensive sync if a reload completed on the exact same tick as launch.
+      this.#tubes.reloadTube(tube);
     }
     this.#tubes.fireTube(tube);
   };
@@ -858,14 +858,18 @@ export class GameRenderer implements Disposable {
     // Effects run on simulated time, so time compression speeds them up with the world.
     const simDt = current.paused ? 0 : frameDtS * timeScale;
 
-    // 1. Sync per-tube deterministic visual state machine with simulation door orders and
-    //    newly fired torpedoes BEFORE updating submarine meshes so the seated warhead hands
-    //    off seamlessly to the emerging torpedo on the exact same frame (zero double-mesh pop).
+    // 1. Sync per-tube deterministic visual state machine with simulation door orders,
+    //    reloaded bow warheads and newly fired torpedoes BEFORE updating submarine meshes so the
+    //    seated warhead hands off seamlessly to the emerging torpedo on the exact same frame.
     const doorState = current.submarine.torpedoDoorState;
+    const bowTubes = current.submarine.torpedoSystem?.bowTubes;
     if (this.#lastDoorState === null) {
-      if (doorState === 'OPEN') {
-        for (let t = 1; t <= 5; t++) {
-          this.#tubes.snapToState(t as TorpedoTubeIndex, true);
+      const openNow = doorState === 'OPEN';
+      for (let t = 1; t <= 5; t++) {
+        const bowLoaded = t <= 4 && bowTubes ? bowTubes[t - 1]?.state === 'READY' : true;
+        const loaded = t === 5 ? current.submarine.sternTorpedoesRemaining > 0 : bowLoaded;
+        if (openNow || !loaded) {
+          this.#tubes.snapToState(t as TorpedoTubeIndex, openNow, loaded);
         }
       }
     } else if (doorState !== this.#lastDoorState && !current.paused) {
@@ -876,6 +880,16 @@ export class GameRenderer implements Disposable {
       }
     }
     this.#lastDoorState = doorState;
+    if (bowTubes) {
+      for (let i = 0; i < bowTubes.length; i++) {
+        const slot = bowTubes[i];
+        if (!slot || slot.state !== 'READY') continue;
+        const tubeNum = slot.id as TorpedoTubeIndex;
+        if (!this.#tubes.getTube(tubeNum).loaded) {
+          this.#tubes.reloadTube(tubeNum);
+        }
+      }
+    }
     for (let i = 0; i < current.torpedoes.length; i++) {
       const torp = current.torpedoes[i];
       if (!torp || this.#seenTorpedoIds.has(torp.id)) continue;

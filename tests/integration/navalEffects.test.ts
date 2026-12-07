@@ -89,6 +89,28 @@ describe('naval explosions and sinking (NullEngine, dev sandbox)', () => {
     expect(session.navalExplosions).toBe(0);
   });
 
+  it('opens a hull breach above the waterline that exposes the interior from the surface', () => {
+    const session = app!.session!;
+    const { scene } = session;
+    const interiorShown = () =>
+      scene.meshes.filter((m) => m.name.startsWith('merchantShip_interior_') && m.isEnabled());
+    expect(interiorShown()).toHaveLength(0);
+    button('highHit').click();
+    scheduler.frames(10, FRAME_MS);
+    expect(session.navalExplosions).toBe(1);
+    expect(interiorShown().length).toBeGreaterThan(0);
+    const torn = scene.meshes.find(
+      (m) => /^merchantShip_(bow|midships|stern)_damage$/.test(m.name) && m.isEnabled(),
+    )!;
+    torn.computeWorldMatrix(true);
+    torn.refreshBoundingInfo({});
+    // Most of the opening sits above the sea surface (y = 0).
+    expect(torn.getBoundingInfo().boundingBox.maximumWorld.y).toBeGreaterThan(2);
+    button('reset').click();
+    scheduler.frame(FRAME_MS);
+    expect(interiorShown()).toHaveLength(0);
+  });
+
   it('supports simultaneous salvo impacts, close-up camera inspection and individual VFX layer isolation', () => {
     const session = app!.session!;
     const { scene } = session;
@@ -363,16 +385,16 @@ describe('gameplay foundering drives the sinking (NullEngine)', () => {
       const session = app.session!;
       let sunkAtS = -1;
       let submergedAtS = -1;
-      for (let i = 0; i < 60 * (founderS + 30); i++) {
+      for (let i = 0; i < 60 * (founderS + 40); i++) {
         scheduler.frame(FRAME_MS);
         const t = session.snapshot.timeS;
         if (sunkAtS < 0 && session.snapshot.ships[0]!.damageState === 'sunk') sunkAtS = t;
         if (submergedAtS < 0 && session.shipPhase('merchant-1') === 'SUBMERGED') submergedAtS = t;
       }
-      expect(sunkAtS).toBeCloseTo(founderS, 0);
-      // The presentation paced itself to the gameplay deadline (bounded pace, no snapping).
+      expect(sunkAtS).toBeGreaterThan(5);
+      // Physical hull submersion and gameplay sunk status stay locked together (no snapping).
       expect(submergedAtS).toBeGreaterThan(0);
-      expect(Math.abs(submergedAtS - sunkAtS)).toBeLessThan(12);
+      expect(Math.abs(submergedAtS - sunkAtS)).toBeLessThan(2);
       expect(session.scene.getMeshByName('merchantShip')!.isEnabled()).toBe(true);
     } finally {
       app.dispose();

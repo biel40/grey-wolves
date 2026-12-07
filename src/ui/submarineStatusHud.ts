@@ -3,6 +3,12 @@ import { t } from '../i18n/index.ts';
 import type { SubmarineConfig } from '../simulation/config.ts';
 import { isSubmergedPhase } from '../simulation/diving.ts';
 import { isTorpedoDepthExceeded } from '../simulation/torpedoes.ts';
+import {
+  createTorpedoArmamentState,
+  isBowAmmoCompletelyDepleted,
+  tubeReloadProgress,
+  type TorpedoTubeStatus,
+} from '../simulation/torpedoSystem.ts';
 import type { SimulationSnapshot, TorpedoDoorState } from '../simulation/types.ts';
 import {
   pictogram,
@@ -10,16 +16,14 @@ import {
   setPressed,
   setTip,
   stopCameraPointerPropagation,
-  svg,
 } from './components.ts';
 import { setText } from './dom.ts';
 import {
   formatHeading,
   formatPeriscopeStatus,
-  formatSternTorpedoCount,
-  formatTorpedoCount,
   formatTorpedoDepthLimitMessage,
   formatTorpedoDoorState,
+  formatTorpedoTubeStatus,
   getPeriscopeStatus,
   type PeriscopeStatus,
 } from './format.ts';
@@ -46,20 +50,14 @@ export function splitLabelValue(formatted: string): readonly [label: string, val
   return [formatted.slice(0, index), formatted.slice(index + 3)];
 }
 
-function torpedoSilhouette(direction: 'bow' | 'stern'): SVGSVGElement {
-  const icon = svg('svg', {
-    viewBox: '0 0 18 7',
-    class: 'torpedo-pip',
-    'aria-hidden': 'true',
-    focusable: 'false',
-  });
-  // Sleek 533 mm torpedo silhouette: bow points right, stern points left.
-  const bodyPath =
-    direction === 'bow'
-      ? 'M1 2.2h11.6c1.9 0 3.7.55 4.4 1.3-.7.75-2.5 1.3-4.4 1.3H1l1.2-1.3z'
-      : 'M17 2.2H5.4C3.5 2.2 1.7 2.75 1 3.5c.7.75 2.5 1.3 4.4 1.3H17l-1.2-1.3z';
-  svg('path', { d: bodyPath, class: 'torpedo-pip-body' }, icon);
-  return icon;
+const BOW_TUBE_ROMAN = ['I', 'II', 'III', 'IV'] as const;
+
+interface TubeIndicatorDom {
+  readonly root: HTMLElement;
+  readonly timer: HTMLOutputElement;
+  readonly progressFill: HTMLElement;
+  readonly roman: string;
+  lastKey: string;
 }
 
 /**
@@ -73,8 +71,6 @@ export class SubmarineStatusHud {
   readonly #config: SubmarineConfig;
   readonly #zones: DepthGaugeZones;
   readonly #bindings: KeyBindings;
-  readonly #totalTorpedoes: number;
-  readonly #totalSternTorpedoes: number;
 
   // Module 1: Structural & navigation safety
   readonly #structuralModule: HTMLElement;
@@ -111,14 +107,10 @@ export class SubmarineStatusHud {
   readonly #torpedoDoorState: HTMLElement;
   readonly #torpedoDoorIcon: SVGSVGElement;
   readonly #torpedoDoorLockIcon: SVGSVGElement;
-  readonly #bowRow: HTMLElement;
-  readonly #bowName: HTMLElement;
-  readonly #bowCount: HTMLOutputElement;
-  readonly #bowPips: readonly SVGSVGElement[];
-  readonly #sternRow: HTMLElement;
-  readonly #sternName: HTMLElement;
-  readonly #sternCount: HTMLOutputElement;
-  readonly #sternPips: readonly SVGSVGElement[];
+  readonly #ordnanceBlock: HTMLElement;
+  readonly #tubeIndicators: readonly TubeIndicatorDom[];
+  readonly #reserveRow: HTMLElement;
+  readonly #reserveCount: HTMLOutputElement;
 
   // Dirty-check caches
   #lastHullKey = '';
@@ -131,15 +123,12 @@ export class SubmarineStatusHud {
   #lastPeriscopeStatus: PeriscopeStatus | null = null;
   #lastTorpedoDoor: TorpedoDoorState | null = null;
   #lastTorpedoDepthLocked: boolean | null = null;
-  #lastTorpedoes = -1;
-  #lastSternTorpedoes = -1;
+  #lastReserveKey = '';
 
   constructor(options: SubmarineStatusHudOptions) {
     this.#config = options.config;
     this.#zones = options.zones;
     this.#bindings = options.bindings;
-    this.#totalTorpedoes = options.totalTorpedoes;
-    this.#totalSternTorpedoes = options.totalSternTorpedoes;
     const { signal } = options;
 
     const root = document.createElement('div');
@@ -427,33 +416,72 @@ export class SubmarineStatusHud {
     equipDivider.className = 'equip-divider';
     equipDivider.setAttribute('aria-hidden', 'true');
 
-    // Torpedo reserve indicators (bow & stern clearly distinguished)
+    // Compact WWII naval torpedo rack: 4 individual bow tubes (T I–T IV) + reserve counter
     const ordnance = document.createElement('div');
     ordnance.className = 'torpedo-status';
+    ordnance.dataset['hud'] = 'torpedoes';
+    ordnance.dataset['depleted'] = 'false';
+    ordnance.setAttribute('aria-label', t('hud.torpedoes.rackAria'));
+    this.#ordnanceBlock = ordnance;
 
-    const bow = this.#createTorpedoRow(
-      'torpedoes',
-      'bow',
-      options.totalTorpedoes,
-      t('hud.torpedoes.bowTip'),
-    );
-    this.#bowRow = bow.row;
-    this.#bowName = bow.name;
-    this.#bowCount = bow.count;
-    this.#bowPips = bow.pips;
+    const tubesRack = document.createElement('div');
+    tubesRack.className = 'torpedo-tubes-rack';
+    tubesRack.dataset['hud'] = 'torpedo-tubes';
+    const indicators: TubeIndicatorDom[] = [];
+    for (let i = 0; i < BOW_TUBE_ROMAN.length; i++) {
+      const roman = BOW_TUBE_ROMAN[i]!;
+      const cell = document.createElement('div');
+      cell.className = 'torpedo-tube-badge';
+      cell.dataset['hud'] = `torpedo-tube-${i + 1}`;
+      cell.dataset['state'] = 'ready';
+      cell.dataset['tipAlign'] = i >= 2 ? 'end' : 'center';
 
-    const stern = this.#createTorpedoRow(
-      'stern-torpedo',
-      'stern',
-      options.totalSternTorpedoes,
-      t('hud.torpedoes.sternTip'),
-    );
-    this.#sternRow = stern.row;
-    this.#sternName = stern.name;
-    this.#sternCount = stern.count;
-    this.#sternPips = stern.pips;
+      const head = document.createElement('span');
+      head.className = 'tube-badge-head';
 
-    ordnance.append(this.#bowRow, this.#sternRow);
+      const lamp = document.createElement('span');
+      lamp.className = 'tube-badge-lamp';
+      lamp.setAttribute('aria-hidden', 'true');
+
+      const label = document.createElement('span');
+      label.className = 'tube-badge-label';
+      label.textContent = t('hud.torpedoes.tubeLabel', { tube: roman });
+
+      const timer = document.createElement('output');
+      timer.className = 'tube-badge-timer';
+      timer.hidden = true;
+
+      head.append(lamp, label, timer);
+
+      const progressBar = document.createElement('span');
+      progressBar.className = 'tube-badge-progress';
+      progressBar.setAttribute('aria-hidden', 'true');
+      const progressFill = document.createElement('span');
+      progressFill.className = 'tube-badge-progress-fill';
+      progressBar.append(progressFill);
+
+      cell.append(head, progressBar);
+      tubesRack.append(cell);
+      indicators.push({ root: cell, timer, progressFill, roman, lastKey: '' });
+    }
+    this.#tubeIndicators = indicators;
+
+    this.#reserveRow = document.createElement('div');
+    this.#reserveRow.className = 'torpedo-reserve-row';
+    this.#reserveRow.dataset['hud'] = 'torpedo-reserve';
+    this.#reserveRow.dataset['empty'] = 'false';
+    this.#reserveRow.dataset['tipAlign'] = 'end';
+    setTip(this.#reserveRow, t('hud.torpedoes.reserveTip'));
+
+    const reserveLabel = document.createElement('span');
+    reserveLabel.className = 'torpedo-reserve-label';
+    reserveLabel.textContent = `${t('hud.torpedoes.reserve')}:`;
+    this.#reserveCount = document.createElement('output');
+    this.#reserveCount.className = 'torpedo-reserve-value';
+    this.#reserveCount.dataset['hud'] = 'torpedo-reserve-count';
+    this.#reserveRow.append(reserveLabel, this.#reserveCount);
+
+    ordnance.append(tubesRack, this.#reserveRow);
     equipment.append(equipControls, equipDivider, ordnance);
 
     root.append(topGrid, equipment);
@@ -664,76 +692,53 @@ export class SubmarineStatusHud {
       );
     }
 
-    // 9. Bow & stern torpedo availability
-    if (sub.torpedoesRemaining !== this.#lastTorpedoes) {
-      this.#lastTorpedoes = sub.torpedoesRemaining;
-      const [label, count] = splitLabelValue(
-        formatTorpedoCount(sub.torpedoesRemaining, this.#totalTorpedoes),
-      );
-      setText(this.#bowName, label);
-      setText(this.#bowCount, count);
-      this.#bowRow.dataset['empty'] = String(sub.torpedoesRemaining === 0);
-      for (let i = 0; i < this.#bowPips.length; i++) {
-        const pip = this.#bowPips[i];
-        if (pip) pip.dataset['available'] = String(i < sub.torpedoesRemaining);
+    // 9. Independent bow torpedo tubes (T I–T IV) and finite reserve counter
+    const armament =
+      sub.torpedoSystem ??
+      createTorpedoArmamentState(this.#config, sub.torpedoesRemaining, sub.damage);
+    for (let i = 0; i < this.#tubeIndicators.length; i++) {
+      const ui = this.#tubeIndicators[i]!;
+      const slot = armament.bowTubes[i];
+      const status: TorpedoTubeStatus = slot ? slot.state : 'EMPTY';
+      const stateAttr = status.toLowerCase();
+      const reloading = status === 'RELOADING';
+      const secs = reloading && slot ? Math.max(1, Math.ceil(slot.reloadRemainingS)) : 0;
+      const pct = reloading && slot ? Math.round(tubeReloadProgress(slot) * 100) : 0;
+      const key = `${stateAttr}|${secs}|${pct}`;
+      if (key === ui.lastKey) continue;
+      ui.lastKey = key;
+      ui.root.dataset['state'] = stateAttr;
+      ui.timer.hidden = !reloading;
+      if (reloading) {
+        setText(ui.timer, `${secs}s`);
+        ui.progressFill.style.setProperty('--progress', `${pct}%`);
+      } else {
+        setText(ui.timer, '');
+        ui.progressFill.style.setProperty('--progress', '0%');
       }
-    }
-
-    if (sub.sternTorpedoesRemaining !== this.#lastSternTorpedoes) {
-      this.#lastSternTorpedoes = sub.sternTorpedoesRemaining;
-      const [label, count] = splitLabelValue(
-        formatSternTorpedoCount(sub.sternTorpedoesRemaining, this.#totalSternTorpedoes),
+      const statusText = formatTorpedoTubeStatus(status);
+      ui.root.setAttribute(
+        'aria-label',
+        reloading
+          ? t('hud.torpedoes.tubeReloadingTip', { tube: ui.roman, seconds: secs })
+          : t('hud.torpedoes.tubeAria', { tube: ui.roman, state: statusText }),
       );
-      setText(this.#sternName, label);
-      setText(this.#sternCount, count);
-      this.#sternRow.dataset['empty'] = String(sub.sternTorpedoesRemaining === 0);
-      for (let i = 0; i < this.#sternPips.length; i++) {
-        const pip = this.#sternPips[i];
-        if (pip) pip.dataset['available'] = String(i < sub.sternTorpedoesRemaining);
-      }
-    }
-  }
-
-  #createTorpedoRow(
-    hudId: string,
-    direction: 'bow' | 'stern',
-    total: number,
-    tip: string,
-  ): {
-    row: HTMLElement;
-    name: HTMLElement;
-    count: HTMLOutputElement;
-    pips: readonly SVGSVGElement[];
-  } {
-    const row = document.createElement('div');
-    row.className = `torpedo-row torpedo-row-${direction}`;
-    row.dataset['hud'] = hudId;
-    row.dataset['empty'] = 'false';
-    row.dataset['tipAlign'] = 'end';
-    setTip(row, tip);
-
-    const name = document.createElement('span');
-    name.className = 'torpedo-name';
-
-    const sep = document.createElement('span');
-    sep.className = 'sr-only';
-    sep.textContent = ' · ';
-
-    const rack = document.createElement('span');
-    rack.className = 'torpedo-rack';
-    rack.setAttribute('aria-hidden', 'true');
-    const pips: SVGSVGElement[] = [];
-    for (let i = 0; i < total; i++) {
-      const pip = torpedoSilhouette(direction);
-      pip.dataset['available'] = 'true';
-      pips.push(pip);
-      rack.append(pip);
+      setTip(
+        ui.root,
+        reloading
+          ? t('hud.torpedoes.tubeReloadingTip', { tube: ui.roman, seconds: secs })
+          : t('hud.torpedoes.tubeStateTip', { tube: ui.roman, state: statusText }),
+      );
     }
 
-    const count = document.createElement('output');
-    count.className = 'torpedo-count';
-
-    row.append(name, sep, rack, count);
-    return { row, name, count, pips };
+    const reserve = armament.reserveAmmo;
+    const depleted = isBowAmmoCompletelyDepleted(armament);
+    const reserveKey = `${reserve}|${depleted}`;
+    if (reserveKey !== this.#lastReserveKey) {
+      this.#lastReserveKey = reserveKey;
+      setText(this.#reserveCount, String(reserve));
+      this.#reserveRow.dataset['empty'] = String(reserve === 0);
+      this.#ordnanceBlock.dataset['depleted'] = String(depleted);
+    }
   }
 }

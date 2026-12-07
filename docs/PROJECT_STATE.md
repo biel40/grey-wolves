@@ -28,7 +28,8 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   ([art direction](GAME_SYSTEMS.md#art-direction)).
 - Procedural WWII merchant cargo ship (`SS Northwood`) with modular hull sections, weathered PBR
   hull/superstructure/deck/damage textures with micro-detail maps, wave buoyancy, simplified
-  oriented-box collision hull, jagged 3D torpedo breaches, progressive structural breakup
+  oriented-box collision hull, torn hull openings exposing per-compartment interiors
+  ([naval damage](NAVAL_DAMAGE.md#presentation)), progressive structural breakup
   (hull fracture in two, collapsing funnel/masts, blown hatches, floating lifeboats and 3D flotsam)
   and procedural sinking presentation.
 - Enemy naval AI, perception & Royal Navy G-class destroyer (`HMS Griffin H31`): data-driven vessel
@@ -43,10 +44,13 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   4.7-inch gunfire integration (surface-only) and stern depth-charge ASW runs (`depthCharges.ts`),
   3-LOD procedural G-class hull, and dev-only inspectors (`?aidebug`, `?destroyer`, `?encounter`).
   See [naval AI](NAVAL_AI.md).
-- Sectional structural damage for the destroyer with persistent mesh breaches, failed fittings,
-  progressive flooding, propulsion and weapon loss, and fractures with independently sinking
-  bodies. The physics runs on fixed ticks and wrecks remain visible through seabed settling.
-  See [naval damage](NAVAL_DAMAGE.md).
+- Sectional structural damage, 5-state survival (`OPERATIONAL` → `DAMAGED` → `CRITICAL` →
+  `DOOMED` → `SUNK`) and progressive compartment flooding for both the G-class destroyer and the
+  WWII merchant freighter (`MERCHANT_CARGO_STRUCTURE`), with persistent breaches, failed fittings,
+  propulsion/weapon loss, irreversible sinking guarantees, fractures, contextual HUD contact
+  status (`Hundimiento irreversible` when doomed) and deduplicated crew comms confirmations. The
+  physics runs on fixed ticks regardless of camera view and wrecks remain visible through seabed
+  settling. See [naval damage](NAVAL_DAMAGE.md).
 - Modular convoy & escort system (`navalGroups.ts`, `formationSteering.ts`): configurable
   data-driven naval groups (`spawnNavalGroup`), moving formation station-keeping through turns,
   pairwise CPA collision avoidance, persistent vessel damage with damaged-ship convoy speed pacing,
@@ -83,9 +87,17 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   irregular foam/turbulence, class-scaled damped structural hull vibration & inertial heave/roll
   response, aerodynamic pooled 3D wreckage, 6 preloaded PD / CC BY recorded spatial impact clips
   with bus limiting and perspective filtering, seven ship presentation profiles and a dev-only
-  sandbox (`?navalfx` with single/replay/salvo ×3, close-up view and per-layer isolation toggles).
+  sandbox (`?navalfx` with single/replay/salvo ×3, a hit above the waterline that exposes the interior, close-up view and per-layer isolation toggles).
   See [naval effects](GAME_SYSTEMS.md#naval-effects) and
   [ASSETS](ASSETS.md#torpedo-impact--water-explosion-audio-manifest).
+- Torpedo tubes, finite ammunition & sequential reload: four independent bow tubes (`T I`–`T IV`,
+  `READY`/`FIRING`/`EMPTY`/`RELOADING`/`DISABLED`, `src/simulation/torpedoSystem.ts`), `12` total
+  bow torpedoes (`4` loaded + `8` reserve, zero regeneration/duplication), `2.0 s` global launch
+  interval, automatic single-tube `35 s` simulation-clock reload queue (non-blocking for other
+  `READY` tubes, respecting pause & time compression), `< 20 m` operational depth lock, compact
+  WWII naval HUD tube indicators with countdown/progress and reserve readout, and differentiated
+  recorded audio/crew feedback (`TORPEDO_FEEDBACK_AUDIO`). Centralized tuning in
+  `DEFAULT_TORPEDO_ARMAMENT_CONFIG` (`src/simulation/config.ts`).
 - Torpedo tube & launch polish: independent 6-state per-tube visual state machines (bow I–IV,
   stern V), hull-proportioned flush outer shutters with curved guide rails plus recessed circular
   inner muzzle doors (`90°` clear) and multi-ring bore interiors, C1/C2 bore-aligned torpedo
@@ -157,9 +169,9 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   profiles are presentation-only (sandbox). The G-class destroyer visual silhouette and ocean wake
   still need the owner's inspection in a visible browser (`?destroyer`).
 - Destroyer damage: the requested H/I-class model redesign (new silhouette, details, wear
-  materials) is not done; the model is still the G-class hull with open funnel mouths. Only the
-  destroyer has a structural layout. The stern fracture was checked from both Free Roam presets
-  in WebGL. Full-speed visual and performance review on the owner's target devices remains open.
+  materials) is not done; the model is still the G-class hull with open funnel mouths. The stern
+  fracture was checked from both Free Roam presets in WebGL. Full-speed visual and performance
+  review on the owner's target devices remains open.
   All synthesized audio (`navalSynth.ts`, UI clicks, `sonar-ping.mp3`) has been removed; unpopulated
   `.mp3` slots (`NAVAL_EXTRA_AUDIO_CUES`, `UI_AUDIO_CUES`) stay silent awaiting licensed recordings.
 - The sandbox encounter was verified by deterministic tests; in the browser only the `?encounter`

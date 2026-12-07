@@ -288,6 +288,96 @@ export const MERCHANT_CARGO_HULL: ShipCollisionHull = Object.freeze({
 });
 
 /**
+ * WWII ~5,500 GRT Atlantic cargo freighter watertight subdivision (stern -> bow):
+ * stern/steering flat, aft cargo holds #3-4, engine room, boiler room/bunkers under the
+ * midships superstructure, forward cargo holds #1-2, forepeak.
+ * Joint 1 (-11.5 m) and joint 3 (+13.5 m) match the modular hull fracture seams.
+ */
+export const MERCHANT_CARGO_STRUCTURE: HullStructureLayout = Object.freeze({
+  sections: Object.freeze([
+    Object.freeze({
+      id: 'stern',
+      zMinM: -59,
+      zMaxM: -39,
+      buoyancyShare: 0.08,
+      strength: 0.92,
+      components: Object.freeze([
+        Object.freeze({ id: 'steeringGear', role: 'steering', weight: 1 } as const),
+        Object.freeze({ id: 'shaft', role: 'propulsion', weight: 0.35, chain: 'drive' } as const),
+      ]),
+    }),
+    Object.freeze({
+      id: 'holdAft',
+      zMinM: -39,
+      zMaxM: -11.5,
+      buoyancyShare: 0.21,
+      strength: 0.88,
+      components: Object.freeze([]),
+    }),
+    Object.freeze({
+      id: 'engineRoom',
+      zMinM: -11.5,
+      zMaxM: 1.2,
+      buoyancyShare: 0.21,
+      strength: 1,
+      components: Object.freeze([
+        Object.freeze({
+          id: 'mainEngine',
+          role: 'propulsion',
+          weight: 0.65,
+          chain: 'drive',
+          fuel: true,
+        } as const),
+      ]),
+    }),
+    Object.freeze({
+      id: 'boilerRoom',
+      zMinM: 1.2,
+      zMaxM: 13.5,
+      buoyancyShare: 0.21,
+      strength: 1,
+      components: Object.freeze([
+        Object.freeze({
+          id: 'boilers',
+          role: 'propulsion',
+          weight: 1,
+          chain: 'steam',
+          fuel: true,
+        } as const),
+        Object.freeze({ id: 'bridge', role: 'command', weight: 1 } as const),
+      ]),
+    }),
+    Object.freeze({
+      id: 'holdFwd',
+      zMinM: 13.5,
+      zMaxM: 39,
+      buoyancyShare: 0.21,
+      strength: 0.88,
+      components: Object.freeze([]),
+    }),
+    Object.freeze({
+      id: 'bow',
+      zMinM: 39,
+      zMaxM: 59,
+      buoyancyShare: 0.08,
+      strength: 0.95,
+      components: Object.freeze([]),
+    }),
+  ]),
+  jointStrength: Object.freeze([1.08, 0.95, 0.92, 0.95, 1.08]),
+  topside: Object.freeze([
+    Object.freeze({ z: -26, y: 24.5 }),
+    Object.freeze({ z: -1, y: 21.5 }),
+    Object.freeze({ z: 8, y: 15.8 }),
+    Object.freeze({ z: 27.2, y: 25.0 }),
+  ]),
+  floodCapacityScale: 1.55,
+  reserveBuoyancy: 0.56,
+  draughtM: 7.2,
+  halfLengthM: 59,
+});
+
+/**
  * Historical Royal Navy G-class fleet destroyer hull envelope (1935 design, e.g. HMS Griffin H31):
  * 98.5 m LOA (323 ft), 10.1 m beam (33 ft), 3.8 m deep draught (12.5 ft).
  */
@@ -342,6 +432,7 @@ export const VESSEL_CLASS_REGISTRY: Readonly<Record<ShipClass, VesselClassConfig
       searchLegLengthM: 140,
       searchMaxLegs: 4,
     }),
+    structure: MERCHANT_CARGO_STRUCTURE,
   }),
   gClassDestroyer: Object.freeze<VesselClassConfig>({
     id: 'gClassDestroyer',

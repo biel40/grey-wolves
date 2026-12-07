@@ -313,14 +313,19 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
     const restPortZ = doorPort.position.z;
 
     expect(hudText('[data-hud="torpedo-door"]')).toBe('Tube doors · closed');
-    expect(hudText('[data-hud="torpedoes"]')).toBe('Torpedoes · 6/6');
-    expect(hudText('[data-hud="stern-torpedo"]')).toBe('Stern V · 1/1');
+    expect(
+      document.querySelector<HTMLElement>('[data-hud="torpedo-tube-1"]')?.dataset['state'],
+    ).toBe('ready');
+    expect(hudText('[data-hud="torpedo-reserve-count"]')).toBe('8');
     expect(doorStbd.rotation.y).toBeCloseTo(0, 6);
 
     // Launch while closed is rejected.
     tap('KeyT', scheduler);
     expect(session.snapshot.torpedoes.length).toBe(0);
-    expect(hudText('[data-hud="torpedoes"]')).toBe('Torpedoes · 6/6');
+    expect(
+      document.querySelector<HTMLElement>('[data-hud="torpedo-tube-1"]')?.dataset['state'],
+    ).toBe('ready');
+    expect(hudText('[data-hud="torpedo-reserve-count"]')).toBe('8');
 
     // Open the torpedo doors with G and wait for animation to complete.
     tap('KeyG', scheduler);
@@ -337,7 +342,10 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
     tap('KeyC', scheduler);
     tap('KeyT', scheduler);
     expect(session.snapshot.torpedoes.length).toBe(1);
-    expect(hudText('[data-hud="torpedoes"]')).toBe('Torpedoes · 5/6');
+    expect(session.snapshot.submarine.torpedoesRemaining).toBe(11);
+    expect(
+      document.querySelector<HTMLElement>('[data-hud="torpedo-tube-1"]')?.dataset['state'],
+    ).toBe('firing');
     expect(scene.getTransformNodeByName('torpedo_1')).not.toBeNull();
     expect(scene.getMeshByName('torpedo_1_uwTrail')).not.toBeNull();
     // Seated warhead nose in Tube I hides on the exact launch frame (no double-mesh overlap).
@@ -352,19 +360,40 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
     expect(scene.getTransformNodeByName('torpedo_1')).toBeNull(); // projectile mesh cleaned up
     expect(session.navalExplosions).toBe(1); // layered explosion running
     expect(session.shipPhase('merchant-1')).toBe('DAMAGED'); // one hit: listing, stays afloat
+    // Meanwhile Tube I has been reloading from reserve (reserve dropped 8 -> 7).
+    expect(
+      document.querySelector<HTMLElement>('[data-hud="torpedo-tube-1"]')?.dataset['state'],
+    ).toBe('reloading');
+    expect(hudText('[data-hud="torpedo-reserve-count"]')).toBe('7');
 
-    // Run past the explosion slot lifetime (~16 s): the pooled slot is released.
+    // Run past the explosion slot lifetime (~16 s): the pooled slot is released and Tube I finishes its 35 s reload!
     scheduler.frames(60 * 18, FRAME_MS);
     expect(session.navalExplosions).toBe(0);
     expect(session.shipPhase('merchant-1')).toBe('DAMAGED');
+    expect(
+      document.querySelector<HTMLElement>('[data-hud="torpedo-tube-1"]')?.dataset['state'],
+    ).toBe('ready');
+    expect(scene.getMeshByName('torpedoTubeLoaded_1')?.isEnabled()).toBe(true);
 
     // Launch stern Tube V torpedo with R (fires astern, toward -X while heading 090).
     tap('KeyR', scheduler);
     expect(session.snapshot.torpedoes.length).toBe(1);
     expect(session.snapshot.torpedoes[0]!.tubeSide).toBe('stern');
     expect(session.snapshot.torpedoes[0]!.headingDeg).toBe(270);
-    expect(hudText('[data-hud="stern-torpedo"]')).toBe('Stern V · 0/1');
+    expect(session.snapshot.submarine.sternTorpedoesRemaining).toBe(0);
     expect(scene.getTransformNodeByName('torpedo_2')).not.toBeNull();
+
+    // Restarting the patrol resets all four bow tubes to READY and reserve to 8.
+    app!.restart();
+    scheduler.frames(2, FRAME_MS);
+    const restarted = app!.session!.snapshot.submarine.torpedoSystem!;
+    expect(restarted.loadedCount).toBe(4);
+    expect(restarted.reserveAmmo).toBe(8);
+    expect(restarted.launchedCount).toBe(0);
+    expect(hudText('[data-hud="torpedo-reserve-count"]')).toBe('8');
+    expect(
+      document.querySelector<HTMLElement>('[data-hud="torpedo-tube-1"]')?.dataset['state'],
+    ).toBe('ready');
   });
 
   it('P and the HUD toggle raise and lower the periscope manually without depth auto-raise', () => {

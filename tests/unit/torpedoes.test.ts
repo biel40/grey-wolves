@@ -352,7 +352,7 @@ describe('torpedo movement, collision, ship damage and expiration', () => {
       const snap = sim.step(DT, [{ type: 'launchTorpedo' }]);
       const t = snap.torpedoes.at(-1)!;
       tubes.push({ idx: t.tubeIndex, side: t.tubeSide, depth: t.depthM });
-      for (let i = 0; i < 50; i++) sim.step(DT);
+      for (let i = 0; i < 62; i++) sim.step(DT);
     }
     expect(tubes.map((t) => t.idx)).toEqual([1, 2, 3, 4]);
     expect(tubes.map((t) => t.side)).toEqual(['starboard', 'port', 'starboard', 'port']);

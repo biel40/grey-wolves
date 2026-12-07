@@ -65,6 +65,11 @@ export class NavalSandbox {
     this.#fleet.previewExplosion();
   }
 
+  /** Torpedo hit whose hull opening sits mostly above the waterline. */
+  explodeHigh(): void {
+    this.#fleet.previewExplosion(true);
+  }
+
   replay(): void {
     this.#fleet.replayExplosion();
   }

@@ -32,20 +32,12 @@ Observable behaviour per system. Numbers live in code: simulation limits and rat
 - Route (`route.ts`): only orders the course to each waypoint; a course or rudder order cancels it.
 - The periscope mast is raised and lowered manually (`P`, HUD toggle chip, or touch `PER`) and
   eases smoothly at the configured rate (`periscopeExtendRatePerS`).
-- Each of the five torpedo tubes (bow I–IV, stern V) runs an independent deterministic visual
-  state machine (`CLOSED → OPENING → OPEN → FIRING → EMPTY_OPEN → CLOSING`, `TorpedoTubeController`)
-  driven by `G`, the HUD chip or touch `TUB` with configurable open/close durations and subtle
-  hydraulic stagger. Open or opening shutters close automatically when initiating a dive from the
-  surface (normal or crash dive, or reversing a surfacing) and when exceeding
-  `maxTorpedoOperationalDepth`. Compact flush bow shutters
-  (`Außenklappen`) unseat slightly and retract aft
-  along hull-hugging guide tracks (minimal lateral silhouette), while top-hinged circular inner
-  muzzle doors (`Mündungsklappen`) pivot upward inside the recessed bay at LOD0 to expose
-  multi-ring steel bores, bronze guide rails and seated warhead noses (hidden once fired).
-- `T` cycles test launches through bow tubes I–IV and `R` (touch `STR`) fires stern Tube V astern
-  once open. Torpedoes slide strictly down their bore axis before blending onto the simulation run,
-  emitting restrained localized underwater turbulence, short-lived bubble clusters and counter-rotating
-  propeller wakes.
+- Torpedo shutters (`TorpedoTubeController`, bow I–IV & stern V) run 6-state visual machines
+  (`G`/HUD/touch `TUB`), auto-closing on diving or at `>= maxTorpedoOperationalDepth`.
+- Bow armament (`torpedoSystem.ts`, `DEFAULT_TORPEDO_ARMAMENT_CONFIG`): four tubes (`T I`–`T IV`:
+  `READY`/`FIRING`/`EMPTY`/`RELOADING`/`DISABLED`), finite ammo (`4` loaded + `8` reserve), `2 s`
+  global interval, sequential single-tube `35 s` sim-clock reload queue (non-blocking) and `< 20 m`
+  depth lock. `T` fires bow, `R` (`STR`) stern V; `torpedoEvents` drives audio & crew reports.
 - Pause freezes the simulation; a hidden tab pauses automatically.
 
 ## Controls
@@ -124,8 +116,8 @@ Naval command interface (Silent Hunter III art direction, SH IV ergonomics; orig
   `0–25 m` precision periscope scale with mechanical stop pin and clickable out-of-range
   quick-switch); a five-button physical dive control rail (Surf/Peri/Hold/Dive/Alarm) with live
   active/disabled states; status lamps (drive, ballast, trim, helm: course/direct rudder/route leg,
-  alarm, depth limit); periscope and tube-door toggles with torpedo counts; time controls (pause,
-  ×1/×2/×4/×8).
+  alarm, depth limit); periscope/door toggles with bow tubes (`T I`–`T IV`) & reserve counter; time
+  controls (pause, ×1/×2/×4/×8).
 - Ordered and actual values are always separate (`ORD` readout, marker vs needle).
 - Not simulated, and shown as such rather than faked: hull, battery, fuel, compressed air, air
   quality, silent running, contacts/detection, hydrophone data, crew, damage, radio, date.
@@ -192,17 +184,15 @@ never written back. Tuning: `src/rendering/naval/navalFxConfig.ts`; per-class lo
 sinking/breakup and funnel smoke: [naval damage](NAVAL_DAMAGE.md).
 
 - A torpedo impact raises a layered explosion (flash, shader water column, secondary splashes, mist,
-  fireball/smoke, buoyant 3D wreckage, jagged 3D hull breach with scorch halo, underwater bubbles
-  and ocean-shader foam/ripples).
+  fireball/smoke, buoyant 3D wreckage, a torn hull opening with scorch halo, underwater bubbles
+  and ocean-shader foam/ripples). The opening persists through sinking and breakup and shows the
+  struck compartment's interior ([naval damage](NAVAL_DAMAGE.md#presentation)).
 - Sinking (`SinkingController`) and breakup (`BreakupController`): AFLOAT → DAMAGED → UNSTABLE →
-  SINKING (seeded variant, collapsing funnel/masts, blown hatches, floating lifeboats, boiler steam,
-  hull fracture in two) → SUBMERGED. Phases only move forward; further hits hurry flooding.
-- Merchant foundering uses a countdown shortened by further hits. The sectional destroyer
-  founders from flooding, loses target status once fully submerged and remains visible as it
-  descends to the seabed. See [naval damage](NAVAL_DAMAGE.md).
-- Breaches smoke and burn above water and steam below; bubbles and foam follow the flooding and
-  linger over the wreck; scorch marks stay on struck sections. Effects live in world space and
-  scale with quality. Dev sandbox: `?navalfx` (profiles, variants, explosions, viewpoints).
+  SINKING (seeded variant, collapsing funnel/masts, blown hatches, lifeboats, boiler steam, hull
+  fracture) → SUBMERGED. Phases only advance; further hits speed flooding. Merchant foundering uses
+  a hit-shortened countdown; sectional destroyers founder and descend to the seabed ([naval damage](NAVAL_DAMAGE.md)).
+- Breaches smoke/burn above water, steam as they go under and vent air bubbles once flooded; bubbles and foam track flooding; scorch marks
+  persist on struck sections. Effects scale with quality. Dev sandbox: `?navalfx`.
 
 ## Audio
 

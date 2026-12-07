@@ -161,9 +161,8 @@ describe('WWII merchant cargo ship model', () => {
       expect(lb.maxY).toBeLessThan(10.8);
     }
 
-    // Torpedo breach, scorch decal and 3D debris meshes are valid non-empty geometry.
+    // Scorch decal and 3D debris meshes are valid non-empty geometry.
     for (const mesh of [
-      model.breachMesh,
       model.scorchQuadMesh,
       model.woodDebrisMesh,
       model.crateDebrisMesh,

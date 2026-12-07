@@ -181,8 +181,8 @@ describe('SubmarineStatusHud', () => {
     ac.abort();
   });
 
-  it('updates bow and stern graphical torpedo pips strictly from remaining ordnance counts', () => {
-    const { hud, ac } = createStatusHud({ totalTorpedoes: 6, totalSternTorpedoes: 1 });
+  it('renders four individual bow tube indicators (T I-T IV), reload countdown and finite reserve counter', () => {
+    const { hud, ac } = createStatusHud({ totalTorpedoes: 12, totalSternTorpedoes: 1 });
     const sim = new Simulation(
       TRAINING_SCENARIO.initialSubmarine,
       DEFAULT_SUBMARINE_CONFIG,
@@ -190,37 +190,56 @@ describe('SubmarineStatusHud', () => {
     );
     hud.update(sim.snapshot);
 
-    const bowPips = () =>
-      [...hud.element.querySelectorAll<SVGElement>('[data-hud="torpedoes"] .torpedo-pip')].map(
-        (el) => el.dataset['available'],
+    const tubeStates = () =>
+      [1, 2, 3, 4].map(
+        (n) =>
+          hud.element.querySelector<HTMLElement>(`[data-hud="torpedo-tube-${n}"]`)?.dataset[
+            'state'
+          ],
       );
-    const sternPips = () =>
-      [...hud.element.querySelectorAll<SVGElement>('[data-hud="stern-torpedo"] .torpedo-pip')].map(
-        (el) => el.dataset['available'],
+    const tubeLabels = () =>
+      [1, 2, 3, 4].map(
+        (n) =>
+          hud.element.querySelector(`[data-hud="torpedo-tube-${n}"] .tube-badge-label`)
+            ?.textContent,
       );
 
-    expect(bowPips()).toEqual(['true', 'true', 'true', 'true', 'true', 'true']);
-    expect(sternPips()).toEqual(['true']);
+    expect(tubeLabels()).toEqual(['T I', 'T II', 'T III', 'T IV']);
+    expect(tubeStates()).toEqual(['ready', 'ready', 'ready', 'ready']);
+    expect(hud.element.querySelector('[data-hud="torpedo-reserve-count"]')?.textContent).toBe('8');
 
-    // Open doors and fire 1 bow + 1 stern torpedo (allowing firing interval between launches)
+    // Open doors and launch Tube I -> transitions to firing, then reloading with countdown & reserve 7.
     sim.step(1 / 30, [{ type: 'toggleTorpedoDoor' }]);
-    for (let i = 0; i < 180; i++) sim.step(1 / 30);
-    sim.step(1 / 30, [{ type: 'launchTorpedo' }]);
     for (let i = 0; i < 120; i++) sim.step(1 / 30);
-    sim.step(1 / 30, [{ type: 'launchSternTorpedo' }]);
+    sim.step(1 / 30, [{ type: 'launchTorpedo' }]);
     hud.update(sim.snapshot);
+    expect(tubeStates()).toEqual(['firing', 'ready', 'ready', 'ready']);
+    expect(hud.element.querySelector('[data-hud="torpedo-reserve-count"]')?.textContent).toBe('8');
 
-    expect(bowPips()).toEqual(['true', 'true', 'true', 'true', 'true', 'false']);
-    expect(sternPips()).toEqual(['false']);
-    expect(hud.element.querySelector('[data-hud="torpedoes"]')?.textContent).toBe(
-      'Torpedoes · 5/6',
-    );
-    expect(hud.element.querySelector('[data-hud="stern-torpedo"]')?.textContent).toBe(
-      'Stern V · 0/1',
-    );
-    expect(
-      hud.element.querySelector<HTMLElement>('[data-hud="stern-torpedo"]')?.dataset['empty'],
-    ).toBe('true');
+    // Advance 1.1 s -> Tube I enters RELOADING (amber with countdown), reserve drops to 7.
+    for (let i = 0; i < 33; i++) sim.step(1 / 30);
+    hud.update(sim.snapshot);
+    expect(tubeStates()).toEqual(['reloading', 'ready', 'ready', 'ready']);
+    expect(hud.element.querySelector('[data-hud="torpedo-reserve-count"]')?.textContent).toBe('7');
+    const tube1Timer = hud.element.querySelector<HTMLOutputElement>(
+      '[data-hud="torpedo-tube-1"] .tube-badge-timer',
+    )!;
+    expect(tube1Timer.hidden).toBe(false);
+    expect(tube1Timer.textContent).toMatch(/^\d+s$/);
+
+    // Fire Tube II while Tube I reloads -> Tube II finishes firing and waits EMPTY.
+    for (let i = 0; i < 36; i++) sim.step(1 / 30);
+    sim.step(1 / 30, [{ type: 'launchTorpedo' }]);
+    for (let i = 0; i < 33; i++) sim.step(1 / 30);
+    hud.update(sim.snapshot);
+    expect(tubeStates()).toEqual(['reloading', 'empty', 'ready', 'ready']);
+
+    // Disable torpedoTubes subsystem -> all 4 badges reflect disabled (red) state.
+    sim.step(1 / 30, [
+      { type: 'debugSubmarineDamage', action: 'subsystem', subsystem: 'torpedoTubes', delta: 0.95 },
+    ]);
+    hud.update(sim.snapshot);
+    expect(tubeStates()).toEqual(['disabled', 'disabled', 'disabled', 'disabled']);
     ac.abort();
   });
 

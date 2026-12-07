@@ -8,6 +8,7 @@ import { CameraControlsBar } from './cameraControls.ts';
 import { ChartStation, TrackRecorder } from './chartStation.ts';
 import { CombatNotificationBanner } from './combatNotifications.ts';
 import { CommsLog } from './commsLog.ts';
+import { NavalContactHud } from './contactStatusHud.ts';
 import { DeckGunPanel } from './deckGunHud.ts';
 import {
   mechButton,
@@ -124,6 +125,7 @@ export class Hud implements Disposable {
   readonly #diveControls: DiveControlsBar;
   readonly #instruments: HTMLElement;
   readonly #combatAlerts: CombatNotificationBanner;
+  readonly #contactStatus: NavalContactHud;
   readonly #strip: HTMLElement;
   readonly #stationLayer: HTMLElement;
   readonly #stationNav: StationNav;
@@ -181,6 +183,9 @@ export class Hud implements Disposable {
 
     // --- Tactical combat & damage notifications (top center) ---
     this.#combatAlerts = new CombatNotificationBanner();
+
+    // --- Contextual naval contact survival indicator (top right) ---
+    this.#contactStatus = new NavalContactHud(signal);
 
     // --- Placards (top right) ---
     const placards = document.createElement('div');
@@ -357,6 +362,7 @@ export class Hud implements Disposable {
       this.#stationLayer,
       this.log.element,
       this.#combatAlerts.element,
+      this.#contactStatus.element,
       placards,
       strip,
       restore,
@@ -599,6 +605,7 @@ export class Hud implements Disposable {
     }
 
     this.#activePanel?.update(snapshot, view);
+    this.#contactStatus.update(snapshot, view, this.overlayOpen || effectiveMode === 'hidden');
 
     if (view.submarineProjection) {
       this.#submarineIndicator.update(

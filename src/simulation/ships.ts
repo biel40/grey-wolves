@@ -18,10 +18,11 @@ import { intersectShipStructure } from './shipHitGeometry.ts';
 import {
   applyStructuralShipHit,
   damagedClassConfig,
+  shipSurvivalStateOf,
   stepStructuralShip,
   structureMetricsOf,
 } from './shipStructure.ts';
-import { createShipStructure } from './structuralDamage.ts';
+import { createShipStructure, type ShipSurvivalState } from './structuralDamage.ts';
 import type { NavalShipState, ShipClass, ShipDamageState, Vec2, WreckRecord } from './types.ts';
 import {
   createVesselAiState,
@@ -193,6 +194,12 @@ export function createNavalVessel(init: NavalVesselInit): NavalShipState {
     maxHits,
     integrity,
     damageState,
+    survivalState:
+      damageState === 'heavilyDamaged'
+        ? 'DOOMED'
+        : damageState === 'damaged'
+          ? 'DAMAGED'
+          : 'OPERATIONAL',
     damageListDeg: 0,
     damageSinkM: 0,
     founderS,
@@ -210,7 +217,8 @@ export function createNavalVessel(init: NavalVesselInit): NavalShipState {
 
 /** Creates a reusable static (or optionally autonomous) WWII merchant cargo ship entity. */
 export function createMerchantShip(init: MerchantShipInit): NavalShipState {
-  const maxHits = Math.max(1, Math.round(init.maxHits ?? 2));
+  const cls = getVesselClassConfig('merchantCargo');
+  const maxHits = Math.max(1, Math.round(init.maxHits ?? cls.damage.maxHits));
   const headingDeg = normalizeHeadingDeg(init.headingDeg ?? 15);
   const speedMps = Math.max(0, init.speedMps ?? 0);
   const waypoints = sanitizeWaypoints(init.waypoints);
@@ -218,15 +226,14 @@ export function createMerchantShip(init: MerchantShipInit): NavalShipState {
     waypoints.length > 0
       ? createVesselAiState({
           headingDeg,
-          speedMps:
-            init.speedMps ?? getVesselClassConfig('merchantCargo').navigation.cruiseSpeedMps,
+          speedMps: init.speedMps ?? cls.navigation.cruiseSpeedMps,
           waypoints,
           loop: init.loopPatrol ?? true,
         })
       : undefined;
   return Object.freeze({
     id: init.id ?? 'merchant-1',
-    name: init.name ?? 'SS Northwood',
+    name: init.name ?? cls.defaultName,
     shipClass: 'merchantCargo',
     faction: 'alliedMerchant',
     affiliation: 'hostile',
@@ -239,12 +246,14 @@ export function createMerchantShip(init: MerchantShipInit): NavalShipState {
     maxHits,
     integrity: 1,
     damageState: 'intact',
+    survivalState: 'OPERATIONAL',
     damageListDeg: 0,
     damageSinkM: 0,
     founderS: validFounderS(init.founderS, DEFAULT_SHIP_DAMAGE_CONFIG.founderS.merchantCargo),
     founderingS: 0,
-    tonnageGrt: Math.max(0, Math.round(init.tonnageGrt ?? 5500)),
+    tonnageGrt: Math.max(0, Math.round(init.tonnageGrt ?? cls.tonnageGrt)),
     ...(ai ? { ai, targetHeadingDeg: headingDeg, targetSpeedMps: ai.targetSpeedMps } : {}),
+    ...(cls.structure ? { structure: createShipStructure(cls.structure) } : {}),
   });
 }
 
@@ -351,6 +360,24 @@ export function sanitizeShip(ship: NavalShipState): NavalShipState {
     };
   }
 
+  const sanitizedStructure = cls.structure
+    ? ship.structure &&
+      ship.structure.sections.length === cls.structure.sections.length &&
+      ship.structure.joints.length === cls.structure.jointStrength.length
+      ? ship.structure
+      : createShipStructure(cls.structure)
+    : undefined;
+  const sanitizedSurvival: ShipSurvivalState =
+    damageState === 'sunk'
+      ? 'SUNK'
+      : damageState === 'heavilyDamaged'
+        ? 'DOOMED'
+        : ship.survivalState && ship.survivalState !== 'SUNK' && ship.survivalState !== 'DOOMED'
+          ? ship.survivalState
+          : damageState === 'intact'
+            ? 'OPERATIONAL'
+            : 'DAMAGED';
+
   return {
     id: ship.id,
     name: ship.name,
@@ -369,6 +396,7 @@ export function sanitizeShip(ship: NavalShipState): NavalShipState {
     maxHits,
     integrity,
     damageState,
+    survivalState: sanitizedSurvival,
     damageListDeg: Number.isFinite(ship.damageListDeg) ? ship.damageListDeg : 0,
     damageSinkM: Number.isFinite(ship.damageSinkM) ? Math.max(0, ship.damageSinkM) : 0,
     founderS,
@@ -410,16 +438,7 @@ export function sanitizeShip(ship: NavalShipState): NavalShipState {
     ...(ship.spawnGeneration !== undefined ? { spawnGeneration: ship.spawnGeneration } : {}),
     ...(ship.groupId !== undefined ? { groupId: ship.groupId } : {}),
     ...(ship.artilleryDamage ? { artilleryDamage: ship.artilleryDamage } : {}),
-    ...(cls.structure
-      ? {
-          structure:
-            ship.structure &&
-            ship.structure.sections.length === cls.structure.sections.length &&
-            ship.structure.joints.length === cls.structure.jointStrength.length
-              ? ship.structure
-              : createShipStructure(cls.structure),
-        }
-      : {}),
+    ...(sanitizedStructure ? { structure: sanitizedStructure } : {}),
     ...(ship.damageTrimDeg !== undefined && Number.isFinite(ship.damageTrimDeg)
       ? { damageTrimDeg: ship.damageTrimDeg }
       : {}),
@@ -486,6 +505,7 @@ export function applyShipHit(
       hitCount: ship.hitCount + 1,
       integrity: 0,
       damageState: 'heavilyDamaged',
+      survivalState: 'DOOMED',
       founderS: ship.founderS,
       founderingS: ship.founderingS + remaining * clamp(cut, 0, 1),
       ...(nextAi ? { ai: nextAi, targetSpeedMps: 0 } : {}),
@@ -578,11 +598,24 @@ export function applyShipHit(
     }
   }
 
+  const survivalState: ShipSurvivalState =
+    damageState === 'sunk'
+      ? 'SUNK'
+      : damageState === 'heavilyDamaged'
+        ? 'DOOMED'
+        : (structural?.survivalState ??
+          (integrity <= 0.62 || immobilized
+            ? 'CRITICAL'
+            : damageState === 'damaged'
+              ? 'DAMAGED'
+              : 'OPERATIONAL'));
+
   return {
     ...base,
     hitCount,
     integrity,
     damageState,
+    survivalState,
     damageListDeg,
     damageSinkM,
     ...(nextAi ? { ai: nextAi, targetSpeedMps: nextAi.targetSpeedMps } : {}),
@@ -788,10 +821,21 @@ export function applyShipDebugPatch(
   };
 
   const repaired = cls.structure !== undefined && damageState === 'intact' && integrity >= 0.999;
+  const debugSurvival: ShipSurvivalState =
+    damageState === 'sunk'
+      ? 'SUNK'
+      : damageState === 'heavilyDamaged'
+        ? 'DOOMED'
+        : damageState === 'intact'
+          ? 'OPERATIONAL'
+          : nextAiState === 'DISABLED' || integrity <= 0.5
+            ? 'CRITICAL'
+            : 'DAMAGED';
   return {
     ...ship,
     integrity,
     damageState,
+    survivalState: debugSurvival,
     founderingS,
     hitCount,
     damageListDeg,
@@ -848,8 +892,10 @@ export function stepShips(
 
   return ships.map((ship) => {
     let next = ship;
+    const isSunk = ship.damageState === 'sunk' || ship.ai?.state === 'DESTROYED';
 
-    if (ship.ai !== undefined) {
+    // Sunk vessels stop executing AI, formation steering, avoidance and surface navigation.
+    if (!isSunk && ship.ai !== undefined) {
       const metrics = structureMetricsOf(ship);
       const cls = damagedClassConfig(getVesselClassConfig(ship.shipClass), metrics);
       const integrity =
@@ -923,11 +969,23 @@ export function stepShips(
                 targetSpeedMps: orders.targetSpeedMps,
               },
       };
-    } else if (ship.speedMps !== 0) {
+    } else if (!isSunk && ship.speedMps !== 0) {
+      const cls = getVesselClassConfig(ship.shipClass);
+      const metrics = structureMetricsOf(ship);
+      let speedMps = ship.speedMps;
+      if (ship.damageState === 'heavilyDamaged' || metrics?.immobilized) {
+        speedMps = Math.max(0, speedMps - cls.navigation.decelerationMps2 * dtS);
+      } else if (metrics && metrics.propulsion < 0.999) {
+        const cap = cls.navigation.maxSpeedMps * metrics.propulsion;
+        if (speedMps > cap) {
+          speedMps = Math.max(cap, speedMps - cls.navigation.decelerationMps2 * dtS);
+        }
+      }
       const rad = ship.headingDeg * DEG_TO_RAD;
-      const dist = ship.speedMps * dtS;
+      const dist = speedMps * dtS;
       next = {
         ...ship,
+        speedMps,
         positionM: {
           x: ship.positionM.x + Math.sin(rad) * dist,
           z: ship.positionM.z + Math.cos(rad) * dist,
@@ -974,6 +1032,7 @@ export function stepShips(
           ...next,
           founderingS: next.founderS,
           damageState: 'sunk',
+          survivalState: 'SUNK',
           integrity: 0,
           speedMps: 0,
           rudderAngle: 0,
@@ -981,7 +1040,11 @@ export function stepShips(
           ...(destroyedAi ? { ai: destroyedAi, targetSpeedMps: 0 } : {}),
         };
       } else {
-        next = { ...next, founderingS };
+        const survivalState = shipSurvivalStateOf(next);
+        next =
+          founderingS !== next.founderingS || survivalState !== next.survivalState
+            ? { ...next, founderingS, survivalState }
+            : next;
       }
     } else if (ship.damageState === 'sunk' && (!next.hullMotion || next.hullMotion.allResting)) {
       next = { ...next, wreckAgeS: (ship.wreckAgeS ?? 0) + dtS };

@@ -14,6 +14,8 @@ import {
   type Vec3,
 } from '../uboat/meshBuilder.ts';
 import { pchip, smoothstep } from '../uboat/typeVIIC.ts';
+import type { HullSectionProfile } from './hullFracture.ts';
+import type { ShipInteriorSpec } from './shipInteriors.ts';
 
 /**
  * Procedural WWII North Atlantic merchant cargo freighter (~5,500 GRT three-island
@@ -112,8 +114,6 @@ export interface MerchantModelData {
   /** Modular structural sections and detachable fittings used by `MerchantShip`. */
   readonly parts: readonly MerchantPartData[];
   readonly triangles: number;
-  /** Reusable jagged petaled torpedo breach cavity (outward face = +X). */
-  readonly breachMesh: MeshData;
   /** Reusable curved blast scorch & soot halo patch (outward face = +X). */
   readonly scorchQuadMesh: MeshData;
   /** Reusable 3D splintered hatch plank for buoyant flotsam thin instances. */
@@ -699,29 +699,7 @@ function buildOpenHatchCoaming(
       boxWorldUv(part.super, st, 4);
     }
   }
-
-  // Deep recessed blackened interior hold well (revealed when hatch cover blows off!).
-  const voidFloor = box(part.damage, width - wallT * 2.1, 0.25, length - wallT * 2.1);
-  part.damage.place({ y: baseY - 1.4, z: zCenter }, voidFloor);
-  boxWorldUv(part.damage, voidFloor, 4);
-  for (const side of [1, -1]) {
-    const innerWall = box(part.damage, 0.15, 1.8, length - wallT * 2.1);
-    part.damage.place(
-      { x: side * (width * 0.5 - wallT - 0.04), y: baseY - 0.4, z: zCenter },
-      innerWall,
-    );
-    boxWorldUv(part.damage, innerWall, 4);
-  }
-  // Stacked interior cargo crates sitting deep inside the hold (visible if hatch blows off).
-  for (const [cx, cz, cw, ch, cl] of [
-    [-1.4, -1.6, 1.9, 1.4, 2.2],
-    [1.3, 1.1, 2.1, 1.3, 2.0],
-    [-0.9, 1.9, 1.7, 1.1, 1.6],
-  ] as const) {
-    const crate = box(part.palette, cw, ch, cl, 0.03, 1);
-    part.palette.place({ x: cx, y: baseY - 0.65, z: zCenter + cz }, crate);
-    paintSwatch(part.palette, crate, 'crateWood', 2.5);
-  }
+  // The hold below is the exposed compartment interior (shipInteriors.ts).
 }
 
 /** Detachable hatch cover assembly: timber hatch boards + ribbed khaki tarpaulin + battens. */
@@ -1761,12 +1739,8 @@ function buildFractureCapPart(breakZ: number, outDir: 1 | -1, seed: number): Par
   const yD = deckYAt(breakZ);
   const wMax = merchantHalfWidth(breakZ, yD) - 0.14;
 
-  // Recessed interior dark bulkhead wall inside the open tear (inset 1.5 m behind the crack).
-  const insetZ = breakZ - outDir * 1.5;
+  // The compartment interior (shipInteriors.ts) shows behind the tear.
   const wallH = yD - yK - 0.3;
-  const backWall = box(part.damage, wMax * 1.92, wallH, 0.35);
-  part.damage.place({ y: (yK + yD) * 0.5, z: insetZ }, backWall);
-  boxWorldUv(part.damage, backWall, 4);
 
   // Internal tween-deck steel floor ledges & vertical structural bulkheads inside the dark cavity.
   for (const shelfY of [-3.4, 0.4, 3.0]) {
@@ -1856,76 +1830,6 @@ function buildFractureCapPart(breakZ: number, outDir: 1 | -1, seed: number): Par
 // ---------------------------------------------------------------------------
 // Torpedo breach 3D geometry, scorch decal quad & 3D tumbling debris meshes.
 // ---------------------------------------------------------------------------
-
-/**
- * Jagged petaled torpedo blast breach (facing +X, centered at origin).
- * Features a recessed blackened void, exposed bent internal ribs and 14 curled steel petals.
- */
-function buildTorpedoBreachMesh(): MeshData {
-  const b = new MeshBuilder();
-
-  // Recessed blackened interior blast pocket (sits inside the hull wall so it looks deep, never a flat box!).
-  const pocketBack = box(b, 0.18, 3.6, 5.4);
-  b.place({ x: -1.15 }, pocketBack);
-  boxWorldUv(b, pocketBack, 3.5);
-  b.shade(() => 0.22, pocketBack);
-
-  // Pocket interior top, bottom, fore & aft shadowed side walls.
-  for (const s of [1, -1]) {
-    const tb = box(b, 1.25, 0.2, 5.4);
-    b.place({ x: -0.58, y: s * 1.75 }, tb);
-    boxWorldUv(b, tb, 3.5);
-    b.shade(() => 0.35, tb);
-
-    const fa = box(b, 1.25, 3.6, 0.2);
-    b.place({ x: -0.58, z: s * 2.65 }, fa);
-    boxWorldUv(b, fa, 3.5);
-    b.shade(() => 0.35, fa);
-  }
-
-  // Exposed bent vertical steel hull frames & longitudinal girder inside the ripped cavity.
-  for (let i = -2; i <= 2; i++) {
-    const rib = box(b, 0.24, 3.55, 0.16);
-    b.place({ x: -0.45 - Math.abs(i) * 0.08, z: i * 1.05, rz: (i % 2 === 0 ? 1 : -1) * 0.14 }, rib);
-    boxWorldUv(b, rib, 2.5);
-    b.shade(() => 0.55, rib);
-  }
-  const girder = box(b, 0.28, 0.22, 5.2);
-  b.place({ x: -0.38, y: 0.35, rx: 0.08, ry: -0.07 }, girder);
-  boxWorldUv(b, girder, 2.5);
-  b.shade(() => 0.6, girder);
-
-  // 14 jagged torn steel hull petals ringing the irregular opening (curled inward & peeled outward).
-  const petalCount = 14;
-  for (let i = 0; i < petalCount; i++) {
-    const a = (i / petalCount) * Math.PI * 2;
-    const h = Math.sin(i * 11.7 + 3.1) * 0.5 + 0.5;
-    const rzSpan = 2.65 + (h - 0.5) * 0.65;
-    const rySpan = 1.75 + (1 - h - 0.5) * 0.55;
-    const py = Math.sin(a) * rySpan;
-    const pz = Math.cos(a) * rzSpan;
-    // Alternate outward-peeled jagged plates and crushed inward lips.
-    const outward = i % 3 !== 0;
-    const pLen = 0.72 + h * 0.68;
-    const pWid = 0.62 + (1 - h) * 0.45;
-    const petal = box(b, 0.14, pWid, pLen, 0.015, 1);
-    b.place(
-      {
-        x: outward ? 0.12 + h * 0.36 : -0.18,
-        y: py * 0.92,
-        z: pz * 0.92,
-        rx: a + (h - 0.5) * 0.35,
-        ry: outward ? (pz >= 0 ? -0.48 : 0.48) * (0.6 + h * 0.6) : 0.35,
-        rz: outward ? (py >= 0 ? -0.52 : 0.52) * (0.6 + h * 0.6) : 0.28,
-      },
-      petal,
-    );
-    boxWorldUv(b, petal, 3);
-    b.shade(() => (outward ? 0.85 : 0.45), petal);
-  }
-
-  return b.toMeshData();
-}
 
 /** Curved hull-hugging alpha-blended blast scorch & soot halo patch (outward face = +X). */
 function buildScorchQuadMesh(): MeshData {
@@ -2178,7 +2082,6 @@ export function buildMerchantModel(): MerchantModelData {
     meshes,
     parts,
     triangles,
-    breachMesh: buildTorpedoBreachMesh(),
     scorchQuadMesh: buildScorchQuadMesh(),
     woodDebrisMesh: buildWoodDebrisMesh(),
     crateDebrisMesh: buildCrateDebrisMesh(),
@@ -2186,3 +2089,32 @@ export function buildMerchantModel(): MerchantModelData {
   };
   return cachedMerchantModel;
 }
+
+/** Analytic merchant cross-section (interiors and torn openings). */
+export const MERCHANT_SECTION_PROFILE: HullSectionProfile = Object.freeze({
+  halfWidth: merchantHalfWidth,
+  deckY: (z: number) => deckYAt(z),
+  keelY: (z: number) => keelYAt(z),
+});
+
+/**
+ * Merchant interior compartments (fore -> aft). Boundaries match the hull section breaks
+ * so each compartment rides a single hull part when the ship breaks up.
+ */
+export const MERCHANT_INTERIOR_SPEC: ShipInteriorSpec = Object.freeze({
+  id: 'merchantCargo',
+  profile: MERCHANT_SECTION_PROFILE,
+  compartments: Object.freeze([
+    { id: 'foreStores', zMinM: 41.6, zMaxM: 48.5, kind: 'stores' },
+    { id: 'hold1', zMinM: 27.4, zMaxM: 41.6, kind: 'cargoHold' },
+    { id: 'hold2', zMinM: MERCHANT_BREAK_Z.fore + 0.15, zMaxM: 27.4, kind: 'cargoHold' },
+    { id: 'boilerRoom', zMinM: 1.2, zMaxM: MERCHANT_BREAK_Z.fore - 0.15, kind: 'boilerRoom' },
+    { id: 'engineRoom', zMinM: MERCHANT_BREAK_Z.aft + 0.15, zMaxM: 1.2, kind: 'engineRoom' },
+    { id: 'hold3', zMinM: -26.6, zMaxM: MERCHANT_BREAK_Z.aft - 0.15, kind: 'cargoHold' },
+    { id: 'hold4', zMinM: -40.2, zMaxM: -26.6, kind: 'cargoHold' },
+    { id: 'aftStores', zMinM: -50.5, zMaxM: -40.2, kind: 'steering' },
+  ] as const),
+  tweenDeckFraction: 0.56,
+  tankTopM: 1.1,
+  seed: 17,
+});

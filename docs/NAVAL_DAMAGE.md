@@ -1,7 +1,8 @@
 # Naval structural damage, sinking and breakup
 
-The G-class destroyer has six watertight compartments from stern to bow, including separate
-engine and boiler rooms amidships. Vessel classes opt in through a `structure` layout. Balance
+Both the G-class destroyer and the WWII merchant freighter (`SS Northwood`) use six watertight
+compartments from stern to bow (`G_CLASS_DESTROYER_STRUCTURE` and `MERCHANT_CARGO_STRUCTURE` in
+`src/simulation/vesselClasses.ts`). Vessel classes opt in through a `structure` layout. Balance
 lives in `DEFAULT_STRUCTURAL_DAMAGE_CONFIG` and `HULL_DYNAMICS_TUNING` in
 [`src/simulation/config.ts`](../src/simulation/config.ts).
 
@@ -21,6 +22,15 @@ compartment while leaving that girder intact.
   Accumulated destruction transfers load to the adjacent joint. Bulkhead failure and water
   entering the open cut or exposed deck edges can flood neighbouring rooms within each body.
   Propulsion and steering degrade as machinery is damaged or flooded.
+- Authoritative 5-state survival classification (`OPERATIONAL`, `DAMAGED`, `CRITICAL`, `DOOMED`,
+  `SUNK`) is derived strictly from structural damage, equilibrium buoyancy projection, stability
+  and girder integrity (`deriveStructuralMetrics` / `shipSurvivalStateOf`). An immobilized ship
+  with positive reserve buoyancy remains `CRITICAL` and can stabilize, whereas `DOOMED` guarantees
+  irreversible sinking without further hits (including single devastating amidships or under-keel
+  torpedo hits on both freighters and destroyers).
+- Contextual HUD (`src/ui/contactStatusModel.ts`, `src/ui/contactStatusHud.ts`) surfaces the
+  observed contact's real survival status (`Hundimiento irreversible` when `DOOMED`) and physical
+  cues without arcade HP bars, alongside deduplicated crew comms confirmations in `reports.ts`.
 - `hullSinkingDynamics.ts` advances the connected hull or its two separate bodies on fixed
   simulation ticks. The bodies start separation at the same pose. Each then develops its
   own trim, list, drift and vertical speed from the water aboard. Excess water weight drives
@@ -36,8 +46,16 @@ compartment while leaving that girder intact.
 
 - The renderer interpolates the fixed-tick body poses. Wave rocking fades for each body as it
   submerges. Hull fittings, damage and emitters ride the body they belong to.
-- Breaches remove actual triangles from hull and deck LODs. Torn plating curves into the holes
-  and uses a dark damage material. Structural failure clips each LOD at a common jagged seam
+- Breaches remove actual triangles from hull and deck LODs. The aperture is an asymmetric,
+  seeded polygon; its contour shows the plate thickness and carries inward-folded petals or
+  jagged teeth in the dark damage material (`HULL_BREACH_STYLE` in `hullFracture.ts`).
+- Each class has a simplified interior per compartment (`shipInteriors.ts`, specs next to the
+  class geometry): shell liner, tank top, tween deck, deckhead, bulkheads, frames and beams, plus
+  contents by kind (cargo holds, engine and boiler rooms, steering, accommodation, magazine,
+  stores). Its faces point inboard, so they are culled from outside and the far side of the hull is
+  never visible through a hole. `ShipInteriorView` enables only the compartments an opening,
+  fracture or blown hatch exposes. It drops contents beyond `fittingsCullDistanceM` and cuts
+  compartments with the hull when it breaks. Interiors are built once per class at ship load. Structural failure clips each LOD at a common jagged seam
   and adds exposed deck edges, frames and recessed interior faces. Fittings can warp or drop
   away. Rigging crossing the fracture is cut and attached to its own half.
 - Intact meshes and common fracture geometry are reused. The view rebuilds the affected geometry
@@ -61,6 +79,9 @@ FPS scheduling, repeated scene-resource disposal and the merchant foundering pat
 
 Each ship supports one complete fracture and at most two main physical bodies. The model uses
 compartment-level water transfer, a simplified collision envelope and sampled seabed support.
-The merchant keeps its own breakup controller. Extending sectional damage to another class
+The merchant drives its modular breakup controller (`breakupController.ts`), funnel exhaust and
+pose from `HullMotionState` in gameplay while keeping `SinkingController` for cosmetic `?navalfx`
+previews; its torpedo and shell hits cut up to `MERCHANT_OPENINGS.max` persistent openings into
+the struck hull section (`merchantShip.ts`). Extending sectional damage to another class
 requires a compartment layout, configured collision dimensions and a view that can expose its
 fracture geometry. Real-device frame cost and browser heap/GPU memory still need profiling.

@@ -31,6 +31,7 @@ import {
   submarineSteeringAuthority,
 } from './submarineDamage.ts';
 import { stepTorpedoSystems, toggleTorpedoDoorState } from './torpedoes.ts';
+import { sanitizeTorpedoArmamentState, totalRemainingBowTorpedoes } from './torpedoSystem.ts';
 import type {
   Command,
   DiveDynamics,
@@ -68,6 +69,13 @@ export function sanitizeState(
     ? state.sternTorpedoesRemaining
     : config.initialSternTorpedoes;
   const rawCooldown = Number.isFinite(state.torpedoCooldownS) ? state.torpedoCooldownS : 0;
+  const torpedoSystem = sanitizeTorpedoArmamentState(
+    state.torpedoSystem,
+    Math.max(0, Math.round(rawAmmo)),
+    Math.max(0, rawCooldown),
+    config,
+    state.damage,
+  );
   const positionM = { x: state.positionM.x, z: state.positionM.z };
   const pressure = sanitizePressureState(
     state.pressure,
@@ -107,9 +115,10 @@ export function sanitizeState(
     periscopeExtension: clamp(state.periscopeExtension, 0, 1),
     torpedoDoorState: doorState,
     torpedoDoorProgress: doorProgress,
-    torpedoesRemaining: Math.max(0, Math.round(rawAmmo)),
+    torpedoesRemaining: totalRemainingBowTorpedoes(torpedoSystem),
     sternTorpedoesRemaining: Math.max(0, Math.round(rawSternAmmo)),
-    torpedoCooldownS: Math.max(0, rawCooldown),
+    torpedoCooldownS: torpedoSystem.launchCooldownS,
+    torpedoSystem,
     dive,
     pressure: sanitizePressureState(
       pressure,
@@ -596,6 +605,7 @@ export function stepSubmarine(
     torpedoesRemaining: state.torpedoesRemaining,
     sternTorpedoesRemaining: state.sternTorpedoesRemaining,
     torpedoCooldownS: torpedo.torpedoCooldownS,
+    ...(state.torpedoSystem ? { torpedoSystem: state.torpedoSystem } : {}),
     dive: seabed.dive,
     pressure,
     seabedContact: seabed.contact,

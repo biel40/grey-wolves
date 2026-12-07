@@ -305,10 +305,12 @@ export class CommsLog {
     ) {
       last.count++;
       if (last.element) this.#updateRepeatBadge(last.element, last.count);
-      if (!this.#open && report.category === 'alert') {
+      if (!this.#open && (report.category === 'alert' || report.category === 'event')) {
         this.#showCriticalToast(last);
-        this.#hasUnreadAlert = true;
-        setLamp(this.#lamp, 'alert');
+        if (report.category === 'alert') {
+          this.#hasUnreadAlert = true;
+          setLamp(this.#lamp, 'alert');
+        }
       }
       return;
     }
@@ -319,10 +321,12 @@ export class CommsLog {
     this.#list.append(entry.element);
     this.#trim();
     if (this.#expanded) this.#list.scrollTop = this.#list.scrollHeight;
-    if (!this.#open && report.category === 'alert') {
+    if (!this.#open && (report.category === 'alert' || report.category === 'event')) {
       this.#showCriticalToast(entry);
-      this.#hasUnreadAlert = true;
-      setLamp(this.#lamp, 'alert');
+      if (report.category === 'alert') {
+        this.#hasUnreadAlert = true;
+        setLamp(this.#lamp, 'alert');
+      }
     }
     for (const listener of this.#listeners) listener(entry);
   }

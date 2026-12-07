@@ -2,6 +2,17 @@ import { DEFAULT_SUBMARINE_CONFIG, type SubmarineConfig } from './config.ts';
 import { DEG_TO_RAD, clamp, moveToward, normalizeHeadingDeg } from './math.ts';
 import { applyShipHit, testSegmentShipCollision } from './ships.ts';
 import { areTorpedoTubesOperational, submarineTorpedoTubeScale } from './submarineDamage.ts';
+import {
+  applyGlobalLaunchCooldown,
+  commitBowTubeLaunch,
+  createTorpedoArmamentState,
+  effectiveMaxTorpedoDepthM,
+  effectiveTorpedoLaunchIntervalS,
+  findNextReadyBowTube,
+  isBowAmmoCompletelyDepleted,
+  totalRemainingBowTorpedoes,
+  type TorpedoTubeId,
+} from './torpedoSystem.ts';
 import type {
   ImpactEvent,
   NavalShipState,
@@ -16,9 +27,10 @@ import type {
  */
 export function isTorpedoDepthExceeded(
   depthM: number,
-  config: Pick<SubmarineConfig, 'maxTorpedoOperationalDepth'> = DEFAULT_SUBMARINE_CONFIG,
+  config: Pick<SubmarineConfig, 'maxTorpedoOperationalDepth'> &
+    Partial<Pick<SubmarineConfig, 'torpedoArmament'>> = DEFAULT_SUBMARINE_CONFIG,
 ): boolean {
-  return depthM >= config.maxTorpedoOperationalDepth;
+  return depthM >= effectiveMaxTorpedoDepthM(config);
 }
 
 /**
@@ -103,25 +115,79 @@ export function stepTorpedoSystems(
   }
 
   const cooldownScale = Math.max(0.35, tubeScale);
-  const torpedoCooldownS = Math.max(0, state.torpedoCooldownS - dtS * cooldownScale);
+  const rawCooldown = state.torpedoCooldownS - dtS * cooldownScale;
+  const torpedoCooldownS = rawCooldown <= 1e-9 ? 0 : rawCooldown;
   return { torpedoDoorState: doorState, torpedoDoorProgress: progress, torpedoCooldownS };
+}
+
+export type TorpedoLaunchBlockReason =
+  'depthBlocked' | 'tubesDisabled' | 'doorsNotOpen' | 'cooldown' | 'noTubeReady' | 'ammoDepleted';
+
+export type TorpedoLaunchCheck =
+  | { readonly allowed: true; readonly tubeId: TorpedoTubeId }
+  | { readonly allowed: false; readonly reason: TorpedoLaunchBlockReason };
+
+/**
+ * Single authoritative launch eligibility evaluator for bow and stern torpedo banks.
+ * Checks depth limit, damage state, outer doors, global interval, and individual tube readiness.
+ */
+export function evaluateTorpedoLaunch(
+  state: SubmarineState,
+  config: Pick<SubmarineConfig, 'maxTorpedoOperationalDepth'> &
+    Partial<Pick<SubmarineConfig, 'torpedoArmament'>> = DEFAULT_SUBMARINE_CONFIG,
+  tube: 'bow' | 'stern' = 'bow',
+): TorpedoLaunchCheck {
+  if (isTorpedoDepthExceeded(state.depthM, config)) {
+    return { allowed: false, reason: 'depthBlocked' };
+  }
+  if (!areTorpedoTubesOperational(state.damage)) {
+    return { allowed: false, reason: 'tubesDisabled' };
+  }
+  if (tube === 'bow' && state.torpedoSystem) {
+    const allDisabled = state.torpedoSystem.bowTubes.every((slot) => slot.state === 'DISABLED');
+    if (allDisabled) return { allowed: false, reason: 'tubesDisabled' };
+  }
+  if (state.torpedoDoorState !== 'OPEN') {
+    return { allowed: false, reason: 'doorsNotOpen' };
+  }
+  const cooldownS = state.torpedoSystem
+    ? state.torpedoSystem.launchCooldownS
+    : state.torpedoCooldownS;
+  if (cooldownS > 1e-9) {
+    return { allowed: false, reason: 'cooldown' };
+  }
+  if (tube === 'stern') {
+    if (state.sternTorpedoesRemaining <= 0) {
+      return { allowed: false, reason: 'ammoDepleted' };
+    }
+    return { allowed: true, tubeId: 5 };
+  }
+  if (state.torpedoSystem) {
+    const readyTube = findNextReadyBowTube(state.torpedoSystem);
+    if (!readyTube) {
+      return {
+        allowed: false,
+        reason: isBowAmmoCompletelyDepleted(state.torpedoSystem) ? 'ammoDepleted' : 'noTubeReady',
+      };
+    }
+    return { allowed: true, tubeId: readyTube.id };
+  }
+  if (state.torpedoesRemaining <= 0) {
+    return { allowed: false, reason: 'ammoDepleted' };
+  }
+  return { allowed: true, tubeId: 1 };
 }
 
 /**
  * True only when the submarine is above `maxTorpedoOperationalDepth`, exterior torpedo doors
- * are fully OPEN, bow ammo remains, and launch cooldown has elapsed.
+ * are fully OPEN, at least one bow tube is READY, and the global launch interval has elapsed.
  */
 export function canLaunchTorpedo(
   state: SubmarineState,
-  config: Pick<SubmarineConfig, 'maxTorpedoOperationalDepth'> = DEFAULT_SUBMARINE_CONFIG,
+  config: Pick<SubmarineConfig, 'maxTorpedoOperationalDepth'> &
+    Partial<Pick<SubmarineConfig, 'torpedoArmament'>> = DEFAULT_SUBMARINE_CONFIG,
 ): boolean {
-  return (
-    !isTorpedoDepthExceeded(state.depthM, config) &&
-    areTorpedoTubesOperational(state.damage) &&
-    state.torpedoDoorState === 'OPEN' &&
-    state.torpedoesRemaining > 0 &&
-    state.torpedoCooldownS <= 0
-  );
+  return evaluateTorpedoLaunch(state, config, 'bow').allowed;
 }
 
 /**
@@ -130,20 +196,16 @@ export function canLaunchTorpedo(
  */
 export function canLaunchSternTorpedo(
   state: SubmarineState,
-  config: Pick<SubmarineConfig, 'maxTorpedoOperationalDepth'> = DEFAULT_SUBMARINE_CONFIG,
+  config: Pick<SubmarineConfig, 'maxTorpedoOperationalDepth'> &
+    Partial<Pick<SubmarineConfig, 'torpedoArmament'>> = DEFAULT_SUBMARINE_CONFIG,
 ): boolean {
-  return (
-    !isTorpedoDepthExceeded(state.depthM, config) &&
-    areTorpedoTubesOperational(state.damage) &&
-    state.torpedoDoorState === 'OPEN' &&
-    state.sternTorpedoesRemaining > 0 &&
-    state.torpedoCooldownS <= 0
-  );
+  return evaluateTorpedoLaunch(state, config, 'stern').allowed;
 }
 
 /**
  * Computes world launch coordinates from the submarine's model-aligned bow or stern tube
- * attachment point and creates a new underwater torpedo entity.
+ * attachment point and creates a new underwater torpedo entity, atomically updating the
+ * authoritative tube state and finite ammunition inventory.
  */
 export function createLaunchedTorpedo(
   id: number,
@@ -152,11 +214,29 @@ export function createLaunchedTorpedo(
   tube: 'bow' | 'stern' = 'bow',
 ): { readonly submarine: SubmarineState; readonly torpedo: TorpedoState } {
   const isStern = tube === 'stern';
-  // Cycle through all four Type VIIC bow tubes: I (upper stbd), II (upper port), III (lower stbd), IV (lower port).
-  const firedBowCount = Math.max(0, config.initialTorpedoes - submarine.torpedoesRemaining);
-  const bowSlot = firedBowCount % 4;
+  const currentSystem =
+    submarine.torpedoSystem ??
+    createTorpedoArmamentState(config, submarine.torpedoesRemaining, submarine.damage);
+  let nextSystem = currentSystem;
+  let tubeIndex: 1 | 2 | 3 | 4 | 5 = 5;
+
+  if (isStern) {
+    nextSystem = applyGlobalLaunchCooldown(currentSystem, config);
+    tubeIndex = 5;
+  } else {
+    const committed = commitBowTubeLaunch(currentSystem, config);
+    if (committed) {
+      nextSystem = committed.system;
+      tubeIndex = committed.tubeId;
+    } else {
+      // Defensive fallback if called directly without checking `canLaunchTorpedo`.
+      const firedBowCount = Math.max(0, config.initialTorpedoes - submarine.torpedoesRemaining);
+      tubeIndex = ((firedBowCount % 4) + 1) as 1 | 2 | 3 | 4;
+    }
+  }
+
+  const bowSlot = tubeIndex - 1;
   const isLowerBow = !isStern && bowSlot >= 2;
-  const tubeIndex: 1 | 2 | 3 | 4 | 5 = isStern ? 5 : ((bowSlot + 1) as 1 | 2 | 3 | 4);
   const tubeSide: TorpedoState['tubeSide'] = isStern
     ? 'stern'
     : bowSlot % 2 === 0
@@ -219,15 +299,19 @@ export function createLaunchedTorpedo(
     powerFraction: 0,
   };
 
+  const launchCooldownS = isStern
+    ? effectiveTorpedoLaunchIntervalS(config)
+    : nextSystem.launchCooldownS;
   const nextSubmarine: SubmarineState = {
     ...submarine,
     torpedoesRemaining: isStern
       ? submarine.torpedoesRemaining
-      : Math.max(0, submarine.torpedoesRemaining - 1),
+      : totalRemainingBowTorpedoes(nextSystem),
     sternTorpedoesRemaining: isStern
       ? Math.max(0, submarine.sternTorpedoesRemaining - 1)
       : submarine.sternTorpedoesRemaining,
-    torpedoCooldownS: config.torpedoLaunchCooldownS,
+    torpedoCooldownS: launchCooldownS,
+    torpedoSystem: nextSystem,
   };
 
   return { submarine: nextSubmarine, torpedo };

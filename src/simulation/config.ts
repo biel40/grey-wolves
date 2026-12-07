@@ -68,12 +68,14 @@ export interface SubmarineConfig {
    * torpedoes launched. At depths >= this threshold, doors auto-close and launches are blocked.
    */
   readonly maxTorpedoOperationalDepth: number;
-  /** Initial number of bow test torpedoes loaded for the sandbox. */
+  /** Initial total bow torpedoes (loaded in tubes + forward reserve racks). */
   readonly initialTorpedoes: number;
   /** Initial number of stern (Tube V) test torpedoes loaded for the sandbox. */
   readonly initialSternTorpedoes: number;
   /** Minimum delay between consecutive torpedo launches, seconds. */
   readonly torpedoLaunchCooldownS: number;
+  /** Centralized Type VII-C torpedo tube, finite ammunition and sequential reload tuning. */
+  readonly torpedoArmament: TorpedoArmamentConfig;
   /** Target cruise speed of a test torpedo underwater, m/s (~35 kn). */
   readonly torpedoCruiseSpeedMps: number;
   /** Initial ejection boost added to forward submarine speed on launch, m/s. */
@@ -331,6 +333,37 @@ export const DEFAULT_STEERING_CONFIG: SteeringConfig = Object.freeze({
   autopilotRateGainPerS: 0.5,
 });
 
+/** Centralized balance parameters for finite torpedo inventory, tubes and automatic reload. */
+export interface TorpedoArmamentConfig {
+  /** Number of independent forward torpedo tubes (Type VII-C: 4 bow tubes I–IV). */
+  readonly bowTubeCount: number;
+  /** Bow torpedoes loaded into tubes at patrol start (capped by `bowTubeCount`). */
+  readonly initialLoadedBow: number;
+  /** Additional bow torpedoes stored in forward reserve racks at patrol start. */
+  readonly initialBowReserve: number;
+  /** Global minimum interval between consecutive torpedo launches, seconds. */
+  readonly minLaunchIntervalS: number;
+  /** Duration a firing tube remains in `FIRING` state while the torpedo clears the bore, seconds. */
+  readonly firingDurationS: number;
+  /** Simulation time to reload one torpedo from reserve into an empty tube, seconds. */
+  readonly reloadDurationS: number;
+  /** Maximum tubes that can reload simultaneously per torpedo room bank. */
+  readonly maxConcurrentReloads: number;
+  /** Maximum keel depth (metres) for torpedo operations (blocked at depths >= this value). */
+  readonly maxOperationalDepthM: number;
+}
+
+export const DEFAULT_TORPEDO_ARMAMENT_CONFIG: TorpedoArmamentConfig = Object.freeze({
+  bowTubeCount: 4,
+  initialLoadedBow: 4,
+  initialBowReserve: 8,
+  minLaunchIntervalS: 2.0,
+  firingDurationS: 0.95,
+  reloadDurationS: 35,
+  maxConcurrentReloads: 1,
+  maxOperationalDepthM: 20,
+});
+
 export const DEFAULT_SUBMARINE_CONFIG: SubmarineConfig = Object.freeze({
   maxSpeedSurfacedMps: TYPE_VIIC.maxSpeedSurfacedKn * MPS_PER_KNOT,
   maxSpeedSubmergedMps: TYPE_VIIC.maxSpeedSubmergedKn * MPS_PER_KNOT,
@@ -353,10 +386,13 @@ export const DEFAULT_SUBMARINE_CONFIG: SubmarineConfig = Object.freeze({
   torpedoDoorRatePerS: 0.38,
   torpedoDoorOpenDurationS: 2.6,
   torpedoDoorCloseDurationS: 2.5,
-  maxTorpedoOperationalDepth: 20,
-  initialTorpedoes: 6,
+  maxTorpedoOperationalDepth: DEFAULT_TORPEDO_ARMAMENT_CONFIG.maxOperationalDepthM,
+  initialTorpedoes:
+    DEFAULT_TORPEDO_ARMAMENT_CONFIG.initialLoadedBow +
+    DEFAULT_TORPEDO_ARMAMENT_CONFIG.initialBowReserve,
   initialSternTorpedoes: 1,
-  torpedoLaunchCooldownS: 1.4,
+  torpedoLaunchCooldownS: DEFAULT_TORPEDO_ARMAMENT_CONFIG.minLaunchIntervalS,
+  torpedoArmament: DEFAULT_TORPEDO_ARMAMENT_CONFIG,
   torpedoCruiseSpeedMps: 18,
   torpedoEjectSpeedMps: 4.5,
   torpedoAccelerationMps2: 2.4,
@@ -430,6 +466,26 @@ export interface StructuralDamageConfig {
   readonly maxFloodRatePerS: number;
   /** Damage control: flooding-rate decay per second, scaled by the section's remaining integrity. */
   readonly shoringPerS: number;
+  /** Section integrity at or below which plating is too shredded for crew shoring to slow leaks. */
+  readonly shoringFailureIntegrity: number;
+  /** Initial blast inrush equivalent seconds of inflow applied immediately when a breach opens. */
+  readonly breachInitialInrushS: number;
+  /** Minimum inflow rate maintained in breached/open sections once the vessel is DOOMED, 1/s. */
+  readonly doomedMinFloodRatePerS: number;
+  /** Minimum flooding fraction in a breached section before projected bulkhead failure confirms DOOMED. */
+  readonly doomedConfirmFlooding: number;
+  /** Buoyancy margin at or below which a surviving vessel is classified as CRITICAL. */
+  readonly criticalBuoyancyMargin: number;
+  /** Projected equilibrium buoyancy margin at or below which a surviving vessel is CRITICAL. */
+  readonly criticalProjectedBuoyancyMargin: number;
+  /** Displacement-weighted hull integrity at or below which a surviving vessel is CRITICAL. */
+  readonly criticalIntegrity: number;
+  /** List angle (deg) at or above which a surviving vessel is CRITICAL. */
+  readonly criticalListDeg: number;
+  /** Section fire intensity at or above which a surviving vessel is CRITICAL. */
+  readonly criticalFire: number;
+  /** Weakest girder joint strength at or below which a surviving vessel is CRITICAL. */
+  readonly criticalJointStrength: number;
   /** Sections below this integrity no longer hold their bulkheads (water spills onward). */
   readonly bulkheadFailIntegrity: number;
   /** Flooding level above which water spills over failed bulkheads. */
@@ -510,6 +566,16 @@ export const DEFAULT_STRUCTURAL_DAMAGE_CONFIG: StructuralDamageConfig = Object.f
   shellFloodRatePerS: 0.0035,
   maxFloodRatePerS: 0.06,
   shoringPerS: 0.012,
+  shoringFailureIntegrity: 0.16,
+  breachInitialInrushS: 2.0,
+  doomedMinFloodRatePerS: 0.014,
+  doomedConfirmFlooding: 0.45,
+  criticalBuoyancyMargin: 0.48,
+  criticalProjectedBuoyancyMargin: 0.3,
+  criticalIntegrity: 0.62,
+  criticalListDeg: 11,
+  criticalFire: 0.52,
+  criticalJointStrength: 0.35,
   bulkheadFailIntegrity: 0.3,
   spillThreshold: 0.8,
   spillRatePerS: 0.02,

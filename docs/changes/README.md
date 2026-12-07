@@ -75,3 +75,7 @@ Template:
 - [2026-12-05 Type VIIC hull volume, patrol weathering and waterline wet film](2026-12-05-type-viic-weathering-volume.md)
 - [2026-12-06 Naval combat and submarine damage overhaul](2026-12-06-naval-combat-damage-overhaul.md)
 - [2026-12-06 Closed Tube V housing and aged propeller bronze](2026-12-06-stern-tube-propeller-aging.md)
+- [2026-12-07 Destroyer combat theme](2026-12-07-destroyer-combat-music.md)
+- [2026-12-07 Bow torpedo tubes, finite ammunition and sequential reload](2026-12-07-torpedo-tubes-finite-ammo-reload.md)
+- [2026-12-07 Torn hull openings and exposed ship interiors](2026-12-07-hull-breach-interiors.md)
+- [2026-12-07 Naval survival states, progressive flooding & contextual contact HUD](2026-12-07-naval-survival-flooding-overhaul.md)
