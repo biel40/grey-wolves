@@ -112,10 +112,10 @@ export const es = {
   'mission.happy.title': 'Happy Times',
   'mission.happy.location': 'Atlántico Norte · Banco de Rockall',
   'mission.happy.briefing':
-    'Al este de nuestra posición, un convoy británico navega hacia el norte. Cuatro mercantes ligeros, cuatro cargueros y dos petroleros avanzan con un destructor de escolta. Quedan pocas horas de luz. Se esperan refuerzos.',
+    'El BdU informa de un convoy británico, el HX 114, que navega hacia el norte al estesudeste de nuestra posición: cuatro mercantes ligeros, cuatro cargueros y dos petroleros con un destructor de escolta. Su situación está marcada en la carta. Cae el sol: adelántate al convoy y ataca al amparo de la noche. Se esperan refuerzos.',
   'mission.standard': 'Dificultad media',
   'mission.number': 'Misión {number}',
-  'mission.conditions': 'Tipo VII-C · En superficie · Mar moderada',
+  'mission.conditions': 'Tipo VII-C · En superficie · Mar moderada · Anochecer',
   'mission.duration': '{min}–{max} min',
   'mission.pending': 'Sin completar',
   'mission.completed': 'Completada',
@@ -126,6 +126,8 @@ export const es = {
   'mission.hunt': 'Interceptar convoy',
   'mission.exit': 'Retirada · 270° · {distance} m',
   'mission.radio': 'Radio',
+  'mission.report':
+    'BdU: convoy {name} en demora {bearing}, a {range}; rumbo {course}, {speed}. Situación marcada en la carta.',
   'mission.sighted': 'Convoy a la vista.',
   'mission.alert': 'El convoy ha dado la alarma.',
   'mission.support': 'Mensaje interceptado. Refuerzos en camino.',
@@ -789,6 +791,10 @@ export const es = {
   'chart.ownShip': 'Buque propio',
   'chart.route': 'Ruta',
   'chart.contacts': 'Contactos: ninguno trazado — la detección no se simula.',
+  'chart.contactsReported':
+    'Contactos: informes de radio del BdU a lápiz; la posición estimada se calcula a estima.',
+  'chart.report': '{name} · {course} · {speed} · {time}',
+  'chart.estimate': 'Posición estimada · {bearing} · {range}',
   'chart.position': '{ns} {nsDir} · {ew} {ewDir} del origen',
   'chart.noRoute': 'ninguna trazada',
   'chart.routeSummary': 'PR{n} {bearing} · {range} · restan {total} · ETA {eta}',

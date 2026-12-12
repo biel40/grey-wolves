@@ -31,6 +31,8 @@ export interface LightingConfig {
   readonly foamColor: Color3;
   /** 0 by day; >0 makes bridge navigation lenses softly emissive at dusk/night. */
   readonly navLightIntensity: number;
+  /** Night sky weight: 0 sun-lit presets, 1 moonlit night (moon, stars and cloud banks). */
+  readonly night: number;
 }
 
 const dir = (x: number, y: number, z: number): Vector3 => new Vector3(x, y, z).normalize();
@@ -58,6 +60,7 @@ export const LIGHTING_CONFIGS: Readonly<Record<LightingPreset, LightingConfig>> 
     seaSpecular: new Color3(0.85, 0.82, 0.74),
     foamColor: new Color3(0.84, 0.88, 0.9),
     navLightIntensity: 0,
+    night: 0,
   }),
   overcast: Object.freeze({
     id: 'overcast',
@@ -82,6 +85,7 @@ export const LIGHTING_CONFIGS: Readonly<Record<LightingPreset, LightingConfig>> 
     seaSpecular: new Color3(0.42, 0.45, 0.47),
     foamColor: new Color3(0.76, 0.79, 0.81),
     navLightIntensity: 0.15,
+    night: 0,
   }),
   sunset: Object.freeze({
     id: 'sunset',
@@ -105,6 +109,7 @@ export const LIGHTING_CONFIGS: Readonly<Record<LightingPreset, LightingConfig>> 
     seaSpecular: new Color3(1.0, 0.62, 0.34),
     foamColor: new Color3(0.82, 0.72, 0.66),
     navLightIntensity: 0.55,
+    night: 0,
   }),
   night: Object.freeze({
     id: 'night',
@@ -128,11 +133,28 @@ export const LIGHTING_CONFIGS: Readonly<Record<LightingPreset, LightingConfig>> 
     seaSpecular: new Color3(0.44, 0.59, 0.72),
     foamColor: new Color3(0.35, 0.48, 0.58),
     navLightIntensity: 1.0,
+    night: 1,
   }),
 });
 
 type MutableLighting = { -readonly [K in keyof LightingConfig]: LightingConfig[K] };
 const channels = Object.keys(LIGHTING_CONFIGS.day) as (keyof LightingConfig)[];
+
+/**
+ * Twilight path used when a blend crosses between a sun-lit preset and night: the sun sinks on its
+ * own bearing and fades (reddening) until `sunsetAt`, the key light stays dark through nautical
+ * twilight, then the moon brightens from `moonriseAt` while the night sky fades in. Fractions of
+ * the blend; presentation only.
+ */
+export const TWILIGHT = Object.freeze({
+  sunsetAt: 0.5,
+  moonriseAt: 0.45,
+  /** Sun elevation once set, radians (below the horizon). */
+  setElevationRad: -0.06,
+  duskSunColor: new Color3(0.86, 0.3, 0.16),
+});
+
+const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);
 
 /** A renderer owns its own scratch palette. Presets and other scenes remain untouched. */
 export class LightingBlend {
@@ -158,8 +180,33 @@ export class LightingBlend {
       } else if (x instanceof Color3 && y instanceof Color3)
         Color3.LerpToRef(x, y, amount, out[key] as Color3);
     }
-    Vector3.LerpToRef(a.sunDirection, b.sunDirection, amount, out.sunDirection);
-    out.sunDirection.normalize();
+    if (a.night === b.night) {
+      Vector3.LerpToRef(a.sunDirection, b.sunDirection, amount, out.sunDirection);
+      out.sunDirection.normalize();
+      return out;
+    }
+    // Crossing into or out of night: the sun sets and the moon rises instead of sliding across.
+    const sun = a.night < b.night ? a : b;
+    const moon = a.night < b.night ? b : a;
+    const n = (out.night - sun.night) / (moon.night - sun.night);
+    const sunW = clamp01(1 - n / TWILIGHT.sunsetAt);
+    const moonW = clamp01((n - TWILIGHT.moonriseAt) / (1 - TWILIGHT.moonriseAt));
+    if (sunW >= moonW) {
+      const d = sun.sunDirection;
+      const rise = Math.asin(-d.y);
+      const elevation = TWILIGHT.setElevationRad + (rise - TWILIGHT.setElevationRad) * sunW;
+      const flat = Math.hypot(d.x, d.z);
+      const c = Math.cos(elevation) / flat;
+      out.sunDirection.set(d.x * c, -Math.sin(elevation), d.z * c);
+      Color3.LerpToRef(TWILIGHT.duskSunColor, sun.sunColor, sunW, out.sunColor);
+      out.sunIntensity = sun.sunIntensity * sunW * Math.sqrt(sunW);
+      out.id = sun.id;
+    } else {
+      out.sunDirection.copyFrom(moon.sunDirection);
+      out.sunColor.copyFrom(moon.sunColor);
+      out.sunIntensity = moon.sunIntensity * moonW;
+      out.id = moon.id;
+    }
     return out;
   }
 }

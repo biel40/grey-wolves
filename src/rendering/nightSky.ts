@@ -30,10 +30,10 @@ float turbulence(vec2 p) {
 vec3 nightSky(vec3 d) {
   float height = max(0.0, d.y);
   float time = uSkyParams.w;
-  vec3 right = normalize(vec3(uSunDir.z, 0.0, -uSunDir.x));
+  vec3 right = normalize(vec3(uMoonDir.z, 0.0, -uMoonDir.x));
   vec2 sky = vec2(dot(d, right), height);
-  vec2 disc = vec2(sky.x, dot(d, cross(uSunDir, right))) / 0.021;
-  float r = length(d - uSunDir) / 0.021;
+  vec2 disc = vec2(sky.x, dot(d, cross(uMoonDir, right))) / 0.021;
+  float r = length(d - uMoonDir) / 0.021;
   float halo = 1.0 / (1.0 + 0.14 * r * r);
   float glow = exp(-r * 0.16);
   vec3 silver = vec3(0.61, 0.80, 1.0);
@@ -64,7 +64,7 @@ vec3 nightSky(vec3 d) {
   vec3 shadow = vec3(0.012, 0.031, 0.060) + silver * 0.07 * bank;
   vec3 lining = silver * (0.1 + 0.55 * glow) * (1.0 - cover);
   col = mix(col, shadow + lining, cover * 0.97);
-  vec3 fog = uHorizonHaze + silver * 0.18 * exp(-length(d.xz - uSunDir.xz) * 8.0);
+  vec3 fog = uHorizonHaze + silver * 0.18 * exp(-length(d.xz - uMoonDir.xz) * 8.0);
   col = mix(fog, col, smoothstep(0.0, 0.064, height));
   return col;
 }

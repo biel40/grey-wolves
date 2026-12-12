@@ -130,15 +130,12 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   keyboard and touch helm, contextual HUD, pause menu, restart.
 - Developer overlay (`?debug`, `?debug=vectors`: performance, navigation readouts and vectors),
   production PWA build with offline precache and prompt-to-update.
-- Main menu: two-shot Silent Hunter–inspired intro (`PERISCOPE_IDLE` → `CINEMATIC_TRANSITION` →
-  `SUBMARINE_REVEAL` → `MAIN_MENU_IDLE`) in one preloaded moonlit North Atlantic 3D scene reusing
-  the canonical WWII merchant cargo ship (with funnel smoke and minimal etched periscope reticle),
-  optical iris and Type VIIC surface reveal timed to the main theme, with
-  bow foam and wake (plus matching 2D fallback on `low` quality), restrained left-aligned
-  navigation (Begin patrol, disabled Missions (WIP), Options, Credits), blackout into patrol with full
-  menu-scene disposal, return from pause menu or Game Over; main theme "Legionnaire" (Scott
-  Buckley, CC BY 4.0) with periscope/surface ocean ambience crossfade, "Age of Wonder" in Credits. See
-  [title screen](GAME_SYSTEMS.md#title-screen).
+- Main menu: two-shot moonlit intro (periscope on the merchant, iris, Type VIIC reveal timed to
+  "Legionnaire", Scott Buckley, CC BY 4.0) with 2D fallback, navigation (Begin patrol, Missions,
+  Options, Credits), blackout into patrol with full menu-scene disposal, return from pause or Game
+  Over; "Age of Wonder" in Credits. See [title screen](GAME_SYSTEMS.md#title-screen).
+- Single mission **Happy Times** (Rockall, 1941): convoy HX 114 + escort and called-in patrols,
+  25,000 GRT quota then westward withdrawal, far start with BdU contact reports on the chart, sunset→night light, debrief and best result. See [missions](MISSIONS.md).
 - Recorded submarine machinery, ballast, environment and pressure effects with persistent volume
   controls and mute. See [audio](GAME_SYSTEMS.md#audio).
 - Adaptive patrol soundtrack (17 Scott Buckley tracks, CC BY 4.0) chosen by situation: calm
@@ -158,7 +155,8 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
 - Periscope and bridge are optical views only: no contacts, detection, fire-control solution or
   hydrophone data; battery, fuel, air, crew and repair parties are not simulated (hull integrity,
   pressure stress and flooding are simulated).
-- No mission results or save/load exist; the title screen has a single training patrol.
+- No save/load; only each mission's best result is stored. Happy Times was won and lost in
+  deterministic simulation runs only: balance, pacing and the debrief need the owner's visible play.
 - Browsers refuse audio before the first gesture on a fresh visit, so the theme may only start
   with the gate's key press; where autoplay is allowed it plays from the first frame.
 - Time compression ×1–×8 runs more fixed ticks per frame; it drops to ×1 on alarm dives and hits.

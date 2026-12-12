@@ -1,12 +1,15 @@
+import type { ContactReport } from '../gameplay/missionRun.ts';
 import { t } from '../i18n/index.ts';
 import { EMPTY_ROUTE, etaS, routeRemainingM, type RouteState } from '../simulation/route.ts';
 import type { Command, SimulationSnapshot } from '../simulation/types.ts';
 import { formatClock, mechButton, polar, setDisabled, setPressed, svg } from './components.ts';
 import { setText } from './dom.ts';
-import { formatHeading } from './format.ts';
+import { formatHeading, formatSpeed, speedDisplayUnits } from './format.ts';
 import type { PanelContext, StationPanel } from './stationPanels.ts';
 
 const NM_M = 1852;
+/** Smallest chart side (px) trusted for fitting a report into view. */
+const FIT_MIN_PX = 240;
 
 export interface ChartPoint {
   x: number;
@@ -72,7 +75,20 @@ export class TrackRecorder {
 
 type Tool = 'pan' | 'waypoint' | 'ruler' | 'note';
 
-/** Full-screen navigation chart station. Only own-ship data is plotted (no contacts). */
+/** Dead-reckoned position of a reported contact at `timeS` (course and speed held). */
+export function estimatedPosition(report: ContactReport, timeS: number): ChartPoint {
+  const runM = report.speedMps * Math.max(0, timeS - report.timeS);
+  const rad = (report.courseDeg * Math.PI) / 180;
+  return {
+    x: report.positionM.x + Math.sin(rad) * runM,
+    z: report.positionM.z + Math.cos(rad) * runM,
+  };
+}
+
+/**
+ * Full-screen navigation chart station. Own-ship data, plus radio contact reports when a mission
+ * supplies them (pencilled fix and a dead-reckoned estimate); no sensor contacts are plotted.
+ */
 export class ChartStation implements StationPanel {
   readonly element: HTMLElement;
   readonly #svg: SVGSVGElement;
@@ -80,6 +96,7 @@ export class ChartStation implements StationPanel {
   readonly #track: SVGPolylineElement;
   readonly #route: SVGPolylineElement;
   readonly #marks: SVGGElement;
+  readonly #estimate: SVGGElement;
   readonly #boat: SVGGElement;
   readonly #ruler: SVGGElement;
   readonly #rulerLine: SVGLineElement;
@@ -89,6 +106,12 @@ export class ChartStation implements StationPanel {
   readonly #follow: HTMLButtonElement;
   readonly #delete: HTMLButtonElement;
   readonly #recorder: TrackRecorder;
+  readonly #contactReports: readonly ContactReport[];
+  readonly #contactsLegend: HTMLElement;
+  #reportCount = 0;
+  #estimateKey = '';
+  #timeS = 0;
+  #fitted = false;
   readonly #issue: (command: Command) => void;
   readonly #body: HTMLElement;
   readonly waypoints: ChartPoint[] = [];
@@ -113,8 +136,14 @@ export class ChartStation implements StationPanel {
   #drag: { kind: 'pan' | 'waypoint' | 'ruler'; index: number; start: ChartPoint } | null = null;
   #pinchDist = 0;
 
-  constructor(ctx: PanelContext, recorder: TrackRecorder, issue: (command: Command) => void) {
+  constructor(
+    ctx: PanelContext,
+    recorder: TrackRecorder,
+    issue: (command: Command) => void,
+    reports: readonly ContactReport[] = [],
+  ) {
     this.#recorder = recorder;
+    this.#contactReports = reports;
     this.#issue = issue;
     const root = document.createElement('section');
     root.className = 'station-panel hud-plate chart-panel';
@@ -158,6 +187,7 @@ export class ChartStation implements StationPanel {
     this.#track = svg('polyline', { class: 'track' }, s);
     this.#route = svg('polyline', { class: 'route' }, s);
     this.#marks = svg('g', {}, s);
+    this.#estimate = svg('g', { class: 'contact-estimate' }, s);
     this.#boat = svg('g', { class: 'own-boat' }, s);
     svg('path', { d: 'M0 -11L5 7L0 4L-5 7Z' }, this.#boat);
     this.#ruler = svg('g', { class: 'ruler' }, s);
@@ -290,6 +320,7 @@ export class ChartStation implements StationPanel {
     const contacts = document.createElement('div');
     contacts.textContent = t('chart.contacts');
     legend.append(contacts);
+    this.#contactsLegend = contacts;
 
     body.append(s, rose, tools, legend);
     root.append(head, body);
@@ -313,6 +344,7 @@ export class ChartStation implements StationPanel {
 
   update(snapshot: SimulationSnapshot): void {
     const sub = snapshot.submarine;
+    this.#timeS = snapshot.timeS;
     this.#boatPos = { x: sub.positionM.x, z: sub.positionM.z };
     this.#boatHeading = sub.headingDeg;
     this.#boatSpeedMps = Math.max(0, sub.speedMps);
@@ -342,8 +374,16 @@ export class ChartStation implements StationPanel {
         this.#dirty = true;
       }
     }
+    if (this.#contactReports.length !== this.#reportCount) {
+      this.#reportCount = this.#contactReports.length;
+      setText(this.#contactsLegend, t('chart.contactsReported'));
+      this.#drawMarks();
+    }
+    // Wait for the laid-out panel: a first frame can measure a still-collapsed chart.
+    if (!this.#fitted && this.#reportCount > 0 && Math.min(w, h) >= FIT_MIN_PX) this.#fitReport();
     if (this.#dirty) this.#redraw();
     if (this.#recorder.version !== this.#trackVersion) this.#drawTrack();
+    this.#drawEstimate();
     const key = `${Math.round(this.#sx(sub.positionM.x))}|${Math.round(this.#sy(sub.positionM.z))}|${Math.round(sub.headingDeg)}`;
     if (key !== this.#lastBoatKey) {
       this.#lastBoatKey = key;
@@ -490,6 +530,26 @@ export class ChartStation implements StationPanel {
       const label = svg('text', { x: 9, y: -7, class: 'chart-label', 'font-size': 11 }, g);
       label.textContent = t('chart.waypointMark', { n: i + 1 });
     });
+    this.#contactReports.forEach((report, i) => {
+      const g = svg(
+        'g',
+        {
+          class: 'contact-report',
+          transform: `translate(${this.#sx(report.positionM.x)} ${this.#sy(report.positionM.z)})`,
+        },
+        this.#marks,
+      );
+      g.dataset['latest'] = String(i === this.#contactReports.length - 1);
+      svg('path', { d: 'M-5 -5L5 5M-5 5L5 -5' }, g);
+      const label = svg('text', { x: 8, y: 14, class: 'chart-label', 'font-size': 11 }, g);
+      label.textContent = t('chart.report', {
+        name: report.name,
+        course: formatHeading(report.courseDeg),
+        speed: formatSpeed(speedDisplayUnits(report.speedMps)),
+        time: formatClock(report.timeS),
+      });
+    });
+    this.#estimateKey = '';
     for (const note of this.notes) {
       const label = svg(
         'text',
@@ -505,6 +565,38 @@ export class ChartStation implements StationPanel {
       label.textContent = note.text;
     }
     this.#lastBoatKey = '';
+  }
+
+  /** Pencils the latest report's dead-reckoned track and estimated position (changes only). */
+  #drawEstimate(): void {
+    const report = this.#contactReports.at(-1);
+    if (!report) return;
+    const at = estimatedPosition(report, this.#timeS);
+    const x0 = this.#sx(report.positionM.x);
+    const y0 = this.#sy(report.positionM.z);
+    const x1 = this.#sx(at.x);
+    const y1 = this.#sy(at.z);
+    const key = `${Math.round(x0)}|${Math.round(y0)}|${Math.round(x1)}|${Math.round(y1)}`;
+    if (key === this.#estimateKey) return;
+    this.#estimateKey = key;
+    const g = this.#estimate;
+    g.replaceChildren();
+    svg('line', { x1: x0, y1: y0, x2: x1, y2: y1 }, g);
+    svg('circle', { cx: x1, cy: y1, r: 7 }, g);
+    const label = svg('text', { x: x1 + 10, y: y1 - 8, class: 'chart-label', 'font-size': 11 }, g);
+    label.textContent = t('chart.estimate', {
+      bearing: formatHeading(Math.round(bearingDeg(this.#boatPos, at)) % 360),
+      range: formatRange(distanceM(this.#boatPos, at)),
+    });
+  }
+
+  /** On the first report, zooms out (never in) so the boat and the estimate share the view. */
+  #fitReport(): void {
+    this.#fitted = true;
+    const report = this.#contactReports.at(-1)!;
+    const span = distanceM(this.#boatPos, estimatedPosition(report, this.#timeS));
+    const fit = (0.36 * Math.min(this.#w, this.#h)) / Math.max(1, span);
+    if (fit < this.#k) this.#zoom(fit / this.#k);
   }
 
   /** Hands the edited route to the navigator (it keeps following it if it was). */

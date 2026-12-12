@@ -104,10 +104,10 @@ export const en: Messages = {
   'mission.happy.title': 'Happy Times',
   'mission.happy.location': 'North Atlantic · Rockall Bank',
   'mission.happy.briefing':
-    'A British convoy is steaming north, east of our position. One destroyer screens four small merchants, four freighters and two tankers. Daylight is fading. Expect additional escorts.',
+    'BdU reports British convoy HX 114 steaming north, east-south-east of our position: four small merchants, four freighters and two tankers screened by one destroyer. Its position is marked on the chart. The sun is setting: get ahead of the convoy and attack under cover of darkness. Expect additional escorts.',
   'mission.standard': 'Standard difficulty',
   'mission.number': 'Mission {number}',
-  'mission.conditions': 'Type VII-C · Surfaced · Moderate sea',
+  'mission.conditions': 'Type VII-C · Surfaced · Moderate sea · Dusk',
   'mission.duration': '{min}–{max} min',
   'mission.pending': 'Unfinished',
   'mission.completed': 'Completed',
@@ -118,6 +118,8 @@ export const en: Messages = {
   'mission.hunt': 'Intercept convoy',
   'mission.exit': 'Withdraw · 270° · {distance} m',
   'mission.radio': 'Wireless',
+  'mission.report':
+    'BdU: convoy {name} bearing {bearing}, {range}; course {course}, {speed}. Position marked on the chart.',
   'mission.sighted': 'Convoy in sight.',
   'mission.alert': 'The convoy has raised the alarm.',
   'mission.support': 'Intercepted signal. Additional escorts inbound.',
@@ -772,6 +774,10 @@ export const en: Messages = {
   'chart.ownShip': 'Own ship',
   'chart.route': 'Route',
   'chart.contacts': 'Contacts: none plotted — detection is not simulated.',
+  'chart.contactsReported':
+    'Contacts: BdU radio reports in pencil; the estimated position is dead-reckoned.',
+  'chart.report': '{name} · {course} · {speed} · {time}',
+  'chart.estimate': 'Estimated position · {bearing} · {range}',
   'chart.position': '{ns} {nsDir} · {ew} {ewDir} of origin',
   'chart.noRoute': 'none plotted',
   'chart.routeSummary': 'WP{n} {bearing} · {range} · {total} to go · ETA {eta}',

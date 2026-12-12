@@ -13,10 +13,12 @@ import {
   buildProceduralEnvironmentData,
   computeSkyHorizonDropSin,
   Environment,
+  nightSkyWeight,
 } from '../../src/rendering/environment.ts';
 import {
   getLightingConfig,
   LightingBlend,
+  TWILIGHT,
   underwaterRefractionBackgroundToRef,
 } from '../../src/rendering/lighting.ts';
 import {
@@ -187,6 +189,41 @@ describe('quality profiles and lighting presets', () => {
     expect(getLightingConfig('day').horizonHaze.r).toBe(0.64);
     expect(getLightingConfig('day').navLightIntensity).toBe(0);
     expect(getLightingConfig('night').navLightIntensity).toBeGreaterThan(0.5);
+  });
+
+  it('sets the sun and raises the moon across a dusk blend instead of sliding the light', () => {
+    const blend = new LightingBlend();
+    const sunset = getLightingConfig('sunset');
+    const night = getLightingConfig('night');
+    const elevation = (cfg: { sunDirection: { y: number } }) => Math.asin(-cfg.sunDirection.y);
+    const bearing = (cfg: { sunDirection: { x: number; z: number } }) =>
+      Math.atan2(cfg.sunDirection.x, cfg.sunDirection.z);
+    let previous = elevation(sunset);
+    let previousIntensity = sunset.sunIntensity;
+    for (const amount of [0.1, 0.2, 0.3, 0.4]) {
+      const cfg = blend.between('sunset', 'night', amount);
+      expect(cfg.id).toBe('sunset');
+      expect(bearing(cfg)).toBeCloseTo(bearing(sunset), 6);
+      expect(elevation(cfg)).toBeLessThan(previous);
+      expect(cfg.sunIntensity).toBeLessThan(previousIntensity);
+      expect(cfg.night).toBeCloseTo(amount);
+      previous = elevation(cfg);
+      previousIntensity = cfg.sunIntensity;
+    }
+    const set = blend.between('sunset', 'night', TWILIGHT.sunsetAt - 0.03);
+    expect(set.id).toBe('sunset');
+    expect(elevation(set)).toBeLessThan(0);
+    expect(set.sunIntensity).toBeLessThan(0.15);
+    const moonlit = blend.between('sunset', 'night', 0.8);
+    expect(moonlit.id).toBe('night');
+    expect(moonlit.sunDirection.equalsWithEpsilon(night.sunDirection)).toBe(true);
+    expect(moonlit.sunIntensity).toBeLessThan(night.sunIntensity);
+    expect(blend.between('sunset', 'night', 1).sunIntensity).toBeCloseTo(night.sunIntensity);
+    expect(blend.between('night', 'sunset', 0.2).id).toBe('night');
+    expect(nightSkyWeight(0)).toBe(0);
+    expect(nightSkyWeight(0.2)).toBe(0);
+    expect(nightSkyWeight(0.5)).toBeCloseTo(0.5);
+    expect(nightSkyWeight(1)).toBe(1);
   });
 
   it('derives one open-water refraction background per preset, between deep sea and underwater fog', () => {

@@ -3,7 +3,7 @@ import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { DEFAULT_AUDIO_SETTINGS, type AudioPerspective } from '../audio/audioConfig.ts';
 import type { GameAudio, SpatialEmitterPose } from '../audio/gameAudio.ts';
 import { MissionRun } from '../gameplay/missionRun.ts';
-import { orders, tonnage, MissionWatch, showMissionReport } from '../ui/missionViews.ts';
+import { orders, noticeText, MissionWatch, showMissionReport } from '../ui/missionViews.ts';
 import { MusicDirector } from '../audio/musicDirector.ts';
 import type { PatrolMusic } from '../audio/patrolMusic.ts';
 import type { UiSounds } from '../audio/uiSounds.ts';
@@ -275,19 +275,10 @@ export class GameSession implements Disposable {
       );
       const mission = deps.scenario.mission;
       if (mission) {
-        this.#mission = new MissionRun(mission, (kind, name, grt) => {
-          const source =
-            kind === 'support' || kind === 'alert'
-              ? 'mission.radio'
-              : kind === 'sighted'
-                ? 'source.bridge'
-                : 'source.controlRoom';
-          this.#hud.report(
-            t(source),
-            t(`mission.${kind}`, { name: name ?? '', grt: tonnage(grt ?? 0) }),
-            this.#current.timeS,
-            'event',
-          );
+        this.#mission = new MissionRun(mission, (kind, detail) => {
+          if (detail?.report) this.#hud.addContactReport(detail.report);
+          const { source, text } = noticeText(kind, detail, this.#current.submarine.positionM);
+          this.#hud.report(t(source), text, this.#current.timeS, 'event');
         });
         this.#watch = new MissionWatch();
         this.#hud.log.element.querySelector('.comms-toggle')!.after(this.#watch.element);

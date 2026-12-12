@@ -67,7 +67,8 @@ describe('GameApp title screen (NullEngine)', () => {
     expect(app!.session!.snapshot.ships).toHaveLength(13);
     expect(document.querySelectorAll('.mission-watch')).toHaveLength(1);
     const original = app!.session!;
-    expect(original.lighting).toBe('day');
+    expect(original.lighting).toBe('sunset');
+    expect(document.body.textContent).toContain('BdU: convoy HX 114');
     const tankers = original.snapshot.ships.filter((s) => s.variant === 'tanker');
     expect(tankers).toHaveLength(2);
     expect(

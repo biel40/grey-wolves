@@ -3,6 +3,7 @@ import type {
   Command,
   NavalShipState,
   SimulationSnapshot,
+  Vec2,
   WreckRecord,
 } from '../simulation/types.ts';
 import type { MissionDefinition } from './missions.ts';
@@ -21,8 +22,22 @@ export interface MissionResult extends MissionScore {
   readonly remaining: number;
   readonly shells: number;
 }
-export type MissionNotice = 'sighted' | 'alert' | 'support' | 'confirmed' | 'withdraw' | 'optional';
-type Notify = (kind: MissionNotice, name?: string, grt?: number) => void;
+export type MissionNotice =
+  'report' | 'sighted' | 'alert' | 'support' | 'confirmed' | 'withdraw' | 'optional';
+/** A radio contact report: where the convoy was, its course and speed, rounded like a grid square. */
+export interface ContactReport {
+  readonly name: string;
+  readonly positionM: Vec2;
+  readonly courseDeg: number;
+  readonly speedMps: number;
+  readonly timeS: number;
+}
+export interface MissionNoticeDetail {
+  readonly name?: string;
+  readonly grt?: number;
+  readonly report?: ContactReport;
+}
+type Notify = (kind: MissionNotice, detail?: MissionNoticeDetail) => void;
 
 /** Session-owned ledger. Only the simulation can confirm a loss. */
 export class MissionRun {
@@ -30,6 +45,7 @@ export class MissionRun {
   readonly #notify: Notify | undefined;
   readonly #losses = new Set<string>();
   readonly #hits = new Set<number>();
+  readonly #reports: ContactReport[] = [];
   #sighted = false;
   #alert = false;
   #support = false;
@@ -57,6 +73,10 @@ export class MissionRun {
   get result() {
     return this.#result;
   }
+  /** Contact reports received so far, oldest first. */
+  get reports(): readonly ContactReport[] {
+    return this.#reports;
+  }
   distanceWestM(x: number) {
     return this.#exitX === null ? 0 : Math.max(0, x - this.#exitX);
   }
@@ -66,7 +86,10 @@ export class MissionRun {
     if (ship.shipClass === 'merchantCargo') {
       this.#grt += ship.tonnageGrt ?? 0;
       this.#merchants++;
-      this.#notify?.('confirmed', ship.name, ship.tonnageGrt);
+      this.#notify?.('confirmed', {
+        name: ship.name,
+        ...(ship.tonnageGrt === undefined ? {} : { grt: ship.tonnageGrt }),
+      });
     } else this.#escorts++;
   }
   update(s: SimulationSnapshot, pending: Command[]): void {
@@ -86,6 +109,20 @@ export class MissionRun {
       this.#support = true;
       if (encounter.responders.some((r) => r.status === 'pending' || r.status === 'acknowledged'))
         this.#notify?.('support');
+    }
+    const radio = def.contactReports;
+    const last = this.#reports.at(-1);
+    if (group && !this.#sighted && (!last || s.timeS - last.timeS >= radio.intervalS)) {
+      const grid = (v: number) => Math.round(v / radio.gridM) * radio.gridM;
+      const report: ContactReport = {
+        name: group.name,
+        positionM: { x: grid(group.referenceM.x), z: grid(group.referenceM.z) },
+        courseDeg: (Math.round(group.headingDeg / 5) * 5) % 360,
+        speedMps: group.speedMps,
+        timeS: s.timeS,
+      };
+      this.#reports.push(report);
+      this.#notify?.('report', { report });
     }
     if (!this.#alert && group?.status === 'alerted') {
       this.#alert = true;

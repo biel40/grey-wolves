@@ -23,6 +23,8 @@ export interface MissionDefinition {
     readonly optionalGrt?: number;
   };
   readonly sightingRangeM: number;
+  /** BdU radio reports of the convoy, repeated until it is sighted, rounded to `gridM`. */
+  readonly contactReports: { readonly intervalS: number; readonly gridM: number };
   readonly lighting: readonly { readonly atS: number; readonly preset: LightingPreset }[];
   readonly reinforcements: {
     readonly callAtS: number;
@@ -40,6 +42,16 @@ export interface MissionDefinition {
   };
 }
 
+/** The sandbox boat (surfaced, full load) placed at a mission's start position and course. */
+function startingBoat(start: { readonly positionM: Vec2; readonly headingDeg: number }) {
+  return Object.freeze({
+    ...TRAINING_SCENARIO.initialSubmarine,
+    positionM: Object.freeze({ ...start.positionM }),
+    headingDeg: start.headingDeg,
+    targetHeadingDeg: start.headingDeg,
+  });
+}
+
 export const MISSIONS: readonly MissionDefinition[] = [
   {
     id: 'happy-times',
@@ -49,8 +61,8 @@ export const MISSIONS: readonly MissionDefinition[] = [
     difficulty: 'mission.standard',
     date: '1941-03-16',
     thumbnail: 'assets/missions/rockall.svg',
-    initialSubmarine: TRAINING_SCENARIO.initialSubmarine,
     ...HAPPY_TIMES_CONFIG,
+    initialSubmarine: startingBoat(HAPPY_TIMES_CONFIG.start),
   },
 ];
 

@@ -16,7 +16,7 @@ import { CreateSphere } from '@babylonjs/core/Meshes/Builders/sphereBuilder';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { CubeMapToSphericalPolynomialTools } from '@babylonjs/core/Misc/HighDynamicRange/cubemapToSphericalPolynomial';
 import { Scene } from '@babylonjs/core/scene';
-import type { LightingConfig } from './lighting.ts';
+import { LIGHTING_CONFIGS, type LightingConfig } from './lighting.ts';
 import { MOON_SIZE, moonPixels } from '../core/moon.ts';
 import { NIGHT_SKY } from './nightSky.ts';
 import {
@@ -57,6 +57,8 @@ uniform vec3 uUnderwaterColor;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform vec4 uSkyParams; // (glowScale, horizonDropSin, waterBlend, timeS)
+uniform vec3 uMoonDir;
+uniform float uNight;
 #ifdef MOONLIGHT
 ${NIGHT_SKY}
 #endif
@@ -70,15 +72,22 @@ void main(void) {
 
   if (py >= 0.0) {
     #ifdef MOONLIGHT
-    gl_FragColor = vec4(nightSky(d), 1.0);
-    return;
+    if (uNight >= 1.0) {
+      gl_FragColor = vec4(nightSky(d), 1.0);
+      return;
+    }
     #endif
     float t1 = clamp(py / 0.14, 0.0, 1.0);
     float t2 = clamp((py - 0.14) / 0.58, 0.0, 1.0);
     vec3 skyCol = mix(mix(uHorizonHaze, uSkyLowerBand, t1), uSkyZenith, t2);
     float sunDot = max(0.0, dot(d, uSunDir));
     float halo = pow(sunDot, 14.0) * glowScale;
-    gl_FragColor = vec4(min(vec3(1.0), skyCol + uSunColor * halo), 1.0);
+    vec3 col = min(vec3(1.0), skyCol + uSunColor * halo);
+    #ifdef MOONLIGHT
+    // Twilight: the moon, stars and cloud banks fade in over the darkening sky.
+    col = mix(col, nightSky(d), uNight);
+    #endif
+    gl_FragColor = vec4(col, 1.0);
     return;
   }
 
@@ -95,6 +104,12 @@ void main(void) {
   gl_FragColor = vec4(mix(uHorizonHaze, uwCol, uwMix), 1.0);
 }
 `;
+
+/** Night-sky weight over a twilight blend: no stars while the sun is up, full sky once dark. */
+export function nightSkyWeight(night: number): number {
+  const t = Math.min(1, Math.max(0, (night - 0.2) / 0.6));
+  return t * t * (3 - 2 * t);
+}
 
 let skyShaderRegistered = false;
 function registerSkyShader(): void {
@@ -140,6 +155,7 @@ export class Environment {
   readonly #clearColor = new Color4(0, 0, 0, 1);
   readonly #underwaterColor = new Color4(0, 0, 0, 1);
   readonly #skySunDir = new Vector3();
+  readonly #skyMoonDir = new Vector3();
   readonly #skyUwColor = new Color3();
   readonly #skyParams = new Vector4(0, 0, 0, 0);
   readonly #scatterScratch = { r: 0, g: 0, b: 0 };
@@ -186,6 +202,11 @@ export class Environment {
     this.#sun.direction.copyFrom(rays);
     rays.negateToRef(this.#skySunDir);
     this.#skyMaterial.setVector3('uSunDir', this.#skySunDir);
+    // The moon is the key light at night; before moonrise it waits at the night preset's bearing.
+    (this.#lighting.id === 'night' ? rays : LIGHTING_CONFIGS.night.sunDirection).negateToRef(
+      this.#skyMoonDir,
+    );
+    this.#skyMaterial.setVector3('uMoonDir', this.#skyMoonDir);
   }
 
   setSkyTime(timeS: number): void {
@@ -204,7 +225,8 @@ export class Environment {
     this.#skylight.groundColor.copyFrom(lighting.groundBounceColor);
     this.#skylight.intensity = lighting.skyLightIntensity;
 
-    if (lighting.id === 'night' && !this.#moon) {
+    const nightSky = nightSkyWeight(lighting.night);
+    if (nightSky > 0 && !this.#moon) {
       this.#moon = RawTexture.CreateRGBATexture(
         moonPixels(),
         MOON_SIZE,
@@ -217,7 +239,8 @@ export class Environment {
       this.#moon.wrapU = this.#moon.wrapV = Texture.CLAMP_ADDRESSMODE;
       this.#skyMaterial.setTexture('uMoon', this.#moon);
     }
-    this.#skyMaterial.setDefine('MOONLIGHT', lighting.id === 'night');
+    this.#skyMaterial.setDefine('MOONLIGHT', nightSky > 0);
+    this.#skyMaterial.setFloat('uNight', nightSky);
     this.setLightDirection(lighting.sunDirection);
     this.#sun.diffuse.copyFrom(lighting.sunColor);
     this.#sun.specular.copyFrom(lighting.sunColor);
@@ -394,6 +417,8 @@ function createSkyDome(scene: Scene, radiusM: number): { dome: Mesh; material: S
         'uSunDir',
         'uSunColor',
         'uSkyParams',
+        'uMoonDir',
+        'uNight',
       ],
       needAlphaBlending: false,
     },

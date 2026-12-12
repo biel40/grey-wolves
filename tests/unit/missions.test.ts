@@ -39,6 +39,37 @@ describe('single missions', () => {
     for (let i = 0; i < 60; i++) sim.step(1 / 30, []);
     expect(sim.snapshot.ships[0]!.positionM.z).toBeGreaterThan(merchants[0]!.positionM.z);
   });
+  it('starts the boat far out of sight, ahead of the convoy and west of its track', () => {
+    const sub = initial.submarine.positionM;
+    for (const ship of initial.ships)
+      expect(Math.hypot(ship.positionM.x - sub.x, ship.positionM.z - sub.z)).toBeGreaterThan(
+        10_000,
+      );
+    const group = initial.groups![0]!;
+    expect(sub.x).toBeLessThan(group.referenceM.x);
+    expect(sub.z).toBeGreaterThan(group.referenceM.z);
+    expect(initial.submarine.headingDeg).toBe(mission.initialSubmarine.targetHeadingDeg);
+  });
+  it('radios rounded contact reports at the start and every interval until the convoy is sighted', () => {
+    const notes: string[] = [];
+    const run = new MissionRun(mission, (kind) => notes.push(kind));
+    const { intervalS, gridM } = mission.contactReports;
+    run.update({ ...initial, timeS: 1 }, []);
+    expect(run.reports).toHaveLength(1);
+    const first = run.reports[0]!;
+    expect(first).toMatchObject({ name: 'HX 114', courseDeg: 0, timeS: 1 });
+    expect(Math.abs(first.positionM.x % gridM)).toBe(0);
+    expect(Math.abs(first.positionM.z % gridM)).toBe(0);
+    run.update({ ...initial, timeS: intervalS }, []);
+    expect(run.reports).toHaveLength(1);
+    run.update({ ...initial, timeS: intervalS + 1 }, []);
+    expect(run.reports).toHaveLength(2);
+    const near = { ...initial.submarine, positionM: { ...merchants[0]!.positionM } };
+    run.update({ ...initial, timeS: intervalS + 2, submarine: near }, []);
+    expect(notes).toEqual(['report', 'report', 'sighted']);
+    run.update({ ...initial, timeS: 3 * intervalS, submarine: near }, []);
+    expect(run.reports).toHaveLength(2);
+  });
   it('credits each confirmed merchant once, through wreck retirement, then requires westward withdrawal', () => {
     const run = new MissionRun(mission);
     run.update(
@@ -69,7 +100,13 @@ describe('single missions', () => {
       {
         ...loss(10),
         timeS: 1200,
-        submarine: { ...initial.submarine, positionM: { x: -5000, z: 100 } },
+        submarine: {
+          ...initial.submarine,
+          positionM: {
+            x: initial.submarine.positionM.x - mission.objectives.withdrawWestM - 1,
+            z: 100,
+          },
+        },
       },
       [],
     );

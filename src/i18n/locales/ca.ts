@@ -110,10 +110,10 @@ export const ca: Messages = {
   'mission.happy.title': 'Happy Times',
   'mission.happy.location': 'Atlàntic Nord · Banc de Rockall',
   'mission.happy.briefing':
-    'A l’est de la nostra posició, un comboi britànic navega cap al nord. Un destructor escorta quatre mercants lleugers, quatre vaixells de càrrega i dos petroliers. Queden poques hores de llum. S’esperen reforços.',
+    'El BdU informa d’un comboi britànic, l’HX 114, que navega cap al nord a l’est-sud-est de la nostra posició: quatre mercants lleugers, quatre vaixells de càrrega i dos petroliers amb un destructor d’escorta. La seva situació és marcada a la carta. Es pon el sol: avança’t al comboi i ataca a l’empara de la nit. S’esperen reforços.',
   'mission.standard': 'Dificultat mitjana',
   'mission.number': 'Missió {number}',
-  'mission.conditions': 'Tipus VII-C · En superfície · Mar moderada',
+  'mission.conditions': 'Tipus VII-C · En superfície · Mar moderada · Capvespre',
   'mission.duration': '{min}–{max} min',
   'mission.pending': 'Sense completar',
   'mission.completed': 'Completada',
@@ -124,6 +124,8 @@ export const ca: Messages = {
   'mission.hunt': 'Intercepta el comboi',
   'mission.exit': 'Retirada · 270° · {distance} m',
   'mission.radio': 'Ràdio',
+  'mission.report':
+    'BdU: comboi {name} a la demora {bearing}, a {range}; rumb {course}, {speed}. Situació marcada a la carta.',
   'mission.sighted': 'Comboi a la vista.',
   'mission.alert': 'El comboi ha donat l’alarma.',
   'mission.support': 'Missatge interceptat. Reforços en camí.',
@@ -788,6 +790,10 @@ export const ca: Messages = {
   'chart.ownShip': 'Vaixell propi',
   'chart.route': 'Ruta',
   'chart.contacts': 'Contactes: cap de traçat — la detecció no se simula.',
+  'chart.contactsReported':
+    'Contactes: informes de ràdio del BdU a llapis; la posició estimada es calcula a l’estima.',
+  'chart.report': '{name} · {course} · {speed} · {time}',
+  'chart.estimate': 'Posició estimada · {bearing} · {range}',
   'chart.position': '{ns} {nsDir} · {ew} {ewDir} de l’origen',
   'chart.noRoute': 'cap de traçada',
   'chart.routeSummary': 'PR{n} {bearing} · {range} · en resten {total} · ETA {eta}',

@@ -78,6 +78,10 @@ superseded context in [changes](changes/), not here.
   rules are unit-tested without audio.
 - **Dev sandbox compiled out.** Development panels load through a dynamic import inside an
   `import.meta.env.DEV` branch, so production bundles, CSS and the offline precache never contain them.
+- **Vitest: 8 workers, 15 s test timeout (2026-12-12).** Heavy NullEngine integration tests take
+  ~3 s alone and up to ~5 s in a full run, so the 5 s default failed at random (worse with one
+  worker per core, 32 here). 8 workers is the fastest measured; 15 s keeps ~3× margin and still
+  catches hangs. Measure before changing either.
 - **Known `npm audit` advisories accepted.** Moderate `glob`/`minimatch` advisories come through
   `workbox-build` (build-time only, not shipped); the suggested fix downgrades vite-plugin-pwa.
 - **Agent-first docs.** `AGENTS.md` routes each area to one doc, one entry point and its tests;

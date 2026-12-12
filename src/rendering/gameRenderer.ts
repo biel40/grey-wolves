@@ -77,6 +77,9 @@ import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight } from './waves.ts';
 
 const FORWARD = new Vector3(0, 0, 1);
 
+/** Fraction of a lighting blend between PBR environment cube rebuilds (CPU, 64 px faces). */
+const BLEND_CUBE_STEP = 0.08;
+
 export interface GameRendererOptions {
   readonly fixedDtS: number;
   readonly attachCameraControls: boolean;
@@ -187,6 +190,8 @@ export class GameRenderer implements Disposable {
   #quality: GraphicsQuality;
   #lighting: LightingPreset;
   readonly #blend = new LightingBlend();
+  /** Blend amount the PBR environment cube was last rebuilt at (`NaN` = at a preset keyframe). */
+  #cubeAmount = Number.NaN;
   #disposed = false;
 
   constructor(engine: AbstractEngine, options: GameRendererOptions) {
@@ -819,13 +824,17 @@ export class GameRenderer implements Disposable {
   setLighting(preset: LightingPreset): void {
     if (this.#disposed || this.#lighting === preset) return;
     this.#lighting = preset;
+    this.#cubeAmount = Number.NaN;
     this.#applyLighting(getLightingConfig(preset), true);
   }
   setLightingBlend(from: LightingPreset, to: LightingPreset, amount: number): void {
     if (this.#disposed) return;
-    const keyframe = this.#lighting !== from;
+    // Rebuild the reflection cube at keyframes and every `BLEND_CUBE_STEP` of a long blend.
+    const refresh =
+      this.#lighting !== from || !(Math.abs(amount - this.#cubeAmount) < BLEND_CUBE_STEP);
+    if (refresh) this.#cubeAmount = amount;
     this.#lighting = from;
-    this.#applyLighting(this.#blend.between(from, to, amount), keyframe);
+    this.#applyLighting(this.#blend.between(from, to, amount), refresh);
   }
   #applyLighting(lighting: LightingConfig, keyframe: boolean): void {
     this.#environment.applyLighting(lighting, keyframe);

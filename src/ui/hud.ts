@@ -1,6 +1,7 @@
 import type { InputAction } from '../core/input/actions.ts';
 import { keyLabel, type KeyBindings } from '../core/input/keyBindings.ts';
 import { DisposableBag, type Disposable } from '../core/lifecycle.ts';
+import type { ContactReport } from '../gameplay/missionRun.ts';
 import { t, type MessageKey } from '../i18n/index.ts';
 import type { SubmarineConfig } from '../simulation/config.ts';
 import type { Command, DiveState, SimulationSnapshot } from '../simulation/types.ts';
@@ -120,6 +121,7 @@ export class Hud implements Disposable {
   readonly #reports: ReportGenerator;
   readonly #onReport = (report: Report): void => this.log.add(report);
   readonly #track = new TrackRecorder();
+  readonly #contactReports: ContactReport[] = [];
   readonly #compass: CompassInstrument;
   readonly #telegraph: TelegraphInstrument;
   readonly #depth: DepthGaugeInstrument;
@@ -658,6 +660,11 @@ export class Hud implements Disposable {
     return this.#logPanel;
   }
 
+  /** Pencils a radio contact report onto the chart (kept for the session). */
+  addContactReport(report: ContactReport): void {
+    this.#contactReports.push(report);
+  }
+
   #panelFor(id: StationId): StationPanel | null {
     if (this.#helpOpen) {
       let help = this.#panels.get('help');
@@ -683,7 +690,12 @@ export class Hud implements Disposable {
         });
         break;
       case 'chart':
-        panel = new ChartStation(ctx, this.#track, (c) => this.#host.issue(c));
+        panel = new ChartStation(
+          ctx,
+          this.#track,
+          (c) => this.#host.issue(c),
+          this.#contactReports,
+        );
         break;
       case 'hydrophone':
         panel = new HydrophonePanel(ctx);

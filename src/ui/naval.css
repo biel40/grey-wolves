@@ -3592,6 +3592,42 @@
   opacity: 0.85;
 }
 
+.chart-svg .contact-report path {
+  fill: none;
+  stroke: #6b2a1c;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.chart-svg .contact-report text {
+  fill: #4a2016;
+}
+
+.chart-svg .contact-report[data-latest='false'] {
+  opacity: 0.45;
+}
+
+.chart-svg .contact-estimate line {
+  stroke: #6b2a1c;
+  stroke-width: 1.1;
+  stroke-dasharray: 4 4;
+  vector-effect: non-scaling-stroke;
+}
+
+.chart-svg .contact-estimate circle {
+  fill: none;
+  stroke: #6b2a1c;
+  stroke-width: 1.3;
+  stroke-dasharray: 3 3;
+  vector-effect: non-scaling-stroke;
+}
+
+.chart-svg .contact-estimate text {
+  fill: #4a2016;
+  font-style: italic;
+}
+
 .chart-svg .waypoint circle {
   fill: rgb(221 208 174 / 0.75);
   stroke: #24201a;

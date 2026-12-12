@@ -84,3 +84,5 @@ Template:
 - [2026-12-12 Moonlit sandbox patrol](2026-12-12-moonlit-patrol.md)
 - [2026-12-12 Full moon detail](2026-12-12-full-moon.md)
 - [2026-12-12 Type VII C blueprint in the weapons station](2026-12-12-weapons-blueprint.md)
+- [2026-12-12 Happy Times mission completed](2026-12-12-happy-times-mission.md)
+- [2026-12-12 Happy Times far start and dusk](2026-12-12-happy-times-dusk.md)

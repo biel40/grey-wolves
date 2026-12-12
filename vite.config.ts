@@ -73,6 +73,9 @@ export default defineConfig({
     environment: 'node',
     setupFiles: ['tests/helpers/englishLocale.ts'],
     restoreMocks: true,
+    // Heavy NullEngine integration tests take 3–5 s under a full parallel run (see DECISIONS).
+    maxWorkers: 8,
+    testTimeout: 15_000,
     coverage: {
       provider: 'v8',
       include: ['src/**/*.ts'],

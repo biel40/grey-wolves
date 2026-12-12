@@ -3,13 +3,18 @@ import { MISSIONS, type MissionDefinition } from '../gameplay/missions.ts';
 import {
   readBest,
   saveResult,
+  type MissionNotice,
+  type MissionNoticeDetail,
   type MissionResult,
   type MissionRun,
   type MissionScore,
 } from '../gameplay/missionRun.ts';
+import type { Vec2 } from '../simulation/types.ts';
+import { bearingDeg, distanceM, formatRange } from './chartStation.ts';
 import { formatInteger, localeTag, t, type MessageKey } from '../i18n/index.ts';
 import { formatClock } from './components.ts';
 import { fromTemplate } from './dom.ts';
+import { formatHeading, formatSpeed, speedDisplayUnits } from './format.ts';
 import { safeLocalStorage } from './uiPreferences.ts';
 import './missions.css';
 
@@ -21,6 +26,34 @@ export function orders(mission: MissionDefinition): string[] {
   const lines = [t('mission.goal', { grt: tonnage(merchantGrt) }), t('mission.survive')];
   if (optionalGrt) lines.push(t('mission.optionalGoal', { grt: tonnage(optionalGrt) }));
   return lines;
+}
+
+/** Comms log source and text for a mission notice; reports give bearing and range from `boat`. */
+export function noticeText(
+  kind: MissionNotice,
+  detail: MissionNoticeDetail | undefined,
+  boat: Vec2,
+): { source: MessageKey; text: string } {
+  const source: MessageKey =
+    kind === 'support' || kind === 'alert' || kind === 'report'
+      ? 'mission.radio'
+      : kind === 'sighted'
+        ? 'source.bridge'
+        : 'source.controlRoom';
+  const report = detail?.report;
+  const text = report
+    ? t('mission.report', {
+        name: report.name,
+        bearing: formatHeading(Math.round(bearingDeg(boat, report.positionM)) % 360),
+        range: formatRange(distanceM(boat, report.positionM)),
+        course: formatHeading(report.courseDeg),
+        speed: formatSpeed(speedDisplayUnits(report.speedMps)),
+      })
+    : t(`mission.${kind}` as MessageKey, {
+        name: detail?.name ?? '',
+        grt: tonnage(detail?.grt ?? 0),
+      });
+  return { source, text };
 }
 
 /** One sheet per entry. A single available operation opens directly on its briefing. */
