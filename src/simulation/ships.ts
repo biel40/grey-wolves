@@ -382,6 +382,7 @@ export function sanitizeShip(ship: NavalShipState): NavalShipState {
     id: ship.id,
     name: ship.name,
     shipClass: ship.shipClass,
+    ...(ship.variant ? { variant: ship.variant } : {}),
     faction,
     affiliation,
     role,

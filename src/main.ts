@@ -10,7 +10,6 @@ import './ui/titleScreen.css';
 import { GameApp } from './app/gameApp.ts';
 import { getLocale, readStoredLocale, setLocale, t } from './i18n/index.ts';
 import {
-  DEFAULT_LIGHTING_PRESET,
   isGraphicsQuality,
   isLightingPreset,
   readGraphicsPreferences,
@@ -85,7 +84,6 @@ function start(): () => void {
   const lightingParam = params.get('lighting') ?? '';
   const quality = isGraphicsQuality(qualityParam) ? qualityParam : storedGraphics.quality;
   const renderScale = storedGraphics.renderScale;
-  const lighting = isLightingPreset(lightingParam) ? lightingParam : DEFAULT_LIGHTING_PRESET;
 
   const renderEngine = new RenderEngine(canvas, {
     ...DEFAULT_RENDER_ENGINE_OPTIONS,
@@ -112,7 +110,7 @@ function start(): () => void {
       focusTarget: canvas,
       quality,
       renderScale,
-      lighting,
+      ...(isLightingPreset(lightingParam) ? { lighting: lightingParam } : {}),
       onQualityChange: (nextQuality) => {
         renderEngine.setMaxPixelRatio(getQualityProfile(nextQuality).maxPixelRatio);
       },

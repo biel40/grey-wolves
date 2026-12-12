@@ -2713,11 +2713,6 @@
   color: var(--gw-status-alert);
 }
 
-.schematic .tube[data-state='disabled'] {
-  stroke: var(--gw-status-alert);
-  stroke-dasharray: 4 3;
-}
-
 /* ---------- Communications log ---------- */
 
 .comms {
@@ -3147,35 +3142,288 @@
   pointer-events: none;
 }
 
-.schematic .tube {
-  stroke: var(--ivory-dim);
-  stroke-width: 2.4;
+/* Weapons station blueprint (typeVIICBlueprint.ts): historical drawing vs live indicators */
+.blueprint {
+  --bp-paper: #262b1f;
+  --bp-paper-edge: #1b1f16;
+  --bp-ink: #cdc2a1;
+  --bp-ink-dim: rgb(205 194 161 / 0.55);
+  --bp-ink-faint: rgb(205 194 161 / 0.2);
+  --bp-ready: var(--lamp-ok);
+  --bp-busy: var(--lamp-warn);
+  --bp-alert: var(--lamp-alert);
+  width: 100%;
+  max-height: 26rem;
+  display: block;
+  border: 1px solid var(--bp-paper-edge);
+  border-radius: 3px;
+  background: var(--bp-paper);
 }
 
-.schematic .tube[data-state='ready'] {
-  stroke: var(--lamp-ok);
+.ui-layer[data-illumination='night'] .blueprint {
+  --bp-paper: #1c100e;
+  --bp-paper-edge: #120a09;
+  --bp-ink: #c98a78;
+  --bp-ink-dim: rgb(201 138 120 / 0.55);
+  --bp-ink-faint: rgb(201 138 120 / 0.2);
 }
 
-.schematic .tube[data-state='loading'] {
-  stroke: var(--lamp-warn);
+.blueprint .bp-paper {
+  fill: var(--bp-paper);
 }
 
-.schematic .tube[data-state='empty'] {
-  stroke: #5b5a52;
+.blueprint .bp-frame {
+  fill: none;
+  stroke: var(--bp-ink-dim);
+  stroke-width: 0.6;
 }
 
-.schematic .door {
-  fill: #3b403c;
-  stroke: var(--ivory-dim);
+.blueprint .bp-art path,
+.blueprint .bp-art ellipse,
+.blueprint .bp-art circle {
+  fill: none;
+  stroke: var(--bp-ink);
+  stroke-width: 0.7;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.blueprint .bp-art .bp-body {
+  fill: var(--bp-ink-faint);
+  fill-opacity: 0.25;
+  stroke-width: 0.95;
+}
+
+.blueprint .bp-art .bp-tank {
   stroke-width: 0.8;
 }
 
-.schematic .door[data-state='open'] {
-  fill: var(--lamp-ok);
+.blueprint .bp-art .bp-strong {
+  stroke-width: 1.2;
 }
 
-.schematic .door[data-state='moving'] {
-  fill: var(--lamp-warn);
+.blueprint .bp-art .bp-fine {
+  stroke: var(--bp-ink-dim);
+  stroke-width: 0.5;
+}
+
+.blueprint .bp-art .bp-solid {
+  fill: var(--bp-ink-dim);
+}
+
+.blueprint .bp-art .bp-ghost {
+  stroke: var(--bp-ink-dim);
+  stroke-width: 0.5;
+  stroke-dasharray: 3 2;
+}
+
+.blueprint .bp-art .bp-axis {
+  stroke: var(--bp-ink-faint);
+  stroke-width: 0.5;
+  stroke-dasharray: 10 2 2 2;
+}
+
+.blueprint .bp-art .bp-floor {
+  stroke: var(--bp-ink-dim);
+  stroke-width: 0.5;
+  stroke-dasharray: 1.5 1.5;
+}
+
+.blueprint .bp-art .bp-wire {
+  stroke: var(--bp-ink-dim);
+  stroke-width: 0.45;
+}
+
+.blueprint .bp-art .bp-hatch-fill {
+  stroke: none;
+}
+
+.blueprint .bp-hatch {
+  stroke: var(--bp-ink-faint);
+  stroke-opacity: 0.6;
+  stroke-width: 0.6;
+}
+
+.blueprint .bp-scale-on {
+  fill: var(--bp-ink-dim);
+}
+
+.blueprint .bp-scale-off {
+  fill: none;
+  stroke: var(--bp-ink-dim);
+  stroke-width: 0.4;
+}
+
+.blueprint text {
+  fill: var(--bp-ink);
+  font-family: var(--font-type);
+  pointer-events: none;
+}
+
+.blueprint .bp-title {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+
+.blueprint .bp-caption {
+  font-size: 6.4px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  fill: var(--bp-ink-dim);
+}
+
+.blueprint .bp-small {
+  font-size: 5.6px;
+  fill: var(--bp-ink-dim);
+}
+
+.blueprint .bp-room {
+  font-size: 6.2px;
+  fill: var(--bp-ink-dim);
+}
+
+.blueprint .bp-room-armament {
+  fill: var(--bp-ink);
+  font-weight: 700;
+}
+
+/* Live indicators: lamp colours and instrument lettering, never the drawing's ink. */
+.blueprint .bp-load {
+  fill: var(--bp-ready);
+  fill-opacity: 0.9;
+  transition:
+    transform 1s linear,
+    opacity 0.3s;
+}
+
+.blueprint .bp-tube[data-state='reloading'] .bp-load {
+  fill: var(--bp-busy);
+}
+
+.blueprint .bp-tube[data-state='firing'] .bp-load {
+  fill: var(--bp-busy);
+  opacity: 0;
+  transition:
+    transform 0.9s ease-in,
+    opacity 0.9s ease-in;
+}
+
+.blueprint .bp-tube[data-state='empty'] .bp-load,
+.blueprint .bp-tube[data-state='disabled'] .bp-load {
+  opacity: 0;
+  transition: none;
+}
+
+.blueprint .bp-bore {
+  fill: none;
+  stroke: none;
+}
+
+.blueprint .bp-tube[data-state='disabled'] .bp-bore {
+  stroke: var(--bp-alert);
+  stroke-width: 0.8;
+  stroke-dasharray: 2 1.5;
+}
+
+.blueprint .bp-door {
+  fill: var(--bp-ink-dim);
+  stroke: none;
+  transform-box: fill-box;
+  transform-origin: 50% 0%;
+  transition:
+    transform 0.6s ease-in-out,
+    fill 0.3s;
+}
+
+.blueprint[data-doors='moving'] .bp-door {
+  fill: var(--bp-busy);
+  transform: rotate(35deg);
+}
+
+.blueprint[data-doors='open'] .bp-door {
+  fill: var(--bp-ready);
+  transform: rotate(80deg);
+}
+
+.blueprint[data-doors='locked'] .bp-door {
+  fill: var(--bp-alert);
+}
+
+.blueprint .bp-leader {
+  fill: none;
+  stroke: var(--bp-ready);
+  stroke-opacity: 0.55;
+  stroke-width: 0.5;
+  stroke-dasharray: 2 1.5;
+}
+
+.blueprint .bp-plate rect {
+  fill: rgb(10 12 9 / 0.82);
+  stroke: var(--bp-ready);
+  stroke-width: 0.6;
+}
+
+.blueprint .bp-plate .bp-lamp {
+  fill: var(--bp-ready);
+  stroke: rgb(0 0 0 / 0.5);
+  stroke-width: 0.5;
+}
+
+.blueprint .bp-plate .bp-plate-text,
+.blueprint .bp-plate .bp-plate-timer {
+  fill: var(--text, #e8e0cc);
+  font: 700 7.4px/1 var(--font-instrument);
+  letter-spacing: 0.06em;
+}
+
+.blueprint .bp-plate .bp-plate-timer {
+  fill: var(--bp-busy);
+  font-variant-numeric: tabular-nums;
+}
+
+.blueprint .bp-tube[data-state='reloading'] :is(.bp-leader, .bp-plate rect),
+.blueprint .bp-tube[data-state='firing'] :is(.bp-leader, .bp-plate rect) {
+  stroke: var(--bp-busy);
+}
+
+.blueprint .bp-tube[data-state='reloading'] .bp-lamp,
+.blueprint .bp-tube[data-state='firing'] .bp-lamp {
+  fill: var(--bp-busy);
+}
+
+.blueprint .bp-tube[data-state='empty'] :is(.bp-leader, .bp-plate rect) {
+  stroke: var(--bp-ink-dim);
+}
+
+.blueprint .bp-tube[data-state='empty'] .bp-lamp {
+  fill: #3b3d33;
+}
+
+.blueprint .bp-tube[data-state='disabled'] :is(.bp-leader, .bp-plate rect) {
+  stroke: var(--bp-alert);
+}
+
+.blueprint .bp-tube[data-state='disabled'] .bp-lamp {
+  fill: var(--bp-alert);
+}
+
+.blueprint .bp-reserve-slot {
+  fill: var(--bp-ready);
+  fill-opacity: 0.8;
+  transition: fill-opacity 0.4s;
+}
+
+.blueprint .bp-reserve-slot[data-loaded='false'] {
+  fill-opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .blueprint .bp-load,
+  .blueprint .bp-door,
+  .blueprint .bp-reserve-slot {
+    transition: none;
+  }
 }
 
 .station-grid {

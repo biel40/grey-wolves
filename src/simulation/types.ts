@@ -198,6 +198,7 @@ export interface NavalShipState {
   readonly founderS: number;
   /** Progress through the class foundering duration, capped at `founderS`. */
   readonly founderingS: number;
+  readonly variant?: 'coaster' | 'freighter' | 'tanker';
   /** Gross register tonnage (GRT) or standard displacement used for reporting. */
   readonly tonnageGrt?: number;
   /** Historical service faction (data-driven from vessel class or scenario override). */
@@ -388,7 +389,7 @@ export type Command =
       readonly type: 'debugArtillery';
     } & ArtilleryDebugCommand)
   | {
-      /** Activates a dormant encounter as if its trigger had fired (development tool). */
+      /** Activates a dormant encounter at a scheduled or manually supplied datum. */
       readonly type: 'triggerEncounter';
       readonly encounterId: string;
       /** Incident datum; defaults to the encounter's first trigger ship still present. */

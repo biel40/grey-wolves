@@ -1,11 +1,11 @@
 import type { Disposable } from '../core/lifecycle.ts';
+import { MOON_SIZE, moonPixels } from '../core/moon.ts';
 
 /**
  * Lightweight 2D Canvas fallback backdrop for low-end devices or environments where
  * the 3D Babylon menu scene is disabled (`quality === 'low'` or headless).
  * Supports both intro shots: the broadside WWII merchant cargo ship through the
- * periscope and the historically proportioned Type VIIC U-boat on an overcast
- * early-morning North Atlantic swell — zero per-frame allocations and zero clutter.
+ * periscope and the Type VIIC on a moonlit North Atlantic swell.
  */
 
 export type TitleBackdropView = 'periscope' | 'submarine';
@@ -31,10 +31,18 @@ export function swell(layer: number, x01: number, timeS: number): number {
 }
 
 const HORIZON = 0.52;
+/** Inside the circular lens the moon is magnified along with the merchant. */
+export function moonPlacement(w: number, h: number, view: TitleBackdropView) {
+  const size = Math.min(w, h);
+  return view === 'periscope'
+    ? { x: w / 2 + size * 0.17, y: h / 2 - size * 0.23, radius: size * 0.066 }
+    : { x: w * 0.76, y: h * 0.24, radius: Math.min(h * 0.043, size * 0.058) };
+}
+
 const SEA_LAYERS = [
-  { base: 0.54, colour: '#1c2b35', crestAlpha: 0.16 },
-  { base: 0.615, colour: '#15222b', crestAlpha: 0.18 },
-  { base: 0.705, colour: '#0f1a22', crestAlpha: 0.2 },
+  { base: 0.54, colour: '#122336', crestAlpha: 0.14 },
+  { base: 0.615, colour: '#0b1928', crestAlpha: 0.16 },
+  { base: 0.705, colour: '#06101c', crestAlpha: 0.15 },
 ] as const;
 /** Foreground wave band where the U-boat floats. */
 const BOAT_LAYER_INDEX = 1;
@@ -108,7 +116,9 @@ const MERCHANT_HULL: ReadonlyArray<readonly [number, number]> = [
 interface Paint {
   readonly sky: CanvasGradient;
   readonly horizonMist: CanvasGradient;
-  readonly overcastBreak: CanvasGradient;
+  readonly moon: HTMLCanvasElement;
+  readonly periscope: ReturnType<typeof moonPlacement>;
+  readonly submarine: ReturnType<typeof moonPlacement>;
   readonly deepSea: CanvasGradient;
 }
 
@@ -190,11 +200,10 @@ export class TitleBackdrop implements Disposable {
     this.#canvas.height = height;
 
     const horizon = height * HORIZON;
-    // Overcast early-morning North Atlantic sky: steel slate zenith to misty silver-blue horizon.
     const sky = ctx.createLinearGradient(0, 0, 0, horizon);
-    sky.addColorStop(0, '#222f3a');
-    sky.addColorStop(0.56, '#43535e');
-    sky.addColorStop(1, '#687982');
+    sky.addColorStop(0, '#030919');
+    sky.addColorStop(0.56, '#102038');
+    sky.addColorStop(1, '#31475f');
 
     const horizonMist = ctx.createLinearGradient(
       0,
@@ -203,25 +212,50 @@ export class TitleBackdrop implements Disposable {
       horizon + height * 0.08,
     );
     horizonMist.addColorStop(0, 'rgba(116, 134, 144, 0)');
-    horizonMist.addColorStop(0.55, 'rgba(126, 144, 152, 0.42)');
+    horizonMist.addColorStop(0.55, 'rgba(117, 153, 182, 0.21)');
     horizonMist.addColorStop(1, 'rgba(64, 84, 96, 0)');
-
-    const glowR = height * 0.44;
-    const overcastBreak = ctx.createRadialGradient(0, 0, 0, 0, 0, glowR);
-    overcastBreak.addColorStop(0, 'rgba(218, 228, 232, 0.44)');
-    overcastBreak.addColorStop(0.24, 'rgba(176, 192, 200, 0.22)');
-    overcastBreak.addColorStop(0.58, 'rgba(112, 132, 144, 0.08)');
-    overcastBreak.addColorStop(1, 'rgba(72, 92, 104, 0)');
 
     const deepSea = ctx.createLinearGradient(0, horizon, 0, height);
     deepSea.addColorStop(0, '#253844');
     deepSea.addColorStop(0.42, '#182833');
     deepSea.addColorStop(1, '#0d171e');
 
-    this.#paint = { sky, horizonMist, overcastBreak, deepSea };
+    this.#paint = {
+      sky,
+      horizonMist,
+      deepSea,
+      moon: this.#paint?.moon ?? this.#buildMoon(),
+      periscope: moonPlacement(width, height, 'periscope'),
+      submarine: moonPlacement(width, height, 'submarine'),
+    };
     this.#clouds = this.#buildClouds(width, Math.round(horizon));
     if (this.#reducedMotion) this.#draw(8.4);
   };
+
+  /** Bake the halo, disc and mottled surface once for both views. */
+  #buildMoon(): HTMLCanvasElement {
+    const canvas = this.#host.document.createElement('canvas');
+    canvas.width = canvas.height = 768;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return canvas;
+    ctx.translate(384, 384);
+    const halo = ctx.createRadialGradient(0, 0, 48, 0, 0, 384);
+    halo.addColorStop(0, '#a7cfffbe');
+    halo.addColorStop(0.045, '#91c0f58a');
+    halo.addColorStop(0.28, '#81b2e969');
+    halo.addColorStop(1, '#5785c000');
+    ctx.fillStyle = halo;
+    ctx.fillRect(-384, -384, 768, 768);
+    const disc = this.#host.document.createElement('canvas');
+    disc.width = disc.height = MOON_SIZE;
+    const surface = disc.getContext('2d');
+    if (!surface) return canvas;
+    const pixels = surface.createImageData(MOON_SIZE, MOON_SIZE);
+    pixels.data.set(moonPixels());
+    surface.putImageData(pixels, 0, 0);
+    ctx.drawImage(disc, -48, -48, 96, 96);
+    return canvas;
+  }
 
   #buildClouds(width: number, height: number): HTMLCanvasElement | null {
     const canvas = this.#host.document.createElement('canvas');
@@ -233,7 +267,7 @@ export class TitleBackdrop implements Disposable {
       const x = hash01(i * 13 + 1) * width;
       const y = Math.pow(hash01(i * 17 + 2), 1.45) * height * 0.94;
       const r = (0.06 + 0.14 * hash01(i * 19 + 3)) * width * (0.45 + y / height);
-      const shade = Math.round(42 + 34 * hash01(i * 23 + 4));
+      const shade = Math.round(1 + 12 * hash01(i * 23 + 4));
       for (const offset of [0, -width, width]) {
         const g = ctx.createRadialGradient(x + offset, y, 0, x + offset, y, r);
         g.addColorStop(0, `rgba(${shade}, ${shade + 9}, ${shade + 14}, 0.46)`);
@@ -270,20 +304,22 @@ export class TitleBackdrop implements Disposable {
     ctx.fillStyle = paint.sky;
     ctx.fillRect(0, 0, w, horizon + 2);
 
-    // Pale directional overcast break in the cloud deck.
-    const breakX = w * (this.#view === 'periscope' ? 0.56 : aspect < 0.9 ? 0.62 : 0.72);
-    const breakY = h * 0.24;
-    ctx.translate(breakX, breakY);
-    ctx.fillStyle = paint.overcastBreak;
-    ctx.fillRect(-h * 0.44, -h * 0.44, h * 0.88, h * 0.88);
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#bedaf3';
+    for (let i = 0; i < 145; i++) {
+      ctx.globalAlpha = 0.12 + hash01(i * 41) * 0.55;
+      ctx.fillRect(w * hash01(i * 7), horizon * 0.81 * hash01(i * 13), 1.3, 1.3);
+    }
+    const moon = paint[this.#view];
+    const radius = moon.radius * 8;
+    ctx.globalAlpha = 1;
+    ctx.drawImage(paint.moon, moon.x - radius, moon.y - radius, radius * 2, radius * 2);
 
     if (this.#clouds) {
       const scroll = (t * w * 0.0045) % w;
-      ctx.globalAlpha = 0.82;
+      ctx.globalAlpha = 0.44;
       ctx.drawImage(this.#clouds, -scroll, 0);
       ctx.drawImage(this.#clouds, w - scroll, 0);
-      ctx.globalAlpha = 0.45;
+      ctx.globalAlpha = 0.26;
       const slow = (t * w * 0.002) % w;
       ctx.drawImage(this.#clouds, slow, h * 0.03);
       ctx.drawImage(this.#clouds, slow - w, h * 0.03);
@@ -296,25 +332,18 @@ export class TitleBackdrop implements Disposable {
     ctx.fillStyle = paint.horizonMist;
     ctx.fillRect(0, horizon - h * 0.12, w, h * 0.2);
 
-    if (this.#view === 'periscope') {
-      // Periscope hunt: distant broadside merchant freighter framed right on the horizon.
+    const scope = this.#view === 'periscope';
+    if (scope) {
       this.#drawMerchantShip(ctx, t, w, h, horizon);
-      this.#drawSeaLayer(ctx, 0, t, w, h);
-      this.#drawSeaLayer(ctx, 1, t, w, h);
-      this.#drawSeaLayer(ctx, 2, t, w, h);
-      ctx.globalAlpha = 1;
-      return;
     }
-
-    // Far sea layer + overcast sky glint.
     this.#drawSeaLayer(ctx, 0, t, w, h);
-    this.#drawSeaGlint(ctx, breakX, t, w, h, horizon);
-
-    // Mid sea layer, then the Type VIIC seated directly into the swell, then foreground wave crests.
     this.#drawSeaLayer(ctx, 1, t, w, h);
-    this.#drawTypeVIIC(ctx, t, w, h, aspect);
     this.#drawSeaLayer(ctx, 2, t, w, h);
-    this.#drawRain(ctx, t, w, h);
+    this.#drawSeaGlint(ctx, moon.x, t, w, h, horizon);
+    if (!scope) {
+      this.#drawTypeVIIC(ctx, t, w, h, aspect);
+      this.#drawRain(ctx, t, w, h);
+    }
 
     ctx.globalAlpha = 1;
   }
@@ -369,7 +398,7 @@ export class TitleBackdrop implements Disposable {
     ctx.fillRect(23.5, -19.5, 7.0, 0.8);
     ctx.fillRect(-30.0, -18.8, 6.8, 0.8);
 
-    // Subtle overcast top edge rim on superstructure and sheer line.
+    // Moonlit top edge on superstructure and sheer line.
     ctx.strokeStyle = '#6f828d';
     ctx.lineWidth = 0.45;
     ctx.globalAlpha = 0.45;
@@ -420,16 +449,18 @@ export class TitleBackdrop implements Disposable {
     h: number,
     horizon: number,
   ): void {
-    ctx.fillStyle = '#bacbd1';
-    for (let i = 0; i < 36; i++) {
+    ctx.fillStyle = '#b7dcff';
+    const size = Math.min(w, h);
+    for (let i = 0; i < 380; i++) {
       const depth = hash01(i * 31 + 7);
-      const y = horizon + h * 0.015 + depth * depth * h * 0.28;
-      const spread = w * (0.03 + depth * 0.11);
-      const x =
-        breakX + (hash01(i * 37 + 5) - 0.5) * 2 * spread + Math.sin(t * 0.55 + i) * w * 0.003;
+      const y = horizon + h * 0.018 + depth * depth * h * 0.49;
+      const spread = size * (0.04 + depth * 0.13);
+      const offset = (hash01(i * 37 + 5) - 0.5) * 2;
+      const x = breakX + offset * spread + Math.sin(t * 0.55 + i) * size * 0.009;
       const shimmer = 0.4 + 0.6 * (0.5 + 0.5 * Math.sin(t * (1.2 + hash01(i) * 1.8) + i * 1.7));
-      ctx.globalAlpha = shimmer * (0.2 - depth * 0.12);
-      ctx.fillRect(x, y, w * (0.009 + depth * 0.026), Math.max(1, h * 0.0015));
+      ctx.globalAlpha = shimmer * (0.42 - depth * 0.19) * (1 - Math.abs(offset));
+      const width = size * (0.008 + depth * 0.055);
+      ctx.fillRect(x - width / 2, y, width, Math.max(1, size * 0.0025));
     }
   }
 
@@ -503,7 +534,7 @@ export class TitleBackdrop implements Disposable {
     ctx.lineTo(32.8, -1.1);
     ctx.stroke();
 
-    // Overcast steel rim catching wet upper plating and tower edges.
+    // Silver rim catching wet upper plating and tower edges.
     ctx.strokeStyle = '#8fa6b0';
     ctx.lineWidth = 0.24;
     ctx.globalAlpha = 0.65;

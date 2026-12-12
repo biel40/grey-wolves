@@ -1,7 +1,11 @@
 import type { UiSound } from '../audio/uiSounds.ts';
 import { DisposableBag, type Disposable } from '../core/lifecycle.ts';
+import { MENU_SCORE, nextMenuBeatS } from '../core/menuTiming.ts';
 import type { GraphicsQuality } from '../core/visualSettings.ts';
 import { fromTemplate, requireElement, translateTree } from './dom.ts';
+import { MISSIONS, type MissionDefinition } from '../gameplay/missions.ts';
+import { missionSelection } from './missionViews.ts';
+import { t } from '../i18n/index.ts';
 import { PeriscopeOpticsView } from './periscopeOptics.ts';
 import {
   SettingsPanel,
@@ -23,16 +27,19 @@ const CINEMATIC_DATA_ATTR: Readonly<Record<MainMenuCinematicState, string>> = Ob
   MAIN_MENU_IDLE: 'idle',
 });
 
+/** Minimum time for the optical shutter to conceal the cut, also used without audio. */
+const transitionS = 0.54;
+
 /** Title-screen choreography in seconds (presentation only). */
 export const TITLE_TIMING = Object.freeze({
   /** Cinematic black fade-in before revealing the initial attack periscope view. */
-  introFadeInS: 4.2,
+  introFadeInS: MENU_SCORE.firstBeatS + 4 * MENU_SCORE.beatS,
   /** Peak optical iris closure where the camera switches invisibly from merchant to U-boat. */
-  cameraSwitchS: 0.46,
+  cameraSwitchS: transitionS - MENU_SCORE.cutLeadS,
   /** Closed optical iris begins blooming open onto the Type VIIC U-boat reveal. */
-  transitionS: 0.54,
-  /** Gate -> menu: full transition + submarine reveal + title landing before nav takes focus. */
-  revealS: 2.15,
+  transitionS,
+  /** Unscored gate -> menu duration. A playing theme can stretch the shutter close. */
+  revealS: transitionS + Math.round(MENU_SCORE.pullbackS * 1000) / 1000,
   /** Shorter reveal when returning from a patrol (`skipGate: true`). */
   skipGateRevealS: 0.9,
   /** "Begin patrol" -> live 3D alarm dive & blackout complete before patrol creation. */
@@ -55,6 +62,8 @@ export interface MainMenuOptions {
   readonly getControls?: () => ReadonlyArray<ControlsReferenceRow>;
   readonly quality: GraphicsQuality;
   readonly settings: MainMenuSettingsAdapter;
+  /** Current Legionnaire playback position in seconds, or null without audible playback. */
+  readonly getThemeTime?: () => number | null;
   /** The player answered the periscope gate: begins the optical transition and theme swell. */
   readonly onEngage: () => void;
   /** Fires at the darkest, completely obscured moment of the iris transition to swap cameras. */
@@ -64,9 +73,10 @@ export interface MainMenuOptions {
   /** "Begin patrol" pressed: the theme fades, alarm sounds and the 3D boat crash-dives. */
   readonly onDepart: () => void;
   /** The screen is black: create the patrol, then call `lift()`. */
-  readonly onStart: () => void;
+  readonly onStart: (mission?: MissionDefinition) => void;
+  readonly openMissions?: boolean;
   /** A side panel opened (`options`, `credits`) or closed (`null`); the credits get their own music. */
-  readonly onPanelChange?: (panel: 'options' | 'credits' | null) => void;
+  readonly onPanelChange?: (panel: 'options' | 'credits' | 'missions' | null) => void;
   readonly playSound?: (sound: UiSound) => void;
 }
 
@@ -103,7 +113,15 @@ const TEMPLATE = /* html */ `
 
   <div class="title-shell">
     <header class="title-brand">
-      <h1 id="title-heading" class="title-logo"><span class="title-logo-word">Grey</span><span class="title-logo-word">Wolves</span></h1>
+      <h1 id="title-heading" class="title-logo">
+        <span class="title-logo-word">Grey</span>
+        <span class="title-logo-word">Wolves</span>
+        <svg class="title-wolf" aria-hidden="true" viewBox="0 0 100 80" fill="currentColor">
+          <path fill-rule="evenodd" d="M3 77 19 57 7 61 24 43 15 46 32 32 24 15 40 22 40 12 49 21 59 20 69 14 74 13 89 2 96 4 95 10 87 18 73 30 88 23 85 29 68 42 65 51 59 48 60 63 54 57 49 76 41 65 29 79 32 66 16 77 22 65Z
+            M54 27 66 22 61 28 57 29Z M31 22 37 32 42 28Z
+            M18 66 45 38 38 51 54 41 39 61 41 53Z M68 20 83 11 76 18Z"/>
+        </svg>
+      </h1>
       <div class="title-rule" aria-hidden="true"></div>
     </header>
 
@@ -115,6 +133,7 @@ const TEMPLATE = /* html */ `
       <nav class="title-nav" data-i18n-aria-label="menu.navLabel" data-title="nav">
         <ul class="title-nav-list">
           <li><button type="button" class="title-item title-item-primary" data-action="start" data-i18n="menu.begin"></button></li>
+          <li><button type="button" class="title-item" data-action="missions" data-i18n="menu.missions"></button></li>
           <li><button type="button" class="title-item" data-action="options" data-i18n="menu.options"></button></li>
           <li><button type="button" class="title-item" data-action="credits" data-i18n="menu.credits"></button></li>
         </ul>
@@ -170,7 +189,7 @@ export class MainMenu implements Disposable {
   readonly #timers = new Set<number>();
   #phase: MainMenuPhase = 'gate';
   #cinematicState: MainMenuCinematicState = 'PERISCOPE_IDLE';
-  #panel: 'options' | 'credits' | null = null;
+  #panel: 'options' | 'credits' | 'missions' | null = null;
   #ready = false;
   #cameraSwitched = false;
   #backdrop: TitleBackdrop | null = null;
@@ -183,15 +202,15 @@ export class MainMenu implements Disposable {
     this.element = root;
     root.classList.toggle('is-reduced-motion', options.reducedMotion ?? false);
     root.style.setProperty('--title-intro-fade', `${TITLE_TIMING.introFadeInS}s`);
-    root.style.setProperty('--title-transition', `${TITLE_TIMING.transitionS}s`);
-    root.style.setProperty('--title-reveal', `${TITLE_TIMING.revealS}s`);
+    root.style.setProperty('--title-beat', `${MENU_SCORE.beatS}s`);
+    root.style.setProperty('--title-reveal', `${MENU_SCORE.pullbackS}s`);
     root.style.setProperty('--title-depart', `${TITLE_TIMING.departS}s`);
     root.style.setProperty('--title-lift', `${TITLE_TIMING.liftS}s`);
     root.style.setProperty('--title-lift-hold', `${TITLE_TIMING.liftHoldS}s`);
     const grain = grainTile(root.ownerDocument);
     if (grain.startsWith('data:image/')) root.style.setProperty('--title-grain', `url("${grain}")`);
 
-    this.#items = [...root.querySelectorAll<HTMLButtonElement>('.title-item')];
+    this.#items = [...root.querySelectorAll<HTMLButtonElement>('.title-item:not([disabled])')];
     // Out of the accessibility tree and tab order until the reveal settles.
     this.#nav = requireElement(root, '[data-title="nav"]', HTMLElement);
     this.#nav.inert = true;
@@ -271,7 +290,7 @@ export class MainMenu implements Disposable {
     return this.#cinematicState;
   }
 
-  get openPanel(): 'options' | 'credits' | null {
+  get openPanel(): 'options' | 'credits' | 'missions' | null {
     return this.#panel;
   }
 
@@ -327,6 +346,7 @@ export class MainMenu implements Disposable {
   #engage(skipTransition = false): void {
     if (this.#phase !== 'gate') return;
     this.#stopGamepadWatch();
+    requireElement(this.element, '[data-title="gate"]', HTMLButtonElement).inert = true;
     this.#options.onEngage();
     this.#setPhase('menu');
 
@@ -339,12 +359,24 @@ export class MainMenu implements Disposable {
       return;
     }
 
-    // Close the circular periscope optical iris; swap cameras at 100% obscured peak darkness;
-    // then bloom the iris wide open to reveal the Type VIIC U-boat and land the title.
+    // Sample after onEngage so a browser that required a gesture starts at the first accent.
+    const startS = this.#options.getThemeTime?.() ?? null;
+    const { beatS, cutLeadS, pullbackS } = MENU_SCORE;
+    const cueS = startS === null ? transitionS : nextMenuBeatS(startS + transitionS);
+    const switchS = cueS - (startS ?? 0) - cutLeadS;
+    this.element.style.setProperty('--title-close', `${switchS - 0.04}s`);
     this.#setCinematicState('CINEMATIC_TRANSITION');
-    this.#after(TITLE_TIMING.cameraSwitchS, () => this.#performCameraSwitch());
-    this.#after(TITLE_TIMING.transitionS, () => this.#setCinematicState('SUBMARINE_REVEAL'));
-    this.#after(TITLE_TIMING.revealS, () => this.#finishReveal());
+    this.#after(switchS, () => {
+      this.#performCameraSwitch();
+      // Recheck after the cut for decoding latency. Never wait on a stalled or looping track.
+      const nowS = this.#options.getThemeTime?.() ?? null;
+      const remaining = startS !== null && nowS !== null && nowS > startS ? cueS - nowS : cutLeadS;
+      const holdS = Math.max(0, Math.min(remaining, beatS / 3));
+      this.#after(holdS, () => {
+        this.#setCinematicState('SUBMARINE_REVEAL');
+        this.#after(pullbackS, () => this.#finishReveal());
+      });
+    });
   }
 
   #performCameraSwitch(): void {
@@ -361,16 +393,23 @@ export class MainMenu implements Disposable {
     this.#ready = true;
     this.element.dataset['ready'] = '';
     this.#nav.inert = false;
+    if (this.#options.openMissions) this.#openPanel('missions');
     if (this.#phase === 'menu' && !this.#panel) this.#items[0]?.focus({ preventScroll: true });
   }
 
-  #depart(): void {
+  #depart(mission?: MissionDefinition): void {
     if (this.#phase !== 'menu' || !this.#ready) return;
     this.#closePanel();
     this.#options.playSound?.('lever');
+    if (mission) {
+      this.element.querySelector('.title-orders-alert')!.textContent = t(mission.title);
+      this.element.querySelector('.title-orders-text')!.textContent = t(mission.location);
+    }
     this.#options.onDepart();
     this.#setPhase('departing');
-    this.#after(TITLE_TIMING.departS, () => this.#options.onStart());
+    this.#after(TITLE_TIMING.departS, () =>
+      mission ? this.#options.onStart(mission) : this.#options.onStart(),
+    );
   }
 
   #setPhase(phase: MainMenuPhase): void {
@@ -406,13 +445,20 @@ export class MainMenu implements Disposable {
     this.#timers.add(timer);
   }
 
-  #openPanel(panel: 'options' | 'credits'): void {
+  #openPanel(panel: 'options' | 'credits' | 'missions'): void {
     this.#closePanel();
     this.#panel = panel;
     this.element.dataset['panel'] = panel;
     this.#options.onPanelChange?.(panel);
     this.#options.playSound?.('relay');
-    if (panel === 'options') {
+    if (panel === 'missions') {
+      this.#nav.inert = true;
+      const selection = missionSelection();
+      this.element.append(selection);
+      selection
+        .querySelector<HTMLButtonElement>('[data-action="deploy"]')
+        ?.focus({ preventScroll: true });
+    } else if (panel === 'options') {
       this.#nav.inert = true;
       this.#settingsPanel.open();
     } else {
@@ -424,7 +470,8 @@ export class MainMenu implements Disposable {
   #closePanel(): void {
     if (!this.#panel) return;
     const previous = this.#panel;
-    if (previous === 'options') {
+    if (previous === 'missions') this.element.querySelector('.mission-selection')?.remove();
+    else if (previous === 'options') {
       this.#settingsPanel.cancelAndClose(false);
     } else {
       this.#creditsPanel.hidden = true;
@@ -432,7 +479,7 @@ export class MainMenu implements Disposable {
     this.#finishPanelClose(previous);
   }
 
-  #finishPanelClose(previous: 'options' | 'credits'): void {
+  #finishPanelClose(previous: 'options' | 'credits' | 'missions'): void {
     this.#panel = null;
     delete this.element.dataset['panel'];
     this.#options.onPanelChange?.(null);
@@ -503,7 +550,12 @@ export class MainMenu implements Disposable {
     const action = target.closest<HTMLElement>('[data-action]')?.dataset['action'];
     if (this.#phase !== 'menu' || !this.#ready || !action) return;
     if (action === 'start') this.#depart();
-    else if (action === 'options' || action === 'credits') this.#openPanel(action);
+    else if (action === 'deploy' && this.#panel === 'missions') {
+      const id = target.closest('button')?.value;
+      const mission = MISSIONS.find((m) => m.id === id);
+      if (mission) this.#depart(mission);
+    } else if (action === 'options' || action === 'credits' || action === 'missions')
+      this.#openPanel(action);
     else if (action === 'back') {
       this.#options.playSound?.('click');
       this.#closePanel();
@@ -521,7 +573,7 @@ export class MainMenu implements Disposable {
       return;
     }
     const item = event.target.closest<HTMLButtonElement>('.title-item');
-    if (item && item !== this.element.ownerDocument.activeElement) {
+    if (item && !item.disabled && item !== this.element.ownerDocument.activeElement) {
       item.focus({ preventScroll: true });
       this.#options.playSound?.('click');
     }

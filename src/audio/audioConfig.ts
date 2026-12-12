@@ -179,6 +179,7 @@ export const MUSIC_MOODS = {
     fadeOutS: 5,
   },
   chase: { tracks: ['intoTheWilds', 'terminus'], mode: 'sequence', fadeInS: 3, fadeOutS: 5 },
+  withdrawal: { tracks: ['terminus', 'intoTheWilds'], mode: 'sequence', fadeInS: 5, fadeOutS: 4 },
   submergedCalm: { tracks: ['sanctuary', 'hyperion'], mode: 'sequence', fadeInS: 6, fadeOutS: 6 },
   surfaceCalm: {
     tracks: ['theGreatSea', 'pathThroughTheMountains', 'aphelion'],

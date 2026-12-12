@@ -1,3 +1,4 @@
+import type { LightingPreset } from '../core/visualSettings.ts';
 import { t } from '../i18n/index.ts';
 import { DEFAULT_BATHYMETRY_CONFIG, type BathymetryConfig } from '../simulation/bathymetry.ts';
 import { DEFAULT_SUBMARINE_CONFIG, type NavalGroupConfig } from '../simulation/config.ts';
@@ -12,10 +13,11 @@ import {
   createSandboxEncounterDestroyer,
   SANDBOX_MERCHANT_ID,
 } from './sandboxEncounter.ts';
-
-/** Data describing a playable scenario. Missions/AI arrive in later milestones. */
+import type { MissionDefinition } from './missions.ts';
 export interface Scenario {
+  readonly mission?: MissionDefinition;
   readonly id: string;
+  readonly initialLighting?: LightingPreset;
   readonly title: string;
   readonly summary: string;
   readonly initialSubmarine: SubmarineState;
@@ -44,6 +46,7 @@ export interface Scenario {
  */
 export const TRAINING_SCENARIO: Scenario = Object.freeze({
   id: 'training-m1',
+  initialLighting: 'night',
   // Player-facing text follows the active language (read when a patrol is built).
   get title(): string {
     return t('scenario.training.title');

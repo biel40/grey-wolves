@@ -17,6 +17,7 @@ import {
   type GraphicsQuality,
   type LightingPreset,
 } from '../core/visualSettings.ts';
+import { createMissionScenario } from '../gameplay/missions.ts';
 import { TRAINING_SCENARIO, type Scenario } from '../gameplay/trainingScenario.ts';
 import { getLocale, setLocale, storeLocale } from '../i18n/index.ts';
 import { MenuScene } from '../rendering/menuScene.ts';
@@ -97,7 +98,7 @@ export class GameApp implements Disposable {
     this.#scenario = options.scenario ?? TRAINING_SCENARIO;
     this.#quality = options.quality ?? DEFAULT_GRAPHICS_QUALITY;
     this.#renderScale = clampRenderScale(options.renderScale ?? DEFAULT_RENDER_SCALE);
-    this.#lighting = options.lighting ?? DEFAULT_LIGHTING_PRESET;
+    this.#lighting = options.lighting ?? this.#scenario.initialLighting ?? DEFAULT_LIGHTING_PRESET;
     const host = options.window ?? window;
     this.#audio = new GameAudio(host);
     this.#uiSounds = new UiSounds({
@@ -288,7 +289,7 @@ export class GameApp implements Disposable {
     };
   }
 
-  #showMainMenu(skipGate: boolean): void {
+  #showMainMenu(skipGate: boolean, openMissions = false): void {
     this.#session?.dispose();
     this.#session = null;
     this.#menu?.dispose();
@@ -303,10 +304,12 @@ export class GameApp implements Disposable {
       ...(o.window ? { host: o.window } : {}),
       getControls: () => helpReference(bindings),
       skipGate,
+      openMissions,
       reducedMotion: o.reducedMotion ?? false,
       use3DBackdrop: this.#menuScene !== null,
       quality: this.#quality,
       settings: this.#playerSettingsAdapter(),
+      getThemeTime: () => this.#menuMusic.themeTimeS,
       onEngage: () => {
         if (!skipGate) {
           this.#menuScene?.setCinematicState('CINEMATIC_TRANSITION');
@@ -327,8 +330,11 @@ export class GameApp implements Disposable {
         this.#menuMusic.stop();
         this.#menuMusic.playAlarm();
       },
-      onStart: () => {
+      onStart: (mission) => {
         if (this.#disposed || this.#menu !== menu) return;
+        this.#scenario = mission
+          ? createMissionScenario(mission)
+          : (o.scenario ?? TRAINING_SCENARIO);
         // Release all menu-specific 3D rendering resources before constructing the patrol scene.
         this.#disposeMenuScene();
         // Keys pressed on the title screen must not reach the patrol.
@@ -376,7 +382,7 @@ export class GameApp implements Disposable {
       ...(o.focusTarget ? { focusTarget: o.focusTarget } : {}),
       attachCameraControls: o.attachCameraControls ?? true,
       quality: this.#quality,
-      lighting: this.#lighting,
+      lighting: this.#scenario.mission ? this.#scenario.initialLighting! : this.#lighting,
       settings: this.#playerSettingsAdapter(),
       onQualityChange: (quality) => {
         if (this.#quality === quality) return;
@@ -408,6 +414,7 @@ export class GameApp implements Disposable {
       webGLVersion: o.webGLVersion ?? 0,
       gpuDescription: o.gpuDescription ?? 'unknown',
       onRestartRequested: () => this.restart(false),
+      onMissionSelection: () => this.#showMainMenu(true, true),
       mainMenu: o.mainMenu ?? false,
       onReturnToMenuRequested: () => (o.mainMenu ? this.#showMainMenu(true) : this.restart(true)),
       onFatalError: (error) => o.onFatalError(error),

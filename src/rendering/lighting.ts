@@ -108,28 +108,61 @@ export const LIGHTING_CONFIGS: Readonly<Record<LightingPreset, LightingConfig>> 
   }),
   night: Object.freeze({
     id: 'night',
-    sunDirection: dir(0.42, -0.46, 0.78),
-    sunColor: new Color3(0.45, 0.58, 0.78),
-    sunIntensity: 0.52,
+    sunDirection: dir(-0.74, -0.11, -0.67),
+    sunColor: new Color3(0.61, 0.8, 1),
+    sunIntensity: 1.24,
     skyLightColor: new Color3(0.16, 0.22, 0.3),
     groundBounceColor: new Color3(0.05, 0.08, 0.11),
     skyLightIntensity: 0.38,
     ambientColor: new Color3(0.06, 0.08, 0.11),
     environmentIntensity: 0.48,
-    skyZenith: new Color3(0.025, 0.04, 0.075),
-    skyLowerBand: new Color3(0.055, 0.08, 0.12),
-    horizonHaze: new Color3(0.085, 0.115, 0.155),
+    skyZenith: new Color3(0.008, 0.025, 0.061),
+    skyLowerBand: new Color3(0.078, 0.139, 0.209),
+    horizonHaze: new Color3(0.145, 0.212, 0.274),
     abyss: new Color3(0.01, 0.02, 0.03),
     fogDensityAir: 0.00052,
     underwaterFog: new Color3(0.015, 0.04, 0.055),
     fogDensityUnderwater: 0.0085,
     seaDeep: new Color3(0.012, 0.025, 0.04),
     seaShallow: new Color3(0.035, 0.065, 0.09),
-    seaSpecular: new Color3(0.42, 0.54, 0.72),
-    foamColor: new Color3(0.32, 0.39, 0.46),
+    seaSpecular: new Color3(0.44, 0.59, 0.72),
+    foamColor: new Color3(0.35, 0.48, 0.58),
     navLightIntensity: 1.0,
   }),
 });
+
+type MutableLighting = { -readonly [K in keyof LightingConfig]: LightingConfig[K] };
+const channels = Object.keys(LIGHTING_CONFIGS.day) as (keyof LightingConfig)[];
+
+/** A renderer owns its own scratch palette. Presets and other scenes remain untouched. */
+export class LightingBlend {
+  readonly #out: MutableLighting = { ...LIGHTING_CONFIGS.day };
+  constructor() {
+    for (const key of channels) {
+      const value = this.#out[key];
+      if (value instanceof Color3) Object.assign(this.#out, { [key]: value.clone() });
+    }
+    this.#out.sunDirection = LIGHTING_CONFIGS.day.sunDirection.clone();
+  }
+  between(from: LightingPreset, to: LightingPreset, amount: number): LightingConfig {
+    const a = LIGHTING_CONFIGS[from],
+      b = LIGHTING_CONFIGS[to],
+      out = this.#out;
+    out.id = from;
+    for (let i = 0; i < channels.length; i++) {
+      const key = channels[i]!;
+      const x = a[key],
+        y = b[key];
+      if (typeof x === 'number' && typeof y === 'number') {
+        (out as Record<typeof key, unknown>)[key] = x + (y - x) * amount;
+      } else if (x instanceof Color3 && y instanceof Color3)
+        Color3.LerpToRef(x, y, amount, out[key] as Color3);
+    }
+    Vector3.LerpToRef(a.sunDirection, b.sunDirection, amount, out.sunDirection);
+    out.sunDirection.normalize();
+    return out;
+  }
+}
 
 export function getLightingConfig(preset: LightingPreset): LightingConfig {
   return LIGHTING_CONFIGS[preset];

@@ -17,7 +17,11 @@ import {
   canLaunchTorpedo,
   isTorpedoDepthExceeded,
 } from '../simulation/torpedoes.ts';
-import { findNextReadyBowTube } from '../simulation/torpedoSystem.ts';
+import {
+  findNextReadyBowTube,
+  tubeReloadProgress,
+  type TorpedoTubeStatus,
+} from '../simulation/torpedoSystem.ts';
 import type { SimulationSnapshot, SubmarineState } from '../simulation/types.ts';
 import type { CameraLookPose } from './contactStatusModel.ts';
 import type { CommsLog } from './commsLog.ts';
@@ -39,11 +43,13 @@ import {
   formatHeading,
   formatSpeed,
   formatTorpedoDepthLimitMessage,
+  formatTorpedoTubeStatus,
   headingDisplayUnits,
   speedDisplayUnits,
 } from './format.ts';
 import { PeriscopeOpticsView } from './periscopeOptics.ts';
 import { formatOpticsState, periscopeOptics, STATIONS, type StationId } from './stations.ts';
+import { TypeVIICBlueprint, type BlueprintTubeState } from './typeVIICBlueprint.ts';
 
 /** Per-frame presentation state shared by the HUD and station panels (reused object). */
 export interface HudView {
@@ -85,6 +91,7 @@ export interface PanelContext {
   readonly log: CommsLog;
   readonly scenarioTitle: string;
   readonly scenarioSummary: string;
+  readonly missionOrders?: string;
   readonly initialBow: number;
   readonly initialStern: number;
   readonly controls: ReadonlyArray<readonly [string, string, string]>;
@@ -588,8 +595,7 @@ export class WeaponsPanel implements StationPanel {
   readonly element: HTMLElement;
   readonly #config: SubmarineConfig;
   readonly #initialBow: number;
-  readonly #tubes: SVGLineElement[] = [];
-  readonly #doors: SVGRectElement[] = [];
+  readonly #blueprint: TypeVIICBlueprint;
   readonly #rows: TubeRows;
   readonly #doorState: { output: HTMLOutputElement; lamp: HTMLSpanElement | null };
   readonly #doorMeter: HTMLSpanElement;
@@ -608,35 +614,8 @@ export class WeaponsPanel implements StationPanel {
     this.#config = ctx.config;
     this.#initialBow = ctx.initialBow;
     const { root, body } = panelShell(ctx, 'weapons', t('weapons.title'), t('weapons.sub'));
-    const schematic = svg('svg', {
-      viewBox: '0 0 400 90',
-      class: 'schematic',
-      role: 'img',
-      'aria-label': t('weapons.schematic'),
-    });
-    svg(
-      'path',
-      {
-        d: 'M20 50 Q30 32 80 30 L330 30 Q380 34 392 50 Q380 64 330 68 L80 68 Q30 66 20 50Z',
-        class: 'hull',
-      },
-      schematic,
-    );
-    svg('path', { d: 'M180 30 L186 12 L232 12 L238 30Z', class: 'tower' }, schematic);
-    const tubeY = [42, 47, 53, 58];
-    tubeY.forEach((y, i) => {
-      this.#tubes.push(svg('line', { x1: 335, y1: y, x2: 382, y2: y, class: 'tube' }, schematic));
-      const label = svg('text', { x: 325, y: y + 2, class: 'schematic-label' }, schematic);
-      label.textContent = ROMAN[i + 1]!;
-    });
-    this.#tubes.push(svg('line', { x1: 28, y1: 50, x2: 70, y2: 50, class: 'tube' }, schematic));
-    const vLabel = svg('text', { x: 78, y: 52, class: 'schematic-label' }, schematic);
-    vLabel.textContent = 'V';
-    this.#doors.push(
-      svg('rect', { x: 384, y: 38, width: 5, height: 24, class: 'door' }, schematic),
-    );
-    this.#doors.push(svg('rect', { x: 21, y: 44, width: 5, height: 12, class: 'door' }, schematic));
-    body.append(schematic);
+    this.#blueprint = new TypeVIICBlueprint();
+    body.append(this.#blueprint.element);
 
     const grid = document.createElement('div');
     grid.className = 'station-grid';
@@ -752,42 +731,59 @@ export class WeaponsPanel implements StationPanel {
       '--v',
       String(interval > 0 ? 1 - sub.torpedoCooldownS / interval : 1),
     );
-    this.#tubes.forEach((tube, i) => {
-      const stern = i === 4;
-      let state = '';
-      if (stern) {
-        const st = tubeGroupState(sub, true, this.#config);
-        state =
-          st === 'empty'
-            ? 'empty'
-            : st === 'disabled'
-              ? 'disabled'
-              : st === 'ready'
-                ? 'ready'
-                : st === 'interval'
-                  ? 'loading'
-                  : '';
-      } else if (arm?.bowTubes[i]) {
-        const slot = arm.bowTubes[i]!;
-        state =
-          slot.state === 'READY'
-            ? 'ready'
-            : slot.state === 'RELOADING' || slot.state === 'FIRING'
-              ? 'loading'
-              : slot.state === 'DISABLED'
-                ? 'disabled'
-                : 'empty';
-      } else {
-        const st = tubeGroupState(sub, false, this.#config);
-        state = st === 'empty' ? 'empty' : st === 'ready' ? 'ready' : '';
-      }
-      if (tube.dataset['state'] !== state) tube.dataset['state'] = state;
+    this.#updateBlueprint(sub, depthLocked, reserveBow);
+  }
+
+  /** Feeds the blueprint indicators from the same state the cards read (no new rules). */
+  #updateBlueprint(sub: SubmarineState, depthLocked: boolean, reserveBow: number): void {
+    const bp = this.#blueprint;
+    const arm = sub.torpedoSystem;
+    for (let i = 0; i < 4; i++) {
+      const slot = arm?.bowTubes[i];
+      const status: TorpedoTubeStatus = slot
+        ? slot.state
+        : tubeGroupState(sub, false, this.#config) === 'empty'
+          ? 'EMPTY'
+          : 'READY';
+      const reloading = status === 'RELOADING' && slot !== undefined;
+      const seconds = reloading ? Math.max(1, Math.ceil(slot.reloadRemainingS)) : 0;
+      const tube = ROMAN[i + 1]!;
+      bp.setTube(i, {
+        state: BOW_BLUEPRINT_STATE[status],
+        progress: reloading ? tubeReloadProgress(slot) : 0,
+        seconds,
+        tip: reloading
+          ? t('hud.torpedoes.tubeReloadingTip', { tube, seconds })
+          : t('hud.torpedoes.tubeStateTip', { tube, state: formatTorpedoTubeStatus(status) }),
+      });
+    }
+    const stern = tubeGroupState(sub, true, this.#config);
+    bp.setTube(4, {
+      state: stern === 'empty' ? 'empty' : stern === 'disabled' ? 'disabled' : 'ready',
+      progress: 0,
+      seconds: 0,
+      tip: `${t('system.tubeV')} · ${tubeStateText(stern)}`,
     });
-    const door =
-      sub.torpedoDoorState === 'OPEN' ? 'open' : sub.torpedoDoorState === 'CLOSED' ? '' : 'moving';
-    for (const d of this.#doors) if (d.dataset['state'] !== door) d.dataset['state'] = door;
+    bp.setDoors(
+      depthLocked && sub.torpedoDoorState === 'CLOSED'
+        ? 'locked'
+        : sub.torpedoDoorState === 'OPEN'
+          ? 'open'
+          : sub.torpedoDoorState === 'CLOSED'
+            ? 'closed'
+            : 'moving',
+    );
+    bp.setReserve(reserveBow, `${t('weapons.bowReserve')}: ${reserveBow}`);
   }
 }
+
+const BOW_BLUEPRINT_STATE: Readonly<Record<TorpedoTubeStatus, BlueprintTubeState>> = {
+  READY: 'ready',
+  FIRING: 'firing',
+  RELOADING: 'reloading',
+  EMPTY: 'empty',
+  DISABLED: 'disabled',
+};
 
 // ---------------------------------------------------------------------------
 // Crew and damage (compartment schematic)
@@ -1384,13 +1380,13 @@ export class LogPanel implements StationPanel {
       h.textContent = t('log.missionOrders');
       const stamp = document.createElement('span');
       stamp.className = 'stamp';
-      stamp.textContent = t('log.stamp');
+      stamp.textContent = t(this.#ctx.missionOrders ? 'menu.missions' : 'log.stamp');
       const title = document.createElement('h4');
       title.textContent = this.#ctx.scenarioTitle;
       const p = document.createElement('p');
       p.textContent = this.#ctx.scenarioSummary;
       const objectives = document.createElement('p');
-      objectives.textContent = t('log.objectives');
+      objectives.textContent = this.#ctx.missionOrders ?? t('log.objectives');
       c.append(h, stamp, title, p, objectives);
     } else if (tab === 'journal') {
       h.textContent = t('log.warDiary');

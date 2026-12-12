@@ -7,6 +7,7 @@ import { ShaderMaterial } from '@babylonjs/core/Materials/shaderMaterial';
 // oxlint-disable-next-line import/no-unassigned-import
 import '@babylonjs/core/Materials/Textures/baseTexture.polynomial';
 import { RawCubeTexture } from '@babylonjs/core/Materials/Textures/rawCubeTexture';
+import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture';
 import { Texture } from '@babylonjs/core/Materials/Textures/texture';
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color';
 import { Vector3, Vector4 } from '@babylonjs/core/Maths/math.vector';
@@ -16,6 +17,8 @@ import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { CubeMapToSphericalPolynomialTools } from '@babylonjs/core/Misc/HighDynamicRange/cubemapToSphericalPolynomial';
 import { Scene } from '@babylonjs/core/scene';
 import type { LightingConfig } from './lighting.ts';
+import { MOON_SIZE, moonPixels } from '../core/moon.ts';
+import { NIGHT_SKY } from './nightSky.ts';
 import {
   computeInScatterColor,
   DEFAULT_OCEAN_OPTICAL_CONFIG,
@@ -53,7 +56,10 @@ uniform vec3 uAbyss;
 uniform vec3 uUnderwaterColor;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
-uniform vec4 uSkyParams; // (glowScale, horizonDropSin, waterBlend, unused)
+uniform vec4 uSkyParams; // (glowScale, horizonDropSin, waterBlend, timeS)
+#ifdef MOONLIGHT
+${NIGHT_SKY}
+#endif
 
 void main(void) {
   vec3 d = normalize(vLocalDir);
@@ -63,6 +69,10 @@ void main(void) {
   float waterBlend = uSkyParams.z;
 
   if (py >= 0.0) {
+    #ifdef MOONLIGHT
+    gl_FragColor = vec4(nightSky(d), 1.0);
+    return;
+    #endif
     float t1 = clamp(py / 0.14, 0.0, 1.0);
     float t2 = clamp((py - 0.14) / 0.58, 0.0, 1.0);
     vec3 skyCol = mix(mix(uHorizonHaze, uSkyLowerBand, t1), uSkyZenith, t2);
@@ -122,6 +132,7 @@ export class Environment {
   readonly #scene: Scene;
   readonly #sky: Mesh;
   readonly #skyMaterial: ShaderMaterial;
+  #moon: RawTexture | null = null;
   readonly #sun: DirectionalLight;
   readonly #skylight: HemisphericLight;
   readonly #clearAir = new Color4(0, 0, 0, 1);
@@ -170,8 +181,19 @@ export class Environment {
     return this.#underwaterColor;
   }
 
+  /** Reorient the key and sky at a camera cut without rebuilding the ambient cubemap. */
+  setLightDirection(rays: Vector3): void {
+    this.#sun.direction.copyFrom(rays);
+    rays.negateToRef(this.#skySunDir);
+    this.#skyMaterial.setVector3('uSunDir', this.#skySunDir);
+  }
+
+  setSkyTime(timeS: number): void {
+    this.#skyParams.w = timeS;
+  }
+
   /** Applies a lighting preset (sky, sun/moon, skylight, fog, PBR IBL cubemap). */
-  applyLighting(lighting: LightingConfig): void {
+  applyLighting(lighting: LightingConfig, refreshCube = true): void {
     this.#lighting = lighting;
     const scene = this.#scene;
 
@@ -182,7 +204,21 @@ export class Environment {
     this.#skylight.groundColor.copyFrom(lighting.groundBounceColor);
     this.#skylight.intensity = lighting.skyLightIntensity;
 
-    this.#sun.direction.copyFrom(lighting.sunDirection);
+    if (lighting.id === 'night' && !this.#moon) {
+      this.#moon = RawTexture.CreateRGBATexture(
+        moonPixels(),
+        MOON_SIZE,
+        MOON_SIZE,
+        scene,
+        true,
+        false,
+        Texture.TRILINEAR_SAMPLINGMODE,
+      );
+      this.#moon.wrapU = this.#moon.wrapV = Texture.CLAMP_ADDRESSMODE;
+      this.#skyMaterial.setTexture('uMoon', this.#moon);
+    }
+    this.#skyMaterial.setDefine('MOONLIGHT', lighting.id === 'night');
+    this.setLightDirection(lighting.sunDirection);
     this.#sun.diffuse.copyFrom(lighting.sunColor);
     this.#sun.specular.copyFrom(lighting.sunColor);
     this.#sun.intensity = lighting.sunIntensity;
@@ -195,28 +231,25 @@ export class Environment {
       1,
     );
 
-    this.#skySunDir.set(
-      -lighting.sunDirection.x,
-      -lighting.sunDirection.y,
-      -lighting.sunDirection.z,
-    );
     this.#skyParams.x = Math.min(0.65, lighting.sunIntensity * 0.25);
     this.#skyMaterial.setColor3('uSkyZenith', lighting.skyZenith);
     this.#skyMaterial.setColor3('uSkyLowerBand', lighting.skyLowerBand);
     this.#skyMaterial.setColor3('uHorizonHaze', lighting.horizonHaze);
     this.#skyMaterial.setColor3('uAbyss', lighting.abyss);
-    this.#skyMaterial.setVector3('uSunDir', this.#skySunDir);
     this.#skyMaterial.setColor3('uSunColor', lighting.sunColor);
 
-    const prevEnv = this.#envTexture;
-    if (scene.getEngine().getRenderingCanvas()) {
-      this.#envTexture = createProceduralEnvironmentCube(scene, lighting);
-      scene.environmentTexture = this.#envTexture;
-    } else {
-      this.#envTexture = null;
-      scene.environmentTexture = null;
+    // Intermediate sky samples reuse the current keyframe's cubemap.
+    if (refreshCube) {
+      const prevEnv = this.#envTexture;
+      if (scene.getEngine().getRenderingCanvas()) {
+        this.#envTexture = createProceduralEnvironmentCube(scene, lighting);
+        scene.environmentTexture = this.#envTexture;
+      } else {
+        this.#envTexture = null;
+        scene.environmentTexture = null;
+      }
+      prevEnv?.dispose();
     }
-    prevEnv?.dispose();
 
     // Re-apply the active atmosphere immediately.
     const water = Math.max(0, this.#water);
@@ -331,6 +364,7 @@ export class Environment {
 
   dispose(): void {
     this.#skyMaterial.dispose(true, false);
+    this.#moon?.dispose();
     this.#envTexture?.dispose();
     this.#envTexture = null;
   }

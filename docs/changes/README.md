@@ -79,3 +79,8 @@ Template:
 - [2026-12-07 Bow torpedo tubes, finite ammunition and sequential reload](2026-12-07-torpedo-tubes-finite-ammo-reload.md)
 - [2026-12-07 Torn hull openings and exposed ship interiors](2026-12-07-hull-breach-interiors.md)
 - [2026-12-07 Naval survival states, progressive flooding & contextual contact HUD](2026-12-07-naval-survival-flooding-overhaul.md)
+- [2026-12-12 Legionnaire title sequence and Missions placeholder](2026-12-12-menu-score.md)
+- [2026-12-12 Moonlit title sequence](2026-12-12-moonlit-menu.md)
+- [2026-12-12 Moonlit sandbox patrol](2026-12-12-moonlit-patrol.md)
+- [2026-12-12 Full moon detail](2026-12-12-full-moon.md)
+- [2026-12-12 Type VII C blueprint in the weapons station](2026-12-12-weapons-blueprint.md)

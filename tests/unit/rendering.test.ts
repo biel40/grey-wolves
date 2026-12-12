@@ -16,6 +16,7 @@ import {
 } from '../../src/rendering/environment.ts';
 import {
   getLightingConfig,
+  LightingBlend,
   underwaterRefractionBackgroundToRef,
 } from '../../src/rendering/lighting.ts';
 import {
@@ -177,6 +178,13 @@ describe('quality profiles and lighting presets', () => {
       expect(cfg.fogDensityAir).toBeGreaterThan(0);
       expect(cfg.fogDensityUnderwater).toBeGreaterThan(cfg.fogDensityAir);
     }
+    const blend = new LightingBlend();
+    const mid = blend.between('day', 'sunset', 0.5);
+    expect(mid.sunDirection.length()).toBeCloseTo(1);
+    expect(mid.navLightIntensity).toBeCloseTo(0.275);
+    expect(mid.horizonHaze.r).toBeCloseTo(0.7);
+    expect(blend.between('sunset', 'night', 0.5)).toBe(mid);
+    expect(getLightingConfig('day').horizonHaze.r).toBe(0.64);
     expect(getLightingConfig('day').navLightIntensity).toBe(0);
     expect(getLightingConfig('night').navLightIntensity).toBeGreaterThan(0.5);
   });

@@ -82,6 +82,7 @@ export interface HudHost {
 export interface HudOptions {
   readonly scenarioTitle: string;
   readonly scenarioSummary: string;
+  readonly missionOrders?: string;
   readonly config: SubmarineConfig;
   readonly totalTorpedoes: number;
   readonly totalSternTorpedoes: number;
@@ -376,6 +377,7 @@ export class Hud implements Disposable {
       log: this.log,
       scenarioTitle: options.scenarioTitle,
       scenarioSummary: options.scenarioSummary,
+      ...(options.missionOrders ? { missionOrders: options.missionOrders } : {}),
       initialBow: options.totalTorpedoes,
       initialStern: options.totalSternTorpedoes,
       controls: options.controls,

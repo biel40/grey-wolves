@@ -138,6 +138,13 @@ export class MenuMusic implements Disposable {
     return this.#theme.element !== null && !this.#theme.element.paused && this.#theme.target > 0;
   }
 
+  /** Sample the media clock even during fade-in. Silent menus use the shorter unscored cut. */
+  get themeTimeS(): number | null {
+    const theme = this.#theme.element;
+    if (!theme || !this.playing || menuMusicVolume(this.#options.settings(), 1) === 0) return null;
+    return theme.currentTime;
+  }
+
   /** Current theme fade (0 silent, 1 full); diagnostics and tests. */
   get fade(): number {
     return this.#theme.fade;

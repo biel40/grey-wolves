@@ -86,6 +86,29 @@ hinge placement and travel are approximations fitted to the procedural hull.
 - The war ensign is not modelled; the flagstaff is empty.
 - The exhaust shroud (style 3), which U 96 received "at some stage", has no date, so it is left out.
 
+## Weapons station blueprint
+
+The 2D blueprint (`src/ui/typeVIICBlueprint.ts`) is drawn from the plans, not from the 3D
+model; `tests/unit/typeVIICBlueprint.test.ts` pins where the two agree.
+
+- Taken from the 3D model tables (DTMB schematic): length, keel line, stem rake, tower
+  (`TOWER`), deck gun station, torpedo muzzles, stern gear.
+- Taken from the plans, where they differ from the 3D model:
+  - Casing sheer: the VII C Skizzenbuch plate 5 (Allgemeiner Bootseinteilungsplan), the DTMB
+    schematic and a 1:250 profile plan all put the bow deck ~0.6–0.8 m above the midships deck
+    and drop the stern casing ~0.6 m. `DECK_TABLE` raises the bow 1.6 m; **the 3D model is not
+    changed** (open item for the owner).
+  - Saddle-tank seam in profile (1:250 plan): z −19.3 to +20.6 m, lower seam ~0.9 m above the
+    keel, pointed ends.
+  - Periscopes: attack aft, sky forward, 2.1 m apart (manual: frames 44 and 47½; DTMB plan).
+- Compartments: pressure-hull frames from the U-boat Archive VII C manual (bulkheads at 16½, 29,
+  39, 50½, 63; spacing 0.6 m), frame 0 placed so the control room sits under the tower.
+  Pressure-hull outline, spherical bulkheads and machinery from plate 5; keel 0.55 m (manual).
+- Torpedo stowage: 6 reserves in the bow room (2 above, 4 below the floor plates) and two
+  pressure-tight upper-deck containers fore and aft (manual stowage table, U-570 ONI report).
+  The game counts all eight as bow reserve and has no stern reserve, so the stern-room spare is
+  not drawn. Tube pairs are separated by 0.5 m in the section so each tube reads on its own.
+
 ## Sources
 
 - uboat.net: Type VIIC, Type VIIC/41, U 96, U 995 pages.
@@ -94,3 +117,6 @@ hinge placement and travel are approximations fitted to the procedural hull.
 - naval-encyclopedia.com: Type VIIC class.
 - Accurate Model Parts (hosted on uboatarchive.net, Modeling section): Type VII U-Boat
   Modifications; Kriegsmarine U-Boat Colours & Markings; Type VIIC Free-Flooding Vent Patterns.
+- U-boat Archive: Type VII C manual (uboatarchive.net/Manual/Manual.htm), VII C Skizzenbuch
+  plate 5 (uboatarchive.net/Manual/VIICSkizzenbuch.htm), U-570 ONI report
+  (uboatarchive.net/U-570/U-570ONIReport.htm). Consulted only; no image is shipped.

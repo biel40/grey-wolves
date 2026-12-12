@@ -108,7 +108,7 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   See [navigation](GAME_SYSTEMS.md#navigation) and [ASSETS](ASSETS.md#torpedo-tube--launch-audio-manifest).
 - Displaced ocean shader sharing the wave spectrum with vessel buoyancy (heave, pitch, roll),
   dynamic bow foam collar, curved stern wake and clear-coat hull wetness.
-- Four lighting presets (`day`, `overcast`, `sunset`, `night`) with procedural PBR IBL cubemap
+- Four lighting presets (moonlit `night` by default in the sandbox, `day`, `overcast`, `sunset`) with PBR IBL
   and dusk/night vessel navigation lights; three graphics quality profiles (`low`, `medium`, `high`)
   switchable live in the pause menu or via `?quality=` / `?lighting=`.
 - Physical navigation: SH III-style engine orders setting shaft regimes, thrust/resistance with
@@ -131,11 +131,11 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
 - Developer overlay (`?debug`, `?debug=vectors`: performance, navigation readouts and vectors),
   production PWA build with offline precache and prompt-to-update.
 - Main menu: two-shot Silent Hunter–inspired intro (`PERISCOPE_IDLE` → `CINEMATIC_TRANSITION` →
-  `SUBMARINE_REVEAL` → `MAIN_MENU_IDLE`) in one preloaded overcast North Atlantic 3D scene reusing
+  `SUBMARINE_REVEAL` → `MAIN_MENU_IDLE`) in one preloaded moonlit North Atlantic 3D scene reusing
   the canonical WWII merchant cargo ship (with funnel smoke and minimal etched periscope reticle),
-  optical iris transition concealing the camera cut, canonical Type VIIC U-boat surface reveal with
+  optical iris and Type VIIC surface reveal timed to the main theme, with
   bow foam and wake (plus matching 2D fallback on `low` quality), restrained left-aligned
-  navigation (Begin patrol, Options, Credits), clean blackout hand-off into the patrol with full
+  navigation (Begin patrol, disabled Missions (WIP), Options, Credits), blackout into patrol with full
   menu-scene disposal, return from pause menu or Game Over; main theme "Legionnaire" (Scott
   Buckley, CC BY 4.0) with periscope/surface ocean ambience crossfade, "Age of Wonder" in Credits. See
   [title screen](GAME_SYSTEMS.md#title-screen).
@@ -152,6 +152,9 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
 - Type VIIC hull lines are fitted by hand to a generic US Navy schematic (about ±0.1 m), not a
   U 96 lines plan; tower details come from photos. The sawfish emblem colour is disputed (green
   chosen). See [TYPE_VIIC_REFERENCE](TYPE_VIIC_REFERENCE.md).
+- The 3D model raises the bow deck 1.6 m above midships; the period plans (and the weapons
+  blueprint) show ~0.7 m. Not corrected yet; see
+  [TYPE_VIIC_REFERENCE](TYPE_VIIC_REFERENCE.md#weapons-station-blueprint).
 - Periscope and bridge are optical views only: no contacts, detection, fire-control solution or
   hydrophone data; battery, fuel, air, crew and repair parties are not simulated (hull integrity,
   pressure stress and flooding are simulated).

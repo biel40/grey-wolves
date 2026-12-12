@@ -194,10 +194,16 @@ vec3 sampleSkyDome(vec3 dir, vec3 L, float sunInt) {
   vec3 sky = dy < 0.22
     ? mix(uSkyHorizon, uSkyLowerBand, dy / 0.22)
     : mix(uSkyLowerBand, uSkyZenith, smoothstep(0.22, 0.85, dy));
+  #ifdef MOONLIGHT
+    vec3 delta = normalize(dir) - L;
+    float glow = 0.16 / (1.0 + 92.0 * dot(delta, delta));
+    return sky + uSunColor * glow;
+  #else
   float sunDot = max(dot(normalize(dir), L), 0.0);
   float halo = pow(sunDot, 16.0) * min(0.75, sunInt * 0.28);
   float disc = pow(sunDot, 180.0) * min(1.35, sunInt * 0.85);
   return clamp(sky + uSunColor * (halo + disc), 0.0, 1.5);
+  #endif
 }
 
 void main(void) {
@@ -410,6 +416,13 @@ void main(void) {
   float specTight = pow(NdotH, 420.0) * 1.35;
   float specGlint = pow(NdotH, 1600.0) * 2.1;
   color += uSeaSpecular * (specBroad + (specTight + specGlint) * midFade) * sunVis;
+  #ifdef MOONLIGHT
+    // At grazing angles a wavering trail of broken highlights follows the moon's azimuth.
+    float lateral = dot(R.xz, vec2(L.z, -L.x));
+    float trail = exp(-lateral * lateral * 480.0) * max(0.0, dot(R.xz, L.xz));
+    float ripple = smoothstep(0.02, 0.18, R.y) * (1.0 - smoothstep(0.25, 0.85, R.y));
+    color += uSeaSpecular * trail * (0.09 + 0.70 * ripple);
+  #endif
 
   // Organic lacy whitecaps on steep breaking crests.
   color = mix(color, uFoamColor, foamMask);
@@ -652,11 +665,16 @@ export class Ocean {
     this.#syncRefractionTarget();
   }
 
+  setLightDirection(rays: Vector3): void {
+    this.#material.setVector3('uSunDir', rays);
+  }
+
   applyLighting(lighting: LightingConfig): void {
     this.#lighting = lighting;
     this.optics.setLighting(lighting);
     const mat = this.#material;
-    mat.setVector3('uSunDir', lighting.sunDirection);
+    mat.setDefine('MOONLIGHT', lighting.id === 'night');
+    this.setLightDirection(lighting.sunDirection);
     mat.setColor3('uSunColor', lighting.sunColor);
     mat.setColor3('uSeaDeep', lighting.seaDeep);
     mat.setColor3('uSeaShallow', lighting.seaShallow);

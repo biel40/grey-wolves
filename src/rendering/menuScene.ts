@@ -16,6 +16,7 @@ import '@babylonjs/core/Particles/particleSystemComponent';
 import { Scene } from '@babylonjs/core/scene';
 import { browserFrameScheduler, type FrameScheduler } from '../core/gameLoop.ts';
 import type { Disposable } from '../core/lifecycle.ts';
+import { MENU_SCORE } from '../core/menuTiming.ts';
 import { DEFAULT_GRAPHICS_QUALITY, type GraphicsQuality } from '../core/visualSettings.ts';
 import { DEFAULT_PROPULSION_CONFIG } from '../simulation/config.ts';
 import { clamp, DEG_TO_RAD } from '../simulation/math.ts';
@@ -24,7 +25,7 @@ import { createMerchantShip } from '../simulation/ships.ts';
 import type { NavalShipState } from '../simulation/types.ts';
 import { createPose } from './coordinates.ts';
 import { Environment } from './environment.ts';
-import type { LightingConfig } from './lighting.ts';
+import { getLightingConfig, type LightingConfig } from './lighting.ts';
 import { cloudAtlas } from './naval/navalTextures.ts';
 import { SHIP_CLASS_PROFILES } from './naval/shipProfiles.ts';
 import { Ocean } from './ocean.ts';
@@ -94,18 +95,18 @@ export interface MenuSceneConfig {
 
 export const DEFAULT_MENU_SCENE_CONFIG: MenuSceneConfig = Object.freeze({
   cameraOffsetX: -50,
-  cameraOffsetY: 4.8,
+  cameraOffsetY: 4.4,
   cameraOffsetZ: 56,
-  gateOffsetX: -32,
-  gateOffsetY: 3.4,
-  gateOffsetZ: 42,
-  targetOffsetY: 1.9,
+  gateOffsetX: -17,
+  gateOffsetY: 2.45,
+  gateOffsetZ: 46,
+  targetOffsetY: 4.9,
   targetOffsetZ: 1.5,
-  gateTargetZ: 8.5,
+  gateTargetZ: 12,
   fovRad: 0.54,
-  gateFovRad: 0.48,
-  rightShiftFraction: 0.26,
-  revealDurationS: 2.35,
+  gateFovRad: 0.44,
+  rightShiftFraction: 0.32,
+  revealDurationS: MENU_SCORE.cutLeadS + MENU_SCORE.pullbackS,
   departDurationS: 5.9,
   patrolSpeedMps: 3.8,
   trimDepthM: 4.74,
@@ -113,8 +114,8 @@ export const DEFAULT_MENU_SCENE_CONFIG: MenuSceneConfig = Object.freeze({
   rainStreakCount: 440,
   periscopeRangeM: 470,
   periscopeHeightM: 2.15,
-  periscopeFovRad: 0.275,
-  periscopeTargetY: 2.35,
+  periscopeFovRad: 0.315,
+  periscopeTargetY: 4.4,
   merchantHeadingDeg: 86,
   merchantSpeedMps: 4.5,
 });
@@ -135,34 +136,23 @@ export const MENU_WAVE_COMPONENTS: readonly WaveComponent[] = Object.freeze(
   ),
 );
 
-/**
- * Dramatic overcast early-morning North Atlantic atmosphere curated for both intro shots:
- * desaturated steel-blue and slate grey cloud cover with directional silver-white light
- * breaking through, strong contrast on dark naval silhouettes, and readable wet steel detail.
- */
+/** The two sets face different compass directions. Anchor the moon in each set, never to the camera. */
+export function menuMoonDirection(
+  scope: boolean,
+  aspect: number,
+  config = DEFAULT_MENU_SCENE_CONFIG,
+  out = new Vector3(),
+): Vector3 {
+  if (scope) return out.set(-0.057, -0.077, -1).normalize();
+  const bearing = Math.atan2(-config.cameraOffsetX, config.targetOffsetZ - config.cameraOffsetZ);
+  const azimuth = bearing + clamp(0.043 * aspect, 0.05, 0.085);
+  return out.set(-Math.sin(azimuth), -0.144, -Math.cos(azimuth)).normalize();
+}
+
+/** Cold rim light over a dark sea. Use the patrol night palette with a separate bearing for each shot. */
 export const MENU_LIGHTING: LightingConfig = Object.freeze({
-  id: 'overcast',
-  // Low early-morning directional break from stern-starboard quarter -> sculptural rim + sea glint.
-  sunDirection: new Vector3(-0.36, -0.36, 0.86).normalize(),
-  sunColor: new Color3(0.86, 0.9, 0.94),
-  sunIntensity: 1.45,
-  skyLightColor: new Color3(0.52, 0.59, 0.65),
-  groundBounceColor: new Color3(0.12, 0.16, 0.2),
-  skyLightIntensity: 0.95,
-  ambientColor: new Color3(0.18, 0.21, 0.24),
-  environmentIntensity: 0.94,
-  skyZenith: new Color3(0.18, 0.24, 0.3),
-  skyLowerBand: new Color3(0.35, 0.42, 0.48),
-  horizonHaze: new Color3(0.47, 0.54, 0.59),
-  abyss: new Color3(0.025, 0.045, 0.06),
-  fogDensityAir: 0.00056,
-  underwaterFog: new Color3(0.03, 0.075, 0.095),
-  fogDensityUnderwater: 0.0075,
-  seaDeep: new Color3(0.035, 0.065, 0.09),
-  seaShallow: new Color3(0.095, 0.15, 0.185),
-  seaSpecular: new Color3(0.76, 0.82, 0.88),
-  foamColor: new Color3(0.72, 0.77, 0.81),
-  navLightIntensity: 0.35,
+  ...getLightingConfig('night'),
+  sunDirection: menuMoonDirection(false, 16 / 9),
 });
 
 export interface MenuCameraFrame {
@@ -185,11 +175,6 @@ export interface MenuDivePose {
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
-}
-
-function easeOutCubic(t: number): number {
-  const u = 1 - clamp(t, 0, 1);
-  return 1 - u * u * u;
 }
 
 function easeInOutQuad(t: number): number {
@@ -258,12 +243,14 @@ export function computePeriscopeCameraFrame(
   reducedMotion: boolean,
   config: MenuSceneConfig = DEFAULT_MENU_SCENE_CONFIG,
   waves: readonly WaveComponent[] = MENU_WAVE_COMPONENTS,
+  focusProgress = 1,
 ): MenuCameraFrame {
   const safeAspect = clamp(Number.isFinite(aspect) && aspect > 0 ? aspect : 16 / 9, 0.42, 3.2);
   // Portrait viewports shrink the circular aperture width in proportion to aspect; widen FOV
   // moderately so the 118 m broadside cargo ship never clips at the circular mask edge.
-  const portraitFovScale = safeAspect < 1 ? clamp(1 / safeAspect, 1, 1.72) : 1;
-  const fovRad = config.periscopeFovRad * portraitFovScale;
+  const portraitFovScale = safeAspect < 1 ? clamp(1 / safeAspect, 1, 2.3) : 1;
+  const focus = reducedMotion ? 1 : easeInOutQuad(focusProgress);
+  const fovRad = config.periscopeFovRad * portraitFovScale * lerp(1.24, 1, focus);
 
   const camX = merchantX;
   const camZ = merchantZ - config.periscopeRangeM;
@@ -285,7 +272,7 @@ export function computePeriscopeCameraFrame(
     camX,
     camY,
     camZ,
-    targetX: merchantX + leadDriftX,
+    targetX: merchantX + leadDriftX - (1 - focus) * 21,
     targetY: config.periscopeTargetY + pitchNodY,
     targetZ: merchantZ,
     fovRad,
@@ -307,16 +294,16 @@ export function computeMenuCameraFrame(
   departProgress = 0,
 ): MenuCameraFrame {
   const safeAspect = clamp(Number.isFinite(aspect) && aspect > 0 ? aspect : 16 / 9, 0.42, 3.2);
-  const narrowScale = safeAspect < 1.35 ? clamp(1.35 / safeAspect, 1, 1.95) : 1;
+  const narrowScale = safeAspect < 1.35 ? clamp(1.35 / safeAspect, 1, 3.25) : 1;
   const wideScale = safeAspect > 2.0 ? clamp(2.0 / Math.min(safeAspect, 2.6), 0.86, 1) : 1;
   const distScale = narrowScale * wideScale;
 
-  const reveal = reducedMotion ? 1 : easeOutCubic(revealProgress);
+  const reveal = reducedMotion ? 1 : easeInOutQuad(revealProgress);
   const depart = reducedMotion ? 0 : easeInOutQuad(departProgress);
 
   const drift = reducedMotion ? 0 : 1;
   // Restrained, slow cinematic camera sway (never an arcade orbit).
-  const orbitAngle = Math.sin(timeS * 0.085) * 0.044 * drift * reveal;
+  const orbitAngle = Math.sin(timeS * 0.085) * 0.044 * Math.min(safeAspect, 1) * drift * reveal;
   const cosO = Math.cos(orbitAngle);
   const sinO = Math.sin(orbitAngle);
 
@@ -346,7 +333,8 @@ export function computeMenuCameraFrame(
 
   const baseTargetZ = subZ + lerp(config.gateTargetZ, config.targetOffsetZ, reveal);
   const lookX = -camX;
-  const lookY = config.targetOffsetY - camY;
+  const targetY = lerp(2.7, config.targetOffsetY, reveal);
+  const lookY = targetY - camY;
   const lookZ = baseTargetZ - camZ;
   const dist = Math.hypot(lookX, lookY, lookZ) || 1;
   const fx = lookX / dist;
@@ -369,14 +357,14 @@ export function computeMenuCameraFrame(
   const shiftM = halfWidth * config.rightShiftFraction * shiftSmooth * phaseShiftWeight;
 
   const portraitLiftY = (1 - shiftSmooth) * 4.2 * reveal;
-  const diveTargetDropY = depart * 2.1;
+  const diveTargetDropY = depart * (config.targetOffsetY + 0.2);
 
   return {
     camX,
     camY,
     camZ,
     targetX: -rightX * shiftM,
-    targetY: config.targetOffsetY + portraitLiftY - diveTargetDropY,
+    targetY: targetY + portraitLiftY - diveTargetDropY,
     targetZ: baseTargetZ - rightZ * shiftM,
     fovRad,
   };
@@ -563,7 +551,7 @@ function buildFunnelSmoke(
 
   system.minEmitBox = new Vector3(-0.7, -0.2, -0.7);
   system.maxEmitBox = new Vector3(0.7, 0.4, 0.7);
-  // Subtle coal smoke trailing aft relative to the steaming merchant + overcast North Atlantic wind.
+  // Subtle coal smoke trailing aft in the North Atlantic wind.
   const trailX = -merchantVelX * 0.78 - 1.6;
   const trailZ = -merchantVelZ * 0.78 - 0.9;
   system.direction1 = new Vector3(trailX - 1.0, 2.2, trailZ - 0.8);
@@ -606,7 +594,7 @@ export interface MenuSceneOptions {
  * Dedicated, lightweight Babylon.js scene for the cinematic main menu intro:
  * preloads both the canonical WWII merchant cargo ship (initial attack-periscope hunt)
  * and the canonical Type VIIC U-boat (external reveal & main menu backdrop) inside one
- * shared overcast North Atlantic ocean environment, so the camera switch hidden inside
+ * shared moonlit North Atlantic ocean environment, so the camera switch hidden inside
  * the optical iris occurs with zero asset loading or shader stutter. Fully disposed
  * before gameplay begins.
  */
@@ -638,10 +626,13 @@ export class MenuScene implements Disposable {
   readonly #rainMat: ShaderMaterial;
   readonly #pose = createPose();
   readonly #target = new Vector3();
+  readonly #moonRays = new Vector3();
+  #moonAspect = 0;
 
   #phase: MenuScenePhase;
   #cinematicState: MenuCinematicState;
   #revealProgress: number;
+  #focusProgress = 0;
   #departProgress = 0;
   #subZ = 24;
   #timeS = 8.4;
@@ -679,7 +670,15 @@ export class MenuScene implements Disposable {
     scene.skipPointerUpPicking = true;
     this.scene = scene;
 
-    this.#camera = new FreeCamera('menuCamera', new Vector3(-50, 4.8, 56), scene);
+    this.#camera = new FreeCamera(
+      'menuCamera',
+      new Vector3(
+        this.#config.cameraOffsetX,
+        this.#config.cameraOffsetY,
+        this.#config.cameraOffsetZ,
+      ),
+      scene,
+    );
     this.#camera.fov = this.#config.fovRad;
     this.#camera.minZ = 0.6;
     this.#camera.maxZ = 3800;
@@ -689,16 +688,15 @@ export class MenuScene implements Disposable {
 
     this.#environment = new Environment(scene, this.#camera.maxZ * 0.8, MENU_LIGHTING);
 
-    // Cool overcast steel-blue fill from port-bow so wet hull plates, saddle tanks, deck gun,
-    // conning tower and the broadside merchant cargo ship stay crisp and legible.
+    // Soft blue fill keeps the unlit face readable without losing the silhouette.
     const hullFill = new DirectionalLight(
       'menuHullFill',
       new Vector3(0.68, -0.42, -0.6).normalize(),
       scene,
     );
-    hullFill.diffuse = new Color3(0.62, 0.7, 0.78);
-    hullFill.specular = new Color3(0.42, 0.49, 0.56);
-    hullFill.intensity = 0.56;
+    hullFill.diffuse = new Color3(0.22, 0.38, 0.56);
+    hullFill.specular = new Color3(0.25, 0.39, 0.51);
+    hullFill.intensity = 0.34;
 
     // Restrained distant North Atlantic weather horizon flash (subtle atmospheric accent).
     this.#stormLight = new DirectionalLight(
@@ -813,6 +811,7 @@ export class MenuScene implements Disposable {
 
     if (state === 'PERISCOPE_IDLE') {
       this.#phase = 'gate';
+      this.#focusProgress = 0;
       this.#revealProgress = 0;
     } else if (state === 'SUBMARINE_REVEAL') {
       this.#phase = 'menu';
@@ -901,7 +900,15 @@ export class MenuScene implements Disposable {
     );
   }
 
+  #alignMoon(aspect: number): void {
+    this.#moonAspect = aspect;
+    const rays = menuMoonDirection(this.#isPeriscopeView(), aspect, this.#config, this.#moonRays);
+    this.#environment.setLightDirection(rays);
+    this.#ocean.setLightDirection(rays);
+  }
+
   #syncSubjectVisibility(): void {
+    this.#alignMoon(this.#engine.getRenderWidth() / Math.max(1, this.#engine.getRenderHeight()));
     const periscope = this.#isPeriscopeView();
     this.#periscopeOptics.setActive(periscope);
     this.#merchant.root.setEnabled(periscope);
@@ -959,10 +966,13 @@ export class MenuScene implements Disposable {
   #updateFrame(dtS: number): void {
     this.#timeS += dtS;
     const t = this.#timeS;
+    this.#environment.setSkyTime(t);
 
     const rw = this.#engine.getRenderWidth() || 1280;
     const rh = this.#engine.getRenderHeight() || 720;
     const aspect = rw / Math.max(1, rh);
+    // The engine can resize its render buffer after the window resize event.
+    if (aspect !== this.#moonAspect) this.#alignMoon(aspect);
 
     if (this.#isPeriscopeView()) {
       const headingRad = this.#config.merchantHeadingDeg * DEG_TO_RAD;
@@ -973,6 +983,10 @@ export class MenuScene implements Disposable {
       this.#merchant.update(this.#merchantState, t, dtS);
       this.#syncFunnelTip();
 
+      this.#focusProgress = Math.min(
+        1,
+        this.#focusProgress + dtS / (MENU_SCORE.firstBeatS + MENU_SCORE.pullbackS),
+      );
       const frame = computePeriscopeCameraFrame(
         aspect,
         this.#merchantPos.x,
@@ -981,6 +995,7 @@ export class MenuScene implements Disposable {
         this.#reducedMotion,
         this.#config,
         MENU_WAVE_COMPONENTS,
+        this.#focusProgress,
       );
       this.#camera.fov = frame.fovRad;
       this.#camera.position.set(frame.camX, frame.camY, frame.camZ);
@@ -1045,9 +1060,9 @@ export class MenuScene implements Disposable {
 
     this.#uboat.update(this.#pose, t, dtS, this.#camera.position);
 
-    // Subtle distant North Atlantic horizon flash accentuating the overcast storm atmosphere.
+    // Restrained distant flashes leave the moon as the dominant light.
     const flash = this.#reducedMotion ? 0 : stormFlashIntensity(t);
-    this.#stormLight.intensity = flash * 0.55;
+    this.#stormLight.intensity = flash * 0.14;
     if (flash > 0.01) {
       this.#ocean.setNavalFlash(135, 36, subZ - 145, flash * 0.28);
     } else {

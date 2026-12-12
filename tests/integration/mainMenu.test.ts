@@ -1,13 +1,16 @@
 // @vitest-environment happy-dom
 import { NullEngine } from '@babylonjs/core/Engines/nullEngine';
+import { ShaderMaterial } from '@babylonjs/core/Materials/shaderMaterial';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GameApp } from '../../src/app/gameApp.ts';
 import { MENU_THEME } from '../../src/audio/audioConfig.ts';
+import { MENU_SCORE } from '../../src/core/menuTiming.ts';
 import { TITLE_TIMING } from '../../src/ui/mainMenu.ts';
 import { FakeScheduler } from '../helpers/fakeScheduler.ts';
 import { ListenerTracker } from '../helpers/listenerTracker.ts';
 
 const FRAME_MS = 1000 / 60;
+const FIRST_REVEAL_MS = Math.round((MENU_SCORE.firstBeatS + MENU_SCORE.pullbackS) * 1000);
 
 describe('GameApp title screen (NullEngine)', () => {
   let tracker: ListenerTracker;
@@ -46,11 +49,55 @@ describe('GameApp title screen (NullEngine)', () => {
   });
 
   function beginPatrol(): void {
-    vi.advanceTimersByTime(TITLE_TIMING.revealS * 1000);
+    vi.advanceTimersByTime(FIRST_REVEAL_MS);
     document.querySelector<HTMLButtonElement>('.title-item[data-action="start"]')!.click();
     vi.advanceTimersByTime(TITLE_TIMING.departS * 1000);
     scheduler.frames(2, FRAME_MS);
   }
+
+  it('starts a mission, debriefs, retries and returns to a clean selection and sandbox', () => {
+    const click = (selector: string) =>
+      document.querySelector<HTMLButtonElement>(selector)!.click();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    vi.advanceTimersByTime(FIRST_REVEAL_MS);
+    click('[data-action="missions"]');
+    click('[data-action="deploy"]');
+    vi.advanceTimersByTime(TITLE_TIMING.departS * 1000);
+    scheduler.frames(4, FRAME_MS);
+    expect(app!.session!.snapshot.ships).toHaveLength(13);
+    expect(document.querySelectorAll('.mission-watch')).toHaveLength(1);
+    const original = app!.session!;
+    expect(original.lighting).toBe('day');
+    const tankers = original.snapshot.ships.filter((s) => s.variant === 'tanker');
+    expect(tankers).toHaveLength(2);
+    expect(
+      original.scene.getMeshByName('merchantShip_' + tankers[0]!.id + '_manifold'),
+    ).not.toBeNull();
+    original.issue({ type: 'debugRemoveVessel', shipId: original.snapshot.ships[0]!.id });
+    for (const ship of original.snapshot.ships.slice(1))
+      original.issue({ type: 'debugRemoveVessel', shipId: ship.id });
+    scheduler.frames(6, FRAME_MS);
+    expect(document.querySelector('.mission-report[open]')).not.toBeNull();
+    click('[data-mission="retry"]');
+    expect(original.scene.isDisposed).toBe(true);
+    expect(app!.session!.snapshot.ships).toHaveLength(13);
+    expect(document.querySelectorAll('.mission-watch')).toHaveLength(1);
+    for (const ship of app!.session!.snapshot.ships)
+      app!.session!.issue({ type: 'debugRemoveVessel', shipId: ship.id });
+    scheduler.frames(6, FRAME_MS);
+    click('[data-mission="selection"]');
+    vi.advanceTimersByTime(1200);
+    expect(app!.mainMenu!.openPanel).toBe('missions');
+    expect(document.querySelector('.mission-watch')).toBeNull();
+    click('[data-panel="missions"] [data-action="back"]');
+    beginPatrol();
+    expect(app!.session!.snapshot.ships).toHaveLength(2);
+    expect(app!.session!.lighting).toBe('night');
+    expect(onFatalError).not.toHaveBeenCalled();
+    app!.dispose();
+    expect(scheduler.pendingCount).toBe(0);
+    expect(engine.scenes).toHaveLength(0);
+  });
 
   it('opens on the periscope merchant hunt with the 3D menu scene and no patrol or HUD yet', () => {
     expect(app!.session).toBeNull();
@@ -101,11 +148,14 @@ describe('GameApp title screen (NullEngine)', () => {
     expect(app!.mainMenu?.cinematicState).toBe('CINEMATIC_TRANSITION');
     expect(app!.menuScene?.activeSubject).toBe('merchant');
 
-    vi.advanceTimersByTime(TITLE_TIMING.cameraSwitchS * 1000);
+    const cutMs = Math.round((MENU_SCORE.firstBeatS - MENU_SCORE.cutLeadS) * 1000);
+    vi.advanceTimersByTime(cutMs - 1);
+    expect(app!.menuScene?.activeSubject).toBe('merchant');
+    vi.advanceTimersByTime(1);
     expect(app!.menuScene?.activeSubject).toBe('submarine');
     expect(app!.menuScene?.cinematicState).toBe('SUBMARINE_REVEAL');
 
-    vi.advanceTimersByTime((TITLE_TIMING.revealS - TITLE_TIMING.cameraSwitchS) * 1000);
+    vi.advanceTimersByTime(FIRST_REVEAL_MS - cutMs);
     expect(app!.mainMenu?.cinematicState).toBe('MAIN_MENU_IDLE');
     expect(app!.menuScene?.cinematicState).toBe('MAIN_MENU_IDLE');
 
@@ -114,6 +164,16 @@ describe('GameApp title screen (NullEngine)', () => {
     scheduler.frames(2, FRAME_MS);
     expect(app!.menuScene).toBeNull();
     expect(app!.session).not.toBeNull();
+    const patrol = app!.session!;
+    expect(patrol.lighting).toBe('night');
+    for (const preset of ['night', 'day', 'night'] as const) {
+      patrol.setLighting(preset);
+      for (const name of ['skyMaterial', 'oceanMaterial']) {
+        const material = patrol.scene.getMaterialByName(name);
+        expect.assert(material instanceof ShaderMaterial);
+        expect(material.options.defines.includes('MOONLIGHT true')).toBe(preset === 'night');
+      }
+    }
     // Only the patrol scene exists; the menu scene was disposed before patrol creation.
     expect(engine.scenes.length).toBe(1);
     expect(app!.mainMenu?.phase).toBe('lifting');
@@ -124,7 +184,7 @@ describe('GameApp title screen (NullEngine)', () => {
 
   it('switches to the lightweight 2D fallback on low quality and restores 3D on high', () => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
-    vi.advanceTimersByTime(TITLE_TIMING.revealS * 1000);
+    vi.advanceTimersByTime(FIRST_REVEAL_MS);
     document.querySelector<HTMLButtonElement>('.title-item[data-action="options"]')!.click();
     document.querySelector<HTMLButtonElement>('[data-category="graphics"]')!.click();
 

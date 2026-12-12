@@ -33,7 +33,7 @@ import { CameraWetnessPass } from './cameraWetnessPass.ts';
 import { createPose, interpolatePose } from './coordinates.ts';
 import { Environment } from './environment.ts';
 import { ImplosionEffects } from './implosionFx.ts';
-import { getLightingConfig } from './lighting.ts';
+import { getLightingConfig, LightingBlend, type LightingConfig } from './lighting.ts';
 import { ArtilleryEffects } from './naval/artilleryFx.ts';
 import { DepthChargeRenderer } from './naval/depthChargeRenderer.ts';
 import { NavalEffects, type NavalAmbience, type NavalSoundSink } from './naval/navalEffects.ts';
@@ -186,6 +186,7 @@ export class GameRenderer implements Disposable {
   #sandbox: NavalSandbox | null = null;
   #quality: GraphicsQuality;
   #lighting: LightingPreset;
+  readonly #blend = new LightingBlend();
   #disposed = false;
 
   constructor(engine: AbstractEngine, options: GameRendererOptions) {
@@ -818,8 +819,16 @@ export class GameRenderer implements Disposable {
   setLighting(preset: LightingPreset): void {
     if (this.#disposed || this.#lighting === preset) return;
     this.#lighting = preset;
-    const lighting = getLightingConfig(preset);
-    this.#environment.applyLighting(lighting);
+    this.#applyLighting(getLightingConfig(preset), true);
+  }
+  setLightingBlend(from: LightingPreset, to: LightingPreset, amount: number): void {
+    if (this.#disposed) return;
+    const keyframe = this.#lighting !== from;
+    this.#lighting = from;
+    this.#applyLighting(this.#blend.between(from, to, amount), keyframe);
+  }
+  #applyLighting(lighting: LightingConfig, keyframe: boolean): void {
+    this.#environment.applyLighting(lighting, keyframe);
     this.#ocean.applyLighting(lighting);
     this.#underwaterPass.syncFromOptics(this.#ocean.optics, lighting, this.#ocean.opticalConfig);
     this.#cameraWetnessPass.applyLighting(lighting);
@@ -967,6 +976,7 @@ export class GameRenderer implements Disposable {
         Math.max(0, cameraDepthM) * DEFAULT_DIVE_VISUAL_CONFIG.underwaterFogPerM,
       ) +
       this.#uwBlastTurbidity * 0.022;
+    this.#environment.setSkyTime(timeS);
     this.#environment.setAtmosphere(
       blend.water,
       depthLight.scalar,

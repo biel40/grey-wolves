@@ -1080,6 +1080,76 @@ export const DEFAULT_NAVAL_GROUP_CONFIG: NavalGroupConfig = Object.freeze({
   screenDistanceM: 700,
 });
 
+/** Provisional Rockall patrol layout and pacing, in world metres and simulated seconds. */
+export const HAPPY_TIMES_CONFIG = {
+  durationMin: [25, 40],
+  sightingRangeM: 2200,
+  objectives: { merchantGrt: 25000, withdrawWestM: 2100 },
+  lighting: [
+    { atS: 0, preset: 'day' },
+    { atS: 540, preset: 'sunset' },
+    { atS: 1320, preset: 'night' },
+  ],
+  convoy: {
+    id: 'rockall-convoy',
+    name: 'HX 114',
+    originM: { x: 1270, z: -610 },
+    headingDeg: 0,
+    cruiseSpeedMps: 3.6,
+    route: [{ x: 1270, z: 24000 }],
+    loop: false,
+    startFormed: true,
+    members: [
+      ...(
+        [
+          ['SS Westmere', 3000, -350, 660],
+          ['SS Larchfield', 6000, -350, 200],
+          ['MV Amber Crown', 9000, -350, -260],
+          ['SS Cairngorm', 3000, -350, -720],
+          ['SS Northwood', 6000, 0, 490],
+          ['MV Loch Fyne', 9000, 0, 30],
+          ['SS Dunbar', 3000, 0, -430],
+          ['SS Aldergrove', 3000, 350, 620],
+          ['SS Ravenscar', 6000, 350, 160],
+          ['SS Ashford', 6000, 350, -300],
+        ] as const
+      ).map(([name, tonnageGrt, rightM, forwardM]) => ({
+        name,
+        tonnageGrt,
+        slot: { rightM, forwardM },
+        role: 'merchant' as const,
+        shipClass: 'merchantCargo' as const,
+        variant:
+          tonnageGrt === 9000
+            ? ('tanker' as const)
+            : tonnageGrt === 3000
+              ? ('coaster' as const)
+              : ('freighter' as const),
+      })),
+      {
+        id: 'griffin',
+        name: 'HMS Griffin',
+        shipClass: 'gClassDestroyer',
+        role: 'escort',
+        slot: { rightM: 840, forwardM: 1050 },
+      },
+    ],
+  },
+  reinforcements: {
+    callAtS: 600,
+    delayS: 75,
+    patrolLengthM: 4000,
+    speedMps: 5,
+    transitS: 620,
+    searchS: 240,
+    alertSpeedFactor: 1.9,
+    patrols: [
+      { id: 'greyhound', name: 'HMS Greyhound', positionM: { x: 5500, z: -1500 } },
+      { id: 'garland', name: 'HMS Garland', positionM: { x: 6200, z: -800 } },
+    ],
+  },
+} as const;
+
 /** Suggested fixed simulation tick (brief section 04). */
 export const DEFAULT_FIXED_DT_S = 1 / 30;
 

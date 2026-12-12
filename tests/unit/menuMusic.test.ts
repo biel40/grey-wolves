@@ -50,6 +50,21 @@ function setup(settings = { volume: 0.5, muted: false }) {
 }
 
 describe('menu theme fades', () => {
+  it('reports the live track position only while the main theme is audible', () => {
+    const { audio, music, settings } = setup();
+    expect(music.themeTimeS).toBeNull();
+    music.start();
+    expect(music.themeTimeS).toBe(0);
+    audio.currentTime = 6.2;
+    expect(music.themeTimeS).toBe(6.2);
+    settings.muted = true;
+    expect(music.themeTimeS).toBeNull();
+    settings.muted = false;
+    music.stop();
+    expect(music.themeTimeS).toBeNull();
+    music.dispose();
+  });
+
   it('steps towards the target without overshooting', () => {
     expect(stepFade(0, 1, 0.5, 2)).toBeCloseTo(0.25);
     expect(stepFade(0.9, 1, 1, 2)).toBe(1);

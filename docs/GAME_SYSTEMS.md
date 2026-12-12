@@ -85,19 +85,19 @@ fallback; defaults in `src/core/input/keyBindings.ts`). Player-facing table: [RE
 ## Title screen
 
 - `src/ui/mainMenu.ts` + `src/rendering/menuScene.ts` (off with `?skipmenu`, `?navalfx`,
-  `?depthtest`). Two-shot overcast early-morning North Atlantic 3D sequence inside one preloaded
+  `?depthtest`). Two-shot moonlit North Atlantic 3D sequence inside one preloaded
   scene (`PERISCOPE_IDLE` → `CINEMATIC_TRANSITION` → `SUBMARINE_REVEAL` → `MAIN_MENU_IDLE`),
-  reusing the canonical in-game WWII merchant cargo ship (`MerchantShip` with funnel smoke),
-  Type VIIC (`Uboat`), displaced `Ocean`, `Environment`, `SurfaceWake` and subtle rain, with a
+  framing the merchant and Type VIIC under a drifting cloud deck (`nightSky.ts`).
+  The moon, hull lighting and ocean reflection share a direction in each shot, with a
   matching 2D Canvas fallback (`src/ui/titleBackdrop.ts`) on `low` quality or when 3D
   initialization fails; respects `prefers-reduced-motion`.
 - Gate & transition: opens with a black fade-in (`TITLE_TIMING.introFadeInS`) onto the shared
   UBOAT-inspired circular periscope viewport (`PeriscopeOpticsView` + `PeriscopeOpticsPass`)
   tracking the merchant ship at sea level while `"Legionnaire"` (`MENU_THEME`) and ocean ambience
-  start on load (retrying on first gesture if autoplay is blocked). Any input contracts the iris
-  shut to hide the camera switch, plays the mechanical cue, keeps the theme uninterrupted and
-  crossfades to surface ambience as the iris opens onto the Type VIIC and left-aligned navigation
-  (Begin patrol, Options, Credits); pause and Game Over skip the gate.
+  start on load (retrying on first gesture if autoplay is blocked). Input closes the iris over
+  the cut. It reopens on the next usable beat of the playing theme (`MENU_SCORE`), with surface
+  ambience, a four-beat camera move and staggered title. Silent playback uses a fixed cut. Missions
+  (WIP) is disabled below Begin patrol. Returning from pause or Game Over skips the gate.
 - Begin patrol: theme and ambience fade, dive klaxon plays, menu 3D scene disposes cleanly before
   the patrol scene is created under the blackout, then the blackout lifts (`TITLE_TIMING`).
 
@@ -127,6 +127,12 @@ Naval command interface (Silent Hunter III art direction, SH IV ergonomics; orig
 - Stations: periscope/bridge optics (mask, reticle, bearing ring, notepad, firing panel), chart
   (track, route with next leg, distance to go, ETA and Follow toggle, ruler, notes), weapons,
   crew & damage, hydrophone (shell), log (orders, journal, patrol summary, radio), help (`F1`).
+- Weapons station blueprint (`typeVIICBlueprint.ts`): Type VII C starboard elevation plus an
+  aligned longitudinal section of the compartments, beige linework on olive drab. Live indicators
+  sit in their own layer (lamp colours, instrument type, leader lines to plates I–V): the loaded
+  torpedo in each tube (slides in while reloading, runs out on launch), outer doors, disabled
+  tubes and the eight bow reserve torpedoes (bow-room floor first, upper-deck containers last).
+  Sources and deviations: [TYPE_VIIC_REFERENCE](TYPE_VIIC_REFERENCE.md#weapons-station-blueprint).
 - Illumination: standard, red night (`L` or pause menu, persisted) and emergency (automatic while
   the simulation reports an alarm dive; steady, no flashing).
 - Modes: full, minimal (free camera), hidden (`I`). Responsive: desktop and landscape tablet
@@ -139,8 +145,8 @@ Naval command interface (Silent Hunter III art direction, SH IV ergonomics; orig
 
 ## Art direction
 
-Sober Atlantic: grey-blue, dark steel, haze, wide horizon, natural light; period-inspired
-instruments without ornament. Lighting presets live in `src/rendering/lighting.ts` (`day`,
+The sandbox starts under the title screen's moonlight unless overridden by `?lighting=`.
+Lighting presets live in `src/rendering/lighting.ts` (`day`,
 `overcast`, `sunset`, `night`) and graphics profiles in `src/rendering/quality.ts`. Ocean and
 underwater optics are centralized in `src/rendering/oceanOptics.ts` / `oceanOpticsGlsl.ts` and
 shared by `ocean.ts`, `seabed.ts`, `underwaterAtmospherePass.ts` and vessel/debris/torpedo materials

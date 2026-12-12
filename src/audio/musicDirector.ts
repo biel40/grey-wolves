@@ -7,7 +7,7 @@ type Sustained = keyof typeof MUSIC_DIRECTOR.releaseS;
 
 /** Highest first, as `MUSIC_MOODS` lists them: the first active mood wins, calm is the rest. */
 const PRIORITY = (Object.keys(MUSIC_MOODS) as MusicMood[]).filter(
-  (mood) => mood !== 'submergedCalm' && mood !== 'surfaceCalm',
+  (mood) => mood !== 'withdrawal' && mood !== 'submergedCalm' && mood !== 'surfaceCalm',
 );
 
 const SURFACE_PHASES: ReadonlySet<DiveState> = new Set(['surfaced', 'surfacing']);

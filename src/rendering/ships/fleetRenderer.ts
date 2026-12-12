@@ -38,7 +38,10 @@ export interface NavalPreviewSettings {
 const DEV_HIT_DEPTH_M = 3.2;
 const DEV_HIGH_HIT_DEPTH_M = -2.5;
 
+const FAR_UPDATE_M = 1800;
+const FAR_INTERVAL_S = 1 / 10;
 interface ViewRecord {
+  elapsedS: number;
   readonly view: NavalEntityView;
   readonly shipClass: ShipClass;
   readonly generation: number;
@@ -232,14 +235,31 @@ export class NavalFleetRenderer {
       this.#seenIds.add(ship.id);
       const gen = ship.spawnGeneration ?? 0;
       let rec = this.#views.get(ship.id);
+      const fresh = !rec || rec.shipClass !== ship.shipClass || rec.generation !== gen;
       if (!rec || rec.shipClass !== ship.shipClass || rec.generation !== gen) {
         if (rec) rec.view.dispose();
         const view = this.#createView(ship);
         if (this.#debugMarkers) view.setDebugMarkers?.(true);
-        rec = { view, shipClass: ship.shipClass, generation: gen };
+        view.setQuality(this.#quality);
+        rec = { view, shipClass: ship.shipClass, generation: gen, elapsedS: 0 };
         this.#views.set(ship.id, rec);
       }
 
+      rec.elapsedS += dtS;
+      // Keep the full simulation rate. Throttle only distant, undamaged presentation.
+      if (
+        cameraPos &&
+        ship.variant &&
+        ship.damageState === 'intact' &&
+        rec.elapsedS < FAR_INTERVAL_S &&
+        Math.hypot(cameraPos.x - ship.positionM.x, cameraPos.z - ship.positionM.z) >
+          FAR_UPDATE_M * this.#quality.lodDistanceScale &&
+        !fresh &&
+        dtS > 0
+      )
+        continue;
+      const viewDt = rec.elapsedS;
+      rec.elapsedS = 0;
       const prev = this.#prevById.get(ship.id);
       if (
         prev &&
@@ -287,9 +307,9 @@ export class NavalFleetRenderer {
         else delete interp.hullMotion;
         if (ship.damageTrimDeg !== undefined) interp.damageTrimDeg = ship.damageTrimDeg;
         else delete interp.damageTrimDeg;
-        rec.view.update(interp, timeS, dtS, cameraPos, prev.hullMotion, alpha);
+        rec.view.update(interp, timeS, viewDt, cameraPos, prev.hullMotion, alpha);
       } else {
-        rec.view.update(ship, timeS, dtS, cameraPos);
+        rec.view.update(ship, timeS, viewDt, cameraPos);
       }
     }
     this.#debris.update(timeS, dtS);

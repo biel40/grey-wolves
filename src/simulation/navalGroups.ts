@@ -97,6 +97,7 @@ export interface GroupMemberSpec {
   readonly maxHits?: number;
   readonly founderS?: number;
   readonly tonnageGrt?: number;
+  readonly variant?: NavalShipState['variant'];
 }
 
 /** Configurable convoy / naval group composition (zero scenarios hardcoded in simulation). */
@@ -274,7 +275,13 @@ export function spawnNavalGroup(
       initialAiState: waypoints.length > 0 ? 'PATROL' : 'IDLE',
       autonomous: true,
     });
-    ships.push(Object.freeze({ ...vessel, groupId: composition.id }));
+    ships.push(
+      Object.freeze({
+        ...vessel,
+        groupId: composition.id,
+        ...(spec.variant ? { variant: spec.variant } : {}),
+      }),
+    );
     members.push(
       Object.freeze({
         shipId: id,

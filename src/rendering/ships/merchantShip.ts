@@ -39,7 +39,7 @@ import {
 import type { Ocean } from '../ocean.ts';
 import type { QualityProfile } from '../quality.ts';
 import { attachUnderwaterOptics } from '../underwaterOpticsPlugin.ts';
-import type { MeshData } from '../uboat/meshBuilder.ts';
+import { box, MeshBuilder, type MeshData } from '../uboat/meshBuilder.ts';
 import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight, type WaveComponent } from '../waves.ts';
 import { cutMeshOpening, mergeMeshData, type MeshOpening } from './hullFracture.ts';
 import {
@@ -68,6 +68,30 @@ const MAX_WAVE_PITCH_RAD = 0.04;
 const MAX_WAVE_ROLL_RAD = 0.065;
 const MAX_IMPACT_SCARS = 6;
 const GRAVITY = 9.81;
+const MERCHANT_DETAIL_M = 1100;
+type Variant = NonNullable<NavalShipState['variant']>;
+const mastScale = { coaster: 0.72, freighter: 1, tanker: 0.47 };
+const silhouettes = new Map<Variant, MeshData>();
+/** Single material distant profile. Only intact hulls use this, without changing collision. */
+function silhouette(variant: Variant): MeshData {
+  const cached = silhouettes.get(variant);
+  if (cached) return cached;
+  const model = new MeshBuilder();
+  const block = (w: number, h: number, l: number, y: number, z: number) =>
+    model.place({ y, z }, box(model, w, h, l));
+  block(16, 10, 102, 0, 0);
+  block(10, 11, 114, 0, 0);
+  block(6, 13, 16, 0, 51);
+  block(13, 6, 24, 8, 0);
+  block(12, 4, 10, 12, 6);
+  block(4, 9, 4, 15, -5);
+  const height = 21 * mastScale[variant];
+  for (const z of [-27, 27]) block(0.8, height, 0.8, 5 + height / 2, z);
+  if (variant === 'freighter') block(9, 3, 14, 6, 32);
+  const data = model.toMeshData();
+  silhouettes.set(variant, data);
+  return data;
+}
 
 /**
  * Torn hull openings (provisional): persistent per ship, cut from the section's hull mesh.
@@ -426,6 +450,10 @@ export class MerchantShip implements NavalEntityView {
   readonly root: Mesh;
   readonly #scene: Scene;
   readonly #materials: MerchantMaterialSet;
+  readonly #distant?: Mesh;
+  #detailM = MERCHANT_DETAIL_M;
+  #far = false;
+  #shortMasts = false;
   readonly #naval: NavalEffects | null;
   readonly #debris: ShipDebrisPool | null;
   readonly #waves: readonly WaveComponent[];
@@ -533,6 +561,36 @@ export class MerchantShip implements NavalEntityView {
     this.root = root;
 
     this.#buildModularParts(meshName, root);
+    if (state.variant) {
+      const variant = state.variant;
+      this.#shortMasts = variant !== 'freighter';
+      for (const id of ['foremast', 'mainmast'] as const)
+        this.#partNodes.get(id)!.scaling.y = mastScale[variant];
+      this.#partNodes.get('funnel')!.scaling.x =
+        variant === 'coaster' ? 0.78 : variant === 'tanker' ? 1.25 : 1;
+      if (variant === 'tanker') {
+        // Raised pipe runs follow their respective sections through a fracture.
+        for (const side of [-1, 1]) {
+          const model = new MeshBuilder();
+          for (const x of [-2, 0, 2]) model.place({ x }, box(model, 0.6, 0.6, 30, 0.25, 1));
+          for (const z of [-12, 0, 12]) model.place({ z }, box(model, 7, 1.3, 1.5));
+          const pipes = new Mesh(meshName + (side === 1 ? '_manifold' : '_aftManifold'), scene);
+          applyMeshData(pipes, model.toMeshData());
+          pipes.material = materials.bySlot.superstructure;
+          const part = side === 1 ? 'bow' : 'stern';
+          pipes.parent = this.#partNodes.get(part)!;
+          const pivot = this.#basePivots.get(part)!;
+          pipes.position.set(0, 7 - pivot[1], side * 30 - pivot[2]);
+          pipes.isPickable = false;
+        }
+      }
+      this.#distant = new Mesh(meshName + '_silhouette', scene);
+      applyMeshData(this.#distant, silhouette(variant));
+      this.#distant.material = materials.bySlot.hull;
+      this.#distant.parent = root;
+      this.#distant.isPickable = false;
+      this.#distant.setEnabled(false);
+    }
     // Interiors are built at load (cached per class), never at the first hit.
     this.#interior = new ShipInteriorView(
       scene,
@@ -585,8 +643,8 @@ export class MerchantShip implements NavalEntityView {
     this.#syncNavLights();
   }
 
-  setQuality(_profile: QualityProfile): void {
-    // Shared materials handle anisotropy, detail maps and clear-coat via MerchantMaterialSet.
+  setQuality(profile: QualityProfile): void {
+    this.#detailM = MERCHANT_DETAIL_M * profile.lodDistanceScale;
   }
 
   registerImpact(localX: number, localZ: number, depthM: number, power = 1): void {
@@ -949,11 +1007,25 @@ export class MerchantShip implements NavalEntityView {
     state: NavalShipState,
     timeS: number,
     dtS: number,
-    _cameraPos?: Vector3,
+    cameraPos?: Vector3,
     previousMotion?: HullMotionState,
     alpha = 1,
   ): void {
     if (this.#disposed) return;
+    if (this.#distant) {
+      const distance = cameraPos
+        ? Math.hypot(cameraPos.x - state.positionM.x, cameraPos.z - state.positionM.z, cameraPos.y)
+        : 0;
+      const far =
+        distance > this.#detailM * (this.#far ? 0.9 : 1) &&
+        state.damageState === 'intact' &&
+        !this.#preview;
+      if (far !== this.#far) {
+        this.#far = far;
+        this.#distant.setEnabled(far);
+        this.#partNodes.get('midships')?.setEnabled(!far);
+      }
+    }
     const dt = Math.max(0, dtS);
     const scaledDt = dt * this.#timeScale;
     const c = this.#controller;
@@ -1317,7 +1389,7 @@ export class MerchantShip implements NavalEntityView {
     this.#applyPartPose('foremast', b.foremastPose);
     this.#applyPartPose('mainmast', b.mainmastPose);
 
-    this.#partNodes.get('rigging')?.setEnabled(b.riggingIntact);
+    this.#partNodes.get('rigging')?.setEnabled(b.riggingIntact && !this.#shortMasts);
     this.#partNodes.get('fractureForeOnMid')?.setEnabled(b.showForeFracture);
     this.#partNodes.get('fractureForeOnBow')?.setEnabled(b.showForeFracture);
     this.#partNodes.get('fractureAftOnMid')?.setEnabled(b.showAftFracture);

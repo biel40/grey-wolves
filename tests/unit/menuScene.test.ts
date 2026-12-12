@@ -3,6 +3,7 @@ import { NullEngine } from '@babylonjs/core/Engines/nullEngine';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   computeMenuCameraFrame,
+  menuMoonDirection,
   computeMenuDivePose,
   computePeriscopeCameraFrame,
   DEFAULT_MENU_SCENE_CONFIG,
@@ -39,7 +40,8 @@ describe('menu 3D scene framing and lifecycle', () => {
     expect(ultrawideDist).toBeLessThan(desktopDist);
 
     const portraitDist = Math.hypot(mobilePortrait.camX, mobilePortrait.camZ);
-    expect(portraitDist).toBeGreaterThan(desktopDist * 1.4);
+    // Include the nearer bow in the horizontal field of view of a narrow phone.
+    expect(portraitDist).toBeGreaterThan(desktopDist * 2.7);
     expect(Math.abs(mobilePortrait.targetX)).toBeLessThan(0.01);
   });
 
@@ -53,7 +55,12 @@ describe('menu 3D scene framing and lifecycle', () => {
     const departDist = Math.hypot(departing.camX, departing.camZ);
 
     // Gate/reveal starts in a tighter low three-quarter bow shot, eases out to wide menu, then pushes in for dive.
-    expect(gateDist).toBeLessThan(menuDist * 0.8);
+    expect(gateDist).toBeLessThan(menuDist * 0.7);
+    expect(gate.camY).toBeLessThan(menu.camY * 0.6);
+    expect(Math.abs(gate.camX / gate.camZ)).toBeLessThan(0.52);
+    // Let the bow fill the opening iris before the camera moves out to the title.
+    const halfway = computeMenuCameraFrame(16 / 9, 0, 10, false, DEFAULT_MENU_SCENE_CONFIG, 0.5);
+    expect(halfway.fovRad).toBeCloseTo((gate.fovRad + menu.fovRad) / 2, 5);
     expect(gate.fovRad).toBeLessThan(menu.fovRad);
     expect(departDist).toBeLessThan(menuDist * 0.8);
 
@@ -112,11 +119,42 @@ describe('menu 3D scene framing and lifecycle', () => {
     expect(frozenB.targetX).toBe(1800);
     expect(frozenA.targetY).toBe(frozenB.targetY);
 
-    // Overcast early-morning lighting keeps both hulls readable instead of near-total darkness.
-    expect(MENU_LIGHTING.id).toBe('overcast');
-    expect(MENU_LIGHTING.ambientColor.b).toBeGreaterThan(0.2);
-    expect(MENU_LIGHTING.horizonHaze.b).toBeGreaterThan(0.4);
+    const wide = computePeriscopeCameraFrame(16 / 9, 1800, 610, 10, false, undefined, undefined, 0);
+    expect(wide.fovRad).toBeGreaterThan(desktop.fovRad * 1.15);
   });
+
+  it('uses blue moonlight and keeps the horizon brighter than the hull fill', () => {
+    expect(MENU_LIGHTING.id).toBe('night');
+    expect(MENU_LIGHTING.sunColor.b).toBeGreaterThan(MENU_LIGHTING.sunColor.r);
+    expect(MENU_LIGHTING.ambientColor.b).toBeLessThan(MENU_LIGHTING.horizonHaze.b);
+    expect(MENU_LIGHTING.horizonHaze.b).toBeLessThan(0.32);
+  });
+
+  it.each([16 / 9, 21 / 9, 1, 390 / 844])(
+    'frames the moon inside both shots at aspect %s',
+    (aspect) => {
+      for (const scope of [true, false]) {
+        const ray = menuMoonDirection(scope, aspect);
+        expect(ray.length()).toBeCloseTo(1);
+        expect(ray.y).toBeLessThan(0);
+        const frame = scope
+          ? computePeriscopeCameraFrame(aspect, 1800, 610, 10, true)
+          : computeMenuCameraFrame(aspect, 0, 10, true);
+        const dx = frame.targetX - frame.camX;
+        const dz = frame.targetZ - frame.camZ;
+        const yaw = Math.atan2(dx, dz);
+        const pitch = Math.atan2(frame.targetY - frame.camY, Math.hypot(dx, dz));
+        const halfHeight = Math.tan(frame.fovRad / 2);
+        const x = Math.tan(Math.atan2(-ray.x, -ray.z) - yaw) / halfHeight;
+        const y = Math.tan(Math.asin(-ray.y) - pitch) / halfHeight;
+        expect(x).toBeGreaterThan(0);
+        expect(y).toBeGreaterThan(0.1);
+        const extent = scope ? Math.hypot(x, y) / Math.min(aspect, 1) : x / aspect;
+        expect(extent).toBeLessThan(scope ? 0.8 : 0.78);
+        expect(y).toBeLessThan(0.8);
+      }
+    },
+  );
 
   it('preloads both MerchantShip and Type VIIC Uboat, transitions cleanly and disposes all resources', () => {
     engine = new NullEngine();
@@ -140,6 +178,8 @@ describe('menu 3D scene framing and lifecycle', () => {
     // Starts in PERISCOPE_IDLE framing the moving merchant ship (not the U-boat).
     expect(menuScene.cinematicState).toBe('PERISCOPE_IDLE');
     expect(menuScene.activeSubject).toBe('merchant');
+    const key = menuScene.scene.getLightByName('sun');
+    expect(key).toMatchObject({ direction: menuMoonDirection(true, 16 / 9) });
     expect(merchant!.isEnabled()).toBe(true);
     const startMerchantX = merchant!.position.x;
     menuScene.stepAndRender(1.0);
@@ -150,6 +190,9 @@ describe('menu 3D scene framing and lifecycle', () => {
     expect(menuScene.activeSubject).toBe('merchant');
     menuScene.setCinematicState('SUBMARINE_REVEAL');
     expect(menuScene.activeSubject).toBe('submarine');
+    expect(key).toMatchObject({
+      direction: menuMoonDirection(false, engine.getRenderWidth() / engine.getRenderHeight()),
+    });
     expect(merchant!.isEnabled()).toBe(false);
 
     scheduler.frames(3, 16.67);

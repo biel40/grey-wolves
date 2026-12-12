@@ -216,8 +216,8 @@
   width: 0;
   height: 0;
   transition:
-    width 0.42s cubic-bezier(0.55, 0.05, 0.75, 0.25),
-    height 0.42s cubic-bezier(0.55, 0.05, 0.75, 0.25);
+    width var(--title-close, 0.42s) cubic-bezier(0.55, 0.05, 0.75, 0.25),
+    height var(--title-close, 0.42s) cubic-bezier(0.55, 0.05, 0.75, 0.25);
 }
 
 .periscope-optics[data-iris='closing'] .periscope-reticle,
@@ -228,7 +228,7 @@
 
 .periscope-optics[data-iris='closing'] .periscope-shutter {
   opacity: 1;
-  transition: opacity 0.22s ease-in 0.14s;
+  transition: opacity 0.22s ease-in calc(var(--title-close, 0.42s) - 0.28s);
 }
 
 /* 170vmax clears the viewport diagonal (~141vmax) even with an offset aperture centre. */
@@ -237,9 +237,9 @@
   height: 170vmax;
   opacity: 0;
   transition:
-    width 1.28s cubic-bezier(0.22, 0.88, 0.3, 1),
-    height 1.28s cubic-bezier(0.22, 0.88, 0.3, 1),
-    opacity 0.52s ease 0.68s;
+    width calc(2 * var(--title-beat, 0.64s)) cubic-bezier(0.22, 0.88, 0.3, 1),
+    height calc(2 * var(--title-beat, 0.64s)) cubic-bezier(0.22, 0.88, 0.3, 1),
+    opacity var(--title-beat, 0.52s) ease var(--title-beat, 0.68s);
 }
 
 .periscope-optics[data-iris='expanding'] .periscope-reticle,

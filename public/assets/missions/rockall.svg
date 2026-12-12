@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 440" preserveAspectRatio="xMidYMid slice">
+<defs>
+ <linearGradient id="sky" x2="0" y2="1">
+ <stop stop-color="#293548"/><stop offset=".37" stop-color="#ac7775"/><stop offset=".74" stop-color="#e8995a"/><stop offset=".94" stop-color="#ffce80"/><stop offset="1" stop-color="#d47242"/>
+ </linearGradient>
+ <radialGradient id="glow"><stop stop-color="#fffad0"/><stop offset=".22" stop-color="#ffcf77" stop-opacity=".85"/><stop offset="1" stop-color="#ff8247" stop-opacity="0"/></radialGradient>
+ <linearGradient id="sea" x2="0" y2="1"><stop stop-color="#62494a"/><stop offset=".22" stop-color="#354451"/><stop offset=".65" stop-color="#17313d"/><stop offset="1" stop-color="#081622"/></linearGradient>
+ <filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".48" numOctaves="3" stitchTiles="stitch"/></filter>
+ <filter id="rough" x="-10%" y="-30%" width="120%" height="160%"><feTurbulence type="fractalNoise" baseFrequency=".009 .042" numOctaves="5" result="cloud"/><feDisplacementMap in="SourceGraphic" in2="cloud" scale="46"/></filter>
+ <filter id="ripples"><feTurbulence type="fractalNoise" baseFrequency=".018 .22" numOctaves="3" result="surf"/><feDisplacementMap in="SourceGraphic" in2="surf" scale="17"/></filter>
+ <g id="ship" fill="currentColor">
+ <path d="M0 0l-9-18 25 3 3 4h39v-7h9v-8h8v-11h8v14h9v9h37v-3h16l-6 17zM89-25v-6h10v16H88z"/>
+ <path stroke="currentColor" fill="none" stroke-width="2" d="M28-13v-34m-6 10h13m77 25v-32m-6 9h12M85-23v-24"/>
+ <path stroke="currentColor" fill="none" d="M-5-16l33-27 42 21 42-19 27 25M27-31l26 20m59-18L99-11"/>
+ <path filter="url(#rough)" d="M76-34Q25-52 8-54L-84-83Q-6-82 29-78L78-43Z" opacity=".58"/>
+ </g>
+</defs>
+<path fill="url(#sky)" d="M0 0h1200v236H0z"/>
+<ellipse fill="url(#glow)" cx="835" cy="192" rx="340" ry="237"/>
+<circle cx="835" cy="193" r="44" fill="#fff3ba"/>
+<g filter="url(#rough)">
+ <path fill="#343040" opacity=".55" d="M-30-10H985L675 31l-86 32-121-11-192 71L-30 139ZM1240 30L958 81l-72 27 159-3-54 31 246-38Z"/>
+ <path fill="#ffe2af" opacity=".48" d="M150 140l415-48-76 25 165-9-106 25 134-1-96 15ZM780 69l105-34 155-11-201 43Z"/>
+ <path fill="#844b51" opacity=".63" d="M50 156l361-26 80 17 194 12-90 14-216-6 54 18-285-20ZM1240 130l-169 18-39 14-109 13 201-5 111-21Z"/>
+</g>
+<path fill="#fee2a1" opacity=".66" d="M617 190l157-6 44 6zm230 21 181-12 99 4zM525 218l168-9 118 3z"/>
+<g color="#634748"><use href="#ship" transform="translate(551 234) scale(.6)"/><use href="#ship" transform="translate(943 234) scale(.42)"/></g>
+<use href="#ship" color="#352c33" transform="translate(1031 235) scale(1.03)"/>
+<use href="#ship" color="#483437" transform="translate(685 234) scale(.8)"/>
+<path fill="url(#sea)" d="M0 234h1200v206H0z"/>
+<g filter="url(#ripples)">
+<path fill="#c17c52" d="M530 237l624-3-243 10 84 1-173 6 76 8-232-12 67-6zM714 268l140-8 168 8-137 4 41 6-188 3 59-8zM683 296l237-11 110 11-180 2zM480 331l356-11 142 6-201 11z"/>
+<path fill="#ffe097" d="M755 238h168l-93 5 41 6-87 5 10-7zm-38 28 120-7 100 8-130 1 61 6-115 2zm20 29 136-9 60 8-75-2-6 7zm10 24 164-12 41 9-132 2-61 8z"/>
+<path fill="#9b9993" opacity=".6" d="M0 267l302-20 369 13-145 10-215-5zm353 42 211-26 99 13-172 3zm578 48 202-48 83 11-111 2zm-577 25 183-17 55 10-53 11zm466 26 244-43 112 15-85-2z"/>
+</g>
+<!-- Surfaced boat, viewed across the starboard quarter -->
+<g transform="translate(755 325) rotate(-4)" fill="#101d26">
+ <path d="M-269 12l54-12 82-6 81-9 141 1 79 3 133-2-19 25-64 12-332 3-76-11z"/>
+ <path d="M-110-4l22-10 34-4 3-34 13-5 43 2 4 31 18 7 43 7z"/>
+ <path d="M-59-52h69v5h-69zm6-9h9v12h-9zm32-6h6v19h-6zM-8-92h3v46h-3zm-26 19h3v27h-3zm8-42h3v66h-3z"/>
+ <path stroke="#14202a" fill="none" stroke-width="2" d="M-220 2l194-74 291 62M-77-15v-24h24m-15 24v-23m-6 14h23m40-58H9m-29 12v-9h6"/>
+ <path d="M61-10l4-13 12-1 5 14zm7-15 49-2v3L69-21z"/>
+ <path stroke="#e8aa66" fill="none" stroke-width="2" d="M-51-55l56 1 3 26m8 10 38 6 114 2 131-2M-56-14l-143 15"/>
+ <path stroke="#846855" stroke-width="4" stroke-dasharray="6 5" d="M30-4h209m-390 7 94-6"/>
+</g>
+<g filter="url(#ripples)">
+ <path fill="#9ba5a3" d="M345 367l147-19 158 9-82 1-30 11zm509-24 154-26 40-22-12 16 65 9-60 2-47 15zm-195 58 200-37 61 6-226 38z"/>
+ <path fill="#f3d09e" d="M913 332l93-18 32-16-16 20 30 3-46 6zm-503 25 97-10 47 5z"/>
+ <path fill="#0b1c28" d="M-30 339l393-35 235 54-215 29 421-26 179-22-109 41 342-19v100H-30z"/>
+ <path fill="#49606a" d="M756 440l280-53 90-1-109 15zm-382-26 167-28 108 7-124 6zM19 362l227-48 167 18-191-2z"/>
+</g>
+<path filter="url(#grain)" opacity=".15" d="M0 0h1200v440H0z"/>
+</svg>

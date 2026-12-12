@@ -2,15 +2,14 @@
  * Main menu presentation (src/ui/mainMenu.ts): Silent Hunter III/IV inspired two-shot intro.
  * Shot 1 (periscope): circular optical mask + minimal etched Kriegsmarine reticle framing
  * the merchant cargo ship. Transition: circular optical iris contracts shut to completely
- * hide the camera switch, then blooms open onto Shot 2 (overcast Type VIIC reveal + menu).
+ * hide the camera switch, then blooms open onto Shot 2 (moonlit Type VIIC reveal + menu).
  */
 
 .title-screen {
-  --title-red: #9b352a;
-  --title-red-muted: #7e2a21;
-  --title-ivory: #e2dcd0;
-  --title-ivory-hi: #f6f1e6;
-  --title-ivory-dim: #b4ada0;
+  --title-brass: #d6b17c;
+  --title-ivory: #e5e9e9;
+  --title-ivory-hi: #ffdfac;
+  --title-ivory-dim: #c1cbd2;
   --title-surface: rgb(11 18 24 / 0.92);
   --title-border: rgb(226 220 208 / 0.18);
 
@@ -47,7 +46,7 @@
 
 .title-backdrop {
   display: block;
-  transition: transform calc(var(--title-reveal) * 0.9) cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform var(--title-reveal) ease-in-out;
 }
 
 .title-screen[data-backdrop='3d'] .title-backdrop {
@@ -56,6 +55,11 @@
 
 .title-screen[data-backdrop='fallback'][data-cinematic='periscope'] .title-backdrop {
   transform: scale(1.04);
+}
+
+.title-screen[data-backdrop='fallback'][data-cinematic='transition'] .title-backdrop {
+  transform: scale(1.14);
+  transition-duration: var(--title-close);
 }
 
 .title-screen[data-backdrop='fallback'][data-cinematic='reveal'] .title-backdrop,
@@ -69,15 +73,15 @@
 }
 
 /* Restrained left-side readability gradient for title & menu contrast while leaving the
-   overcast Type VIIC silhouette fully clear on the right. Hidden during the periscope hunt. */
+   moonlit Type VIIC silhouette fully clear on the right. Hidden during the periscope hunt. */
 .title-scrim {
   z-index: 1;
   background:
     linear-gradient(
       90deg,
-      rgb(5 10 15 / 0.74) 0%,
-      rgb(5 10 15 / 0.44) 26%,
-      rgb(5 10 15 / 0.14) 46%,
+      rgb(2 7 15 / 0.8) 0%,
+      rgb(2 7 15 / 0.32) 24%,
+      rgb(2 7 15 / 0.04) 42%,
       transparent 66%
     ),
     radial-gradient(ellipse 88% 88% at 64% 48%, transparent 56%, rgb(4 8 12 / 0.34) 100%);
@@ -173,48 +177,71 @@
 }
 
 .title-logo {
+  position: relative;
+  width: max-content;
   margin: 0;
-  padding-right: 0.16em;
   overflow: visible;
   color: var(--title-ivory);
   font-family:
     'Bahnschrift SemiCondensed', 'Bahnschrift', 'DIN Condensed', 'Roboto Condensed', 'Arial Narrow',
     system-ui, sans-serif;
   font-weight: 700;
-  font-size: clamp(2.15rem, min(6.2vw, 9.2vh), 5.8rem);
-  line-height: 1;
-  letter-spacing: 0.08em;
+  font-size: clamp(2.15rem, min(7.5vw, 11.6vh), 7.8rem);
+  line-height: 0.9;
+  letter-spacing: 0.085em;
   text-transform: uppercase;
-  text-shadow: 0 3px 22px rgb(0 0 0 / 0.58);
+  filter: drop-shadow(0 3px 12px rgb(0 0 0 / 0.55));
 }
 
 .title-logo-word {
   display: block;
   white-space: nowrap;
+  background:
+    linear-gradient(178deg, #fffdfa 12%, #d2dde2 50%, #8fa4b4 98%), var(--title-grain, none);
+  background-blend-mode: hard-light;
+  background-clip: text;
+  color: transparent;
+}
+
+.title-wolf {
+  position: absolute;
+  width: 31%;
+  height: 50%;
+  right: 2%;
+  top: -3%;
+  color: #c9d6dc;
+}
+
+.title-screen:is([data-cinematic='reveal'], [data-cinematic='idle']) .title-wolf {
+  animation: title-word-land var(--title-beat) ease-out calc(2 * var(--title-beat)) backwards;
+}
+
+.title-screen[data-skip-gate] .title-logo .title-wolf {
+  animation-delay: 0.32s;
 }
 
 .title-screen[data-cinematic='reveal'] .title-logo-word,
 .title-screen[data-cinematic='idle'] .title-logo-word {
   /* `backwards`, not `both`: once landed the title falls back to its base style (no filter or
      transform), so it is drawn as crisp text rather than a filtered, composited bitmap. */
-  animation: title-word-land 1.05s cubic-bezier(0.16, 0.9, 0.2, 1) backwards;
+  animation: title-word-land calc(var(--title-beat) * 1.5) cubic-bezier(0.16, 0.9, 0.2, 1) backwards;
 }
 
 .title-screen[data-cinematic='reveal'] .title-logo-word:first-child,
 .title-screen[data-cinematic='idle'] .title-logo-word:first-child {
-  animation-delay: 0.44s;
+  animation-delay: var(--title-beat);
 }
 
-.title-screen[data-cinematic='reveal'] .title-logo-word:last-child,
-.title-screen[data-cinematic='idle'] .title-logo-word:last-child {
-  animation-delay: 0.6s;
+.title-screen[data-cinematic='reveal'] .title-logo-word:last-of-type,
+.title-screen[data-cinematic='idle'] .title-logo-word:last-of-type {
+  animation-delay: calc(var(--title-beat) * 1.5);
 }
 
 .title-screen[data-skip-gate] .title-logo-word:first-child {
   animation-delay: 0.12s;
 }
 
-.title-screen[data-skip-gate] .title-logo-word:last-child {
+.title-screen[data-skip-gate] .title-logo-word:last-of-type {
   animation-delay: 0.26s;
 }
 
@@ -232,19 +259,31 @@
   }
 }
 
-/* Understated thin crimson rule drawn cleanly beneath the title. */
+/* Fine engraved divider below the wordmark. */
 .title-rule {
-  width: clamp(5rem, 15vw, 12.5rem);
-  height: 2px;
+  position: relative;
+  width: 97%;
+  height: 1px;
   margin-top: clamp(0.7rem, 1.7vh, 1.2rem);
-  background: linear-gradient(90deg, var(--title-red), var(--title-red-muted) 65%, transparent);
+  background: linear-gradient(90deg, var(--title-brass), #d6b17c66 82%, transparent);
   transform-origin: left center;
   transform: scaleX(0);
 }
 
+.title-rule::before {
+  content: '';
+  position: absolute;
+  width: 0.4rem;
+  height: 0.4rem;
+  top: 50%;
+  transform: translateY(-50%) rotate(45deg);
+  background: var(--title-brass);
+}
+
 .title-screen[data-cinematic='reveal'] .title-rule,
 .title-screen[data-cinematic='idle'] .title-rule {
-  animation: title-rule-draw 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.8s both;
+  animation: title-rule-draw var(--title-beat) cubic-bezier(0.22, 1, 0.36, 1)
+    calc(3 * var(--title-beat)) both;
 }
 
 .title-screen[data-skip-gate] .title-rule {
@@ -304,11 +343,27 @@
 
 .title-gate-text {
   display: inline-block;
-  animation: title-gate-breath 2.6s ease-in-out infinite;
+  animation: title-gate-breath calc(4 * var(--title-beat)) ease-in-out infinite;
+}
+
+.title-gate::before,
+.title-gate::after {
+  content: '';
+  display: inline-block;
+  vertical-align: middle;
+  width: clamp(1rem, 4vw, 4rem);
+  height: 1px;
+  margin: 0 1em;
+  background: linear-gradient(90deg, transparent, var(--title-brass));
+}
+
+.title-gate::after {
+  transform: rotate(180deg);
 }
 
 .title-screen[data-phase='gate']:not([data-skip-gate]) .title-gate {
-  animation: title-gate-emerge 1.2s ease calc(var(--title-intro-fade) * 0.68) both;
+  animation: title-gate-emerge calc(2 * var(--title-beat)) ease
+    calc(var(--title-intro-fade) - 2 * var(--title-beat)) both;
 }
 
 @keyframes title-gate-emerge {
@@ -326,7 +381,7 @@
 @keyframes title-gate-breath {
   0%,
   100% {
-    opacity: 0.42;
+    opacity: 0.64;
   }
 
   50% {
@@ -370,7 +425,7 @@
 }
 
 .title-nav-list li {
-  animation: title-item-in 0.55s cubic-bezier(0.2, 0.85, 0.25, 1) both;
+  animation: title-item-in var(--title-beat) cubic-bezier(0.2, 0.85, 0.25, 1) both;
   animation-play-state: paused;
 }
 
@@ -379,11 +434,15 @@
 }
 
 .title-nav-list li:nth-child(2) {
-  animation-delay: 95ms;
+  animation-delay: calc(var(--title-beat) / 8);
 }
 
 .title-nav-list li:nth-child(3) {
-  animation-delay: 190ms;
+  animation-delay: calc(var(--title-beat) / 4);
+}
+
+.title-nav-list li:nth-child(4) {
+  animation-delay: calc(3 * var(--title-beat) / 8);
 }
 
 @keyframes title-item-in {
@@ -404,7 +463,7 @@
   align-items: center;
   min-width: min(17rem, 74vw);
   min-height: 2.85rem;
-  padding: 0.5rem 1.25rem 0.5rem 1.05rem;
+  padding: 0.5rem 1.25rem 0.5rem 1.65rem;
   border: 0;
   background: linear-gradient(90deg, transparent, transparent);
   color: var(--title-ivory-dim);
@@ -425,37 +484,45 @@
   color: var(--title-ivory);
 }
 
+.title-item:disabled {
+  color: #8696a1;
+  cursor: default;
+}
+
 .title-item::before {
   content: '';
   position: absolute;
-  left: 0;
-  top: 22%;
-  bottom: 22%;
-  width: 2px;
-  background: var(--title-red);
+  left: 0.25rem;
+  top: 50%;
+  width: 0.48rem;
+  height: 0.48rem;
+  background: var(--title-brass);
+  box-shadow: 0 0 10px #e6b36570;
   opacity: 0;
-  transform: scaleY(0.25);
+  transform: translateY(-50%) rotate(45deg) scale(0.2);
   transition:
     opacity 160ms ease,
     transform 180ms var(--ease-mech);
 }
 
-.title-item:hover,
-.title-item:focus-visible {
+.title-item:enabled:hover,
+.title-item:focus {
   color: var(--title-ivory-hi);
   transform: translateX(6px);
-  background: linear-gradient(90deg, rgb(155 53 42 / 0.24), transparent 84%);
+  background: linear-gradient(90deg, #dcaf7026, transparent 90%);
 }
 
-.title-item:hover::before,
-.title-item:focus-visible::before {
+.title-item:enabled:hover::before,
+.title-item:focus::before {
   opacity: 1;
-  transform: scaleY(1);
+  transform: translateY(-50%) rotate(45deg);
 }
 
 .title-item:focus-visible {
-  outline: 1px solid rgb(226 220 208 / 0.45);
-  outline-offset: 4px;
+  outline: 1px solid transparent;
+  box-shadow:
+    inset 0 1px #d6b17c42,
+    inset 0 -1px #d6b17c42;
 }
 
 .title-screen[data-panel] .title-nav {
@@ -566,8 +633,12 @@
     opacity: 1;
   }
 
-  58% {
-    opacity: 0.42;
+  33% {
+    opacity: 0.52;
+  }
+
+  67% {
+    opacity: 0.12;
   }
 
   100% {
@@ -677,9 +748,9 @@
     background:
       linear-gradient(
         180deg,
-        rgb(5 10 15 / 0.72) 0%,
-        rgb(5 10 15 / 0.2) 36%,
-        rgb(5 10 15 / 0.24) 64%,
+        rgb(5 10 15 / 0.5) 0%,
+        transparent 23%,
+        rgb(5 10 15 / 0.08) 60%,
         rgb(5 10 15 / 0.78) 100%
       ),
       linear-gradient(90deg, rgb(5 10 15 / 0.46) 0%, transparent 62%);
@@ -706,6 +777,22 @@
   }
 }
 
+@media (max-width: 580px) {
+  .title-logo {
+    font-size: min(11vw, 7.5vh);
+  }
+
+  .title-gate {
+    padding-inline: 0;
+    letter-spacing: 0.2em;
+  }
+
+  .title-gate::before,
+  .title-gate::after {
+    margin: 0 0.5em;
+  }
+}
+
 @media (max-height: 460px) {
   .title-shell {
     gap: 0.75rem;
@@ -720,6 +807,13 @@
   .title-item {
     min-height: 2.3rem;
     padding-block: 0.28rem;
+    background-color: rgb(2 7 15 / 0.3);
+  }
+}
+
+@media (forced-colors: active) {
+  .title-logo-word {
+    color: CanvasText;
   }
 }
 

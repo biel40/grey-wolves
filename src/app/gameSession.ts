@@ -2,6 +2,8 @@ import type { AbstractEngine } from '@babylonjs/core/Engines/abstractEngine';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { DEFAULT_AUDIO_SETTINGS, type AudioPerspective } from '../audio/audioConfig.ts';
 import type { GameAudio, SpatialEmitterPose } from '../audio/gameAudio.ts';
+import { MissionRun } from '../gameplay/missionRun.ts';
+import { orders, tonnage, MissionWatch, showMissionReport } from '../ui/missionViews.ts';
 import { MusicDirector } from '../audio/musicDirector.ts';
 import type { PatrolMusic } from '../audio/patrolMusic.ts';
 import type { UiSounds } from '../audio/uiSounds.ts';
@@ -132,6 +134,7 @@ export interface GameSessionDeps {
   readonly onRestartRequested: () => void;
   /** A title screen exists: the pause menu offers to return to it. */
   readonly mainMenu?: boolean;
+  readonly onMissionSelection?: () => void;
   readonly onReturnToMenuRequested?: () => void;
   readonly onFatalError: (error: unknown) => void;
 }
@@ -174,6 +177,9 @@ export class GameSession implements Disposable {
   #implosionActive = false;
   #implosionElapsedS = 0;
   #gameOverShown = false;
+  readonly #mission?: MissionRun;
+  readonly #watch?: MissionWatch;
+  #lightSecond = -1;
   #lastTorpedoDepthLocked: boolean | null = null;
   readonly #prefs: UiPreferenceStore;
   readonly #view: HudView = {
@@ -251,6 +257,9 @@ export class GameSession implements Disposable {
         new Hud(deps.uiRoot, {
           scenarioTitle: deps.scenario.title,
           scenarioSummary: deps.scenario.summary,
+          ...(deps.scenario.mission
+            ? { missionOrders: orders(deps.scenario.mission).join(' ') }
+            : {}),
           config,
           totalTorpedoes:
             deps.scenario.initialSubmarine.torpedoSystem?.initialTotal ??
@@ -264,6 +273,26 @@ export class GameSession implements Disposable {
           host: this.#hudHost,
         }),
       );
+      const mission = deps.scenario.mission;
+      if (mission) {
+        this.#mission = new MissionRun(mission, (kind, name, grt) => {
+          const source =
+            kind === 'support' || kind === 'alert'
+              ? 'mission.radio'
+              : kind === 'sighted'
+                ? 'source.bridge'
+                : 'source.controlRoom';
+          this.#hud.report(
+            t(source),
+            t(`mission.${kind}`, { name: name ?? '', grt: tonnage(grt ?? 0) }),
+            this.#current.timeS,
+            'event',
+          );
+        });
+        this.#watch = new MissionWatch();
+        this.#hud.log.element.querySelector('.comms-toggle')!.after(this.#watch.element);
+        this.#watch.update(this.#mission, this.#current.submarine.positionM.x);
+      }
       const settingsAdapter: PlayerSettingsAdapter = deps.settings ?? {
         read: () => ({
           locale: getLocale(),
@@ -290,10 +319,14 @@ export class GameSession implements Disposable {
           scenarioTitle: deps.scenario.title,
           getControls: () => helpReference(bindings),
           settings: settingsAdapter,
-          scenarioConfig: {
-            readLighting: () => this.#renderer.lighting,
-            onLightingChange: (lighting) => this.setLighting(lighting),
-          },
+          ...(!mission
+            ? {
+                scenarioConfig: {
+                  readLighting: () => this.#renderer.lighting,
+                  onLightingChange: (lighting) => this.setLighting(lighting),
+                },
+              }
+            : {}),
           allowMainMenu: Boolean(deps.mainMenu && deps.onReturnToMenuRequested),
           onClose: this.#onMenuClosed,
           ...(deps.uiSounds ? { playSound: (sound) => deps.uiSounds?.play(sound) } : {}),
@@ -672,6 +705,7 @@ export class GameSession implements Disposable {
   }
 
   readonly #tick = (dtS: number): void => {
+    if (this.#mission?.result && this.#mission.result.outcome !== 'lost') return;
     const imploded = Boolean(this.#current.submarine.pressure?.imploded);
     const helmCommands = this.#helm.update(this.#deps.input, this.#current, dtS, {
       suppressHelm: this.#renderer.isFreeRoam || imploded,
@@ -686,6 +720,10 @@ export class GameSession implements Disposable {
     }
     this.#previous = this.#current;
     this.#current = this.simulation.step(dtS, commands);
+    if (this.#mission) {
+      this.#mission.update(this.#current, this.#pending);
+      this.#updateMissionLighting(this.#mission);
+    }
     if (
       !this.#current.paused &&
       (this.#previous.submarine.torpedoDoorState === 'OPEN' ||
@@ -702,7 +740,16 @@ export class GameSession implements Disposable {
   readonly #frame = (alpha: number, frameDtS: number): void => {
     if (this.#disposed) return;
     const input = this.#deps.input;
+    if (this.#mission) {
+      const run = this.#mission;
+      if (run.result && run.result.outcome !== 'lost') {
+        this.#showDebrief(run);
+        return;
+      }
+      this.#watch?.update(run, this.#current.submarine.positionM.x);
+    }
     this.#updateImplosionSequence(frameDtS);
+    if (this.#mission && this.#gameOverShown) return;
     this.#updateMusic(frameDtS);
     if (!this.#implosionActive) {
       this.#handleInput(input);
@@ -967,7 +1014,18 @@ export class GameSession implements Disposable {
     const music = this.#deps.music;
     if (!music) return;
     const paused = this.#current.paused;
-    if (!paused) music.setMood(this.#musicDirector.update(this.#current, frameDtS));
+    if (!paused) {
+      const mood = this.#musicDirector.update(this.#current, frameDtS);
+      music.setMood(
+        this.#mission?.withdrawing &&
+          (mood === 'surfaceCalm' ||
+            mood === 'submergedCalm' ||
+            mood === 'tension' ||
+            mood === 'chase')
+          ? 'withdrawal'
+          : mood,
+      );
+    }
     music.setPlaying(!paused || music.mood === 'lost');
   }
 
@@ -995,11 +1053,58 @@ export class GameSession implements Disposable {
       const fadeProgress = (this.#implosionElapsedS - GAME_OVER_CINEMATIC_S) / GAME_OVER_FADE_S;
       this.#gameOver.setFade(fadeProgress);
       if (fadeProgress >= 1) {
+        if (this.#mission?.result) {
+          this.#showDebrief(this.#mission);
+          return;
+        }
         this.#gameOverShown = true;
         this.#pending.push({ type: 'pause', paused: true });
         this.#gameOver.show(this.#collectGameOverStats());
       }
     }
+  }
+
+  #updateMissionLighting(run: MissionRun): void {
+    const second = Math.floor(this.#current.timeS);
+    if (second === this.#lightSecond) return;
+    this.#lightSecond = second;
+    const keys = run.definition.lighting;
+    let i = 0;
+    while (i + 1 < keys.length && keys[i + 1]!.atS <= second) i++;
+    const a = keys[i]!,
+      b = keys[i + 1];
+    if (!b && this.#renderer.lighting === a.preset) return;
+    const to = b?.preset ?? a.preset;
+    const fraction = b ? (second - a.atS) / (b.atS - a.atS) : 0;
+    this.#renderer.setLightingBlend(a.preset, to, fraction);
+    const fog = getLightingVisibilityProfile(a.preset).fogDensityAir;
+    const visibility = visibilityForLightingPreset(a.preset);
+    this.#pending.push({
+      type: 'setPerceptionConfig',
+      lightingPreset: a.preset,
+      visibilityFactor: visibility + (visibilityForLightingPreset(to) - visibility) * fraction,
+      fogDensityAir: fog + (getLightingVisibilityProfile(to).fogDensityAir - fog) * fraction,
+    });
+  }
+
+  #showDebrief(run: MissionRun): void {
+    if (this.#gameOverShown || !run.result) return;
+    this.#gameOverShown = true;
+    this.loop.stop();
+    this.#deps.audio?.pause();
+    if (run.result.outcome === 'success') this.#deps.music?.setMood('victory');
+    else if (run.result.outcome === 'impossible') this.#deps.music?.setPlaying(false);
+    this.#bag.use(
+      showMissionReport(
+        this.#deps.uiRoot,
+        run.definition,
+        run.result,
+        this.#deps.onRestartRequested,
+        this.#deps.onMissionSelection ??
+          this.#deps.onReturnToMenuRequested ??
+          this.#deps.onRestartRequested,
+      ),
+    );
   }
 
   #collectGameOverStats(): GameOverStats {

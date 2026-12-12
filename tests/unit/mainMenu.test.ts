@@ -5,7 +5,7 @@ import { DEFAULT_GRAPHICS_PREFERENCES } from '../../src/core/visualSettings.ts';
 import { setLocale } from '../../src/i18n/index.ts';
 import { MainMenu, TITLE_TIMING, type MainMenuOptions } from '../../src/ui/mainMenu.ts';
 import type { PlayerSettingsSnapshot } from '../../src/ui/settingsPanel.ts';
-import { hash01, swell } from '../../src/ui/titleBackdrop.ts';
+import { hash01, moonPlacement, swell } from '../../src/ui/titleBackdrop.ts';
 import { DEFAULT_UI_PREFERENCES } from '../../src/ui/uiPreferences.ts';
 
 function options(overrides: Partial<MainMenuOptions> = {}) {
@@ -89,6 +89,7 @@ describe('main menu', () => {
     expect(menu.phase).toBe('menu');
     expect(menu.cinematicState).toBe('CINEMATIC_TRANSITION');
     expect(menu.element.dataset['phase']).toBe('menu');
+    expect(button(menu, '[data-title="gate"]').inert).toBe(true);
     expect(menu.element.dataset['cinematic']).toBe('transition');
     expect(menu.periscopeOptics.irisState).toBe('closing');
     expect(opts.onCameraSwitch).not.toHaveBeenCalled();
@@ -120,6 +121,54 @@ describe('main menu', () => {
     expect(document.activeElement).toBe(button(menu, '[data-action="start"]'));
   });
 
+  it.each([
+    [0, 1400], // autoplay was blocked until the gesture
+    [6.2, 847], // second strong accent at 7.047 s
+    [6.8, 953], // too late to conceal the cut on that accent
+    [12, 694],
+  ])('opens on the next usable Legionnaire beat from %s s', (start, delayMs) => {
+    const now = Date.now();
+    const opts = options({ getThemeTime: () => start + (Date.now() - now) / 1000 });
+    menu = new MainMenu(document.body, opts);
+    window.dispatchEvent(new Event('pointerdown'));
+    vi.advanceTimersByTime(delayMs - 81);
+    expect(opts.onCameraSwitch).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(80);
+    expect(opts.onCameraSwitch).toHaveBeenCalledOnce();
+    expect(menu.periscopeOptics.irisState).toBe('closing');
+    vi.advanceTimersByTime(1);
+    expect(menu.periscopeOptics.irisState).toBe('expanding');
+    vi.advanceTimersByTime(2823);
+    expect(menu.element.hasAttribute('data-ready')).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(opts.onRevealComplete).toHaveBeenCalledOnce();
+  });
+
+  it('corrects for a late playback start during the cut and releases a stalled clock', () => {
+    let position = 0;
+    const opts = options({ getThemeTime: () => position });
+    menu = new MainMenu(document.body, opts);
+    window.dispatchEvent(new Event('pointerdown'));
+    position = 1.22;
+    vi.advanceTimersByTime(1499);
+    expect(menu.periscopeOptics.irisState).toBe('closing');
+    vi.advanceTimersByTime(1);
+    expect(menu.periscopeOptics.irisState).toBe('expanding');
+    vi.advanceTimersByTime(2900);
+    expect(opts.onRevealComplete).toHaveBeenCalledOnce();
+  });
+
+  it('cancels the scored reveal when disposed with the shutter closed', () => {
+    const opts = options({ getThemeTime: () => 0 });
+    menu = new MainMenu(document.body, opts);
+    window.dispatchEvent(new Event('pointerdown'));
+    vi.advanceTimersByTime(1350);
+    expect(opts.onCameraSwitch).toHaveBeenCalledOnce();
+    menu.dispose();
+    vi.advanceTimersByTime(4000);
+    expect(opts.onRevealComplete).not.toHaveBeenCalled();
+  });
+
   it('respects reduced motion by switching immediately without transition animation', () => {
     const opts = options({ reducedMotion: true });
     menu = new MainMenu(document.body, opts);
@@ -136,7 +185,7 @@ describe('main menu', () => {
     expect(menu.element.hasAttribute('data-ready')).toBe(true);
   });
 
-  it('renders only the clean title and three functional entries with zero decorative clutter', () => {
+  it('opens the mission dossier alongside the original patrol', () => {
     menu = new MainMenu(document.body, options({ skipGate: true, use3DBackdrop: true }));
     expect(menu.element.dataset['backdrop']).toBe('3d');
 
@@ -144,11 +193,23 @@ describe('main menu', () => {
       (el) => el.textContent,
     );
     expect(words).toEqual(['Grey', 'Wolves']);
+    expect(menu.element.querySelector('.title-wolf')?.getAttribute('aria-hidden')).toBe('true');
 
     const navLabels = [...menu.element.querySelectorAll('.title-item')].map((el) =>
       el.textContent?.trim(),
     );
-    expect(navLabels).toEqual(['Begin patrol', 'Options', 'Credits']);
+    expect(navLabels).toEqual(['Begin patrol', 'Missions', 'Options', 'Credits']);
+    const missions = button(menu, '[data-action="missions"]');
+    expect(missions.disabled).toBe(false);
+    vi.advanceTimersByTime(1000);
+    missions.click();
+    expect(menu.openPanel).toBe('missions');
+    expect(menu.element.querySelector('[data-panel="missions"]')?.textContent).toContain(
+      'Happy Times',
+    );
+    button(menu, '[data-panel="missions"] [data-action="back"]').click();
+    expect(menu.openPanel).toBeNull();
+    expect(menu.phase).toBe('menu');
 
     // Verify all removed decorative elements are absent.
     const forbiddenSelectors = [
@@ -232,6 +293,7 @@ describe('main menu', () => {
     button(menu, '[data-setting="language"] [data-value="es"]').click();
     button(menu, '[data-settings-action="apply"]').click();
     expect(button(menu, '[data-action="start"]').textContent).toBe('Iniciar patrulla');
+    expect(button(menu, '[data-action="missions"]').textContent).toBe('Misiones');
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     expect(menu.openPanel).toBeNull();
@@ -252,7 +314,7 @@ describe('main menu', () => {
     menu = new MainMenu(document.body, options({ skipGate: true }));
     vi.advanceTimersByTime(TITLE_TIMING.revealS * 1000);
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
-    expect(document.activeElement).toBe(button(menu, '[data-action="options"]'));
+    expect(document.activeElement).toBe(button(menu, '[data-action="missions"]'));
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp' }));
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp' }));
     expect(document.activeElement).toBe(button(menu, '[data-action="credits"]'));
@@ -271,6 +333,21 @@ describe('main menu', () => {
 });
 
 describe('title fallback backdrop', () => {
+  it.each([
+    [390, 844],
+    [1280, 720],
+    [2560, 1080],
+  ])('keeps the moon within the lens and clear of the title at %s by %s', (w, h) => {
+    const lens = moonPlacement(w, h, 'periscope');
+    const hero = moonPlacement(w, h, 'submarine');
+    expect(Math.hypot(lens.x - w / 2, lens.y - h / 2) + lens.radius).toBeLessThan(
+      Math.min(w, h) * 0.43,
+    );
+    expect(hero.x - hero.radius).toBeGreaterThan(w * 0.57);
+    expect(hero.y + hero.radius).toBeLessThan(h * 0.4);
+    expect(lens.radius).toBeGreaterThan(hero.radius);
+  });
+
   it('computes deterministic hashes and organic wave swell', () => {
     expect(hash01(42)).toBe(hash01(42));
     expect(hash01(1)).not.toBe(hash01(2));
