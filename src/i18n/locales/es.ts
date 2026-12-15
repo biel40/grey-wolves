@@ -343,7 +343,7 @@ export const es = {
   'instr.courseTag': 'RBO',
   'instr.courseAria': 'Rumbo ordenado (arrastra o usa las flechas)',
   'instr.courseTip':
-    'Compás giroscópico: aguja negra = rumbo real, marcador de latón = rumbo ordenado. Haz clic o arrastra sobre la esfera para ordenar un rumbo.',
+    'Compás giroscópico (proa arriba): la aguja superior marca el rumbo real, marcador ámbar = rumbo ordenado. Haz clic o arrastra sobre la esfera para ordenar un rumbo.',
   'instr.courseValue': 'Ordenado {order}, rumbo {value}',
   'instr.rudder': 'Timón',
   'instr.rudderPlate': 'RUDER',

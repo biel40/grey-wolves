@@ -2,7 +2,7 @@ import type { InputAction } from '../core/input/actions.ts';
 import { keyLabel, type KeyBindings } from '../core/input/keyBindings.ts';
 import { t as tr, type MessageKey } from '../i18n/index.ts';
 import type { SubmarineConfig } from '../simulation/config.ts';
-import { clamp } from '../simulation/math.ts';
+import { clamp, normalizeHeadingDeg } from '../simulation/math.ts';
 import { ENGINE_ORDER_IDS, type PropulsionMode } from '../simulation/propulsion.ts';
 import type { SimulationSnapshot, SubmarineState } from '../simulation/types.ts';
 import {
@@ -933,12 +933,24 @@ export interface CompassCallbacks {
   readonly onModeChange?: (mode: CompassMode) => void;
 }
 
-const COMPASS_LABEL_KEYS = { 0: 'dir.n', 90: 'dir.e', 180: 'dir.s', 270: 'dir.w' } as const;
+/** Authentic German Kriegsmarine cardinal engravings for the KURS gyro-repeater card. */
+const COMPASS_CARDINALS = { 0: 'N', 90: 'O', 180: 'S', 270: 'W' } as const;
 const RUDDER_SWEEP_DEG = 105;
 
 function compassLabel(deg: number): string | undefined {
-  const key = COMPASS_LABEL_KEYS[deg as keyof typeof COMPASS_LABEL_KEYS];
-  return key ? tr(key) : undefined;
+  return COMPASS_CARDINALS[deg as keyof typeof COMPASS_CARDINALS];
+}
+
+/**
+ * Converts a screen dial angle (0° = 12 o'clock, clockwise) on the Heading-Up compass into an
+ * absolute geographic heading in [0, 360), accounting for the current card rotation.
+ */
+export function compassHeadingFromDialAngle(
+  dialAngleDeg: number,
+  currentHeadingDeg: number,
+): number {
+  const base = Number.isFinite(currentHeadingDeg) ? currentHeadingDeg : 0;
+  return normalizeHeadingDeg(Math.round(base + dialAngleDeg));
 }
 
 /** Maps a rudder deflection in [-maxRudderDeg, +maxRudderDeg] to a dial angle in [-105°, +105°]. */
@@ -973,8 +985,8 @@ export class CompassInstrument {
   readonly #shell: InstrumentShell;
   readonly #readout: Readout;
 
-  // Compass layer
-  readonly #headingRot: Rotator;
+  // Compass layers (Heading-Up: rotating card, independent amber target marker, fixed bow needle)
+  readonly #compassCardRot: Rotator;
   readonly #headingOrderRot: Rotator;
   readonly #headingDrag: SVGLineElement;
   readonly #headingDamper = new NeedleDamper(16, 0.02);
@@ -1020,12 +1032,13 @@ export class CompassInstrument {
     dial.setAttribute('aria-valuemax', '359');
     setTip(this.element, tr('instr.courseTip'));
 
-    // --- Layer 1: 360° Gyro-Repeater Compass (KURS) ---
-    svg('circle', { r: 50.6, class: 'dial-ring' }, primaryLayer);
-    svg('circle', { r: 44.2, class: 'dial-ring-fine' }, primaryLayer);
+    // --- Layer 1: 360° Heading-Up Gyro-Repeater Compass (KURS) ---
+    // Independent layer 1a: rotating inner compass card (cardinals, graduations, numbers, rose)
+    const compassCard = svg('g', { class: 'compass-card' }, primaryLayer);
+    svg('circle', { r: 44.2, class: 'dial-ring-fine' }, compassCard);
 
     // Subtle engraved 8-point inner compass rose
-    const rose = svg('g', { class: 'compass-rose', 'aria-hidden': 'true' }, primaryLayer);
+    const rose = svg('g', { class: 'compass-rose', 'aria-hidden': 'true' }, compassCard);
     svg(
       'path',
       {
@@ -1060,7 +1073,7 @@ export class CompassInstrument {
           y2: b.y.toFixed(2),
           class: major ? 'tick tick-major' : mid ? 'tick tick-mid' : 'tick',
         },
-        primaryLayer,
+        compassCard,
       );
       if (major) {
         const cardinal = compassLabel(deg);
@@ -1070,26 +1083,42 @@ export class CompassInstrument {
             ? 'dial-text dial-text-cardinal dial-text-north'
             : 'dial-text dial-text-cardinal'
           : 'dial-text dial-text-num';
+        const px = p.x.toFixed(2);
+        const py = p.y.toFixed(2);
         const text = svg(
           'text',
-          { x: p.x.toFixed(2), y: p.y.toFixed(2), class: cls },
-          primaryLayer,
+          {
+            x: px,
+            y: py,
+            transform: `rotate(${deg} ${px} ${py})`,
+            class: cls,
+          },
+          compassCard,
         );
         text.textContent = cardinal ?? String(deg);
       }
     }
+    this.#compassCardRot = new Rotator(compassCard);
 
+    // Independent layer 1b: static outer dial rim and interactive drag preview
+    const staticRim = svg('g', { class: 'compass-static-rim' }, primaryLayer);
+    svg('circle', { r: 50.6, class: 'dial-ring' }, staticRim);
     this.#headingDrag = svg(
       'line',
       { x1: 0, y1: 0, x2: 0, y2: -50, class: 'drag-marker' },
-      primaryLayer,
+      staticRim,
     );
     this.#headingDrag.style.display = 'none';
+
+    // Independent layer 1c: amber triangular target heading marker
     const orderBug = createOrderBug(primaryLayer);
+    orderBug.classList.add('compass-target-marker');
     this.#headingOrderRot = new Rotator(orderBug);
-    const compassNeedle = createMechanicalNeedle(primaryLayer, 44.5, 'standard');
-    this.#headingRot = new Rotator(compassNeedle);
-    createPivotHub(primaryLayer, 5.2);
+
+    // Independent layer 1d: fixed bow needle (always aligned vertically at 12 o'clock) + hub
+    const bowNeedleLayer = svg('g', { class: 'compass-bow-needle' }, primaryLayer);
+    createMechanicalNeedle(bowNeedleLayer, 44.5, 'standard');
+    createPivotHub(bowNeedleLayer, 5.2);
 
     // --- Layer 2: Rudder Indicator & Manual Control (RUDER) ---
     secondaryLayer.dataset['hud'] = 'rudder';
@@ -1228,7 +1257,7 @@ export class CompassInstrument {
       (angle) => {
         if (this.#mode === 'compass') {
           this.#headingDrag.style.display = 'none';
-          callbacks.onOrderHeading(Math.round(angle) % 360);
+          callbacks.onOrderHeading(compassHeadingFromDialAngle(angle, this.#headingDamper.value));
         } else {
           this.#rudderDrag.style.display = 'none';
           callbacks.onOrderRudder?.(rudderDegFromDialAngle(angle, this.#maxRudderDeg));
@@ -1333,7 +1362,8 @@ export class CompassInstrument {
 
   /**
    * `valueUnits`/`orderUnits` are display units (whole degrees); optional continuous physical
-   * `rawHeadingDeg`/`rawOrderDeg` feed smooth damped needle rotation across 359° <-> 0°.
+   * `rawHeadingDeg`/`rawOrderDeg` feed smooth damped Heading-Up card rotation and target marker
+   * tracking across 359° <-> 0°.
    */
   update(
     valueUnits: number,
@@ -1344,8 +1374,10 @@ export class CompassInstrument {
     dtS = 0,
   ): void {
     const stepDt = prefersReducedMotion() ? 0 : dtS;
-    this.#headingRot.apply(this.#headingDamper.stepWrapped(rawHeadingDeg, stepDt));
-    this.#headingOrderRot.apply(this.#headingOrderDamper.stepWrapped(rawOrderDeg, stepDt));
+    const displayHeadingDeg = this.#headingDamper.stepWrapped(rawHeadingDeg, stepDt);
+    const displayOrderDeg = this.#headingOrderDamper.stepWrapped(rawOrderDeg, stepDt);
+    this.#compassCardRot.apply(-displayHeadingDeg);
+    this.#headingOrderRot.apply(displayOrderDeg - displayHeadingDeg);
 
     if (valueUnits === this.#lastHeadingUnits && orderUnits === this.#lastHeadingOrderUnits) return;
     if (valueUnits !== this.#lastHeadingUnits) {

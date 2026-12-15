@@ -333,7 +333,7 @@ export const en: Messages = {
   'instr.courseTag': 'HDG',
   'instr.courseAria': 'Ordered heading (drag or use arrow keys)',
   'instr.courseTip':
-    'Gyro compass: steel needle = actual heading, brass marker = ordered course. Click or drag the dial to order a course.',
+    'Heading-up gyro compass: fixed bow needle reads actual heading, amber marker = ordered course. Click or drag the dial to order a course.',
   'instr.courseValue': 'Ordered {order}, heading {value}',
   'instr.rudder': 'Rudder',
   'instr.rudderPlate': 'RUDER',

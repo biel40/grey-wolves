@@ -77,6 +77,8 @@
   --inst-zone-astern: #8c231c;
   --inst-zone-stop: #361c19;
   --inst-zone-warn: #a65732;
+  --inst-compass-target: #b86538;
+  --inst-compass-target-hi: #cf7d4d;
   --inst-zone-danger: #9e2d20;
   --inst-zone-alert: #7a1410;
   --inst-readout-bg: #0f0707;
@@ -991,6 +993,8 @@
   --inst-zone-astern: #943429;
   --inst-zone-stop: #3d433e;
   --inst-zone-warn: #c7983a;
+  --inst-compass-target: #d4922a;
+  --inst-compass-target-hi: #e8b55a;
   --inst-zone-danger: #b54d2b;
   --inst-zone-alert: #8e231b;
   --inst-readout-bg: #0f1311;
@@ -1317,13 +1321,19 @@
   letter-spacing: 0.12em;
 }
 
-/* Mechanical needles & markers (interpolated smoothly by NeedleDamper — no CSS transform lag) */
+/* Mechanical needles, rotating compass card & markers (interpolated smoothly by NeedleDamper — no CSS transform lag) */
+.dial .compass-card,
 .dial .needle,
 .dial .order-marker,
 .dial .reply-needle,
 .dial .drag-marker {
   transform-box: view-box;
   transform-origin: 0 0;
+  pointer-events: none;
+}
+
+.dial .compass-bow-needle,
+.dial .compass-static-rim {
   pointer-events: none;
 }
 
@@ -1399,6 +1409,17 @@
 .dial .order-marker .order-bug-core {
   fill: var(--inst-zone-astern);
   opacity: 0.85;
+}
+
+.dial .compass-target-marker .order-bug-body {
+  fill: var(--inst-compass-target);
+  stroke: #1c1408;
+  stroke-width: 0.75;
+}
+
+.dial .compass-target-marker .order-bug-core {
+  fill: var(--inst-compass-target-hi);
+  opacity: 0.92;
 }
 
 .dial .drag-marker {

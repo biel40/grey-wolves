@@ -341,7 +341,7 @@ export const ca: Messages = {
   'instr.courseTag': 'RMB',
   'instr.courseAria': 'Rumb ordenat (arrossega o fes servir les fletxes)',
   'instr.courseTip':
-    'Brúixola giroscòpica: agulla negra = rumb real, marcador de llautó = rumb ordenat. Fes clic o arrossega sobre l’esfera per ordenar un rumb.',
+    'Brúixola giroscòpica (proa amunt): l’agulla superior marca el rumb real, marcador ambre = rumb ordenat. Fes clic o arrossega sobre l’esfera per ordenar un rumb.',
   'instr.courseValue': 'Ordenat {order}, rumb {value}',
   'instr.rudder': 'Timó',
   'instr.rudderPlate': 'RUDER',

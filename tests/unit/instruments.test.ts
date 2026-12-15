@@ -18,6 +18,7 @@ import {
   DiveControlsBar,
   NeedleDamper,
   TelegraphInstrument,
+  compassHeadingFromDialAngle,
   depthAngleForScaleDeg,
   depthOrderFromScaleAngle,
   resolveDivePresetState,
@@ -115,7 +116,7 @@ describe('TelegraphInstrument (MASCHINEN <-> FAHRTMESSER)', () => {
 });
 
 describe('CompassInstrument (KURS <-> RUDER)', () => {
-  it('wraps heading cleanly over 0°/360° and toggles to interactive rudder mode respecting limits', () => {
+  it('rotates the compass card Heading-Up with fixed bow needle, German cardinals and 359°/000° wrap', () => {
     const controller = new AbortController();
     const onOrderHeading = vi.fn<(headingDeg: number) => void>();
     const onOrderRudder = vi.fn<(rudderDeg: number) => void>();
@@ -126,14 +127,48 @@ describe('CompassInstrument (KURS <-> RUDER)', () => {
     );
     document.body.append(gauge.element);
 
-    // Heading crossing 359° -> 2°
+    // Authentic German Kriegsmarine cardinals: N (red), O (Ost), S, W (West)
+    const cardinals = [...gauge.element.querySelectorAll('.compass-card .dial-text-cardinal')].map(
+      (el) => el.textContent,
+    );
+    expect(cardinals).toEqual(['N', 'O', 'S', 'W']);
+    expect(gauge.element.querySelector('.compass-card .dial-text-north')?.textContent).toBe('N');
+
+    const card = gauge.element.querySelector<SVGGElement>('.face-primary .compass-card')!;
+    const bowNeedle = gauge.element.querySelector<SVGGElement>('.compass-bow-needle .needle')!;
+    const targetMarker = gauge.element.querySelector<SVGGElement>('.compass-target-marker')!;
+
+    // Reference Heading-Up orientations: 000°, 090°, 180°, 270°
+    for (const hdg of [0, 90, 180, 270]) {
+      gauge.update(hdg, hdg, formatHeading, hdg, hdg, 0);
+      expect(parseRotateDeg(card.style.transform)).toBeCloseTo(-hdg, 1);
+      expect(bowNeedle.style.transform).toBe('');
+      expect(parseRotateDeg(targetMarker.style.transform)).toBeCloseTo(0, 1);
+    }
+
+    // Crossing 358° -> 2° (clockwise turn): card rotates counter-clockwise -358° -> -362°
     gauge.update(358, 2, formatHeading, 358, 2, 0);
-    const needle = gauge.element.querySelector<SVGGElement>('.face-primary .needle')!;
-    expect(parseRotateDeg(needle.style.transform)).toBeCloseTo(358, 1);
+    expect(parseRotateDeg(card.style.transform)).toBeCloseTo(-358, 1);
+    expect(parseRotateDeg(targetMarker.style.transform)).toBeCloseTo(4, 1);
     gauge.update(2, 2, formatHeading, 2, 2, 1 / 60);
-    const afterStep = parseRotateDeg(needle.style.transform);
-    expect(afterStep).toBeGreaterThan(358);
-    expect(afterStep).toBeLessThanOrEqual(362);
+    const afterCw = parseRotateDeg(card.style.transform);
+    expect(afterCw).toBeLessThan(-358);
+    expect(afterCw).toBeGreaterThanOrEqual(-362);
+
+    // Crossing 2° -> 358° (counter-clockwise turn): card rotates clockwise -2° -> +2°
+    const gaugeCcw = new CompassInstrument(
+      { onOrderHeading, onOrderRudder },
+      controller.signal,
+      CONFIG.steering.maxRudderDeg,
+    );
+    document.body.append(gaugeCcw.element);
+    const cardCcw = gaugeCcw.element.querySelector<SVGGElement>('.face-primary .compass-card')!;
+    gaugeCcw.update(2, 358, formatHeading, 2, 358, 0);
+    expect(parseRotateDeg(cardCcw.style.transform)).toBeCloseTo(-2, 1);
+    gaugeCcw.update(358, 358, formatHeading, 358, 358, 1 / 60);
+    const afterCcw = parseRotateDeg(cardCcw.style.transform);
+    expect(afterCcw).toBeGreaterThan(-2);
+    expect(afterCcw).toBeLessThanOrEqual(2);
 
     // Switch to rudder mode
     gauge.toggleMode();
@@ -154,6 +189,65 @@ describe('CompassInstrument (KURS <-> RUDER)', () => {
     expect(rudderDegFromDialAngle(0, 35)).toBe(0);
     expect(rudderDegFromDialAngle(120, 35)).toBe(35);
     expect(rudderDegFromDialAngle(240, 35)).toBe(-35);
+
+    controller.abort();
+  });
+
+  it('converts dial clicks to absolute geographic headings and moves the amber target marker as the boat turns', () => {
+    const controller = new AbortController();
+    const onOrderHeading = vi.fn<(headingDeg: number) => void>();
+    const gauge = new CompassInstrument({ onOrderHeading }, controller.signal);
+    document.body.append(gauge.element);
+
+    // Pure conversion across all four cardinal headings
+    expect(compassHeadingFromDialAngle(0, 0)).toBe(0);
+    expect(compassHeadingFromDialAngle(90, 0)).toBe(90);
+    expect(compassHeadingFromDialAngle(270, 90)).toBe(0); // Heading East: North is on the left
+    expect(compassHeadingFromDialAngle(180, 180)).toBe(0); // Heading South: North is at bottom
+    expect(compassHeadingFromDialAngle(90, 270)).toBe(0); // Heading West: North is on the right
+    expect(compassHeadingFromDialAngle(20, 350)).toBe(10); // Wraps cleanly across 360°
+
+    // Boat heading 090° (East at top, North at left, South at right)
+    gauge.update(90, 90, formatHeading, 90, 90, 0);
+    const dial = gauge.element.querySelector<SVGSVGElement>('.dial')!;
+    vi.spyOn(dial, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 100,
+      height: 100,
+      right: 100,
+      bottom: 100,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    // Click at 9 o'clock (left: x=10, y=50) -> selects North (000°)
+    dial.dispatchEvent(
+      new PointerEvent('pointerdown', { button: 0, pointerId: 1, clientX: 10, clientY: 50 }),
+    );
+    dial.dispatchEvent(
+      new PointerEvent('pointerup', { button: 0, pointerId: 1, clientX: 10, clientY: 50 }),
+    );
+    expect(onOrderHeading).toHaveBeenLastCalledWith(0);
+
+    // Click at 3 o'clock (right: x=90, y=50) -> selects South (180°)
+    dial.dispatchEvent(
+      new PointerEvent('pointerdown', { button: 0, pointerId: 2, clientX: 90, clientY: 50 }),
+    );
+    dial.dispatchEvent(
+      new PointerEvent('pointerup', { button: 0, pointerId: 2, clientX: 90, clientY: 50 }),
+    );
+    expect(onOrderHeading).toHaveBeenLastCalledWith(180);
+
+    // Amber marker sits at +90° (3 o'clock) when heading 090° with target 180°, then moves to 0° as boat turns
+    const targetMarker = gauge.element.querySelector<SVGGElement>('.compass-target-marker')!;
+    gauge.update(90, 180, formatHeading, 90, 180, 0);
+    expect(parseRotateDeg(targetMarker.style.transform)).toBeCloseTo(90, 1);
+    gauge.update(135, 180, formatHeading, 135, 180, 0);
+    expect(parseRotateDeg(targetMarker.style.transform)).toBeCloseTo(45, 1);
+    gauge.update(180, 180, formatHeading, 180, 180, 0);
+    expect(parseRotateDeg(targetMarker.style.transform)).toBeCloseTo(0, 1);
 
     controller.abort();
   });
