@@ -46,6 +46,14 @@ export interface VesselNavigationConfig {
   readonly maxHeelDeg: number;
   /** Smoothing time constant for rudder and turn-heel response, s. */
   readonly steeringResponseS: number;
+  /** Angular yaw inertia time constant (rate at which yaw velocity follows rudder torque), s. */
+  readonly yawInertiaS?: number;
+  /** Autopilot yaw-rate lead damping time constant (prevents heading overshoot/oscillation), s. */
+  readonly yawDampingS?: number;
+  /** Fractional speed drag incurred at full rudder deflection (turn speed bleed), [0, 0.5]. */
+  readonly turnDragFactor?: number;
+  /** Persistent rudder/yaw bias in [-1, 1] induced by asymmetric flooding, list or rudder damage. */
+  readonly helmBias?: number;
 }
 
 /** Configurable structural integrity and foundering thresholds per vessel class. */
@@ -413,7 +421,10 @@ export const VESSEL_CLASS_REGISTRY: Readonly<Record<ShipClass, VesselClassConfig
       turnSpeedFactor: 0.78,
       heelPerTurnRateDeg: 0.6,
       maxHeelDeg: 2.5,
-      steeringResponseS: 3.2,
+      steeringResponseS: 3.6,
+      yawInertiaS: 7.5,
+      yawDampingS: 5.0,
+      turnDragFactor: 0.14,
     }),
     damage: Object.freeze({
       maxHits: 2,
@@ -447,18 +458,21 @@ export const VESSEL_CLASS_REGISTRY: Readonly<Record<ShipClass, VesselClassConfig
       maxSpeedMps: 18.26, // 35.5 kn historical full speed
       cruiseSpeedMps: 7.72, // 15 kn patrol cruise
       accelerationMps2: 0.42,
-      decelerationMps2: 0.55,
-      maxTurnRateDegPerS: 4.5,
-      fullRudderSpeedMps: 6.5,
-      minTurnFactor: 0.18,
-      headingGainPerS: 0.55,
-      minTurnRateDegPerS: 0.25,
-      waypointArrivalRadiusM: 42,
-      turnSlowdownThresholdDeg: 38,
-      turnSpeedFactor: 0.72,
+      decelerationMps2: 0.58,
+      maxTurnRateDegPerS: 5.2,
+      fullRudderSpeedMps: 6.0,
+      minTurnFactor: 0.12,
+      headingGainPerS: 0.58,
+      minTurnRateDegPerS: 0.22,
+      waypointArrivalRadiusM: 48,
+      turnSlowdownThresholdDeg: 40,
+      turnSpeedFactor: 0.78,
       heelPerTurnRateDeg: 1.45,
       maxHeelDeg: 7.5,
-      steeringResponseS: 1.6,
+      steeringResponseS: 1.15,
+      yawInertiaS: 1.35,
+      yawDampingS: 0.85,
+      turnDragFactor: 0.12,
     }),
     damage: Object.freeze({
       maxHits: 2,

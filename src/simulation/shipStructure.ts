@@ -14,6 +14,7 @@ import {
   type ShipSurvivalState,
   type StructuralHit,
   type StructuralMetrics,
+  type VesselDamageState,
 } from './structuralDamage.ts';
 import type { NavalShipState, ShipDamageState } from './types.ts';
 import { recordDirectAiTransition, resolveDamageAiState } from './vesselAi.ts';
@@ -57,6 +58,24 @@ export function shipSurvivalStateOf(
   if (ship.damageState === 'intact') return 'OPERATIONAL';
   const integrity = ship.integrity ?? clamp(1 - ship.hitCount / Math.max(1, ship.maxHits), 0, 1);
   if (integrity <= config.criticalIntegrity || ship.ai?.state === 'DISABLED') return 'CRITICAL';
+  return 'DAMAGED';
+}
+
+/** Authoritative 7-state operational damage status for any surface vessel. */
+export function vesselDamageStateOf(
+  ship: NavalShipState,
+  config: StructuralDamageConfig = DEFAULT_STRUCTURAL_DAMAGE_CONFIG,
+): VesselDamageState {
+  if (ship.damageState === 'sunk' || ship.ai?.state === 'DESTROYED') return 'SUNK';
+  if (ship.damageState === 'heavilyDamaged' || ship.ai?.state === 'SINKING') return 'SINKING';
+  if (ship.operationalState) return ship.operationalState;
+  const metrics = structureMetricsOf(ship, config);
+  if (metrics) return metrics.operationalState;
+  if (ship.ai?.state === 'DISABLED') return 'DISABLED';
+  if (ship.damageState === 'intact') return 'OPERATIONAL';
+  const integrity = ship.integrity ?? clamp(1 - ship.hitCount / Math.max(1, ship.maxHits), 0, 1);
+  if (integrity <= config.criticalIntegrity) return 'CRITICAL';
+  if (integrity <= 0.8) return 'HEAVILY_DAMAGED';
   return 'DAMAGED';
 }
 
@@ -137,6 +156,12 @@ export function projectStructure(
 
   const survivalState: ShipSurvivalState =
     damageState === 'sunk' ? 'SUNK' : damageState === 'heavilyDamaged' ? 'DOOMED' : m.survivalState;
+  const operationalState: VesselDamageState =
+    damageState === 'sunk'
+      ? 'SUNK'
+      : damageState === 'heavilyDamaged'
+        ? 'SINKING'
+        : m.operationalState;
 
   return {
     ...ship,
@@ -144,6 +169,7 @@ export function projectStructure(
     integrity,
     damageState,
     survivalState,
+    operationalState,
     founderS,
     founderingS,
     damageListDeg,
@@ -278,20 +304,33 @@ export function structuralWeaponLost(
   return weaponLostAt(layout, ship.structure, localZ, role);
 }
 
-/** Navigation limits of a damaged ship: speed from propulsion, turn rate from steering. */
+/** Navigation limits of a damaged ship: speed, acceleration, turn rate, inertia & helm bias. */
 export function damagedNavigation(
   nav: VesselNavigationConfig,
   metrics: StructuralMetrics,
 ): VesselNavigationConfig {
-  if (metrics.propulsion >= 0.999 && metrics.steering >= 0.999) return nav;
-  const maxSpeedMps = nav.maxSpeedMps * clamp(metrics.propulsion, 0, 1);
-  const steer = clamp(metrics.steering, 0.05, 1);
+  if (
+    metrics.propulsion >= 0.999 &&
+    metrics.steering >= 0.999 &&
+    Math.abs(metrics.helmBias) < 0.005 &&
+    metrics.floodWeight < 0.01
+  ) {
+    return nav;
+  }
+  const prop = clamp(metrics.propulsion, 0, 1);
+  const maxSpeedMps = nav.maxSpeedMps * prop;
+  const steer = clamp(metrics.steering, 0.06, 1);
+  const waterlogged = clamp(1 - metrics.buoyancyMargin, 0, 1);
   return {
     ...nav,
     maxSpeedMps,
     cruiseSpeedMps: Math.min(nav.cruiseSpeedMps, maxSpeedMps),
+    accelerationMps2: nav.accelerationMps2 * clamp(0.35 + 0.65 * prop, 0.2, 1),
     maxTurnRateDegPerS: nav.maxTurnRateDegPerS * steer,
     minTurnRateDegPerS: nav.minTurnRateDegPerS * steer,
+    steeringResponseS: nav.steeringResponseS * (1 + 0.65 * waterlogged),
+    yawInertiaS: (nav.yawInertiaS ?? 4.6) * (1 + 0.55 * waterlogged),
+    helmBias: metrics.helmBias,
   };
 }
 

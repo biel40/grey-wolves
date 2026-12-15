@@ -120,6 +120,21 @@ export const SHIP_SURVIVAL_STATES = [
 ] as const;
 export type ShipSurvivalState = (typeof SHIP_SURVIVAL_STATES)[number];
 
+/**
+ * Seven-state operational damage machine conditioning navigation, AI priorities and visuals.
+ * Derived deterministically from sectional structure, flooding, stability and propulsion.
+ */
+export const VESSEL_DAMAGE_STATES = [
+  'OPERATIONAL',
+  'DAMAGED',
+  'HEAVILY_DAMAGED',
+  'CRITICAL',
+  'DISABLED',
+  'SINKING',
+  'SUNK',
+] as const;
+export type VesselDamageState = (typeof VESSEL_DAMAGE_STATES)[number];
+
 /** Why a ship was lost (`none` while it still floats). */
 export type StructuralLossCause = 'none' | 'flooded' | 'broken' | 'capsized';
 
@@ -194,6 +209,10 @@ export interface StructuralMetrics {
   readonly lossCause: StructuralLossCause;
   /** Authoritative survival classification before submersion (`SUNK` is applied once under). */
   readonly survivalState: Exclude<ShipSurvivalState, 'SUNK'>;
+  /** 7-state operational damage classification before submersion (`SUNK` once under). */
+  readonly operationalState: Exclude<VesselDamageState, 'SUNK'>;
+  /** Persistent rudder/yaw bias in [-0.55, 0.55] caused by asymmetric flooding & list. */
+  readonly helmBias: number;
 }
 
 const sumShares = (layout: HullStructureLayout): number =>
@@ -367,8 +386,15 @@ export function applyStructuralHit(
         : sec.floodSide;
 
     const fuel = lay.components.some((c) => c.fuel === true);
+    // Fire depends on what was struck: fuel/machinery compartments ignite readily, while deep
+    // underwater breaches in cold non-fuel compartments primarily flood without guaranteed fire.
+    const shallowOrHeavy = localY > -2.2 || power >= 1.15 || sec.integrity < 0.35;
     const fireAdd = torpedo
-      ? (fuel ? config.torpedoFireFuel : config.torpedoFireOther) * power * share
+      ? fuel
+        ? config.torpedoFireFuel * power * share
+        : shallowOrHeavy
+          ? config.torpedoFireOther * power * share
+          : 0
       : i === struck
         ? config.shellFire * power
         : 0;
@@ -832,14 +858,19 @@ export function deriveStructuralMetrics(
     roleSum[r] > 0 ? clamp(roleOut[r] / roleSum[r], 0, 1) : 1;
 
   // Propulsion needs both steam (boilers) and drive (turbines, shafts): the product of the two
-  // chains (unchained components average in). A heavily flooded bow adds drag.
+  // chains (unchained components average in). Flooded compartments add waterlogged mass & drag.
   const propulsionRaw =
     steamSum > 0 || driveSum > 0
       ? (steamSum > 0 ? steamOut / steamSum : 1) * (driveSum > 0 ? driveOut / driveSum : 1)
       : role('propulsion');
-  const propulsion = clamp(propulsionRaw * (1 - config.bowFloodDragPenalty * bowFlood), 0, 1);
+  const floodRatio = clamp(floodWeight / reserve, 0, 1);
+  const floodDrag = clamp(floodRatio * config.floodSpeedDragPenalty, 0, 0.72);
+  const propulsion = clamp(
+    propulsionRaw * (1 - config.bowFloodDragPenalty * bowFlood) * (1 - floodDrag),
+    0,
+    1,
+  );
   const steeringRaw = role('steering');
-  const steering = steeringRaw <= 0 ? config.jammedSteeringFactor : steeringRaw;
 
   const trimDeg = clamp((trimMoment / reserve) * config.maxTrimDeg * 1.6, -25, 25);
   // Loss of stability: as reserve buoyancy runs out, free-surface water amplifies the list.
@@ -848,6 +879,17 @@ export function deriveStructuralMetrics(
       ? 1 + 2.5 * clamp((config.stabilityLossMargin - buoyancyMargin) / 0.25, 0, 1)
       : 1;
   const listDeg = clamp((listMoment / reserve) * config.maxListDeg * 2 * stabilityGain, -60, 60);
+  const attitudeSteerFactor = clamp(
+    1 - (Math.abs(listDeg) / 38) * 0.45 - (Math.abs(trimDeg) / 20) * 0.25,
+    0.35,
+    1,
+  );
+  const steering =
+    steeringRaw <= 0
+      ? config.jammedSteeringFactor
+      : clamp(Math.max(config.jammedSteeringFactor, steeringRaw * attitudeSteerFactor), 0, 1);
+  // Asymmetric flooding & list create steady yaw pull toward the listing/breached side.
+  const helmBias = clamp((listDeg / 28) * 0.38, -0.55, 0.55);
   const projStabilityGain =
     projectedBuoyancyMargin < config.stabilityLossMargin
       ? 1 + 2.5 * clamp((config.stabilityLossMargin - projectedBuoyancyMargin) / 0.25, 0, 1)
@@ -893,30 +935,56 @@ export function deriveStructuralMetrics(
     1,
   );
   const immobilized = propulsion < config.immobilizedBelow;
+  const clampedIntegrity = clamp(hullIntegrity, 0, 1);
+  const isCritical =
+    buoyancyMargin <= config.criticalBuoyancyMargin ||
+    projectedBuoyancyMargin <= config.criticalProjectedBuoyancyMargin ||
+    clampedIntegrity <= config.criticalIntegrity ||
+    Math.abs(listDeg) >= config.criticalListDeg ||
+    maxFire >= config.criticalFire ||
+    minJointStrength <= config.criticalJointStrength;
+  const isHeavilyDamaged =
+    torpedoBreaches >= 1 ||
+    openBreaches >= 2 ||
+    floodedCompartments >= 2 ||
+    clampedIntegrity <= 0.8 ||
+    buoyancyMargin <= 0.72 ||
+    Math.abs(listDeg) >= 6 ||
+    maxFire >= 0.3;
+  const isDamaged =
+    state.hits > 0 ||
+    floodWeight > 0.005 ||
+    maxFire > 0.05 ||
+    clampedIntegrity < 0.995 ||
+    openBreaches > 0;
+
+  const survivalState: Exclude<ShipSurvivalState, 'SUNK'> = mortal
+    ? 'DOOMED'
+    : isCritical || immobilized
+      ? 'CRITICAL'
+      : isDamaged
+        ? 'DAMAGED'
+        : 'OPERATIONAL';
+
+  const operationalState: Exclude<VesselDamageState, 'SUNK'> = mortal
+    ? 'SINKING'
+    : immobilized
+      ? 'DISABLED'
+      : isCritical
+        ? 'CRITICAL'
+        : isHeavilyDamaged
+          ? 'HEAVILY_DAMAGED'
+          : isDamaged
+            ? 'DAMAGED'
+            : 'OPERATIONAL';
+
   const withdrawing =
     !mortal &&
     !immobilized &&
     state.hits > 0 &&
-    (buoyancyMargin < config.withdrawMargin || combatEffectiveness < config.withdrawEffectiveness);
-
-  const clampedIntegrity = clamp(hullIntegrity, 0, 1);
-  const survivalState: Exclude<ShipSurvivalState, 'SUNK'> = mortal
-    ? 'DOOMED'
-    : buoyancyMargin <= config.criticalBuoyancyMargin ||
-        projectedBuoyancyMargin <= config.criticalProjectedBuoyancyMargin ||
-        clampedIntegrity <= config.criticalIntegrity ||
-        Math.abs(listDeg) >= config.criticalListDeg ||
-        maxFire >= config.criticalFire ||
-        minJointStrength <= config.criticalJointStrength ||
-        immobilized
-      ? 'CRITICAL'
-      : state.hits > 0 ||
-          floodWeight > 0.005 ||
-          maxFire > 0.05 ||
-          clampedIntegrity < 0.995 ||
-          openBreaches > 0
-        ? 'DAMAGED'
-        : 'OPERATIONAL';
+    (buoyancyMargin < config.withdrawMargin ||
+      combatEffectiveness < config.withdrawEffectiveness ||
+      isCritical);
 
   return {
     floodWeight,
@@ -944,6 +1012,8 @@ export function deriveStructuralMetrics(
     mortal,
     lossCause,
     survivalState,
+    operationalState,
+    helmBias: mortal ? 0 : helmBias,
   };
 }
 

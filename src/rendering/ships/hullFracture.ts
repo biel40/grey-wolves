@@ -199,19 +199,19 @@ export const HULL_BREACH_STYLE = Object.freeze({
   distanceMin: 0.68,
   distanceSpread: 0.46,
   /** Visible plate thickness at the torn edge, m (exaggerated so it reads at distance). */
-  plateThicknessM: 0.11,
+  plateThicknessM: 0.13,
   /** Share of contour edges carrying an inward-folded plate petal, jagged tooth or hanging strip. */
-  petalShare: 0.46,
+  petalShare: 0.48,
   toothShare: 0.28,
   hangingStripShare: 0.2,
   /** Tooth reach into the opening, m. */
-  toothReachM: [0.18, 0.72] as const,
+  toothReachM: [0.22, 0.85] as const,
   /** Maximum inward blast buckling of surrounding hull plating around torpedo breaches, m. */
-  rimDentM: 0.28,
+  rimDentM: 0.36,
   /** Vertex-colour blast charring darkening factor around torn rims [0, 1]. */
-  rimCharStrength: 0.62,
+  rimCharStrength: 0.72,
   /** Approximate longitudinal spacing between exposed interior hull ribs/frames, m. */
-  ribSpacingM: 1.45,
+  ribSpacingM: 1.35,
 });
 
 type OpeningPlane = readonly [u: number, v: number, distance: number];
@@ -312,21 +312,22 @@ export function cutMeshOpening(
       0.88,
     );
     const folded = (p: Vec3, surf: number): Vec3 => {
-      const inset = opening.side * opening.depthM * (0.24 + 0.72 * rng());
+      const inset = opening.side * opening.depthM * (0.2 + 0.76 * rng());
       const reach = 0.14 + 0.36 * rng();
+      const twist = (rng() - 0.5) * 0.22 * opening.depthM;
       return vec3(
         opening.axis === 'x'
           ? clampInboard(p.x - inset, surf)
           : p.x + (opening.transverseM - p.x) * reach,
         opening.axis === 'y'
           ? clampInboard(p.y - inset, surf)
-          : p.y + (opening.transverseM - p.y) * reach,
+          : p.y + (opening.transverseM - p.y) * reach + twist,
         p.z + (opening.zM - p.z) * reach,
       );
     };
     const pick = rng();
     if (pick < style.petalShare) {
-      twoSidedQuad(torn, [u, v, folded(v, vSurf), folded(u, uSurf)], 0.62);
+      twoSidedQuad(torn, [u, v, folded(v, vSurf), folded(u, uSurf)], 0.58);
     } else if (pick < style.petalShare + style.toothShare && edgeLength > 0.22) {
       // Jagged tooth of plating reaching into the opening, bent inboard.
       const t = 0.28 + 0.44 * rng();

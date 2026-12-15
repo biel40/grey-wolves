@@ -1,4 +1,5 @@
 import { RAD_TO_DEG, clamp, normalizeHeadingDeg, shortestHeadingDeltaDeg } from './math.ts';
+import type { VesselDamageState } from './structuralDamage.ts';
 import type { VesselTargetingState } from './targetingSystem.ts';
 import type { ShipDamageState, Vec2 } from './types.ts';
 import type { VesselClassConfig } from './vesselClasses.ts';
@@ -100,6 +101,8 @@ export interface VesselAiContext {
   readonly immobilized?: boolean;
   /** Structural damage made the crew break off and steam away from the last known threat. */
   readonly withdrawing?: boolean;
+  /** 7-state operational damage classification conditioning tactics and speed orders. */
+  readonly operationalState?: VesselDamageState;
   readonly ai: VesselAiStateData;
   readonly classConfig: VesselClassConfig;
   readonly timeS: number;
@@ -395,15 +398,30 @@ export const DEFAULT_VESSEL_AI_CONTROLLER: VesselAiController = Object.freeze({
     }
 
     // 2. Translate active FSM state into pure high-level navigation orders.
-    const damageSpeedScale = ctx.damageState === 'damaged' ? 0.72 : 1;
+    const opState = ctx.operationalState;
+    const damageSpeedScale =
+      opState === 'CRITICAL'
+        ? 0.55
+        : opState === 'HEAVILY_DAMAGED'
+          ? 0.7
+          : opState === 'DAMAGED' || ctx.damageState === 'damaged'
+            ? 0.84
+            : 1;
     let targetHeadingDeg = ctx.headingDeg;
     let targetSpeedMps = 0;
     let steeringEnabled = true;
 
+    const smooth01 = (v: number): number => {
+      const t = clamp(v, 0, 1);
+      return t * t * (3 - 2 * t);
+    };
+
     const steerTowardPoint = (point: Vec2, baseSpeedMps: number): void => {
       targetHeadingDeg = bearingToWaypointDeg(ctx.positionM, point);
       const err = Math.abs(shortestHeadingDeltaDeg(ctx.headingDeg, targetHeadingDeg));
-      const turnScale = err >= nav.turnSlowdownThresholdDeg ? nav.turnSpeedFactor : 1;
+      // Smooth continuous turn-slowdown ramp instead of a jarring step threshold.
+      const slowBlend = smooth01((err - 18) / Math.max(12, nav.turnSlowdownThresholdDeg - 10));
+      const turnScale = 1 - (1 - nav.turnSpeedFactor) * slowBlend;
       targetSpeedMps = clamp(baseSpeedMps, 0, nav.maxSpeedMps) * turnScale * damageSpeedScale;
     };
 
@@ -485,17 +503,19 @@ export const DEFAULT_VESSEL_AI_CONTROLLER: VesselAiController = Object.freeze({
           if (submergedRun) {
             // ASW depth-charge attack run: steam straight over the submerged datum at controlled speed.
             steerTowardPoint(datum, Math.min(engageSpeed, nav.cruiseSpeedMps * 1.4));
-          } else if (dist > fsmCfg.encounterStandoffM * 1.15) {
-            steerTowardPoint(datum, engageSpeed);
           } else {
-            // Smooth broadside orbit around standoff perimeter so all 4.7-inch mounts bear.
-            const radialBias = clamp(
-              (fsmCfg.encounterStandoffM - dist) / Math.max(40, fsmCfg.encounterStandoffM),
-              -0.45,
-              0.45,
-            );
-            targetHeadingDeg = normalizeHeadingDeg(bearingToDatum + 85 + radialBias * 40);
-            targetSpeedMps = engageSpeed * 0.85 * damageSpeedScale;
+            // Heavily damaged destroyers keep a wider cautious standoff instead of charging in.
+            const standoffM =
+              opState === 'HEAVILY_DAMAGED'
+                ? fsmCfg.encounterStandoffM * 1.35
+                : fsmCfg.encounterStandoffM;
+            // Smooth continuous blend from direct closure to broadside orbit (no 85 deg snap).
+            const orbitBlend = smooth01((standoffM * 1.65 - dist) / Math.max(80, standoffM * 0.65));
+            const radialBias = clamp((standoffM - dist) / Math.max(60, standoffM), -0.45, 0.45);
+            const orbitOffsetDeg = (85 + radialBias * 38) * orbitBlend;
+            targetHeadingDeg = normalizeHeadingDeg(bearingToDatum + orbitOffsetDeg);
+            const speedBlend = 1 - 0.15 * orbitBlend;
+            targetSpeedMps = engageSpeed * speedBlend * damageSpeedScale;
           }
         } else {
           targetHeadingDeg = nextFsm.knowledge.lastKnownBearingDeg ?? ctx.headingDeg;
@@ -518,13 +538,10 @@ export const DEFAULT_VESSEL_AI_CONTROLLER: VesselAiController = Object.freeze({
         if (datum) {
           const dist = Math.hypot(datum.x - ctx.positionM.x, datum.z - ctx.positionM.z);
           const bearingToDatum = bearingToWaypointDeg(ctx.positionM, datum);
-          if (dist < clearRangeM) {
-            // Open distance smoothly off the churned blast zone so ASDIC clears.
-            targetHeadingDeg = normalizeHeadingDeg(bearingToDatum + 155);
-          } else {
-            // Swing back onto a broad ASW listening arc toward the last known datum.
-            targetHeadingDeg = normalizeHeadingDeg(bearingToDatum + 42);
-          }
+          // Smoothly transition from opening clear of blast zone (+155 deg) to listening arc (+42 deg).
+          const arcBlend = smooth01((dist - clearRangeM * 0.65) / Math.max(60, clearRangeM * 0.6));
+          const offsetDeg = 155 + (42 - 155) * arcBlend;
+          targetHeadingDeg = normalizeHeadingDeg(bearingToDatum + offsetDeg);
           targetSpeedMps = reevalSpeed * damageSpeedScale;
         } else {
           targetHeadingDeg = ctx.headingDeg;

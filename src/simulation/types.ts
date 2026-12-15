@@ -29,7 +29,11 @@ import type { EngineOrderId, PropulsionState } from './propulsion.ts';
 import type { SeabedContactState } from './seabedCollision.ts';
 import type { RouteState } from './route.ts';
 import type { SteeringState } from './steering.ts';
-import type { ShipStructureState, ShipSurvivalState } from './structuralDamage.ts';
+import type {
+  ShipStructureState,
+  ShipSurvivalState,
+  VesselDamageState,
+} from './structuralDamage.ts';
 export { SHIP_SURVIVAL_STATES, type ShipSurvivalState } from './structuralDamage.ts';
 import type {
   SubmarineCombatDamageState,
@@ -190,6 +194,11 @@ export interface NavalShipState {
   readonly damageState: ShipDamageState;
   /** Authoritative 5-state survival status derived from real structural damage & flooding. */
   readonly survivalState?: ShipSurvivalState;
+  /**
+   * 7-state operational damage classification (`OPERATIONAL`, `DAMAGED`, `HEAVILY_DAMAGED`,
+   * `CRITICAL`, `DISABLED`, `SINKING`, `SUNK`) driving visuals, navigation and AI behaviour.
+   */
+  readonly operationalState?: VesselDamageState;
   /** Visual list angle induced by hull damage (degrees, positive = starboard down). */
   readonly damageListDeg: number;
   /** Extra hull sinkage induced by flooding (positive downward), metres. */
@@ -215,6 +224,8 @@ export interface NavalShipState {
   readonly targetSpeedMps?: number;
   /** Smoothed rudder deflection in [-1, 1] (positive = turning starboard) for visual animation. */
   readonly rudderAngle?: number;
+  /** Current angular yaw rate (deg/s, positive = turning starboard) for rotational inertia. */
+  readonly yawRateDegPerS?: number;
   /** Smoothed outward roll angle from turning, degrees (positive = starboard down). */
   readonly turnHeelDeg?: number;
   /** Autonomous AI state machine & patrol route (present on AI-controlled vessels). */

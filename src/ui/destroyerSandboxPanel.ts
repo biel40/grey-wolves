@@ -20,6 +20,7 @@ import {
   jointZ,
   sectionBuoyancyMargin,
 } from '../simulation/structuralDamage.ts';
+import { vesselDamageStateOf } from '../simulation/shipStructure.ts';
 import type { Command, NavalShipState, SimulationSnapshot } from '../simulation/types.ts';
 import { getVesselClassConfig } from '../simulation/vesselClasses.ts';
 import {
@@ -415,6 +416,140 @@ export class DestroyerSandboxPanel implements Disposable {
     );
     panel.append(dmgRow);
 
+    // --- 7-State Damage Presets & Maneuver Lab (reproduce any state in 1 click) ---
+    const presetHeader = document.createElement('div');
+    presetHeader.style.cssText =
+      'font-size:0.66rem;letter-spacing:0.1em;color:var(--amber, #f0a34b);margin-top:0.25rem;';
+    presetHeader.textContent = 'Damage State Presets & Maneuver Lab';
+    panel.append(presetHeader);
+
+    const stateGrid = document.createElement('div');
+    stateGrid.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:0.24rem;';
+    addBtn(
+      stateGrid,
+      '1 · OPERATIONAL',
+      () => this.#host.issue({ type: 'debugSetVessel', shipId: this.#shipId, integrity: 1 }),
+      'preset-operational',
+    );
+    addBtn(
+      stateGrid,
+      '2 · DAMAGED',
+      () => {
+        this.#host.issue({ type: 'debugSetVessel', shipId: this.#shipId, integrity: 1 });
+        this.#host.issue({
+          type: 'debugStructureVessel',
+          shipId: this.#shipId,
+          action: 'flood',
+          index: 5,
+          amount: 0.3,
+        });
+      },
+      'preset-damaged',
+    );
+    addBtn(
+      stateGrid,
+      '3 · HEAVILY DMG',
+      () => {
+        this.#host.issue({ type: 'debugSetVessel', shipId: this.#shipId, integrity: 1 });
+        this.#host.issue({
+          type: 'debugDamageVessel',
+          shipId: this.#shipId,
+          localX: 4.8,
+          localZ: 36,
+          depthM: 2.0,
+          powerFraction: 1.0,
+        });
+      },
+      'preset-heavily-damaged',
+    );
+    addBtn(
+      stateGrid,
+      '4 · CRITICAL',
+      () => {
+        this.#host.issue({ type: 'debugSetVessel', shipId: this.#shipId, integrity: 1 });
+        this.#host.issue({
+          type: 'debugDamageVessel',
+          shipId: this.#shipId,
+          localX: 4.9,
+          localZ: 24,
+          depthM: 1.8,
+          powerFraction: 1.15,
+        });
+        this.#host.issue({
+          type: 'debugStructureVessel',
+          shipId: this.#shipId,
+          action: 'fire',
+          index: 4,
+          amount: 0.85,
+        });
+      },
+      'preset-critical',
+    );
+    addBtn(
+      stateGrid,
+      '5 · DISABLED',
+      () => {
+        this.#host.issue({ type: 'debugSetVessel', shipId: this.#shipId, integrity: 1 });
+        this.#host.issue({
+          type: 'debugDamageVessel',
+          shipId: this.#shipId,
+          localX: 5.05,
+          localZ: -6,
+          depthM: 2.6,
+          powerFraction: 1.0,
+        });
+      },
+      'preset-disabled',
+    );
+    addBtn(
+      stateGrid,
+      '6 · SINKING (Break)',
+      () => {
+        this.#host.issue({ type: 'debugSetVessel', shipId: this.#shipId, integrity: 1 });
+        this.#host.issue({
+          type: 'debugDamageVessel',
+          shipId: this.#shipId,
+          localX: 0.4,
+          localZ: 0,
+          depthM: 4.5,
+          powerFraction: 1.35,
+        });
+      },
+      'preset-sinking',
+    );
+    addBtn(
+      stateGrid,
+      'Turn +90°',
+      () => {
+        const cur = this.#lastShips.find((s) => s.id === this.#shipId);
+        const nextHdg = normalizeHeadingDeg((cur?.headingDeg ?? 0) + 90);
+        this.#host.issue({
+          type: 'debugSetVessel',
+          shipId: this.#shipId,
+          aiState: 'IDLE',
+          targetHeadingDeg: nextHdg,
+          targetSpeedMps: Math.max(cur?.speedMps ?? 0, knotsToMps(18)),
+        });
+      },
+      'maneuver-turn-90',
+    );
+    addBtn(
+      stateGrid,
+      'Full Ahead / Stop',
+      () => {
+        const cur = this.#lastShips.find((s) => s.id === this.#shipId);
+        const fast = (cur?.targetSpeedMps ?? cur?.speedMps ?? 0) > 2;
+        this.#host.issue({
+          type: 'debugSetVessel',
+          shipId: this.#shipId,
+          aiState: 'IDLE',
+          targetSpeedMps: fast ? 0 : knotsToMps(34),
+        });
+      },
+      'maneuver-speed-toggle',
+    );
+    panel.append(stateGrid);
+
     // --- Sectional structure (dev): targeted hits, flooding, fire, girder collapse ---
     const structHeader = document.createElement('div');
     structHeader.style.cssText =
@@ -744,8 +879,8 @@ export class DestroyerSandboxPanel implements Disposable {
       `Intel     conf ${confPct}% · ${kn?.lastIntelKind ?? 'none'} (${intelAge})`,
       `Datum     ${datumText}${kn?.lastKnownBearingDeg !== null && kn?.lastKnownBearingDeg !== undefined ? ` · brg ${Math.round(kn.lastKnownBearingDeg)}°` : ''}`,
       `Speed     ${speedKn.toFixed(1)} kn (ord ${ordSpeedKn.toFixed(1)} kn)`,
-      `Heading   ${ship.headingDeg.toFixed(1)}° (ord ${ordHdg.toFixed(1)}°) · rud ${((ship.rudderAngle ?? 0) * 32).toFixed(0)}°`,
-      `Integrity ${integrityPct}% · hits ${ship.hitCount}/${ship.maxHits} · ${ship.damageState} (${phase})`,
+      `Heading   ${ship.headingDeg.toFixed(1)}° (ord ${ordHdg.toFixed(1)}°) · yaw ${(ship.yawRateDegPerS ?? 0).toFixed(2)}°/s · rud ${((ship.rudderAngle ?? 0) * 32).toFixed(0)}°`,
+      `Integrity ${integrityPct}% · hits ${ship.hitCount}/${ship.maxHits} · ${vesselDamageStateOf(ship)} (${phase})`,
       `Pos / Sub (${Math.round(ship.positionM.x)}, ${Math.round(ship.positionM.z)}) m · ${Math.round(rangeM)} m @ ${bearingDeg.toFixed(0)}°`,
       routeLine,
       ...formatStructureLines(ship),
@@ -903,7 +1038,7 @@ export function formatStructureLines(ship: NavalShipState): string[] {
   if (!layout || !st) return [];
   const m = deriveStructuralMetrics(layout, st);
   const lines = [
-    `Structure buoy ${pct(m.buoyancyMargin)}% · hull ${pct(m.hullIntegrity)}% · trim ${m.trimDeg.toFixed(1)}° · list ${m.listDeg.toFixed(1)}° · loss ${m.lossCause}`,
+    `Structure buoy ${pct(m.buoyancyMargin)}% · hull ${pct(m.hullIntegrity)}% · trim ${m.trimDeg.toFixed(1)}° · list ${m.listDeg.toFixed(1)}° · bias ${(m.helmBias * 100).toFixed(0)}% · ${m.operationalState} · loss ${m.lossCause}`,
     `Systems   prop ${pct(m.propulsion)}% · steer ${pct(m.steering)}% · guns ${pct(m.gunnery)}% · asw ${pct(m.asw)}% · cmd ${pct(m.command)}%${m.immobilized ? ' · IMMOBILIZED' : ''}${m.withdrawing ? ' · WITHDRAWING' : ''}`,
   ];
   const motion = ship.hullMotion;

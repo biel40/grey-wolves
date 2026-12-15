@@ -357,6 +357,7 @@ interface ImpactBreachSlot {
   readonly ember: Mesh;
   active: boolean;
   ageS: number;
+  sectionIndex: number;
 }
 
 /** Trainable gun mount nodes: training (yaw) -> elevation (pitch) -> recoil slide -> muzzle. */
@@ -457,6 +458,7 @@ export class DestroyerShip implements NavalEntityView {
   readonly #interiorOpenings: InteriorOpening[] = [];
   readonly #exposure: boolean[] = [];
   #foamFade = 0;
+  #breachSplashCooldownS = 0;
   #damageState: ShipDamageState = 'intact';
   /** Delayed after-blast of a torpedo hit: tearing steel (and boiler steam), model space. */
   readonly #afterBlast = { inS: -1, x: 0, y: 0, z: 0, steam: false };
@@ -610,6 +612,7 @@ export class DestroyerShip implements NavalEntityView {
       slot.ember.setEnabled(!this.#structured);
       slot.active = true;
       slot.ageS = 0;
+      slot.sectionIndex = this.#dynamics ? sectionIndexAt(this.#dynamics.layout, clampedZ) : -1;
     }
 
     // Structured ships take their fires & smoke from the damaged sections instead.
@@ -955,7 +958,7 @@ export class DestroyerShip implements NavalEntityView {
       else e.worldB.copyFrom(e.world);
       e.headingRad = headingRad;
       if (dyn && structure) {
-        this.#emitStructureEffects(e, dyn, structure, state, metrics, sinkMax, scaledDt);
+        this.#emitStructureEffects(e, dyn, structure, state, metrics, sinkMax, scaledDt, timeS);
         const centre = dyn.broken ? dyn.breakZ : 0;
         e.foamX = x + sinH * centre;
         e.foamZ = z + cosH * centre;
@@ -1185,20 +1188,38 @@ export class DestroyerShip implements NavalEntityView {
       ember.isPickable = false;
 
       slotRoot.setEnabled(false);
-      this.#breaches.push({ root: slotRoot, cavity, scorch, ember, active: false, ageS: 0 });
+      this.#breaches.push({
+        root: slotRoot,
+        cavity,
+        scorch,
+        ember,
+        active: false,
+        ageS: 0,
+        sectionIndex: -1,
+      });
     }
   }
 
   #updateBreachEmbers(timeS: number, dtS: number, submerged: boolean): void {
+    const structure = this.#structure;
     for (let i = 0; i < this.#breaches.length; i++) {
       const slot = this.#breaches[i]!;
       if (!slot.active) continue;
       slot.ageS += dtS;
-      const alive = !this.#structured && !submerged && slot.ageS < EMBER_DURATION_S;
+      let alive = false;
+      let intensity = 1;
+      if (this.#structured && structure) {
+        const sec = slot.sectionIndex >= 0 ? structure.sections[slot.sectionIndex] : undefined;
+        const fire = sec ? sec.fire : 0;
+        alive = !submerged && fire > 0.08;
+        intensity = clamp(0.45 + fire * 0.85, 0.4, 1.3);
+      } else {
+        alive = !submerged && slot.ageS < EMBER_DURATION_S;
+      }
       slot.ember.setEnabled(alive);
       if (alive) {
-        const flicker = 0.72 + 0.28 * Math.sin(timeS * 14 + i * 3.1);
-        slot.ember.scaling.set(1, flicker, 0.9 + 0.1 * flicker);
+        const flicker = (0.76 + 0.24 * Math.sin(timeS * 14 + i * 3.1)) * intensity;
+        slot.ember.scaling.set(0.95 + 0.12 * intensity, flicker, 0.88 + 0.14 * flicker);
       }
     }
   }
@@ -1567,32 +1588,80 @@ export class DestroyerShip implements NavalEntityView {
     metrics: StructuralMetrics | null,
     sinkMax: number,
     dtS: number,
+    timeS: number,
   ): void {
     const sections = dyn.layout.sections;
     e.beginPoints();
     let maxFire = 0;
     let maxLevel = 0;
     let totalBreaches = 0;
+    this.#breachSplashCooldownS = Math.max(0, this.#breachSplashCooldownS - dtS);
     for (let i = 0; i < sections.length; i++) {
       const lay = sections[i]!;
       const sec = structure.sections[i];
       if (!sec) continue;
       totalBreaches += sec.breaches;
+
+      // Localized wave-on-breach spray when ocean crests wash into open hull wounds.
+      const primarySite = sec.breachSites?.[0];
+      if (
+        primarySite &&
+        sec.breaches > 0 &&
+        !dyn.allSubmerged &&
+        this.#naval &&
+        this.#breachSplashCooldownS <= 0
+      ) {
+        const bodyNode = this.#bodyAt(primarySite.localZ);
+        const sideSign = primarySite.localX >= 0 ? 1 : -1;
+        const rimX =
+          sideSign * destroyerHalfWidth(primarySite.localZ, Math.max(-1.2, primarySite.localY));
+        Vector3.TransformCoordinatesFromFloatsToRef(
+          rimX,
+          primarySite.localY,
+          primarySite.localZ,
+          bodyNode.getWorldMatrix(),
+          this.#tmpVec,
+        );
+        const wx = this.#tmpVec.x;
+        const wy = this.#tmpVec.y;
+        const wz = this.#tmpVec.z;
+        const waveY = sampleWaveHeight(wx, wz, timeS, this.#waves);
+        if (waveY > wy - 1.35 && wy > -3.2) {
+          const splashScale = clamp(
+            0.62 + sec.flooding * 0.55 + Math.max(0, waveY - wy) * 0.2,
+            0.55,
+            1.35,
+          );
+          this.#naval.spawnSplash(wx, wz, splashScale);
+          this.#breachSplashCooldownS = 1.45 + ((i * 7 + totalBreaches * 3) % 5) * 0.28;
+        }
+      }
+
       const level = Math.max(sec.fire, 0.18 * sec.visualDamage);
       if (level < 0.03) continue;
       const zMid = (lay.zMinM + lay.zMaxM) * 0.5;
       const body: 0 | 1 = dyn.isForeAt(zMid) ? 1 : 0;
-      const primarySite = sec.breachSites?.[0];
       if (primarySite && sec.fire > 0.12) {
-        // Vent flames & dense smoke straight out of the struck torpedo/shell breach mouth.
+        // Vent flames & dense smoke out of the recessed interior breach cavity.
         const siteSide = primarySite.localX >= 0 ? 1 : -1;
+        const siteBody: 0 | 1 = dyn.isForeAt(primarySite.localZ) ? 1 : 0;
         e.addDamagePoint(
-          siteSide * Math.max(1.2, destroyerHalfWidth(primarySite.localZ, 1.2) - 0.6),
-          clamp(primarySite.localY + 0.55, 0.35, destroyerDeckY(primarySite.localZ) + 0.4),
+          siteSide * Math.max(1.0, destroyerHalfWidth(primarySite.localZ, 1.2) - 0.95),
+          clamp(primarySite.localY + 0.65, 0.35, destroyerDeckY(primarySite.localZ) + 0.3),
           primarySite.localZ,
           level,
-          dyn.isForeAt(primarySite.localZ) ? 1 : 0,
+          siteBody,
         );
+        // Strong fires also vent a secondary column through the collapsed deck edge above.
+        if (sec.fire > 0.35) {
+          e.addDamagePoint(
+            siteSide * Math.max(0.6, destroyerHalfWidth(primarySite.localZ, 2.2) * 0.45),
+            destroyerDeckY(primarySite.localZ) + 0.55,
+            primarySite.localZ + (i % 2 === 0 ? 1.4 : -1.4),
+            clamp(sec.fire * 0.9, 0.25, 1),
+            siteBody,
+          );
+        }
       } else {
         e.addDamagePoint(
           clamp(sec.floodSide, -1, 1) * 1.6,
@@ -1622,8 +1691,9 @@ export class DestroyerShip implements NavalEntityView {
       fore.active && fore.sinkM > 1 && fore.sinkM < 60 && !fore.resting ? fore.sinkRateMps : 0;
     e.bubbles = clamp(Math.max(aftBubbleRate, foreBubbleRate) / 1.2, 0, 1);
     const rate = dyn.sinkRateMps;
-    if (!dyn.allSubmerged && (rate > 0.02 || sinkMax > 0.5)) {
-      this.#foamFade = clamp(0.35 + rate, 0, 1);
+    if (!dyn.allSubmerged && (rate > 0.02 || sinkMax > 0.5 || totalBreaches > 0)) {
+      const breachFoam = totalBreaches > 0 ? 0.32 + Math.min(0.45, totalBreaches * 0.16) : 0;
+      this.#foamFade = clamp(Math.max(0.35 + rate, breachFoam), 0, 1);
     } else {
       this.#foamFade = Math.max(0, this.#foamFade - dtS / 25);
     }

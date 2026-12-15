@@ -534,6 +534,8 @@ export interface StructuralDamageConfig {
   readonly jammedSteeringFactor: number;
   /** Bow flooding speed penalty at a fully flooded bow (drag of a trimmed, holed bow). */
   readonly bowFloodDragPenalty: number;
+  /** Hull-wide flooding speed & acceleration penalty as reserve buoyancy is consumed. */
+  readonly floodSpeedDragPenalty: number;
   /** Peak trim and list from flooding (before capsizing), degrees. */
   readonly maxTrimDeg: number;
   readonly maxListDeg: number;
@@ -602,6 +604,7 @@ export const DEFAULT_STRUCTURAL_DAMAGE_CONFIG: StructuralDamageConfig = Object.f
   immobilizedBelow: 0.15,
   jammedSteeringFactor: 0.12,
   bowFloodDragPenalty: 0.55,
+  floodSpeedDragPenalty: 0.52,
   maxTrimDeg: 9,
   maxListDeg: 14,
   capsizeListDeg: 38,

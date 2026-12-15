@@ -846,7 +846,14 @@ export function applyShipDebugPatch(
     targetSpeedMps: updatedAi.targetSpeedMps,
     ai: updatedAi,
     ...(repaired && cls.structure
-      ? { structure: createShipStructure(cls.structure), damageTrimDeg: 0, hullMotion: undefined }
+      ? {
+          structure: createShipStructure(cls.structure),
+          damageTrimDeg: 0,
+          hullMotion: undefined,
+          operationalState: 'OPERATIONAL' as const,
+          survivalState: 'OPERATIONAL' as const,
+          yawRateDegPerS: 0,
+        }
       : {}),
   };
 }
@@ -913,6 +920,11 @@ export function stepShips(
           integrity,
           ...(metrics?.immobilized ? { immobilized: true } : {}),
           ...(metrics?.withdrawing ? { withdrawing: true } : {}),
+          ...(metrics?.operationalState
+            ? { operationalState: metrics.operationalState }
+            : ship.operationalState
+              ? { operationalState: ship.operationalState }
+              : {}),
           ai: ship.ai,
           classConfig: cls,
           timeS,
@@ -947,6 +959,7 @@ export function stepShips(
           speedMps: ship.speedMps,
           rudderAngle: ship.rudderAngle ?? 0,
           turnHeelDeg: ship.turnHeelDeg ?? 0,
+          yawRateDegPerS: ship.yawRateDegPerS ?? 0,
         },
         orders,
         cls.navigation,
@@ -959,6 +972,7 @@ export function stepShips(
         speedMps: kin.speedMps,
         rudderAngle: kin.rudderAngle,
         turnHeelDeg: kin.turnHeelDeg,
+        yawRateDegPerS: kin.yawRateDegPerS,
         targetHeadingDeg: orders.targetHeadingDeg,
         targetSpeedMps: orders.targetSpeedMps,
         ai:
@@ -1034,10 +1048,12 @@ export function stepShips(
           founderingS: next.founderS,
           damageState: 'sunk',
           survivalState: 'SUNK',
+          operationalState: 'SUNK',
           integrity: 0,
           speedMps: 0,
           rudderAngle: 0,
           turnHeelDeg: 0,
+          yawRateDegPerS: 0,
           ...(destroyedAi ? { ai: destroyedAi, targetSpeedMps: 0 } : {}),
         };
       } else {
