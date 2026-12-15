@@ -86,3 +86,4 @@ Template:
 - [2026-12-12 Type VII C blueprint in the weapons station](2026-12-12-weapons-blueprint.md)
 - [2026-12-12 Happy Times mission completed](2026-12-12-happy-times-mission.md)
 - [2026-12-12 Happy Times far start and dusk](2026-12-12-happy-times-dusk.md)
+- [2026-12-15 Naval destruction & torpedo impact overhaul](2026-12-15-naval-destruction-overhaul.md)

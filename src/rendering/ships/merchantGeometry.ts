@@ -1806,22 +1806,42 @@ function buildFractureCapPart(breakZ: number, outDir: 1 | -1, seed: number): Par
   }
 
   // Torn protruding longitudinal girders / snapped piping sticking out of the fracture.
-  for (let g = 0; g < 4; g++) {
-    const gx = (-0.65 + (g / 3) * 1.3) * wMax;
-    const gy = -1.5 + (g % 2) * 3.8;
-    const gLen = 1.6 + ((g * 7 + seed) % 3) * 0.55;
-    const girder = box(part.damage, 0.22, 0.26, gLen);
+  for (let g = 0; g < 6; g++) {
+    const gx = (-0.75 + (g / 5) * 1.5) * wMax;
+    const gy = yK + 1.2 + ((g * 3 + seed) % 4) * ((yD - yK - 2.0) / 3);
+    const gLen = 1.4 + ((g * 7 + seed) % 4) * 0.55;
+    const girder = box(part.damage, 0.24, 0.28, gLen);
     part.damage.place(
       {
         x: gx,
         y: gy,
-        z: breakZ + outDir * (gLen * 0.35),
-        rx: outDir * (0.18 + g * 0.06),
-        ry: (g - 1.5) * 0.14,
+        z: breakZ + outDir * (gLen * 0.36),
+        rx: outDir * (0.14 + (g % 3) * 0.1),
+        ry: (g - 2.5) * 0.12,
       },
       girder,
     );
     boxWorldUv(part.damage, girder, 2.5);
+  }
+
+  // Stepped jagged buckled deck overhang slabs curling unevenly across the break edge.
+  for (let d = 0; d < 5; d++) {
+    const u = (d + 0.5) / 5;
+    const dx = (-0.82 + u * 1.64) * wMax;
+    const h = Math.sin(seed * 11.7 + d * 4.9) * 0.5 + 0.5;
+    const slabLen = 0.9 + h * 1.45;
+    const slab = box(part.damage, (wMax * 2) / 5.2, 0.18, slabLen);
+    part.damage.place(
+      {
+        x: dx,
+        y: yD - 0.14 - h * 0.22,
+        z: breakZ + outDir * (slabLen * 0.35 - 0.1),
+        rx: outDir * (-0.18 - h * 0.32),
+        rz: (h - 0.5) * 0.26,
+      },
+      slab,
+    );
+    boxWorldUv(part.damage, slab, 3);
   }
 
   return part;

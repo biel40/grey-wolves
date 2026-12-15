@@ -128,6 +128,10 @@ interface SurfaceImpactSlot {
   fireDone: number;
   smokeDone: number;
   sprayDone: number;
+  suppressProfileEmission: boolean;
+  customFlashScale: number;
+  customFlashDurationS: number;
+  customSparkCount: number;
 }
 
 interface WaterColumnSlot {
@@ -164,6 +168,7 @@ interface UnderwaterExplosionSlot {
   bubblesDone: number;
   turbulenceDone: number;
   sedimentDone: number;
+  suppressSurfaceDome: boolean;
 }
 
 interface MetalFragment {
@@ -419,6 +424,7 @@ export class ImpactEffects implements Disposable {
   #lightUnderwater = false;
   #quality = 1;
   #lodDistanceScale = 1;
+  #opticMagnification = 1;
   #cameraX = 0;
   #cameraY = 0;
   #cameraZ = 0;
@@ -478,12 +484,15 @@ export class ImpactEffects implements Disposable {
     // 3. Dark charcoal / black irregular blast smoke (distinct from gun cordite smoke).
     this.#blastSmoke = this.#createSystem('impactBlastSmoke', caps.blastSmoke, smokeTex, 64, false);
     this.#blastSmoke.gravity.set(
-      NAVAL_FX_CONFIG.windXMps * 0.16,
-      0.75,
-      NAVAL_FX_CONFIG.windZMps * 0.16,
+      NAVAL_FX_CONFIG.windXMps * 0.22,
+      0.85,
+      NAVAL_FX_CONFIG.windZMps * 0.22,
     );
     this.#blastSmoke.minAngularSpeed = -0.55;
     this.#blastSmoke.maxAngularSpeed = 0.55;
+    this.#blastSmoke.addDragGradient(0, 0.08);
+    this.#blastSmoke.addDragGradient(0.38, 0.34);
+    this.#blastSmoke.addDragGradient(1, 0.56);
     this.#blastSmoke.addSizeGradient(0, 0.75, 1.25);
     this.#blastSmoke.addSizeGradient(0.3, 2.1, 3.1);
     this.#blastSmoke.addSizeGradient(1, 4.6, 6.4);
@@ -531,6 +540,9 @@ export class ImpactEffects implements Disposable {
     this.#uwCloud.gravity.set(0, 0.18, 0);
     this.#uwCloud.minAngularSpeed = -0.8;
     this.#uwCloud.maxAngularSpeed = 0.8;
+    this.#uwCloud.addDragGradient(0, 0.16);
+    this.#uwCloud.addDragGradient(0.42, 0.44);
+    this.#uwCloud.addDragGradient(1, 0.68);
     this.#uwCloud.addSizeGradient(0, 0.8, 1.5);
     this.#uwCloud.addSizeGradient(0.35, 2.6, 4.2);
     this.#uwCloud.addSizeGradient(1, 4.8, 7.2);
@@ -556,7 +568,7 @@ export class ImpactEffects implements Disposable {
     fragMat.albedoColor = new Color3(0.14, 0.135, 0.13);
     fragMat.metallic = 0.82;
     fragMat.roughness = 0.58;
-    fragMat.maxSimultaneousLights = 2;
+    fragMat.maxSimultaneousLights = 4;
     this.#fragmentMat = fragMat;
 
     cachedShardGeo ??= buildSteelShardGeometry();
@@ -648,6 +660,10 @@ export class ImpactEffects implements Disposable {
         fireDone: 0,
         smokeDone: 0,
         sprayDone: 0,
+        suppressProfileEmission: false,
+        customFlashScale: 0,
+        customFlashDurationS: 0,
+        customSparkCount: 0,
       });
     }
 
@@ -721,11 +737,13 @@ export class ImpactEffects implements Disposable {
         bubblesDone: 0,
         turbulenceDone: 0,
         sedimentDone: 0,
+        suppressSurfaceDome: false,
       });
     }
 
     this.setQuality(profile);
     this.applyLighting(lighting);
+    this.#prewarmShaders();
   }
 
   get activeSurfaceImpacts(): number {
@@ -832,11 +850,20 @@ export class ImpactEffects implements Disposable {
     slot.seed = ((options.seed ?? this.#serial * 97) % 997) + 1;
     slot.ageS = 0;
     slot.lifeS = Math.max(1.4, profile.smokeLifeS[1] * 0.65);
-    slot.lod = navalLodScale(this.#dist(options.x, options.y, options.z), this.#lodDistanceScale);
+    slot.lod = navalLodScale(
+      this.#dist(options.x, options.y, options.z),
+      this.#lodDistanceScale,
+      NAVAL_FX_CONFIG,
+      this.#opticMagnification,
+    );
     slot.sparksDone = 0;
     slot.fireDone = 0;
     slot.smokeDone = 0;
     slot.sprayDone = 0;
+    slot.suppressProfileEmission = false;
+    slot.customFlashScale = 0;
+    slot.customFlashDurationS = 0;
+    slot.customSparkCount = 0;
 
     if (profile.flashScale > 0) {
       this.#flashDirty = true;
@@ -868,7 +895,125 @@ export class ImpactEffects implements Disposable {
       profile.fragmentSpeedMps[0] * Math.sqrt(sev),
       profile.fragmentSpeedMps[1] * Math.sqrt(sev),
       slot.seed,
+      1,
     );
+  }
+
+  /**
+   * Reuses the pooled 3D crossed flash core, stretched molten steel sparks and tumbling 3D steel
+   * shards for torpedo detonations and catastrophic hull breaks without duplicating systems or
+   * stealing the caller's primary dynamic point light.
+   */
+  spawnDetonationBurst(
+    x: number,
+    y: number,
+    z: number,
+    nx: number,
+    ny: number,
+    nz: number,
+    flashScale: number,
+    sparkCount: number,
+    shardCount: number,
+    severity: number,
+    seed: number,
+  ): void {
+    if (this.#disposed) return;
+    let slot = this.#surfaceSlots.find((s) => !s.active);
+    if (!slot) {
+      for (const s of this.#surfaceSlots) if (!slot || s.serial < slot.serial) slot = s;
+    }
+    if (!slot) return;
+
+    const sev = clamp(severity, 0.4, 2.0);
+    const nLen = Math.hypot(nx, ny, nz) || 1;
+    const wasActive = slot.active;
+    slot.active = true;
+    if (!wasActive) this.#activeSurfaceCount++;
+    slot.serial = ++this.#serial;
+    slot.profileId = 'shell-hull-heavy';
+    slot.x = x;
+    slot.y = y;
+    slot.z = z;
+    slot.nx = nx / nLen;
+    slot.ny = ny / nLen;
+    slot.nz = nz / nLen;
+    slot.severity = sev;
+    slot.waterline = false;
+    slot.seed = (seed % 997) + 1;
+    slot.ageS = 0;
+    slot.lifeS = 0.42;
+    slot.lod = navalLodScale(
+      this.#dist(x, y, z),
+      this.#lodDistanceScale,
+      NAVAL_FX_CONFIG,
+      this.#opticMagnification,
+    );
+    slot.sparksDone = 0;
+    slot.fireDone = 0;
+    slot.smokeDone = 0;
+    slot.sprayDone = 0;
+    slot.suppressProfileEmission = true;
+    slot.customFlashScale = Math.max(0, flashScale);
+    slot.customFlashDurationS = 0.19;
+    slot.customSparkCount = Math.max(0, sparkCount);
+    if (slot.customFlashScale > 0) this.#flashDirty = true;
+
+    const fragCount = Math.round(shardCount * this.#quality * slot.lod);
+    if (fragCount > 0) {
+      this.#spawnMetalFragments(
+        x,
+        y,
+        z,
+        slot.nx,
+        slot.ny,
+        slot.nz,
+        fragCount,
+        9.5 * Math.sqrt(sev),
+        31 * Math.sqrt(sev),
+        slot.seed,
+        1.65,
+      );
+    }
+  }
+
+  /**
+   * Spawns the underwater Fresnel shockwave shell, cavitation cloud and dense deep bubbles for a
+   * submerged torpedo detonation without duplicating the caller's surface column or flash light.
+   */
+  spawnUnderwaterShock(x: number, depthM: number, z: number, scale: number, seed: number): void {
+    if (this.#disposed) return;
+    let slot = this.#underwaterSlots.find((u) => !u.active);
+    if (!slot) {
+      for (const u of this.#underwaterSlots) if (!slot || u.serial < slot.serial) slot = u;
+    }
+    if (!slot) return;
+    const sc = clamp(scale, 0.35, 2.2);
+    const dM = Math.max(1.5, depthM);
+    const seaY = sampleWaveHeight(x, z, this.#timeS, this.#waves);
+    const worldY = seaY - dM;
+    const wasActive = slot.active;
+    slot.active = true;
+    if (!wasActive) this.#activeUnderwaterCount++;
+    slot.serial = ++this.#serial;
+    slot.x = x;
+    slot.y = worldY;
+    slot.z = z;
+    slot.depthM = dM;
+    slot.scale = sc;
+    slot.seed = (seed % 997) + 0.5;
+    slot.ageS = 0;
+    slot.lifeS = 4.6 * Math.sqrt(sc);
+    slot.lod = navalLodScale(
+      this.#dist(x, worldY, z),
+      this.#lodDistanceScale,
+      NAVAL_FX_CONFIG,
+      this.#opticMagnification,
+    );
+    slot.bubblesDone = 0;
+    slot.turbulenceDone = 0;
+    slot.sedimentDone = 0;
+    slot.suppressSurfaceDome = true;
+    this.#shockDirty = true;
   }
 
   /** Spawns a 3D volumetric shell water column with droplets, collapse curtain, and ocean ripples. */
@@ -965,6 +1110,7 @@ export class ImpactEffects implements Disposable {
     slot.bubblesDone = 0;
     slot.turbulenceDone = 0;
     slot.sedimentDone = 0;
+    slot.suppressSurfaceDome = false;
     this.#shockDirty = true;
 
     // Subtle cool cyan-white underwater pressure flash through the shared dynamic light.
@@ -1013,10 +1159,17 @@ export class ImpactEffects implements Disposable {
   }
 
   /** Per-frame update (allocation-free). Call between `plumes.begin()` and `plumes.end()`. */
-  update(timeS: number, simDtS: number, cameraPos: Vector3, plumes?: WaterPlumes): void {
+  update(
+    timeS: number,
+    simDtS: number,
+    cameraPos: Vector3,
+    plumes?: WaterPlumes,
+    opticMagnification = 1,
+  ): void {
     if (this.#disposed) return;
     void plumes;
     this.#timeS = timeS;
+    this.#opticMagnification = Math.max(1, opticMagnification);
     this.#cameraX = cameraPos.x;
     this.#cameraY = cameraPos.y;
     this.#cameraZ = cameraPos.z;
@@ -1102,12 +1255,14 @@ export class ImpactEffects implements Disposable {
       const profile = IMPACT_PROFILES[s.profileId];
       const q = this.#quality * s.lod;
       const sev = s.severity;
+      const flashScale = s.suppressProfileEmission ? s.customFlashScale : profile.flashScale * sev;
+      const flashDur = s.suppressProfileEmission ? s.customFlashDurationS : profile.flashDurationS;
 
       // Phase 1: short intense localized flash expanding sharply then vanishing.
-      if (profile.flashScale > 0 && s.ageS < profile.flashDurationS) {
-        const u = s.ageS / profile.flashDurationS;
+      if (flashScale > 0 && flashDur > 0 && s.ageS < flashDur) {
+        const u = s.ageS / flashDur;
         const env = (1 - u) * (1 - u);
-        const r = profile.flashScale * sev * (0.45 + 1.15 * Math.sqrt(u)) * (0.35 + 0.65 * env);
+        const r = flashScale * (0.45 + 1.15 * Math.sqrt(u)) * (0.35 + 0.65 * env);
         this.#tmpScale.set(r, r, r);
         this.#tmpPos.set(s.x, s.y, s.z);
         Quaternion.FromEulerAnglesToRef(
@@ -1125,12 +1280,14 @@ export class ImpactEffects implements Disposable {
       if (dtS <= 0) continue;
 
       // Phase 1: fast directional molten steel spark burst (0..0.10 s).
-      if (profile.sparkCount > 0) {
+      const sparkBudget = s.suppressProfileEmission ? s.customSparkCount : profile.sparkCount * sev;
+      if (sparkBudget > 0) {
         const sparkT = clamp(s.ageS / 0.08, 0, 1);
-        const targetSparks = Math.floor(profile.sparkCount * sev * q * sparkT);
+        const targetSparks = Math.floor(sparkBudget * q * sparkT);
         const addSparks = targetSparks - s.sparksDone;
         if (addSparks > 0) {
           s.sparksDone += addSparks;
+          const speedBoost = s.suppressProfileEmission ? 1.35 : 1;
           this.#sparkQueue.push(
             s.x,
             s.y,
@@ -1139,14 +1296,16 @@ export class ImpactEffects implements Disposable {
             s.ny,
             s.nz,
             sev,
-            profile.sparkSpeedMps[0] * Math.sqrt(sev),
-            profile.sparkSpeedMps[1] * Math.sqrt(sev),
-            0.28,
-            0.88,
+            profile.sparkSpeedMps[0] * Math.sqrt(sev) * speedBoost,
+            profile.sparkSpeedMps[1] * Math.sqrt(sev) * speedBoost,
+            0.32,
+            1.1,
             addSparks,
           );
         }
       }
+
+      if (s.suppressProfileEmission) continue;
 
       // Phase 1-2: irregular fireball core expansion (0..0.28 s), scaled by damage severity.
       if (profile.fireballCount > 0) {
@@ -1248,7 +1407,12 @@ export class ImpactEffects implements Disposable {
 
       // Keep anchored to live dynamic ocean surface height every frame.
       w.y = sampleWaveHeight(w.x, w.z, this.#timeS, this.#waves);
-      w.lod = navalLodScale(this.#dist(w.x, w.y, w.z), this.#lodDistanceScale);
+      w.lod = navalLodScale(
+        this.#dist(w.x, w.y, w.z),
+        this.#lodDistanceScale,
+        NAVAL_FX_CONFIG,
+        this.#opticMagnification,
+      );
       const profile = IMPACT_PROFILES[w.profileId];
       const q = this.#quality * w.lod;
       const v0 = Math.sqrt(2 * g * w.apexM);
@@ -1417,7 +1581,12 @@ export class ImpactEffects implements Disposable {
         continue;
       }
 
-      u.lod = navalLodScale(this.#dist(u.x, u.y, u.z), this.#lodDistanceScale);
+      u.lod = navalLodScale(
+        this.#dist(u.x, u.y, u.z),
+        this.#lodDistanceScale,
+        NAVAL_FX_CONFIG,
+        this.#opticMagnification,
+      );
       const q = this.#quality * u.lod;
       const s = u.scale;
 
@@ -1429,7 +1598,7 @@ export class ImpactEffects implements Disposable {
       }
 
       // 2. Shallow detonations push a broad churning dome on the sea surface (no fire/plume).
-      if (u.depthM < 28 && u.ageS < 3.4) {
+      if (!u.suppressSurfaceDome && u.depthM < 28 && u.ageS < 3.4) {
         const surfaceFactor = clamp(1 - u.depthM / 28, 0.25, 1);
         const seaY = sampleWaveHeight(u.x, u.z, this.#timeS, this.#waves);
         this.#host.pushPlume(
@@ -1570,6 +1739,7 @@ export class ImpactEffects implements Disposable {
     speedMin: number,
     speedMax: number,
     seed: number,
+    sizeScale = 1,
   ): void {
     const n = Math.min(count, this.#fragments.length);
     let s = (seed * 2654435761) >>> 0;
@@ -1602,9 +1772,9 @@ export class ImpactEffects implements Disposable {
       f.vrx = (rand() - 0.5) * 16;
       f.vry = (rand() - 0.5) * 16;
       f.vrz = (rand() - 0.5) * 16;
-      f.sx = 0.14 + rand() * 0.32;
-      f.sy = 0.04 + rand() * 0.09;
-      f.sz = 0.18 + rand() * 0.42;
+      f.sx = (0.14 + rand() * 0.32) * sizeScale;
+      f.sy = (0.04 + rand() * 0.09) * sizeScale;
+      f.sz = (0.18 + rand() * 0.42) * sizeScale;
     }
     if (n > 0) this.#fragmentsDirty = true;
   }
@@ -1894,9 +2064,11 @@ export class ImpactEffects implements Disposable {
     sys.renderingGroupId = 1;
     sys.applyFog = true;
     if (cellSize > 0) {
+      const texW = texture.getSize().width;
+      const resolvedCell = texW >= 64 ? Math.round(texW / 2) : cellSize;
       sys.isAnimationSheetEnabled = true;
-      sys.spriteCellWidth = cellSize;
-      sys.spriteCellHeight = cellSize;
+      sys.spriteCellWidth = resolvedCell;
+      sys.spriteCellHeight = resolvedCell;
       sys.startSpriteCellID = 0;
       sys.endSpriteCellID = 3;
       sys.spriteCellChangeSpeed = 0;
@@ -1932,6 +2104,23 @@ export class ImpactEffects implements Disposable {
       if (!tint) continue;
       tint.a = alphas[i] ?? 0;
       system.addColorGradient(stops[i] ?? 0, tint);
+    }
+  }
+
+  /** Eagerly compiles pooled impact shaders on WebGL so the first combat hit never hitches. */
+  #prewarmShaders(): void {
+    const engine = this.#scene.getEngine();
+    if (engine.name === 'NullEngine') return;
+    for (const [mat, mesh] of [
+      [this.#fragmentMat, this.#fragmentMesh],
+      [this.#flashMat, this.#flashMesh],
+      [this.#shockMat, this.#shockMesh],
+    ] as const) {
+      try {
+        mat.forceCompilation(mesh, undefined, { useInstances: true });
+      } catch {
+        // Fallback to lazy compilation if the WebGL context defers it.
+      }
     }
   }
 }

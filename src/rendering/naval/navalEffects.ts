@@ -34,14 +34,18 @@ import {
   flashEnvelope,
   navalLodScale,
   plumeFallS,
+  resolveExplosionProfile,
   shockRingStrength,
   type FoamPatchShape,
   type NavalFxLayer,
+  type VisualDestructionTier,
 } from './navalFxConfig.ts';
 import {
+  blastSmokeAtlas,
   bubbleAtlas,
   cloudAtlas,
   debrisAtlas,
+  emberAtlas,
   flameAtlas,
   sprayAtlas,
   type TextureData,
@@ -52,6 +56,7 @@ import {
   PLUME_SHELL_CURTAIN,
   PLUME_SHELL_DOME,
   PLUME_SHELL_JET,
+  PLUME_SHELL_VAPOR,
   WaterPlumes,
 } from './waterPlume.ts';
 
@@ -64,6 +69,8 @@ export type NavalSoundKind =
   | 'waterFall'
   | 'splash'
   | 'creak'
+  | 'hullBreak'
+  | 'debrisHit'
   | 'plunge'
   | 'steam'
   | 'torpedoDoorOpen'
@@ -114,6 +121,12 @@ export interface ExplosionOptions {
   readonly outZ: number;
   /** Height of the hull breach above the water, metres (fire, smoke and debris origin). */
   readonly hullY: number;
+  /** Exact 3D collision world Y (used for flash/spark/shard origin when provided). */
+  readonly worldY?: number;
+  /** Target vessel design draught, metres (modulates under-keel vs waterline plume physics). */
+  readonly draughtM?: number;
+  /** Recorded damage gravity multiplier in [0.4, 1.8] (scales flash, shards, smoke & plume). */
+  readonly severity?: number;
   readonly scale: number;
   readonly seed: number;
   readonly debris: number;
@@ -198,7 +211,10 @@ interface Explosion {
   z: number;
   y: number;
   hullY: number;
+  impactY: number;
   depthM: number;
+  draughtM: number;
+  severity: number;
   outX: number;
   outZ: number;
   scale: number;
@@ -208,15 +224,27 @@ interface Explosion {
   debris: number;
   ageS: number;
   lod: number;
+  /** Resolved depth/ship/severity layer multipliers. */
+  plumeHeightScale: number;
+  plumeRadiusScale: number;
+  vaporRingScale: number;
+  flashScale: number;
+  fireballScale: number;
+  smokeScale: number;
+  fragmentScale: number;
+  underwaterShockScale: number;
+  bubbleScale: number;
   /** Emitted so far per layer. */
   spray: number;
   curtain: number;
   mist: number;
   smoke: number;
   fire: number;
+  embers: number;
   debrisDone: number;
   bubbles: number;
   metalCue: boolean;
+  debrisCue: boolean;
   displacementCue: boolean;
   fallCue: boolean;
 }
@@ -251,7 +279,7 @@ interface FoamSlot {
  * turns them into smoke, fire, steam, bubbles, hull foam and sound cues.
  */
 export class ShipEffectsEmitter {
-  readonly world = new Matrix();
+  readonly world = Matrix.Identity();
   profile: ShipClassProfile;
   /** Normalized intensities in [0, 1] (from the sinking controller). */
   smoke = 0;
@@ -272,7 +300,7 @@ export class ShipEffectsEmitter {
   /** Which body a point rides on: 0 = `world`, 1 = `worldB` (detached half after a break). */
   readonly pointBody = new Uint8Array(MAX_DAMAGE_POINTS);
   /** World matrix of the second hull body once the ship has broken in two. */
-  readonly worldB = new Matrix();
+  readonly worldB = Matrix.Identity();
   /** Funnel mouths (model space), their body, exhaust level and soot (0 haze -> 1 black). */
   readonly funnels = new Float32Array(MAX_FUNNELS * 3);
   readonly funnelBody = new Uint8Array(MAX_FUNNELS);
@@ -287,12 +315,17 @@ export class ShipEffectsEmitter {
 
   // Owned by NavalEffects.
   active = true;
+  visualTier: VisualDestructionTier = 'intact';
   readonly worldPoints = new Float32Array(MAX_DAMAGE_POINTS * 3);
   readonly above = new Uint8Array(MAX_DAMAGE_POINTS);
   readonly burning = new Uint8Array(MAX_DAMAGE_POINTS);
+  /** Continuous above-waterline fire survival factor in [0, 1] for smooth submersion quenching. */
+  readonly pointClearance = new Float32Array(MAX_DAMAGE_POINTS);
   aboveCount = 0;
   smokeCarry = 0;
   fireCarry = 0;
+  emberCarry = 0;
+  quenchSteamCarry = 0;
   bubbleCarry = 0;
   seenCreaks = 0;
   seenPlunges = 0;
@@ -350,9 +383,16 @@ export class ShipEffectsEmitter {
     this.#nextPoint = 0;
     this.smoke = this.fire = this.bubbles = this.foam = 0;
     this.creaks = this.plunges = this.seenCreaks = this.seenPlunges = 0;
-    this.smokeCarry = this.fireCarry = this.bubbleCarry = 0;
+    this.smokeCarry =
+      this.fireCarry =
+      this.emberCarry =
+      this.quenchSteamCarry =
+      this.bubbleCarry =
+        0;
+    this.visualTier = 'intact';
     this.above.fill(0);
     this.burning.fill(0);
+    this.pointClearance.fill(0);
     this.pointLevel.fill(1);
     this.pointBody.fill(0);
     this.funnelCarry.fill(0);
@@ -384,6 +424,7 @@ export class NavalEffects implements Disposable {
   readonly #smoke: ParticleSystem;
   readonly #oilSmoke: ParticleSystem;
   readonly #fire: ParticleSystem;
+  readonly #embers: ParticleSystem;
   readonly #bubbles: ParticleSystem;
   readonly #debris: ParticleSystem;
   readonly #funnelSmoke: ParticleSystem;
@@ -401,6 +442,8 @@ export class NavalEffects implements Disposable {
   readonly #plumes: WaterPlumes;
   readonly #impacts: ImpactEffects;
   readonly #flash: PointLight;
+  readonly #fireLight: PointLight;
+  readonly #oceanFires: number[];
   readonly #explosions: Explosion[] = [];
   readonly #splashes: Splash[] = [];
   readonly #bursts: StructuralBurst[] = [];
@@ -439,10 +482,16 @@ export class NavalEffects implements Disposable {
   #lastSplashCueS = -1;
   #quality = 1;
   #lodDistanceScale = 1;
+  #opticMagnification = 1;
+  #hasCameraForward = false;
+  #camFwdX = 0;
+  #camFwdY = 0;
+  #camFwdZ = 1;
   #cameraX = 0;
   #cameraY = 0;
   #cameraZ = 0;
   #timeS = 0;
+  #fireLightingBoost = 1;
   #flashExplosion = -1;
   #impactLightActive = false;
   #pendingShock = 0;
@@ -464,45 +513,55 @@ export class NavalEffects implements Disposable {
     scene.setRenderingAutoClearDepthStencil(1, false, false, false);
 
     const cloud = this.#texture(scene, 'navalCloudAtlas', cloudAtlas());
+    const blastSmoke = this.#texture(scene, 'navalBlastSmokeAtlas', blastSmokeAtlas());
     const spray = this.#texture(scene, 'navalSprayAtlas', sprayAtlas());
     const flame = this.#texture(scene, 'navalFlameAtlas', flameAtlas());
+    const ember = this.#texture(scene, 'shipEmberAtlas', emberAtlas());
     const bubble = this.#texture(scene, 'navalBubbleAtlas', bubbleAtlas());
     const debris = this.#texture(scene, 'navalDebrisAtlas', debrisAtlas());
 
     const gWater = GRAVITY * cfg.waterGravityScale;
-    this.#spray = this.#system(scene, 'navalSpray', cfg.capacity.spray, spray, 64);
+    this.#spray = this.#system(scene, 'navalSpray', cfg.capacity.spray, spray, 128);
     this.#spray.gravity.set(0, -gWater, 0);
-    this.#spray.minAngularSpeed = -1.2;
-    this.#spray.maxAngularSpeed = 1.2;
+    this.#spray.minAngularSpeed = -1.3;
+    this.#spray.maxAngularSpeed = 1.3;
     this.#spray.addSizeGradient(0, 1.4, 2.2);
     this.#spray.addSizeGradient(0.35, 2.4, 3.4);
     this.#spray.addSizeGradient(1, 3.2, 4.6);
     this.#fade(this.#spray, this.#waterTint, [0, 0.82, 1], [0.85, 0.7, 0]);
     this.#spray.startPositionFunction = this.#spawnSpray;
 
-    this.#mist = this.#system(scene, 'navalMist', cfg.capacity.mist, cloud, 64);
-    this.#mist.gravity.set(0, -0.35, 0);
-    this.#mist.minAngularSpeed = -0.25;
-    this.#mist.maxAngularSpeed = 0.25;
-    this.#mist.addSizeGradient(0, 3, 5);
-    this.#mist.addSizeGradient(0.25, 7, 10);
-    this.#mist.addSizeGradient(1, 15, 22);
-    this.#fade(this.#mist, this.#mistTint, [0, 0.12, 0.55, 1], [0, 0.42, 0.24, 0]);
+    this.#mist = this.#system(scene, 'navalMist', cfg.capacity.mist, cloud, 128);
+    this.#mist.gravity.set(cfg.windXMps * 0.14, -0.25, cfg.windZMps * 0.14);
+    this.#mist.minAngularSpeed = -0.28;
+    this.#mist.maxAngularSpeed = 0.28;
+    this.#mist.addDragGradient(0, 0.12);
+    this.#mist.addDragGradient(0.45, 0.36);
+    this.#mist.addDragGradient(1, 0.56);
+    this.#mist.addSizeGradient(0, 2.8, 4.6);
+    this.#mist.addSizeGradient(0.28, 7.2, 10.5);
+    this.#mist.addSizeGradient(1, 15.5, 23);
+    this.#fade(this.#mist, this.#mistTint, [0, 0.12, 0.55, 1], [0, 0.44, 0.24, 0]);
     this.#mist.startPositionFunction = this.#spawnMist;
 
-    this.#smoke = this.#system(scene, 'navalSmoke', cfg.capacity.smoke, cloud, 64);
-    this.#oilSmoke = this.#system(scene, 'navalOilSmoke', cfg.capacity.oilSmoke, cloud, 64);
+    // Convective billowing blast & ship-fire smoke: high-detail turbulent atlas + aerodynamic drag
+    // so rising plumes curl smoothly downwind instead of forming rigid dotted columns.
+    this.#smoke = this.#system(scene, 'navalSmoke', cfg.capacity.smoke, blastSmoke, 128);
+    this.#oilSmoke = this.#system(scene, 'navalOilSmoke', cfg.capacity.oilSmoke, blastSmoke, 128);
     for (const [system, tint] of [
       [this.#smoke, this.#smokeTint],
       [this.#oilSmoke, this.#oilTint],
     ] as const) {
-      system.gravity.set(0, -0.22, 0);
-      system.minAngularSpeed = -0.12;
-      system.maxAngularSpeed = 0.12;
-      system.addSizeGradient(0, 0.7, 1);
-      system.addSizeGradient(0.3, 2, 2.6);
-      system.addSizeGradient(1, 4.6, 5.8);
-      this.#fade(system, tint, [0, 0.07, 0.45, 1], [0, 0.82, 0.55, 0]);
+      system.gravity.set(cfg.windXMps * 0.16, 0.28, cfg.windZMps * 0.16);
+      system.minAngularSpeed = -0.22;
+      system.maxAngularSpeed = 0.22;
+      system.addDragGradient(0, 0.08);
+      system.addDragGradient(0.35, 0.32);
+      system.addDragGradient(1, 0.56);
+      system.addSizeGradient(0, 0.75, 1.15);
+      system.addSizeGradient(0.28, 2.4, 3.3);
+      system.addSizeGradient(1, 5.4, 7.2);
+      this.#fade(system, tint, [0, 0.07, 0.48, 1], [0, 0.86, 0.58, 0]);
       system.startPositionFunction = this.#spawnSmoke;
     }
 
@@ -512,30 +571,60 @@ export class NavalEffects implements Disposable {
       'navalFunnelSmoke',
       cfg.capacity.funnelSmoke,
       cloud,
-      64,
+      128,
     );
-    this.#funnelSmoke.gravity.set(0, -0.12, 0);
-    this.#funnelSmoke.minAngularSpeed = -0.2;
-    this.#funnelSmoke.maxAngularSpeed = 0.2;
-    this.#funnelSmoke.addSizeGradient(0, 0.55, 0.75);
-    this.#funnelSmoke.addSizeGradient(0.2, 1.3, 1.7);
-    this.#funnelSmoke.addSizeGradient(1, 3.6, 4.8);
+    this.#funnelSmoke.gravity.set(cfg.windXMps * 0.14, 0.08, cfg.windZMps * 0.14);
+    this.#funnelSmoke.minAngularSpeed = -0.22;
+    this.#funnelSmoke.maxAngularSpeed = 0.22;
+    this.#funnelSmoke.addDragGradient(0, 0.08);
+    this.#funnelSmoke.addDragGradient(0.45, 0.34);
+    this.#funnelSmoke.addDragGradient(1, 0.54);
+    this.#funnelSmoke.addSizeGradient(0, 0.55, 0.78);
+    this.#funnelSmoke.addSizeGradient(0.22, 1.4, 1.9);
+    this.#funnelSmoke.addSizeGradient(1, 3.8, 5.1);
     this.#fade(this.#funnelSmoke, this.#funnelTint, [0, 0.05, 0.4, 1], [0, 0.46, 0.3, 0]);
     this.#funnelSmoke.startPositionFunction = this.#spawnSmoke;
 
-    this.#fire = this.#system(scene, 'navalFire', cfg.capacity.fire, flame, 64);
+    // Multi-layered incandescent flames: bright white-yellow core decaying through rich orange to ember-red.
+    this.#fire = this.#system(scene, 'navalFire', cfg.capacity.fire, flame, 128);
     this.#fire.blendMode = ParticleSystem.BLENDMODE_ADD;
     this.#fire.billboardMode = ParticleSystem.BILLBOARDMODE_ALL;
-    this.#fire.addSizeGradient(0, 0.85, 1.25);
-    this.#fire.addSizeGradient(0.28, 1.35, 1.8);
-    this.#fire.addSizeGradient(0.7, 1.0, 1.3);
-    this.#fire.addSizeGradient(1, 0.35, 0.55);
-    this.#fire.addColorGradient(0, new Color4(1, 0.98, 0.86, 0.25));
-    this.#fire.addColorGradient(0.08, new Color4(1, 0.92, 0.62, 1));
-    this.#fire.addColorGradient(0.28, new Color4(1, 0.6, 0.16, 0.96));
-    this.#fire.addColorGradient(0.62, new Color4(0.95, 0.26, 0.04, 0.72));
-    this.#fire.addColorGradient(1, new Color4(0.22, 0.04, 0.01, 0));
+    this.#fire.gravity.set(cfg.windXMps * 0.18, 2.2, cfg.windZMps * 0.18);
+    this.#fire.minAngularSpeed = -1.15;
+    this.#fire.maxAngularSpeed = 1.15;
+    this.#fire.addDragGradient(0, 0.1);
+    this.#fire.addDragGradient(0.5, 0.35);
+    this.#fire.addDragGradient(1, 0.58);
+    this.#fire.addSizeGradient(0, 0.65, 1.05);
+    this.#fire.addSizeGradient(0.22, 1.25, 1.75);
+    this.#fire.addSizeGradient(0.68, 0.92, 1.25);
+    this.#fire.addSizeGradient(1, 0.28, 0.48);
+    this.#fire.addColorGradient(0, new Color4(1, 0.99, 0.9, 0.35));
+    this.#fire.addColorGradient(0.09, new Color4(1, 0.95, 0.72, 1));
+    this.#fire.addColorGradient(0.28, new Color4(1, 0.62, 0.16, 0.95));
+    this.#fire.addColorGradient(0.62, new Color4(0.92, 0.24, 0.03, 0.68));
+    this.#fire.addColorGradient(1, new Color4(0.2, 0.03, 0.01, 0));
     this.#fire.startPositionFunction = this.#spawnFire;
+
+    // Rising glowing cinders and incandescent sparks drifting from burning breaches and deck fires.
+    // Named `shipFireEmbers` (outside the 8 core `naval*` systems) and disposed cleanly with the scene.
+    this.#embers = this.#system(scene, 'shipFireEmbers', cfg.capacity.embers, ember, 64);
+    this.#embers.blendMode = ParticleSystem.BLENDMODE_ADD;
+    this.#embers.billboardMode = ParticleSystem.BILLBOARDMODE_ALL;
+    this.#embers.gravity.set(cfg.windXMps * 0.32, 0.85, cfg.windZMps * 0.32);
+    this.#embers.minAngularSpeed = -3.8;
+    this.#embers.maxAngularSpeed = 3.8;
+    this.#embers.addDragGradient(0, 0.12);
+    this.#embers.addDragGradient(0.5, 0.38);
+    this.#embers.addDragGradient(1, 0.62);
+    this.#embers.addSizeGradient(0, 0.14, 0.34);
+    this.#embers.addSizeGradient(0.5, 0.12, 0.28);
+    this.#embers.addSizeGradient(1, 0.04, 0.1);
+    this.#embers.addColorGradient(0, new Color4(1, 0.98, 0.84, 1));
+    this.#embers.addColorGradient(0.32, new Color4(1, 0.68, 0.18, 0.95));
+    this.#embers.addColorGradient(0.75, new Color4(0.95, 0.26, 0.04, 0.62));
+    this.#embers.addColorGradient(1, new Color4(0.24, 0.04, 0.01, 0));
+    this.#embers.startPositionFunction = this.#spawnEmber;
 
     this.#bubbles = this.#system(scene, 'navalBubbles', cfg.capacity.bubbles, bubble, 32);
     this.#bubbles.addSizeGradient(0, 0.7, 1);
@@ -553,7 +642,7 @@ export class NavalEffects implements Disposable {
 
     // Thin-instanced volumetric elements shared across torpedo blasts, shell columns & shallow boils.
     const plumeCapacity =
-      cfg.maxExplosions * 9 +
+      cfg.maxExplosions * 11 +
       IMPACT_PERFORMANCE_CONFIG.maxWaterColumns * 7 +
       IMPACT_PERFORMANCE_CONFIG.maxUnderwaterExplosions * 2;
     this.#plumes = new WaterPlumes(scene, plumeCapacity, lighting);
@@ -601,7 +690,7 @@ export class NavalEffects implements Disposable {
           }
         },
       },
-      { flame, smoke: cloud, spray, bubble },
+      { flame, smoke: blastSmoke, spray, bubble },
       profile,
       lighting,
       waves,
@@ -610,11 +699,23 @@ export class NavalEffects implements Disposable {
     const flash = new PointLight('navalFlash', Vector3.Zero(), scene);
     flash.falloffType = Light.FALLOFF_STANDARD;
     flash.range = cfg.flashRangeM;
-    flash.diffuse = new Color3(1, 0.62, 0.3);
-    flash.specular = new Color3(1, 0.7, 0.4);
+    flash.diffuse = new Color3(1, 0.72, 0.38);
+    flash.specular = new Color3(1, 0.8, 0.5);
     // Always enabled (intensity 0 when idle) so lit materials never recompile mid-battle.
     flash.intensity = 0;
     this.#flash = flash;
+
+    // Second prewarmed dynamic point light dedicated to persistent ship fires (strict cap: 2 total).
+    const fireLight = new PointLight('shipFireLight', Vector3.Zero(), scene);
+    fireLight.falloffType = Light.FALLOFF_STANDARD;
+    fireLight.range = cfg.fireLightRangeM;
+    fireLight.diffuse = new Color3(1, 0.44, 0.12);
+    fireLight.specular = new Color3(1, 0.56, 0.22);
+    fireLight.intensity = 0;
+    this.#fireLight = fireLight;
+
+    this.#oceanFires = Array.from({ length: cfg.maxOceanFireLights * 4 }, () => 0);
+    ocean.bindNavalFireLights(this.#oceanFires);
 
     for (let i = 0; i < cfg.maxExplosions; i++) this.#explosions.push(createExplosion());
     for (let i = 0; i < cfg.maxSplashes; i++) this.#splashes.push({ atS: -1, x: 0, z: 0, size: 0 });
@@ -741,6 +842,8 @@ export class NavalEffects implements Disposable {
     for (const c of this.#bubbleTint) c.set(0.55 + water.r, 0.65 + water.g, 0.7 + water.b, c.a);
     const d = 0.1 * tone + 0.04;
     for (const c of this.#debrisTint) c.set(d, d * 0.95, d * 0.9, c.a);
+    this.#fireLightingBoost =
+      lighting.id === 'night' ? 1.5 : lighting.id === 'sunset' ? 1.15 : 0.72;
     this.#plumes.applyLighting(lighting);
     this.#impacts.applyLighting(lighting);
   }
@@ -776,8 +879,11 @@ export class NavalEffects implements Disposable {
     ex.x = options.x;
     ex.z = options.z;
     ex.y = sampleWaveHeight(options.x, options.z, this.#timeS, this.#waves);
-    ex.hullY = Math.max(ex.y, options.hullY);
-    ex.depthM = Math.max(0.5, options.depthM);
+    ex.hullY = Math.max(ex.y + 0.25, options.hullY);
+    ex.impactY = options.worldY !== undefined ? options.worldY : options.hullY;
+    ex.depthM = options.depthM;
+    ex.draughtM = Math.max(2, options.draughtM ?? 5.5);
+    ex.severity = clamp(options.severity ?? 1, 0.4, 1.8);
     const outLen = Math.hypot(options.outX, options.outZ) || 1;
     ex.outX = options.outX / outLen;
     ex.outZ = options.outZ / outLen;
@@ -787,11 +893,42 @@ export class NavalEffects implements Disposable {
     ex.deep = options.deep ?? false;
     ex.debris = ex.deep ? 0 : options.debris;
     ex.ageS = 0;
-    ex.spray = ex.curtain = ex.mist = ex.smoke = ex.fire = ex.debrisDone = ex.bubbles = 0;
+    const profile = resolveExplosionProfile({
+      depthM: ex.depthM,
+      draughtM: ex.draughtM,
+      scale: ex.scale,
+      severity: ex.severity,
+      oily: ex.oily,
+      deep: ex.deep,
+    });
+    ex.plumeHeightScale = profile.plumeHeightScale;
+    ex.plumeRadiusScale = profile.plumeRadiusScale;
+    ex.vaporRingScale = profile.vaporRingScale;
+    ex.flashScale = profile.flashScale;
+    ex.fireballScale = profile.fireballScale;
+    ex.smokeScale = profile.smokeScale;
+    ex.fragmentScale = profile.fragmentScale;
+    ex.underwaterShockScale = profile.underwaterShockScale;
+    ex.bubbleScale = profile.bubbleScale;
+    ex.spray =
+      ex.curtain =
+      ex.mist =
+      ex.smoke =
+      ex.fire =
+      ex.embers =
+      ex.debrisDone =
+      ex.bubbles =
+        0;
     ex.metalCue = false;
+    ex.debrisCue = false;
     ex.displacementCue = false;
     ex.fallCue = false;
-    ex.lod = navalLodScale(this.#distanceTo(ex.x, ex.y, ex.z), this.#lodDistanceScale);
+    ex.lod = navalLodScale(
+      this.#distanceTo(ex.x, ex.y, ex.z),
+      this.#lodDistanceScale,
+      this.#cfg,
+      this.#opticMagnification,
+    );
     const foamSlot = this.#claimFoam('explosion');
     const f = this.#foam[foamSlot];
     if (f) {
@@ -803,13 +940,41 @@ export class NavalEffects implements Disposable {
       f.turbulence = 1;
       f.seed = ex.seed;
       f.ageS = 0;
-      f.scale = ex.scale * (ex.deep ? 0.7 : 1);
+      f.scale = Math.max(0.35, ex.plumeRadiusScale * (ex.deep ? 0.6 : 1));
     }
-    if (!ex.deep) this.#flashExplosion = this.#explosions.indexOf(ex);
+    if (!ex.deep) {
+      this.#flashExplosion = this.#explosions.indexOf(ex);
+      // Reuse ImpactEffects' pooled 3D flash core, stretched steel sparks and 3D tumbling shards
+      // right at the exact collision origin (zero duplicate systems).
+      const burstY = Math.max(ex.y + 0.35, ex.impactY);
+      this.#impacts.spawnDetonationBurst(
+        ex.x + ex.outX * 0.45,
+        burstY,
+        ex.z + ex.outZ * 0.45,
+        ex.outX,
+        0.55,
+        ex.outZ,
+        this.#layers.fire ? 2.6 * profile.flashScale : 0,
+        this.#layers.fire ? Math.round(62 * profile.fragmentScale) : 0,
+        this.#layers.debris ? Math.round(24 * profile.fragmentScale) : 0,
+        ex.severity,
+        Math.round(ex.seed * 17),
+      );
+    }
+    // Submerged detonation pressure wave: Fresnel underwater shock shell + cavitation cloud.
+    if (profile.underwaterShockScale > 0.08 && this.#layers.bubbles) {
+      this.#impacts.spawnUnderwaterShock(
+        ex.x,
+        Math.max(1.8, ex.depthM),
+        ex.z,
+        profile.underwaterShockScale,
+        Math.round(ex.seed * 29),
+      );
+    }
     // Phase 1 audio: sharp impact transient + deep low-frequency cinematic rumble.
-    const cueScale = ex.deep ? 0.6 * ex.scale : ex.scale;
+    const cueScale = (ex.deep ? 0.6 * ex.scale : ex.scale) * Math.sqrt(ex.severity);
     this.#cue('explosion', ex.x, ex.hullY, ex.z, cueScale);
-    this.#cue('explosionRumble', ex.x, ex.y - ex.depthM * 0.5, ex.z, cueScale);
+    this.#cue('explosionRumble', ex.x, ex.y - Math.max(0.5, ex.depthM) * 0.5, ex.z, cueScale);
     const dist = this.#distanceTo(ex.x, ex.y, ex.z);
     // Distance-proportional blast shockwave: intense close-up, restrained rumble at combat range.
     const shock = (cueScale * 1.45) / (1 + Math.pow(dist / 85, 1.5));
@@ -940,6 +1105,8 @@ export class NavalEffects implements Disposable {
     for (const system of this.#systems) system.reset();
     this.#impacts.clear();
     this.#flash.intensity = 0;
+    this.#fireLight.intensity = 0;
+    this.#oceanFires.fill(0);
     this.#flashExplosion = -1;
     this.#soundCount = 0;
   }
@@ -960,12 +1127,29 @@ export class NavalEffects implements Disposable {
   }
 
   /** Per-frame update before `scene.render`. Allocation-free. */
-  update(timeS: number, simDtS: number, cameraPos: Vector3): void {
+  update(
+    timeS: number,
+    simDtS: number,
+    cameraPos: Vector3,
+    cameraForward?: Vector3,
+    opticMagnification = 1,
+    cameraUnderwater = false,
+  ): void {
     if (this.#disposed) return;
     this.#timeS = timeS;
     this.#cameraX = cameraPos.x;
     this.#cameraY = cameraPos.y;
     this.#cameraZ = cameraPos.z;
+    this.#opticMagnification = Math.max(1, opticMagnification);
+    if (cameraForward) {
+      const fLen = Math.hypot(cameraForward.x, cameraForward.y, cameraForward.z) || 1;
+      this.#camFwdX = cameraForward.x / fLen;
+      this.#camFwdY = cameraForward.y / fLen;
+      this.#camFwdZ = cameraForward.z / fLen;
+      this.#hasCameraForward = true;
+    } else {
+      this.#hasCameraForward = false;
+    }
     const running = simDtS > 0;
     const step = running ? PARTICLE_STEP_S : 0;
     for (const system of this.#systems) system.updateSpeed = step;
@@ -982,14 +1166,19 @@ export class NavalEffects implements Disposable {
       const ex = this.#explosions[i];
       if (!ex?.active) continue;
       if (running) ex.ageS += simDtS;
-      if (ex.ageS >= this.#cfg.explosionLifeS * Math.sqrt(ex.scale)) {
+      if (ex.ageS >= this.#cfg.explosionLifeS * Math.sqrt(Math.max(0.4, ex.plumeHeightScale))) {
         this.#endExplosion(ex);
         continue;
       }
       ex.y = sampleWaveHeight(ex.x, ex.z, timeS, this.#waves);
-      ex.lod = navalLodScale(this.#distanceTo(ex.x, ex.y, ex.z), this.#lodDistanceScale);
+      ex.lod = navalLodScale(
+        this.#distanceTo(ex.x, ex.y, ex.z),
+        this.#lodDistanceScale,
+        this.#cfg,
+        this.#opticMagnification,
+      );
       if (running) this.#emitExplosion(ex, i);
-      const glow = ex.deep ? 0 : flashEnvelope(ex.ageS);
+      const glow = ex.deep ? 0 : flashEnvelope(ex.ageS) * Math.min(1.35, ex.flashScale);
       if (i === this.#flashExplosion) flash = glow;
       this.#pushPlume(ex, glow);
     }
@@ -997,13 +1186,16 @@ export class NavalEffects implements Disposable {
       this.#emitSplashes();
       this.#emitBursts();
       this.#emitShips(simDtS);
+    } else {
+      this.#updateShipFireLighting();
     }
     this.#updateFlash(flash);
-    this.#impacts.update(timeS, simDtS, cameraPos, this.#plumes);
+    this.#impacts.update(timeS, simDtS, cameraPos, this.#plumes, this.#opticMagnification);
     this.#updateFoam(running ? simDtS : 0);
     for (const [system, queue] of this.#queues) system.manualEmitCount = queue.total;
     const scene = this.#scene;
-    this.#plumes.end(cameraPos, scene.fogColor, scene.fogDensity);
+    const waterLevel = sampleWaveHeight(cameraPos.x, cameraPos.z, timeS, this.#waves);
+    this.#plumes.end(cameraPos, scene.fogColor, scene.fogDensity, waterLevel, cameraUnderwater);
   }
 
   dispose(): void {
@@ -1015,6 +1207,8 @@ export class NavalEffects implements Disposable {
     this.#systems.length = 0;
     this.#plumes.dispose();
     this.#flash.dispose();
+    this.#fireLight.dispose();
+    this.#oceanFires.fill(0);
     this.#ships.length = 0;
   }
 
@@ -1024,24 +1218,34 @@ export class NavalEffects implements Disposable {
     const cfg = this.#cfg;
     const q = this.#quality * ex.lod;
     const s = ex.scale;
-    const stretch = Math.sqrt(s);
+    const stretch = Math.sqrt(Math.max(0.35, ex.plumeHeightScale));
     const t = ex.ageS;
-    const deep = ex.deep ? 0.25 : 1;
-    const fall = plumeFallS(s);
+    const fall = plumeFallS(Math.max(0.25, ex.plumeHeightScale));
 
-    // Phase 1-2 synchronized spatial audio: hull steel tear (+30 ms) & surging ocean water column (+80 ms).
+    // Phase 1-2 synchronized spatial audio: hull steel tear (+30 ms), flying debris (+60 ms)
+    // & surging ocean water column (+80 ms).
     if (!ex.metalCue && t >= 0.03 && !ex.deep) {
       ex.metalCue = true;
-      this.#cue('explosionMetal', ex.x, ex.hullY, ex.z, s * 0.85);
+      this.#cue('explosionMetal', ex.x, ex.hullY, ex.z, s * Math.sqrt(ex.severity) * 0.9);
+    }
+    if (!ex.debrisCue && t >= 0.06 && !ex.deep && ex.debris > 0) {
+      ex.debrisCue = true;
+      this.#cue('debrisHit', ex.x, ex.hullY, ex.z, Math.min(1.4, ex.fragmentScale * 0.85));
     }
     if (!ex.displacementCue && t >= 0.08) {
       ex.displacementCue = true;
-      this.#cue('waterDisplacement', ex.x, ex.y + 4, ex.z, ex.deep ? s * 0.55 : s);
+      this.#cue(
+        'waterDisplacement',
+        ex.x,
+        ex.y + 4,
+        ex.z,
+        ex.deep ? s * 0.55 : Math.max(0.45, ex.plumeHeightScale),
+      );
     }
 
     // Phase 2: Dense thrown water clumps & high-speed fine spray erupting around the water column.
     if (this.#layers.spray) {
-      const sprayTotal = cfg.sprayCount * s * q * deep;
+      const sprayTotal = cfg.sprayCount * ex.plumeHeightScale * q;
       const sprayT = clamp(t / (cfg.sprayBurstS * stretch), 0, 1);
       ex.spray = this.#queueUpTo(
         this.#spray,
@@ -1056,28 +1260,28 @@ export class NavalEffects implements Disposable {
         this.#spray,
         K_EXPLOSION + 8,
         index,
-        sprayTotal * 0.6 * curtainT,
+        sprayTotal * 0.62 * curtainT,
         ex.curtain,
       );
     }
     if (!ex.fallCue && t >= fall * 0.3 && !ex.deep) {
       ex.fallCue = true;
-      this.#cue('waterFall', ex.x, ex.y + 6, ex.z, s);
+      this.#cue('waterFall', ex.x, ex.y + 6, ex.z, Math.max(0.4, ex.plumeHeightScale));
     }
 
-    // Phase 2-4: Lingering sea-spray mist veil drifting downwind as the plume collapses.
+    // Phase 2-4: Expanding vapor & pulverized sea-spray mist drifting downwind as the plume collapses.
     if (this.#layers.mist) {
-      const mistT = clamp((t - 0.1) / (cfg.mistS * stretch), 0, 1);
+      const mistT = clamp((t - 0.08) / (cfg.mistS * stretch), 0, 1);
       ex.mist = this.#queueUpTo(
         this.#mist,
         K_EXPLOSION,
         index,
-        cfg.mistCount * s * q * deep * mistT,
+        cfg.mistCount * ex.vaporRingScale * q * mistT,
         ex.mist,
       );
     }
 
-    // Phase 5: Residual dark blast smoke vents from the hull breach as the water dome rises.
+    // Phase 5: Residual dark convective blast smoke venting from the torn hull breach.
     if (this.#layers.smoke && t >= cfg.smokeDelayS * stretch) {
       const smokeSystem = ex.oily ? this.#oilSmoke : this.#smoke;
       const smokeT = clamp((t - cfg.smokeDelayS * stretch) / (cfg.smokeS * stretch), 0, 1);
@@ -1085,31 +1289,39 @@ export class NavalEffects implements Disposable {
         smokeSystem,
         K_EXPLOSION,
         index,
-        cfg.smokeCount * s * q * deep * Math.sqrt(smokeT),
+        cfg.smokeCount * ex.smokeScale * q * Math.sqrt(smokeT),
         ex.smoke,
       );
     }
 
-    // Phase 1-2: Intense incandescent breach detonation fireball breaking through the water base.
+    // Phase 1-2: Tight incandescent breach fireball (non-blob, modulated by depth & oil cargo).
     if (this.#layers.fire) {
-      const fireT = clamp(t / (0.95 * stretch), 0, 1);
+      const fireT = clamp(t / (0.72 * stretch), 0, 1);
       ex.fire = this.#queueUpTo(
         this.#fire,
         K_EXPLOSION,
         index,
-        cfg.fireCount * s * q * deep * (ex.oily ? 1.5 : 1) * (1 - (1 - fireT) ** 2.6),
+        cfg.fireCount * ex.fireballScale * q * (1 - (1 - fireT) ** 2.8),
         ex.fire,
+      );
+      const emberT = clamp(t / (0.45 * stretch), 0, 1);
+      ex.embers = this.#queueUpTo(
+        this.#embers,
+        K_EXPLOSION,
+        index,
+        cfg.emberCount * ex.fireballScale * q * emberT,
+        ex.embers,
       );
     }
 
-    // Phase 1-2: Ballistic metal & wood fragments ejected from the hull breach.
+    // Phase 1-2: Ballistic metal & timber fragments ejected from the hull breach.
     if (this.#layers.debris) {
       const debrisT = clamp(t / 0.18, 0, 1);
       ex.debrisDone = this.#queueUpTo(
         this.#debris,
         K_EXPLOSION,
         index,
-        ex.debris * q * debrisT,
+        ex.debris * (ex.fragmentScale / Math.max(0.2, s)) * q * debrisT,
         ex.debrisDone,
       );
     }
@@ -1121,7 +1333,7 @@ export class NavalEffects implements Disposable {
         this.#bubbles,
         K_EXPLOSION,
         index,
-        cfg.bubbleCount * s * this.#quality * (ex.deep ? 2.5 : 1) * (1 - (1 - bubbleT) ** 2.6),
+        cfg.bubbleCount * ex.bubbleScale * this.#quality * (1 - (1 - bubbleT) ** 2.6),
         ex.bubbles,
       );
     }
@@ -1171,23 +1383,46 @@ export class NavalEffects implements Disposable {
       const intensity = b.intensity;
       // Mark fired-this-frame (keeps coordinates intact until scene.render drains queues).
       b.intensity = -intensity;
-      const lod = navalLodScale(this.#distanceTo(b.x, b.y, b.z), this.#lodDistanceScale);
+      const lod = navalLodScale(
+        this.#distanceTo(b.x, b.y, b.z),
+        this.#lodDistanceScale,
+        this.#cfg,
+        this.#opticMagnification,
+      );
       const q = this.#quality * lod * intensity;
       if (b.kind === 'boilerSteam') {
         if (this.#layers.mist) this.#queue(this.#mist).push(K_BURST, i, Math.max(4, 34 * q));
         if (this.#layers.bubbles) this.#queue(this.#bubbles).push(K_BURST, i, Math.max(6, 55 * q));
         this.#cue('steam', b.x, b.y, b.z, Math.min(1.4, intensity));
       } else if (b.kind === 'snap') {
-        if (this.#layers.smoke) this.#queue(this.#smoke).push(K_BURST, i, Math.max(3, 20 * q));
-        if (this.#layers.mist) this.#queue(this.#mist).push(K_BURST, i, Math.max(3, 18 * q));
-        if (this.#layers.bubbles) this.#queue(this.#bubbles).push(K_BURST, i, Math.max(8, 90 * q));
-        if (this.#layers.debris) this.#queue(this.#debris).push(K_BURST, i, Math.max(2, 18 * q));
+        if (this.#layers.smoke) this.#queue(this.#smoke).push(K_BURST, i, Math.max(4, 28 * q));
+        if (this.#layers.mist) this.#queue(this.#mist).push(K_BURST, i, Math.max(4, 24 * q));
+        if (this.#layers.bubbles) {
+          this.#queue(this.#bubbles).push(K_BURST, i, Math.max(10, 110 * q));
+        }
+        if (this.#layers.debris) this.#queue(this.#debris).push(K_BURST, i, Math.max(3, 24 * q));
+        if (this.#layers.fire) this.#queue(this.#embers).push(K_BURST, i, Math.max(3, 22 * q));
+        this.#impacts.spawnDetonationBurst(
+          b.x,
+          Math.max(0.4, b.y),
+          b.z,
+          0,
+          1,
+          0,
+          0,
+          this.#layers.fire ? Math.round(32 * intensity) : 0,
+          this.#layers.debris ? Math.round(18 * intensity) : 0,
+          Math.min(1.4, intensity),
+          Math.round(Math.abs(b.x * 13 + b.z * 7) + 17),
+        );
+        this.#cue('hullBreak', b.x, b.y, b.z, Math.min(1.5, intensity));
         this.#cue('creak', b.x, b.y, b.z, Math.min(1.3, intensity));
         this.#cue('plunge', b.x, 0, b.z, Math.min(1.1, intensity * 0.85));
       } else {
-        if (this.#layers.smoke) this.#queue(this.#smoke).push(K_BURST, i, Math.max(2, 10 * q));
+        if (this.#layers.smoke) this.#queue(this.#smoke).push(K_BURST, i, Math.max(2, 12 * q));
         if (this.#layers.debris) this.#queue(this.#debris).push(K_BURST, i, Math.max(1, 10 * q));
-        if (this.#layers.bubbles) this.#queue(this.#bubbles).push(K_BURST, i, Math.max(4, 30 * q));
+        if (this.#layers.bubbles) this.#queue(this.#bubbles).push(K_BURST, i, Math.max(4, 34 * q));
+        if (this.#layers.fire) this.#queue(this.#embers).push(K_BURST, i, Math.max(2, 10 * q));
         this.#cue('creak', b.x, b.y, b.z, Math.min(1.2, intensity));
       }
     }
@@ -1195,18 +1430,24 @@ export class NavalEffects implements Disposable {
 
   #emitShips(dtS: number): void {
     const amb = this.ambience;
+    const cfg = this.#cfg;
     amb.fire = 0;
     amb.bubbles = 0;
     for (let s = 0; s < this.#ships.length; s++) {
       const e = this.#ships[s];
       if (!e?.active) continue;
       const p = e.profile;
-      const lod = navalLodScale(this.#distanceTo(e.foamX, 0, e.foamZ), this.#lodDistanceScale);
-      const q = this.#quality * lod;
+      const dist = this.#distanceTo(e.foamX, 0, e.foamZ);
+      const lod = navalLodScale(dist, this.#lodDistanceScale, cfg, this.#opticMagnification);
+      const frustumScale = this.#frustumEmissionScale(e.foamX, 0, e.foamZ, dist);
+      const q = this.#quality * lod * frustumScale;
 
-      // Damage points: smoke and fire only above water; a burning point going under steams.
+      // Damage points: smooth fire quenching as breaches approach wave level, boiling quench
+      // steam during submersion, and full extinction once submerged.
       e.aboveCount = 0;
-      let aboveLevel = 0;
+      let aboveSmokeLevel = 0;
+      let aboveFireLevel = 0;
+      let quenchSteamRate = 0;
       for (let k = 0; k < e.pointCount; k++) {
         Vector3.TransformCoordinatesFromFloatsToRef(
           e.points[k * 3] ?? 0,
@@ -1219,39 +1460,66 @@ export class NavalEffects implements Disposable {
         e.worldPoints[k * 3 + 1] = this.#tmp.y;
         e.worldPoints[k * 3 + 2] = this.#tmp.z;
         const surface = sampleWaveHeight(this.#tmp.x, this.#tmp.z, this.#timeS, this.#waves);
-        const above = this.#tmp.y > surface + 0.4 ? 1 : 0;
+        const clearanceM = this.#tmp.y - surface;
+        const above = clearanceM > 0.2 ? 1 : 0;
+        const level = e.pointLevel[k] ?? 1;
+        // Progressive quench factor in [0, 1] across `fireQuenchBandM` above the waves.
+        const fireFactor = above
+          ? Math.pow(clamp((clearanceM - 0.2) / cfg.fireQuenchBandM, 0, 1), 1.25)
+          : 0;
         if (!above && e.burning[k] === 1) {
           e.steamPoint = k;
-          if (this.#layers.mist) this.#queue(this.#mist).push(K_STEAM, s, 10 * this.#quality + 2);
-          this.#cue('steam', this.#tmp.x, surface, this.#tmp.z, 0.8);
+          if (this.#layers.mist) this.#queue(this.#mist).push(K_STEAM, s, 12 * this.#quality + 2);
+          this.#cue('steam', this.#tmp.x, surface, this.#tmp.z, 0.85);
+        } else if (
+          clearanceM > -0.35 &&
+          clearanceM < cfg.fireQuenchBandM * 0.85 &&
+          e.fire * level > 0.16
+        ) {
+          // Waves washing into a burning breach throw up continuous white quench steam.
+          e.steamPoint = k;
+          quenchSteamRate += e.fire * level * (1 - fireFactor);
         }
-        const level = e.pointLevel[k] ?? 1;
+        e.pointClearance[k] = fireFactor;
         e.above[k] = above && level > 0.04 ? 1 : 0;
-        e.burning[k] = above && e.fire * level > 0.2 ? 1 : 0;
+        e.burning[k] = above && fireFactor > 0.08 && e.fire * level > 0.15 ? 1 : 0;
         if (e.above[k] === 1) {
           e.aboveCount++;
-          aboveLevel += level;
+          aboveSmokeLevel += level * (0.45 + 0.55 * fireFactor);
+          aboveFireLevel += level * fireFactor;
         }
       }
+      if (quenchSteamRate > 0.02 && this.#layers.mist) {
+        e.quenchSteamCarry += quenchSteamRate * 9 * q * dtS;
+        const steamN = Math.floor(e.quenchSteamCarry);
+        e.quenchSteamCarry -= steamN;
+        if (steamN > 0) this.#queue(this.#mist).push(K_STEAM, s, steamN);
+      } else {
+        e.quenchSteamCarry = 0;
+      }
       if (e.aboveCount > 0) {
-        e.smokeCarry += p.smoke.rate * e.smoke * aboveLevel * q * dtS;
-        e.fireCarry += p.smoke.fireRate * e.fire * aboveLevel * q * dtS;
+        e.smokeCarry += p.smoke.rate * e.smoke * aboveSmokeLevel * q * dtS;
+        e.fireCarry += p.smoke.fireRate * e.fire * aboveFireLevel * q * dtS;
+        e.emberCarry += p.smoke.fireRate * 0.42 * e.fire * aboveFireLevel * q * dtS;
         const smokeN = Math.floor(e.smokeCarry);
         const fireN = Math.floor(e.fireCarry);
+        const emberN = Math.floor(e.emberCarry);
         e.smokeCarry -= smokeN;
         e.fireCarry -= fireN;
+        e.emberCarry -= emberN;
         if (this.#layers.smoke) {
           this.#queue(p.smoke.oily ? this.#oilSmoke : this.#smoke).push(K_SHIP, s, smokeN);
         }
-        if (this.#layers.fire) this.#queue(this.#fire).push(K_SHIP, s, fireN);
+        if (this.#layers.fire && fireN > 0) this.#queue(this.#fire).push(K_SHIP, s, fireN);
+        if (this.#layers.fire && emberN > 0) this.#queue(this.#embers).push(K_SHIP, s, emberN);
       } else {
-        e.smokeCarry = e.fireCarry = 0;
+        e.smokeCarry = e.fireCarry = e.emberCarry = 0;
       }
 
       if (s < 64) this.#emitFunnels(e, s, q, dtS);
 
-      if (e.aboveCount > 0 && e.fire > amb.fire) {
-        amb.fire = e.fire;
+      if (e.aboveCount > 0 && aboveFireLevel > 0.05 && e.fire > amb.fire) {
+        amb.fire = e.fire * clamp(aboveFireLevel, 0.25, 1);
         this.#pickAbovePoint(e, this.#tmp);
         amb.fireX = this.#tmp.x;
         amb.fireY = this.#tmp.y;
@@ -1264,7 +1532,7 @@ export class NavalEffects implements Disposable {
         amb.bubblesZ = e.foamZ;
       }
 
-      e.bubbleCarry += p.bubbleRate * e.bubbles * this.#quality * dtS;
+      e.bubbleCarry += p.bubbleRate * e.bubbles * this.#quality * frustumScale * dtS;
       const bubbleN = Math.floor(e.bubbleCarry);
       e.bubbleCarry -= bubbleN;
       if (this.#layers.bubbles) this.#queue(this.#bubbles).push(K_SHIP, s, bubbleN);
@@ -1302,6 +1570,113 @@ export class NavalEffects implements Disposable {
         }
       }
     }
+    this.#updateShipFireLighting();
+  }
+
+  /**
+   * Drives the single prewarmed persistent fire PointLight (strict 2-light cap with `#flash`)
+   * and feeds up to 4 burning vessels into the ocean shader for flickering night/day water glow.
+   */
+  #updateShipFireLighting(): void {
+    const fires = this.#oceanFires;
+    fires.fill(0);
+    if (!this.#layers.fire) {
+      this.#fireLight.intensity = 0;
+      return;
+    }
+    const maxOceanFires = this.#cfg.maxOceanFireLights;
+    let bestScore = 0;
+    let bestX = 0;
+    let bestY = 0;
+    let bestZ = 0;
+    let bestPower = 0;
+    let bestPhase = 0;
+    let slotCount = 0;
+
+    for (let s = 0; s < this.#ships.length; s++) {
+      const e = this.#ships[s];
+      if (!e?.active || e.aboveCount <= 0 || e.fire <= 0.05) continue;
+      let sumX = 0;
+      let sumY = 0;
+      let sumZ = 0;
+      let weightSum = 0;
+      for (let k = 0; k < e.pointCount; k++) {
+        if (e.above[k] !== 1) continue;
+        const w = (e.pointLevel[k] ?? 1) * (e.pointClearance[k] ?? 0);
+        if (w <= 0.04) continue;
+        sumX += (e.worldPoints[k * 3] ?? 0) * w;
+        sumY += (e.worldPoints[k * 3 + 1] ?? 0) * w;
+        sumZ += (e.worldPoints[k * 3 + 2] ?? 0) * w;
+        weightSum += w;
+      }
+      if (weightSum <= 0.05) continue;
+      const fx = sumX / weightSum;
+      const fy = sumY / weightSum;
+      const fz = sumZ / weightSum;
+      const phase = s * 2.13 + fx * 0.05;
+      const flicker =
+        0.84 +
+        0.1 * Math.sin(this.#timeS * 8.3 + phase) +
+        0.06 * Math.sin(this.#timeS * 19.7 + phase * 1.7);
+      const power = clamp(e.fire * Math.min(1.6, 0.55 + weightSum * 0.35), 0, 1.5) * flicker;
+      const dist = this.#distanceTo(fx, fy, fz);
+      const score = power / (1 + dist * 0.008);
+      if (score > bestScore) {
+        bestScore = score;
+        bestX = fx;
+        bestY = fy;
+        bestZ = fz;
+        bestPower = power;
+        bestPhase = phase;
+      }
+      if (slotCount < maxOceanFires) {
+        const o = slotCount * 4;
+        fires[o] = fx;
+        fires[o + 1] = Math.max(0.5, fy);
+        fires[o + 2] = fz;
+        fires[o + 3] = power;
+        slotCount++;
+      } else {
+        // Replace the weakest ocean fire reflection slot when more than 4 ships burn.
+        let minIdx = -1;
+        let minVal = power;
+        for (let j = 0; j < maxOceanFires; j++) {
+          const val = fires[j * 4 + 3] ?? 0;
+          if (val < minVal) {
+            minVal = val;
+            minIdx = j;
+          }
+        }
+        if (minIdx >= 0) {
+          const o = minIdx * 4;
+          fires[o] = fx;
+          fires[o + 1] = Math.max(0.5, fy);
+          fires[o + 2] = fz;
+          fires[o + 3] = power;
+        }
+      }
+    }
+
+    if (bestPower <= 0.02) {
+      this.#fireLight.intensity = 0;
+      return;
+    }
+    const warmth = 0.42 + 0.08 * Math.sin(this.#timeS * 11.4 + bestPhase);
+    this.#fireLight.position.set(bestX, Math.max(1.2, bestY + 1.8), bestZ);
+    this.#fireLight.range = this.#cfg.fireLightRangeM * (0.85 + 0.35 * bestPower);
+    this.#fireLight.diffuse.set(1, warmth, 0.11);
+    this.#fireLight.specular.set(1, warmth + 0.14, 0.2);
+    this.#fireLight.intensity = this.#cfg.fireLightIntensity * bestPower * this.#fireLightingBoost;
+  }
+
+  /** Reduces particle emission for ships far behind the active camera without stopping smoke trails. */
+  #frustumEmissionScale(x: number, y: number, z: number, dist: number): number {
+    if (!this.#hasCameraForward || dist < 65) return 1;
+    const dx = (x - this.#cameraX) / dist;
+    const dy = (y - this.#cameraY) / dist;
+    const dz = (z - this.#cameraZ) / dist;
+    const dot = dx * this.#camFwdX + dy * this.#camFwdY + dz * this.#camFwdZ;
+    return dot < -0.18 ? this.#cfg.frustumBehindScale : 1;
   }
 
   /** Funnel exhaust: haze from every mouth above water; damaged funnels belch dark smoke. */
@@ -1343,10 +1718,10 @@ export class NavalEffects implements Disposable {
   #pushPlume(ex: Explosion, glow: number): void {
     if (!this.#layers.plume) return;
     const cfg = this.#cfg;
-    const apex = cfg.plumeHeightM * ex.scale * (ex.deep ? 0.24 : 1);
-    const radius = cfg.plumeRadiusM * ex.scale * (ex.deep ? 1.6 : 1);
-    if (ex.ageS > plumeFallS(ex.scale) * 2.2 + 2.2) return;
-    const lean = ex.deep ? 0 : 0.04;
+    const apex = cfg.plumeHeightM * ex.plumeHeightScale;
+    const radius = cfg.plumeRadiusM * ex.plumeRadiusScale;
+    if (ex.ageS > plumeFallS(Math.max(0.25, ex.plumeHeightScale)) * 2.2 + 2.2) return;
+    const lean = ex.deep ? 0 : 0.045;
 
     // 1. Dense opaque main water column core.
     this.#plumes.push(
@@ -1378,7 +1753,24 @@ export class NavalEffects implements Disposable {
       ex.outZ * lean * 0.55,
     );
 
-    // 3. Asymmetric angled branching water jets (scaled cleanly by graphics quality).
+    // 3. Expanding radial shock-vapor & pulverized spray skirt racing outward across the water.
+    if (ex.vaporRingScale > 0.1 && ex.ageS < 2.2 * Math.sqrt(Math.max(0.4, ex.vaporRingScale))) {
+      this.#plumes.push(
+        ex.x + ex.outX * radius * 0.22,
+        ex.y,
+        ex.z + ex.outZ * radius * 0.22,
+        ex.ageS,
+        Math.max(6, apex * 0.22),
+        cfg.plumeRadiusM * ex.vaporRingScale * 1.45,
+        ex.seed + 3.7,
+        PLUME_SHELL_VAPOR,
+        glow * 0.9,
+        ex.outX * 0.06,
+        ex.outZ * 0.06,
+      );
+    }
+
+    // 4. Asymmetric angled branching water jets (scaled cleanly by graphics quality).
     if (!ex.deep) {
       const jetCount = this.#quality >= 0.9 ? 4 : 2;
       for (let j = 0; j < jetCount; j++) {
@@ -1389,7 +1781,7 @@ export class NavalEffects implements Disposable {
         const jDirX = Math.cos(angle) * 0.72 + ex.outX * 0.64;
         const jDirZ = Math.sin(angle) * 0.72 + ex.outZ * 0.64;
         const jLen = Math.hypot(jDirX, jDirZ) || 1;
-        const jetLean = 0.05 + h2 * 0.07;
+        const jetLean = 0.055 + h2 * 0.075;
         const jetApex = apex * (0.7 + h1 * 0.38);
         const jetRadius = radius * (0.52 + h2 * 0.24);
         const jetDelay = j * 0.025;
@@ -1412,7 +1804,7 @@ export class NavalEffects implements Disposable {
       }
     }
 
-    // 4. Outer collapsing water curtain & mist veil shedding off the main trunk.
+    // 5. Outer collapsing water curtain & mist veil shedding off the main trunk.
     this.#plumes.push(
       ex.x,
       ex.y,
@@ -1437,13 +1829,19 @@ export class NavalEffects implements Disposable {
       }
       return;
     }
-    const s = Math.sqrt(ex.scale);
-    this.#flash.diffuse.set(1, 0.62, 0.3);
-    this.#flash.specular.set(1, 0.7, 0.4);
-    this.#flash.position.set(ex.x + ex.outX * 4, ex.hullY + 3, ex.z + ex.outZ * 4);
+    const s = Math.sqrt(Math.max(0.3, ex.flashScale));
+    // Hot white-yellow detonation flash shifting to deep orange breach glow as it decays.
+    const hot = clamp((envelope - 0.25) / 0.75, 0, 1);
+    this.#flash.diffuse.set(1, 0.48 + 0.46 * hot, 0.14 + 0.64 * hot);
+    this.#flash.specular.set(1, 0.62 + 0.34 * hot, 0.24 + 0.62 * hot);
+    this.#flash.position.set(
+      ex.x + ex.outX * 3.5,
+      Math.max(ex.y + 1.5, ex.impactY + 2.5),
+      ex.z + ex.outZ * 3.5,
+    );
     this.#flash.range = this.#cfg.flashRangeM * s;
     this.#flash.intensity = this.#cfg.flashIntensity * envelope * s;
-    this.#ocean.setNavalFlash(ex.x, ex.y, ex.z, envelope * s);
+    this.#ocean.setNavalFlash(ex.x, ex.y, ex.z, envelope * s * 1.25);
   }
 
   #updateFoam(dtS: number): void {
@@ -1584,7 +1982,8 @@ export class NavalEffects implements Disposable {
       kill(p, out);
       return;
     }
-    const s = ex.scale;
+    const s = ex.plumeRadiusScale;
+    const hs = ex.plumeHeightScale;
     const a = Math.random() * Math.PI * 2;
     const ca = Math.cos(a);
     const sa = Math.sin(a);
@@ -1594,12 +1993,12 @@ export class NavalEffects implements Disposable {
       // Massive burst of water clumps & jets erupting around the column base.
       const r = this.#cfg.plumeRadiusM * s * Math.sqrt(Math.random()) * 0.8;
       out.set(ex.x + ca * r, ex.y + Math.random() * 2.2, ex.z + sa * r);
-      const apex = this.#cfg.plumeHeightM * s * (ex.deep ? 0.25 : 1);
+      const apex = this.#cfg.plumeHeightM * hs;
       up = Math.sqrt(2 * g * apex) * (0.22 + 0.72 * Math.random() ** 0.75);
-      side = (0.8 + Math.random() * 2.6) * Math.sqrt(s);
+      side = (0.8 + Math.random() * 2.8) * Math.sqrt(s);
     } else {
       // Heavy falling water curtains peeling outward as the massive crown collapses.
-      const apex = this.#cfg.plumeHeightM * s;
+      const apex = this.#cfg.plumeHeightM * hs;
       const h = apex * (0.22 + 0.68 * Math.random());
       const r = this.#cfg.plumeRadiusM * s * (0.85 + Math.random() * 0.6);
       out.set(ex.x + ca * r, ex.y + h, ex.z + sa * r);
@@ -1635,21 +2034,25 @@ export class NavalEffects implements Disposable {
         kill(p, out);
         return;
       }
-      const s = ex.scale;
-      const apex = cfg.plumeHeightM * s * (ex.deep ? 0.25 : 1);
+      const s = ex.vaporRingScale;
+      const apex = cfg.plumeHeightM * ex.plumeHeightScale;
       const g = GRAVITY * cfg.waterGravityScale;
       const v0 = Math.sqrt(2 * g * apex);
       const top = Math.max(2, Math.min(apex, v0 * ex.ageS - 0.5 * g * ex.ageS * ex.ageS));
       const a = Math.random() * Math.PI * 2;
-      const r = cfg.plumeRadiusM * s * (0.6 + Math.random() * 0.8) * (1 + ex.ageS * 0.25);
+      const r =
+        cfg.plumeRadiusM *
+        ex.plumeRadiusScale *
+        (0.6 + Math.random() * 0.85) *
+        (1 + ex.ageS * 0.25);
       out.set(ex.x + Math.cos(a) * r, ex.y + top * Math.random() ** 0.8, ex.z + Math.sin(a) * r);
-      const outward = 1 + Math.random() * 3;
+      const outward = 1.4 + Math.random() * 3.8;
       p.direction.set(
         Math.cos(a) * outward + cfg.windXMps * wind,
-        Math.random() * 1.6,
+        Math.random() * 1.8,
         Math.sin(a) * outward + cfg.windZMps * wind,
       );
-      this.#scaleParticle(this.#mist, Math.sqrt(s) * (0.7 + Math.random() * 0.6));
+      this.#scaleParticle(this.#mist, Math.sqrt(Math.max(0.3, s)) * (0.7 + Math.random() * 0.6));
       return;
     }
     if (kind === K_SPLASH) {
@@ -1768,21 +2171,22 @@ export class NavalEffects implements Disposable {
         kill(p, out);
         return;
       }
-      const s = ex.scale;
-      const r = 2.5 * s * Math.random();
+      const s = Math.max(0.35, ex.smokeScale);
+      const r = 2.6 * Math.sqrt(s) * Math.sqrt(Math.random());
       const a = Math.random() * Math.PI * 2;
       out.set(
-        ex.x - ex.outX * 2 + Math.cos(a) * r,
-        ex.hullY + Math.random() * 3,
-        ex.z - ex.outZ * 2 + Math.sin(a) * r,
+        ex.x - ex.outX * 1.4 + Math.cos(a) * r,
+        ex.hullY + Math.random() * 3.2,
+        ex.z - ex.outZ * 1.4 + Math.sin(a) * r,
       );
+      const burst = 2.2 + Math.random() * 4.5;
       p.direction.set(
-        cfg.windXMps * wind + ex.outX * 2.4 + (Math.random() - 0.5) * 3.2,
-        4.2 + Math.random() * 7.5,
-        cfg.windZMps * wind + ex.outZ * 2.4 + (Math.random() - 0.5) * 3.2,
+        cfg.windXMps * wind + ex.outX * 3.4 + Math.cos(a) * burst,
+        4.6 + Math.random() * 8.4,
+        cfg.windZMps * wind + ex.outZ * 3.4 + Math.sin(a) * burst,
       );
-      p.lifeTime = 8.5 + Math.random() * 8.5;
-      this.#scaleParticle(system, 8.8 * Math.sqrt(s) * (0.75 + Math.random() * 0.65));
+      p.lifeTime = 9.5 + Math.random() * 9.5;
+      this.#scaleParticle(system, 7.6 * Math.sqrt(s) * (0.7 + Math.random() * 0.72));
       return;
     }
     if (kind === K_BURST) {
@@ -1810,17 +2214,17 @@ export class NavalEffects implements Disposable {
       kill(p, out);
       return;
     }
-    const jitter = 1.5;
+    const jitter = 1.9;
     out.x += (Math.random() - 0.5) * jitter;
-    out.y += Math.random() * 1.5;
+    out.y += 0.35 + Math.random() * 1.4;
     out.z += (Math.random() - 0.5) * jitter;
     p.direction.set(
-      cfg.windXMps * wind + (Math.random() - 0.5),
-      2.4 + Math.random() * 3,
-      cfg.windZMps * wind + (Math.random() - 0.5),
+      cfg.windXMps * wind + e.velX * 0.2 + (Math.random() - 0.5) * 1.6,
+      2.8 + Math.random() * 3.4,
+      cfg.windZMps * wind + e.velZ * 0.2 + (Math.random() - 0.5) * 1.6,
     );
-    p.lifeTime = 9 + Math.random() * 9;
-    this.#scaleParticle(system, e.profile.smoke.sizeM * (0.75 + Math.random() * 0.5));
+    p.lifeTime = 10 + Math.random() * 10;
+    this.#scaleParticle(system, e.profile.smoke.sizeM * (0.72 + Math.random() * 0.68));
   };
 
   readonly #spawnFire = (_world: Matrix, out: Vector3, p: Particle): void => {
@@ -1833,51 +2237,131 @@ export class NavalEffects implements Disposable {
         kill(p, out);
         return;
       }
-      const s = ex.scale;
+      const fs = Math.max(0.2, ex.fireballScale);
       const a = Math.random() * Math.PI * 2;
-      const fastTongue = Math.random() < 0.32;
-      const r = (fastTongue ? 2.4 : 5.2) * s * Math.sqrt(Math.random());
+      const fastTongue = Math.random() < 0.45;
+      const r = (fastTongue ? 1.8 : 3.4) * Math.sqrt(fs) * Math.sqrt(Math.random());
+      const originY = Math.max(ex.y + 0.35, ex.impactY);
       out.set(
-        ex.x + ex.outX * 1.8 + Math.cos(a) * r,
-        ex.hullY + Math.random() * (fastTongue ? 7.5 : 5.5) * s,
-        ex.z + ex.outZ * 1.8 + Math.sin(a) * r,
+        ex.x + ex.outX * 1.2 + Math.cos(a) * r,
+        originY + Math.random() * (fastTongue ? 4.8 : 3.4) * Math.sqrt(fs),
+        ex.z + ex.outZ * 1.2 + Math.sin(a) * r,
       );
       if (fastTongue) {
-        // High-velocity fiery jets & incandescent tongues blasting out through the water wall.
-        const burst = 7.5 + Math.random() * 14;
+        // High-velocity fiery jets & incandescent tongues blasting out through the breach.
+        const burst = 6.5 + Math.random() * 13;
         p.direction.set(
-          Math.cos(a) * burst + ex.outX * 16.5,
-          12 + Math.random() * 19,
-          Math.sin(a) * burst + ex.outZ * 16.5,
+          Math.cos(a) * burst + ex.outX * 15,
+          10.5 + Math.random() * 17,
+          Math.sin(a) * burst + ex.outZ * 15,
         );
-        p.lifeTime = 0.45 + Math.random() * 0.62;
-        this.#scaleParticle(this.#fire, (3.2 + Math.random() * 2.6) * Math.sqrt(s));
+        p.lifeTime = 0.34 + Math.random() * 0.48;
+        this.#scaleParticle(this.#fire, (2.2 + Math.random() * 2.1) * Math.sqrt(fs));
       } else {
-        // Massive volcanic fireball rolling out of the breach and climbing the water base.
-        const burst = 3.8 + Math.random() * 9.8;
+        // Tight turbulent incandescent breach core (paired with dark smoke & 3D flash core).
+        const burst = 3.2 + Math.random() * 7.5;
         p.direction.set(
-          Math.cos(a) * burst + ex.outX * 8.5,
-          7.5 + Math.random() * 16.5,
-          Math.sin(a) * burst + ex.outZ * 8.5,
+          Math.cos(a) * burst + ex.outX * 7.2,
+          5.8 + Math.random() * 12.5,
+          Math.sin(a) * burst + ex.outZ * 7.2,
         );
-        p.lifeTime = 0.95 + Math.random() * 1.35;
-        this.#scaleParticle(
-          this.#fire,
-          9.4 * Math.sqrt(s) * (ex.oily ? 1.35 : 1) * (0.76 + Math.random() * 0.74),
-        );
+        p.lifeTime = 0.58 + Math.random() * 0.82;
+        this.#scaleParticle(this.#fire, (4.4 + Math.random() * 3.1) * Math.sqrt(fs));
       }
       return;
     }
     const e = kind === K_SHIP ? this.#ships[queue.index] : undefined;
-    if (!e || !this.#pickAbovePoint(e, out)) {
+    if (!e) {
       kill(p, out);
       return;
     }
-    out.x += (Math.random() - 0.5) * 2.5;
-    out.z += (Math.random() - 0.5) * 2.5;
-    p.direction.set(cfg.windXMps * 0.35, 2 + Math.random() * 3.5, cfg.windZMps * 0.35);
-    p.lifeTime = 0.6 + Math.random() * 0.8;
-    this.#scaleParticle(this.#fire, e.profile.smoke.fireSizeM * (0.7 + Math.random() * 0.6));
+    const clearance = this.#pickBurningPoint(e, out);
+    if (clearance <= 0.02) {
+      kill(p, out);
+      return;
+    }
+    // Multi-focus organic flames: compact licking cores + taller irregular outer tongues.
+    const isCore = Math.random() < 0.42;
+    const spread = isCore ? 1.15 : 2.65;
+    out.x += (Math.random() - 0.5) * spread;
+    out.y += isCore ? Math.random() * 0.35 : 0.25 + Math.random() * 0.9;
+    out.z += (Math.random() - 0.5) * spread;
+    const rise =
+      (isCore ? 1.6 + Math.random() * 2.2 : 2.6 + Math.random() * 4.2) * (0.55 + 0.45 * clearance);
+    p.direction.set(
+      cfg.windXMps * 0.32 + e.velX * 0.25 + (Math.random() - 0.5) * 1.4,
+      rise,
+      cfg.windZMps * 0.32 + e.velZ * 0.25 + (Math.random() - 0.5) * 1.4,
+    );
+    p.lifeTime = isCore ? 0.38 + Math.random() * 0.42 : 0.55 + Math.random() * 0.72;
+    const scale =
+      e.profile.smoke.fireSizeM *
+      (isCore ? 0.52 + Math.random() * 0.38 : 0.75 + Math.random() * 0.65) *
+      (0.45 + 0.55 * clearance);
+    this.#fire.minScaleX = this.#fire.maxScaleX = scale * (isCore ? 0.85 : 0.78);
+    this.#fire.minScaleY = this.#fire.maxScaleY = scale * (isCore ? 1.05 : 1.35);
+  };
+
+  readonly #spawnEmber = (_world: Matrix, out: Vector3, p: Particle): void => {
+    const queue = this.#queue(this.#embers);
+    const kind = queue.next();
+    const cfg = this.#cfg;
+    if (kind === K_EXPLOSION) {
+      const ex = this.#explosions[queue.index];
+      if (!ex) {
+        kill(p, out);
+        return;
+      }
+      const a = Math.random() * Math.PI * 2;
+      const r = (1.5 + Math.random() * 3.5) * Math.sqrt(Math.max(0.3, ex.fireballScale));
+      out.set(
+        ex.x + ex.outX * 0.8 + Math.cos(a) * r,
+        Math.max(ex.y + 0.5, ex.impactY) + Math.random() * 3.2,
+        ex.z + ex.outZ * 0.8 + Math.sin(a) * r,
+      );
+      const side = 5 + Math.random() * 14;
+      p.direction.set(
+        Math.cos(a) * side + ex.outX * 11 + cfg.windXMps * 0.45,
+        9 + Math.random() * 18,
+        Math.sin(a) * side + ex.outZ * 11 + cfg.windZMps * 0.45,
+      );
+      p.lifeTime = 1.4 + Math.random() * 2.4;
+      this.#scaleParticle(this.#embers, 0.9 + Math.random() * 1.1);
+      return;
+    }
+    if (kind === K_BURST) {
+      const b = this.#bursts[queue.index];
+      if (!b) {
+        kill(p, out);
+        return;
+      }
+      const a = Math.random() * Math.PI * 2;
+      out.set(
+        b.x + (Math.random() - 0.5) * 4,
+        Math.max(0.5, b.y) + Math.random() * 1.6,
+        b.z + (Math.random() - 0.5) * 4,
+      );
+      const side = 3 + Math.random() * 9;
+      p.direction.set(Math.cos(a) * side, 5 + Math.random() * 11, Math.sin(a) * side);
+      p.lifeTime = 1.0 + Math.random() * 1.8;
+      this.#scaleParticle(this.#embers, 0.85 + Math.random() * 0.9);
+      return;
+    }
+    const e = kind === K_SHIP ? this.#ships[queue.index] : undefined;
+    if (!e || this.#pickBurningPoint(e, out) <= 0.05) {
+      kill(p, out);
+      return;
+    }
+    out.x += (Math.random() - 0.5) * 2.6;
+    out.y += 0.5 + Math.random() * 1.4;
+    out.z += (Math.random() - 0.5) * 2.6;
+    p.direction.set(
+      cfg.windXMps * (0.45 + Math.random() * 0.5) + (Math.random() - 0.5) * 2.6,
+      3.2 + Math.random() * 5.8,
+      cfg.windZMps * (0.45 + Math.random() * 0.5) + (Math.random() - 0.5) * 2.6,
+    );
+    p.lifeTime = 1.6 + Math.random() * 2.6;
+    this.#scaleParticle(this.#embers, 0.75 + Math.random() * 0.95);
   };
 
   readonly #spawnBubble = (_world: Matrix, out: Vector3, p: Particle): void => {
@@ -2033,6 +2517,36 @@ export class NavalEffects implements Disposable {
     return false;
   }
 
+  /**
+   * Weighted pick among above-water burning foci (favours higher-clearance, stronger fires)
+   * and returns the chosen point's continuous clearance factor in [0, 1].
+   */
+  #pickBurningPoint(e: ShipEffectsEmitter, out: Vector3): number {
+    if (e.aboveCount <= 0) return 0;
+    let total = 0;
+    for (let k = 0; k < e.pointCount; k++) {
+      if (e.above[k] !== 1) continue;
+      total += (e.pointLevel[k] ?? 1) * (e.pointClearance[k] ?? 0);
+    }
+    if (total <= 0.01) return 0;
+    let r = Math.random() * total;
+    for (let k = 0; k < e.pointCount; k++) {
+      if (e.above[k] !== 1) continue;
+      const clearance = e.pointClearance[k] ?? 0;
+      const w = (e.pointLevel[k] ?? 1) * clearance;
+      r -= w;
+      if (r <= 0) {
+        out.set(
+          e.worldPoints[k * 3] ?? 0,
+          e.worldPoints[k * 3 + 1] ?? 0,
+          e.worldPoints[k * 3 + 2] ?? 0,
+        );
+        return clearance;
+      }
+    }
+    return this.#pickAbovePoint(e, out) ? 0.5 : 0;
+  }
+
   /** Per-particle size multiplier: size creation runs right after the position function. */
   #scaleParticle(system: ParticleSystem, scale: number): void {
     system.minScaleX = system.maxScaleX = scale;
@@ -2115,7 +2629,10 @@ function createExplosion(): Explosion {
     z: 0,
     y: 0,
     hullY: 0,
+    impactY: 0,
     depthM: 0,
+    draughtM: 5.5,
+    severity: 1,
     outX: 1,
     outZ: 0,
     scale: 1,
@@ -2125,14 +2642,25 @@ function createExplosion(): Explosion {
     debris: 0,
     ageS: 0,
     lod: 1,
+    plumeHeightScale: 1,
+    plumeRadiusScale: 1,
+    vaporRingScale: 1,
+    flashScale: 1,
+    fireballScale: 1,
+    smokeScale: 1,
+    fragmentScale: 1,
+    underwaterShockScale: 1,
+    bubbleScale: 1,
     spray: 0,
     curtain: 0,
     mist: 0,
     smoke: 0,
     fire: 0,
+    embers: 0,
     debrisDone: 0,
     bubbles: 0,
     metalCue: false,
+    debrisCue: false,
     displacementCue: false,
     fallCue: false,
   };

@@ -1,5 +1,10 @@
 import { DisposableBag, type Disposable } from '../core/lifecycle.ts';
-import { GRAPHICS_QUALITIES, type GraphicsQuality } from '../core/visualSettings.ts';
+import {
+  GRAPHICS_QUALITIES,
+  LIGHTING_PRESETS,
+  type GraphicsQuality,
+  type LightingPreset,
+} from '../core/visualSettings.ts';
 import { t } from '../i18n/index.ts';
 import { fromTemplate, requireElement, setText } from './dom.ts';
 import './navalSandboxPanel.css';
@@ -16,12 +21,16 @@ export interface NavalSandboxControls {
   readonly layers: readonly string[];
   quality(): GraphicsQuality;
   setQuality(quality: GraphicsQuality): void;
+  lighting?(): LightingPreset;
+  setLighting?(preset: LightingPreset): void;
   setProfile(profile: string, variant: string | undefined): void;
   setDamage(damage: SandboxDamage): void;
   setTimeScale(scale: number): void;
   explode(): void;
   /** Hit with the hull opening above the waterline (interior visible from the surface). */
   explodeHigh(): void;
+  /** Magnetic detonation under the keel (towering dome + underwater shockwave). */
+  explodeUnderKeel?(): void;
   replay(): void;
   salvo(): void;
   isLayerEnabled(layer: string): boolean;
@@ -79,6 +88,9 @@ export class NavalSandboxPanel implements Disposable {
     const qualities = GRAPHICS_QUALITIES.map(
       (q) => `<option value="${q}">${t(`quality.${q}`)}</option>`,
     ).join('');
+    const lightings = LIGHTING_PRESETS.map(
+      (l) => `<option value="${l}">${l[0]!.toUpperCase()}${l.slice(1)}</option>`,
+    ).join('');
     const scales = TIME_SCALES.map((s) => `<option value="${s}">×${s}</option>`).join('');
     const layerToggles = controls.layers
       .map(
@@ -98,13 +110,17 @@ export class NavalSandboxPanel implements Disposable {
           <button type="button" data-sandbox="replay">Replay</button>
           <button type="button" data-sandbox="salvo">Salvo ×3</button>
         </div>
-        <button type="button" data-sandbox="highHit">Hit above waterline</button>
+        <div class="naval-sandbox__row">
+          <button type="button" data-sandbox="highHit">High hit</button>
+          <button type="button" data-sandbox="keelHit">Under-keel</button>
+        </div>
         <div class="naval-sandbox__row">
           <button type="button" data-sandbox="damaged">Damage</button>
           <button type="button" data-sandbox="sink">Sink</button>
           <button type="button" data-sandbox="reset">Reset</button>
         </div>
         <button type="button" data-sandbox="gameplay">Follow gameplay damage</button>
+        <label>Lighting <select data-sandbox="lighting">${lightings}</select></label>
         <label>Sinking speed <select data-sandbox="time">${scales}</select></label>
         <label>Quality <select data-sandbox="quality">${qualities}</select></label>
         <fieldset class="naval-sandbox__layers">
@@ -126,8 +142,10 @@ export class NavalSandboxPanel implements Disposable {
     this.#profile = requireElement(el, '[data-sandbox="profile"]', HTMLSelectElement);
     this.#variant = requireElement(el, '[data-sandbox="variant"]', HTMLSelectElement);
     const quality = requireElement(el, '[data-sandbox="quality"]', HTMLSelectElement);
+    const lighting = requireElement(el, '[data-sandbox="lighting"]', HTMLSelectElement);
     const time = requireElement(el, '[data-sandbox="time"]', HTMLSelectElement);
     quality.value = controls.quality();
+    if (controls.lighting) lighting.value = controls.lighting();
     const layerChecks: HTMLInputElement[] = [];
     for (const layer of controls.layers) {
       const input = requireElement(el, `[data-sandbox-layer="${layer}"]`, HTMLInputElement);
@@ -144,6 +162,9 @@ export class NavalSandboxPanel implements Disposable {
     this.#bag.listen(quality, 'change', () =>
       this.#act(() => controls.setQuality(quality.value as GraphicsQuality)),
     );
+    this.#bag.listen(lighting, 'change', () =>
+      this.#act(() => controls.setLighting?.(lighting.value as LightingPreset)),
+    );
     this.#bag.listen(time, 'change', () =>
       this.#act(() => controls.setTimeScale(Number(time.value))),
     );
@@ -151,6 +172,7 @@ export class NavalSandboxPanel implements Disposable {
     const buttons: Record<string, () => void> = {
       explode: () => controls.explode(),
       highHit: () => controls.explodeHigh(),
+      keelHit: () => controls.explodeUnderKeel?.(),
       replay: () => controls.replay(),
       salvo: () => controls.salvo(),
       damaged: () => controls.setDamage('damaged'),

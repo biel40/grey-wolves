@@ -183,16 +183,15 @@ never written back. Tuning: `src/rendering/naval/navalFxConfig.ts`; per-class lo
 `shipProfiles.ts`. Deck guns: [naval artillery](NAVAL_ARTILLERY.md). Sectional damage, destroyer
 sinking/breakup and funnel smoke: [naval damage](NAVAL_DAMAGE.md).
 
-- A torpedo impact raises a layered explosion (flash, shader water column, secondary splashes, mist,
-  fireball/smoke, buoyant 3D wreckage, a torn hull opening with scorch halo, underwater bubbles
-  and ocean-shader foam/ripples). The opening persists through sinking and breakup and shows the
-  struck compartment's interior ([naval damage](NAVAL_DAMAGE.md#presentation)).
-- Sinking (`SinkingController`) and breakup (`BreakupController`): AFLOAT → DAMAGED → UNSTABLE →
-  SINKING (seeded variant, collapsing funnel/masts, blown hatches, lifeboats, boiler steam, hull
-  fracture) → SUBMERGED. Phases only advance; further hits speed flooding. Merchant foundering uses
-  a hit-shortened countdown; sectional destroyers founder and descend to the seabed ([naval damage](NAVAL_DAMAGE.md)).
-- Breaches smoke/burn above water, steam as they go under and vent air bubbles once flooded; bubbles and foam track flooding; scorch marks
-  persist on struck sections. Effects scale with quality. Dev sandbox: `?navalfx`.
+- Torpedo hits originate at the collision point (`resolveExplosionProfile`): flash + `navalFlash` +
+  ocean flash, 3D thin-instanced water plume (core with crown curl-over & normal relief, dome,
+  shock-vapor skirt, jets, curtain, underwater attenuation), reused `ImpactEffects` 3D flash core,
+  sparks, shards & underwater Fresnel shock shell, convective smoke, 3D wreckage, buckled/charred
+  3D breach ([naval damage](NAVAL_DAMAGE.md#presentation)), bubbles and ocean foam/ripples.
+- Fires/smoke: multi-focus flames + cinders (`shipFireEmbers`), `shipFireLight` (2-light cap),
+  ocean fire reflections (`uNavalFire[4]`), optic-aware LOD, off-frustum throttling, progressive
+  submersion quenching into steam, 4 visual tiers (`visualDestructionTierOf`) and girder-driven
+  two-body splits on destroyers and merchants (`?navalfx`: high, under-keel, salvo, lighting).
 
 ## Audio
 

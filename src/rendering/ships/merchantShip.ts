@@ -3,7 +3,7 @@ import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture';
 import { Texture } from '@babylonjs/core/Materials/Textures/texture';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
-import { Vector3 } from '@babylonjs/core/Maths/math.vector';
+import { Matrix, Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { CreateBox } from '@babylonjs/core/Meshes/Builders/boxBuilder';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
@@ -25,9 +25,9 @@ import {
   type BreakupEvent,
   type PartTransform,
 } from '../naval/breakupController.ts';
-import { HullSinkingView } from '../naval/hullSinkingDynamics.ts';
+import { HullSinkingView, type HullBodyPose } from '../naval/hullSinkingDynamics.ts';
 import type { NavalEffects, ShipEffectsEmitter } from '../naval/navalEffects.ts';
-import { NAVAL_FX_CONFIG } from '../naval/navalFxConfig.ts';
+import { NAVAL_FX_CONFIG, visualDestructionTierOf } from '../naval/navalFxConfig.ts';
 import type { ShipClassProfile, SinkingVariant } from '../naval/shipProfiles.ts';
 import {
   SinkingController,
@@ -41,7 +41,12 @@ import type { QualityProfile } from '../quality.ts';
 import { attachUnderwaterOptics } from '../underwaterOpticsPlugin.ts';
 import { box, MeshBuilder, type MeshData } from '../uboat/meshBuilder.ts';
 import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight, type WaveComponent } from '../waves.ts';
-import { cutMeshOpening, mergeMeshData, type MeshOpening } from './hullFracture.ts';
+import {
+  buildBreachEmberCluster,
+  cutMeshOpening,
+  mergeMeshData,
+  type MeshOpening,
+} from './hullFracture.ts';
 import {
   buildMerchantModel,
   MERCHANT_BREAK_Z,
@@ -350,8 +355,8 @@ export class MerchantMaterialSet {
     mat.useRoughnessFromMetallicTextureAlpha = false;
     mat.ambientTextureStrength = 0.85;
     mat.environmentIntensity = 0.85;
-    // Sky, sun and the explosion flash light.
-    mat.maxSimultaneousLights = 3;
+    // Sky, sun, explosion flash light and persistent ship-fire light.
+    mat.maxSimultaneousLights = 4;
 
     const addr = wrap ? Texture.WRAP_ADDRESSMODE : Texture.CLAMP_ADDRESSMODE;
     const albedo = this.#makeTex(
@@ -459,6 +464,8 @@ export class MerchantShip implements NavalEntityView {
   readonly #waves: readonly WaveComponent[];
   readonly #emitter: ShipEffectsEmitter | null;
   readonly #dynamics: HullSinkingView | null;
+  readonly #bodies: readonly [TransformNode, TransformNode];
+  readonly #bodyMatrix = new Matrix();
   readonly #maxSpeedMps: number;
   readonly #partNodes = new Map<MerchantPartId, TransformNode>();
   readonly #basePivots = new Map<MerchantPartId, readonly [number, number, number]>();
@@ -492,6 +499,7 @@ export class MerchantShip implements NavalEntityView {
     sinkRateMps: number;
     variant: SinkingVariant;
     immersion: number;
+    allowHullBreak: boolean;
   } = {
     phase: 'AFLOAT',
     progress: 0,
@@ -501,6 +509,7 @@ export class MerchantShip implements NavalEntityView {
     sinkRateMps: 0,
     variant: 'bowFirst',
     immersion: 0,
+    allowHullBreak: true,
   };
 
   #profile: ShipClassProfile;
@@ -520,6 +529,8 @@ export class MerchantShip implements NavalEntityView {
   #anchorX = 0;
   #anchorZ = 0;
   #funnelSplashed = false;
+  #seenBreaks = 0;
+  #splitSeam: 'none' | 'fore' | 'aft' = 'none';
   #structured = false;
   #structure: ShipStructureState | undefined;
   #metricsOf: ShipStructureState | null = null;
@@ -560,7 +571,16 @@ export class MerchantShip implements NavalEntityView {
     root.rotationQuaternion = null;
     this.root = root;
 
-    this.#buildModularParts(meshName, root);
+    const aftBody = new TransformNode(`${meshName}_aftBody`, scene);
+    const foreBody = new TransformNode(`${meshName}_foreBody`, scene);
+    for (const body of [aftBody, foreBody]) {
+      body.parent = root;
+      body.rotationQuaternion = null;
+    }
+    foreBody.setEnabled(false);
+    this.#bodies = [aftBody, foreBody];
+
+    this.#buildModularParts(meshName, aftBody);
     if (state.variant) {
       const variant = state.variant;
       this.#shortMasts = variant !== 'freighter';
@@ -632,6 +652,11 @@ export class MerchantShip implements NavalEntityView {
   /** Read-only view of structural breakup state (diagnostics, tests). */
   get breakup(): BreakupController {
     return this.#breakup;
+  }
+
+  /** Simulation-driven hull fracture seam once girder failure splits the merchant in two. */
+  get splitSeam(): 'none' | 'fore' | 'aft' {
+    return this.#splitSeam;
   }
 
   applyLighting(lighting: LightingConfig): void {
@@ -873,12 +898,19 @@ export class MerchantShip implements NavalEntityView {
     this.#scarCount = 0;
     this.#anchored = false;
     this.#funnelSplashed = false;
+    this.#splitSeam = 'none';
     this.#structured = false;
     this.#structure = undefined;
     this.#metricsOf = null;
     this.#metrics = null;
     this.#foamFade = 0;
     this.#dynamics?.reset();
+    this.#seenBreaks = this.#dynamics?.breakCount ?? 0;
+    for (const body of this.#bodies) {
+      body.position.setAll(0);
+      body.rotation.setAll(0);
+    }
+    this.#bodies[1].setEnabled(false);
     const opened = new Set(this.#openings.map((o) => o.part));
     this.#openings.length = 0;
     for (const part of opened) this.#rebuildHullPart(part);
@@ -1045,6 +1077,9 @@ export class MerchantShip implements NavalEntityView {
         : null;
     this.#structured = dyn !== null;
     if (dyn) {
+      if (dyn.broken && !state.hullMotion?.fore) {
+        this.resetPresentation();
+      }
       dyn.update(state.hullMotion, previousMotion, alpha, timeS);
     }
     const metrics = structure && this.#dynamics ? this.#metricsFor(structure) : null;
@@ -1083,6 +1118,8 @@ export class MerchantShip implements NavalEntityView {
       : c.variant;
 
     // Advance structural breakup controller driven by current sinking pose & progress.
+    // In structured gameplay, cosmetic hull splitting is suppressed so the simulation's girder
+    // failure (`dyn.broken`) exclusively triggers catastrophic two-section hull separation.
     const bi = this.#breakupInput;
     bi.phase = this.phase;
     bi.progress = dynProgress;
@@ -1092,6 +1129,7 @@ export class MerchantShip implements NavalEntityView {
     bi.sinkRateMps = dynSinkRate;
     bi.variant = dynVariant;
     bi.immersion = dynImmersion;
+    bi.allowHullBreak = dyn === null;
     this.#breakup.update(bi, scaledDt);
 
     // Mortally hit ships lose way gradually instead of snapping.
@@ -1156,26 +1194,69 @@ export class MerchantShip implements NavalEntityView {
     this.#pitchRad += (targetPitch - this.#pitchRad) * rotBlend;
     this.#rollRad += (targetRoll - this.#rollRad) * rotBlend;
 
+    if (dyn && dyn.breakCount > this.#seenBreaks) {
+      this.#seenBreaks = dyn.breakCount;
+      this.#splitMerchantHull(dyn);
+    }
+
     // Waves move the hull less and less as it floods; the sinking pose takes over.
     const coupling = dyn
       ? dyn.allSubmerged || dyn.aft.resting
         ? 0
         : clamp(1 - dynSinkM / 6.5, 0, 1)
       : c.waveCoupling;
-    const pitch = this.#pitchRad * coupling + dynPitchRad + c.vibrationPitchRad;
-    // Presentation roll is positive starboard down; Babylon +rz lifts starboard.
-    const roll = this.#rollRad * coupling - dynRollRad - c.vibrationRollRad;
-    pivotRootOffset(pitch, headingRad, dynPivotZ, this.#offset);
-    this.root.position.set(
-      x + this.#offset.x,
-      this.#heaveM * coupling - dynSinkM + this.#offset.y + c.vibrationY,
-      z + this.#offset.z,
-    );
-    this.root.rotation.set(pitch, headingRad, roll);
+    if (dyn && dyn.broken && this.#splitSeam !== 'none') {
+      // Catastrophic two-body split: each half pitches, rolls, drifts and sinks independently.
+      this.root.position.set(x, 0, z);
+      this.root.rotation.set(0, headingRad, 0);
+      const alongBody = clamp((state.hullMotion?.secondsSinceBreak ?? 0) / 2.2, 0, 1);
+      const seamZ = this.#splitSeam === 'fore' ? MERCHANT_BREAK_Z.fore : MERCHANT_BREAK_Z.aft;
+      this.#applyBody(
+        this.#bodies[0],
+        dyn.aft,
+        x,
+        z,
+        sinH,
+        cosH,
+        timeS,
+        alongBody,
+        -dyn.layout.halfLengthM,
+        seamZ,
+      );
+      if (dyn.fore.active) {
+        this.#applyBody(
+          this.#bodies[1],
+          dyn.fore,
+          x,
+          z,
+          sinH,
+          cosH,
+          timeS,
+          alongBody,
+          seamZ,
+          dyn.layout.halfLengthM,
+        );
+      }
+    } else {
+      const pitch = this.#pitchRad * coupling + dynPitchRad + c.vibrationPitchRad;
+      // Presentation roll is positive starboard down; Babylon +rz lifts starboard.
+      const roll = this.#rollRad * coupling - dynRollRad - c.vibrationRollRad;
+      pivotRootOffset(pitch, headingRad, dynPivotZ, this.#offset);
+      this.root.position.set(
+        x + this.#offset.x,
+        this.#heaveM * coupling - dynSinkM + this.#offset.y + c.vibrationY,
+        z + this.#offset.z,
+      );
+      this.root.rotation.set(pitch, headingRad, roll);
+      this.#bodies[0].position.setAll(0);
+      this.#bodies[0].rotation.setAll(0);
+    }
 
     // Apply modular hull section, funnel & mast transforms before refreshing world matrices.
     this.#applyBreakupPoses();
     this.root.computeWorldMatrix(true);
+    this.#bodies[0].computeWorldMatrix(true);
+    if (dyn?.fore.active && this.#splitSeam !== 'none') this.#bodies[1].computeWorldMatrix(true);
 
     // Process breakup events (world-space splashes, fracture bursts, detached hatches/lifeboats).
     this.#breakup.drainEvents(this.#handleBreakupEvent);
@@ -1187,9 +1268,19 @@ export class MerchantShip implements NavalEntityView {
     if (e) {
       const submerged = dyn ? dyn.allSubmerged : c.phase === 'SUBMERGED';
       const artFire = state.artilleryDamage?.fireIntensity ?? 0;
-      e.world.copyFrom(this.root.getWorldMatrix());
-      e.worldB.copyFrom(e.world);
+      e.world.copyFrom(this.#bodies[0].getWorldMatrix());
+      e.worldB.copyFrom(
+        dyn?.fore.active && this.#splitSeam !== 'none' ? this.#bodies[1].getWorldMatrix() : e.world,
+      );
       e.headingRad = headingRad;
+      e.visualTier = visualDestructionTierOf({
+        damageState: state.damageState,
+        hullIntegrity: metrics?.hullIntegrity,
+        brokenJoint: dyn?.broken ? dyn.brokenJoint : this.#breakup.breakState === 'broken' ? 1 : -1,
+        openBreaches: this.#openings.length,
+        maxFire: Math.max(metrics?.maxFire ?? 0, artFire, c.fire),
+        survivalState: state.survivalState,
+      });
       if (dyn && structure) {
         const secFire = metrics?.maxFire ?? 0;
         const maxDamage = 1 - (metrics?.hullIntegrity ?? 1);
@@ -1206,8 +1297,12 @@ export class MerchantShip implements NavalEntityView {
               this.#profile.hull.deckM + 0.7,
               zMid,
               Math.max(sec.fire, 0.25 * sec.visualDamage),
-              0,
+              this.#bodyIndexAt(zMid),
             );
+          }
+        } else if (this.#splitSeam !== 'none') {
+          for (let k = 0; k < e.pointCount; k++) {
+            e.pointBody[k] = this.#bodyIndexAt(e.points[k * 3 + 2] ?? 0);
           }
         }
         e.smoke =
@@ -1215,17 +1310,22 @@ export class MerchantShip implements NavalEntityView {
             ? clamp(0.45 + 0.55 * Math.max(fireLvl, maxDamage), 0, 1)
             : 0;
         e.fire = fireLvl > 0.05 ? clamp(fireLvl * 1.15, 0, 1) : 0;
-        const bubbleRate =
+        const aftBubble =
           dyn.aft.sinkM > 1 && dyn.aft.sinkM < 75 && !dyn.aft.resting ? dyn.aft.sinkRateMps : 0;
-        e.bubbles = clamp(bubbleRate / 1.1, 0, 1);
+        const foreBubble =
+          dyn.fore.active && dyn.fore.sinkM > 1 && dyn.fore.sinkM < 75 && !dyn.fore.resting
+            ? dyn.fore.sinkRateMps
+            : 0;
+        e.bubbles = clamp(Math.max(aftBubble, foreBubble) / 1.1, 0, 1);
         if (!submerged && (dynSinkRate > 0.02 || dynSinkM > 0.8)) {
           this.#foamFade = clamp(0.32 + dynSinkRate, 0, 1);
         } else {
           this.#foamFade = Math.max(0, this.#foamFade - scaledDt / 25);
         }
         e.foam = this.#foamFade;
-        e.foamX = x + sinH * dynPivotZ;
-        e.foamZ = z + cosH * dynPivotZ;
+        const foamZOff = dyn.broken ? dyn.breakZ : dynPivotZ;
+        e.foamX = x + sinH * foamZOff;
+        e.foamZ = z + cosH * foamZOff;
         e.creaks = dyn.creakCount;
         e.plunges = dyn.plungeCount;
       } else {
@@ -1257,7 +1357,7 @@ export class MerchantShip implements NavalEntityView {
           : 0;
       const machFire = Math.max(boilerSec?.fire ?? 0, engineSec?.fire ?? 0);
       e.funnelSoot[0] = clamp(0.14 + 0.2 * speedFrac + machFire * 0.9, 0, 1);
-      e.funnelBody[0] = 0;
+      e.funnelBody[0] = this.#splitSeam === 'aft' ? 1 : 0;
       e.velX = sinH * state.speedMps;
       e.velZ = cosH * state.speedMps;
     }
@@ -1281,7 +1381,7 @@ export class MerchantShip implements NavalEntityView {
 
   // --- modular setup -----------------------------------------------------------------------
 
-  #buildModularParts(meshName: string, root: Mesh): void {
+  #buildModularParts(meshName: string, bodyRoot: TransformNode): void {
     const model = buildMerchantModel();
     // Pass 1: create TransformNodes for every structural part.
     for (const part of model.parts) {
@@ -1294,7 +1394,8 @@ export class MerchantShip implements NavalEntityView {
     // Pass 2: link hierarchy, set pivots & populate meshes per material slot.
     for (const part of model.parts) {
       const node = this.#partNodes.get(part.id)!;
-      const parentNode = part.parent === 'root' ? root : (this.#partNodes.get(part.parent) ?? root);
+      const parentNode =
+        part.parent === 'root' ? bodyRoot : (this.#partNodes.get(part.parent) ?? bodyRoot);
       node.parent = parentNode;
       this.#baseParents.set(part.id, parentNode);
       node.position.set(part.pivot[0], part.pivot[1], part.pivot[2]);
@@ -1363,12 +1464,8 @@ export class MerchantShip implements NavalEntityView {
       // Composite the lit scorch onto the opaque hull before the displaced ocean blends over it.
       scorch.alphaIndex = 0;
 
-      const ember = CreateBox(
-        `${this.id}_breachEmber_${i}`,
-        { width: 0.14, height: 2.0, depth: 3.2 },
-        this.#scene,
-      );
-      ember.position.set(-0.92, 0, 0);
+      const ember = new Mesh(`${this.id}_breachEmber_${i}`, this.#scene);
+      applyMeshData(ember, buildBreachEmberCluster(3.1, 1.9, 1.15, i * 23 + 7));
       ember.material = this.#materials.emberMaterial;
       ember.parent = breachRoot;
       ember.isPickable = false;
@@ -1382,20 +1479,160 @@ export class MerchantShip implements NavalEntityView {
 
   #applyBreakupPoses(): void {
     const b = this.#breakup;
-    this.#applyPartPose('midships', b.midshipsPose);
-    this.#applyPartPose('bow', b.bowPose);
-    this.#applyPartPose('stern', b.sternPose);
+    const simSplit = this.#splitSeam !== 'none';
+    if (!simSplit) {
+      this.#applyPartPose('midships', b.midshipsPose);
+      this.#applyPartPose('bow', b.bowPose);
+      this.#applyPartPose('stern', b.sternPose);
+    }
     this.#applyPartPose('funnel', b.funnelPose);
     this.#applyPartPose('foremast', b.foremastPose);
     this.#applyPartPose('mainmast', b.mainmastPose);
 
-    this.#partNodes.get('rigging')?.setEnabled(b.riggingIntact && !this.#shortMasts);
-    this.#partNodes.get('fractureForeOnMid')?.setEnabled(b.showForeFracture);
-    this.#partNodes.get('fractureForeOnBow')?.setEnabled(b.showForeFracture);
-    this.#partNodes.get('fractureAftOnMid')?.setEnabled(b.showAftFracture);
-    this.#partNodes.get('fractureAftOnStern')?.setEnabled(b.showAftFracture);
-    this.#setExposureBit(1, b.showForeFracture);
-    this.#setExposureBit(2, b.showAftFracture);
+    const showFore = simSplit ? this.#splitSeam === 'fore' : b.showForeFracture;
+    const showAft = simSplit ? this.#splitSeam === 'aft' : b.showAftFracture;
+    this.#partNodes.get('rigging')?.setEnabled(!simSplit && b.riggingIntact && !this.#shortMasts);
+    this.#partNodes.get('fractureForeOnMid')?.setEnabled(showFore);
+    this.#partNodes.get('fractureForeOnBow')?.setEnabled(showFore);
+    this.#partNodes.get('fractureAftOnMid')?.setEnabled(showAft);
+    this.#partNodes.get('fractureAftOnStern')?.setEnabled(showAft);
+    this.#setExposureBit(1, showFore);
+    this.#setExposureBit(2, showAft);
+  }
+
+  /**
+   * Catastrophic simulation girder failure: detaches the merchant's fore or aft hull section
+   * onto `#bodies[1]` so both halves tilt, flood, burn and sink independently with torn interior
+   * fracture bulkheads exposed.
+   */
+  #splitMerchantHull(dyn: HullSinkingView): void {
+    if (this.#splitSeam !== 'none') return;
+    const seam: 'fore' | 'aft' = dyn.breakZ >= 0 ? 'fore' : 'aft';
+    this.#splitSeam = seam;
+    const aftBody = this.#bodies[0];
+    const foreBody = this.#bodies[1];
+    foreBody.setEnabled(true);
+
+    // Reset any lingering breakup offsets on hull sections before transferring to dual bodies.
+    for (const id of ['midships', 'bow', 'stern'] as const) {
+      const node = this.#partNodes.get(id);
+      const pivot = this.#basePivots.get(id);
+      if (node && pivot) {
+        node.position.set(pivot[0], pivot[1], pivot[2]);
+        node.rotation.set(0, 0, 0);
+      }
+    }
+    if (seam === 'fore') {
+      const bow = this.#partNodes.get('bow');
+      if (bow) bow.parent = foreBody;
+    } else {
+      const stern = this.#partNodes.get('stern');
+      const midships = this.#partNodes.get('midships');
+      if (stern) stern.parent = aftBody;
+      if (midships) midships.parent = foreBody;
+    }
+
+    const seamZ = seam === 'fore' ? MERCHANT_BREAK_Z.fore : MERCHANT_BREAK_Z.aft;
+    this.#bodies[0].computeWorldMatrix(true);
+    const m = this.#bodies[0].getWorldMatrix();
+    Vector3.TransformCoordinatesFromFloatsToRef(0, 2.2, seamZ, m, this.#tmpVec);
+    const wx = this.#tmpVec.x;
+    const wy = this.#tmpVec.y;
+    const wz = this.#tmpVec.z;
+    if (this.#naval) {
+      this.#naval.spawnStructuralBurst(wx, wy, wz, 'snap', 1.75);
+      this.#naval.spawnStructuralBurst(wx, wy + 1.2, wz, 'boilerSteam', 1.45);
+      if (wy > -this.#profile.hull.draughtM) this.#naval.spawnSplash(wx, wz, 2.3);
+    }
+    if (this.#debris) {
+      const outX = m.m[0] ?? 1;
+      const outZ = m.m[2] ?? 0;
+      for (const side of [1, -1] as const) {
+        this.#debris.spawnBurst(wx, Math.max(1, wy), wz, outX * side, outZ * side, 7, 3, 10, 1.25);
+      }
+    }
+    if (this.#emitter) {
+      this.#emitter.addDamagePoint(0, 3.8, seamZ - 1.5, 0.9, 0);
+      this.#emitter.addDamagePoint(0, 3.8, seamZ + 1.5, 0.9, 1);
+    }
+  }
+
+  #bodyIndexAt(z: number): 0 | 1 {
+    if (this.#splitSeam === 'fore') return z > MERCHANT_BREAK_Z.fore ? 1 : 0;
+    if (this.#splitSeam === 'aft') return z >= MERCHANT_BREAK_Z.aft ? 1 : 0;
+    return 0;
+  }
+
+  /** Poses one broken merchant half with independent sinkage, pitch, roll, drift and local waves. */
+  #applyBody(
+    node: TransformNode,
+    pose: HullBodyPose,
+    worldX: number,
+    worldZ: number,
+    sinH: number,
+    cosH: number,
+    timeS: number,
+    fragmentBlend: number,
+    lo: number,
+    hi: number,
+  ): void {
+    const coupling = pose.resting ? 0 : clamp(1 - pose.sinkM / 6.5, 0, 1);
+    let heave = this.#heaveM;
+    let wavePitch = this.#pitchRad;
+    let waveRoll = this.#rollRad;
+    if (fragmentBlend > 0 && coupling > 0) {
+      const middle = (lo + hi) * 0.5 + pose.zShift;
+      const span = Math.max(6, (hi - lo) * 0.42);
+      const bow = sampleWaveHeight(
+        worldX + sinH * (middle + span),
+        worldZ + cosH * (middle + span),
+        timeS,
+        this.#waves,
+      );
+      const stern = sampleWaveHeight(
+        worldX + sinH * (middle - span),
+        worldZ + cosH * (middle - span),
+        timeS,
+        this.#waves,
+      );
+      const cx = worldX + sinH * middle;
+      const cz = worldZ + cosH * middle;
+      const stbd = sampleWaveHeight(
+        cx + cosH * BUOYANCY_HALF_BEAM_M,
+        cz - sinH * BUOYANCY_HALF_BEAM_M,
+        timeS,
+        this.#waves,
+      );
+      const port = sampleWaveHeight(
+        cx - cosH * BUOYANCY_HALF_BEAM_M,
+        cz + sinH * BUOYANCY_HALF_BEAM_M,
+        timeS,
+        this.#waves,
+      );
+      heave += ((bow + stern + stbd + port) * 0.22 - heave) * fragmentBlend;
+      wavePitch +=
+        (clamp(Math.atan2(stern - bow, 2 * span) * 0.72, -MAX_WAVE_PITCH_RAD, MAX_WAVE_PITCH_RAD) -
+          wavePitch) *
+        fragmentBlend;
+      waveRoll +=
+        (clamp(
+          Math.atan2(stbd - port, 2 * BUOYANCY_HALF_BEAM_M) * 0.72,
+          -MAX_WAVE_ROLL_RAD,
+          MAX_WAVE_ROLL_RAD,
+        ) -
+          waveRoll) *
+        fragmentBlend;
+    }
+    const pitch = pose.pitchRad + wavePitch * coupling;
+    const roll = -pose.rollRad + waveRoll * coupling;
+    Matrix.RotationYawPitchRollToRef(pose.yawRad, pitch, roll, this.#bodyMatrix);
+    Vector3.TransformCoordinatesFromFloatsToRef(0, 0, pose.pivotZ, this.#bodyMatrix, this.#tmpVec);
+    node.position.set(
+      -this.#tmpVec.x,
+      -pose.sinkM - this.#tmpVec.y + heave * coupling,
+      pose.pivotZ + pose.zShift - this.#tmpVec.z,
+    );
+    node.rotation.set(pitch, pose.yawRad, roll);
   }
 
   #applyPartPose(id: MerchantPartId, pose: Readonly<PartTransform>): void {

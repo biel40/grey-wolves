@@ -1227,6 +1227,8 @@ export class GameSession implements Disposable {
       layers: NAVAL_FX_LAYERS,
       quality: () => this.quality,
       setQuality: (quality) => this.setQuality(quality),
+      lighting: () => this.lighting,
+      setLighting: (preset) => this.setLighting(preset),
       setProfile: (id, variant) => {
         if (!isShipProfileId(id)) return;
         sandbox.setProfile(id, variant && isSinkingVariant(variant) ? variant : undefined);
@@ -1235,6 +1237,7 @@ export class GameSession implements Disposable {
       setTimeScale: (scale) => sandbox.setTimeScale(scale),
       explode: () => sandbox.explode(),
       explodeHigh: () => sandbox.explodeHigh(),
+      explodeUnderKeel: () => sandbox.explodeUnderKeel(),
       replay: () => sandbox.replay(),
       salvo: () => sandbox.salvo(),
       isLayerEnabled: (layer) =>

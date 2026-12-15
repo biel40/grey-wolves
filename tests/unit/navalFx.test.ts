@@ -8,6 +8,7 @@ import {
 import {
   NAVAL_FX_CONFIG,
   NAVAL_FX_LAYERS,
+  VISUAL_DESTRUCTION_TIERS,
   ballisticLandingS,
   createFoamPatchShape,
   explosionFoamAt,
@@ -15,12 +16,16 @@ import {
   flashEnvelope,
   navalLodScale,
   plumeFallS,
+  resolveExplosionProfile,
   shockRingStrength,
+  visualDestructionTierOf,
 } from '../../src/rendering/naval/navalFxConfig.ts';
 import {
+  blastSmokeAtlas,
   bubbleAtlas,
   cloudAtlas,
   debrisAtlas,
+  emberAtlas,
   flameAtlas,
   sprayAtlas,
 } from '../../src/rendering/naval/navalTextures.ts';
@@ -45,6 +50,86 @@ describe('naval VFX timeline', () => {
     expect(getQualityProfile('low').navalFxScale).toBeLessThan(
       getQualityProfile('high').navalFxScale,
     );
+    // Optical magnification (e.g. 6x periscope) preserves angular detail at long range.
+    expect(navalLodScale(1500, 1, NAVAL_FX_CONFIG, 6)).toBeGreaterThan(navalLodScale(1500, 1));
+  });
+
+  it('varies explosion layers by detonation depth, draught, cargo volatility and severity', () => {
+    const high = resolveExplosionProfile({
+      depthM: -2.0,
+      draughtM: 6.5,
+      scale: 1,
+      severity: 1,
+      oily: false,
+    });
+    const waterline = resolveExplosionProfile({
+      depthM: 3.2,
+      draughtM: 6.5,
+      scale: 1,
+      severity: 1,
+      oily: false,
+    });
+    const underKeel = resolveExplosionProfile({
+      depthM: 7.5,
+      draughtM: 6.5,
+      scale: 1,
+      severity: 1,
+      oily: false,
+    });
+    const oilySevere = resolveExplosionProfile({
+      depthM: 3.2,
+      draughtM: 6.5,
+      scale: 1,
+      severity: 1.5,
+      oily: true,
+    });
+    const deep = resolveExplosionProfile({
+      depthM: 25,
+      draughtM: 6.5,
+      scale: 1,
+      severity: 1,
+      oily: false,
+      deep: true,
+    });
+
+    expect(high.aboveWaterline).toBe(true);
+    expect(high.underwaterShockScale).toBe(0);
+    expect(high.fireballScale).toBeGreaterThan(waterline.fireballScale);
+    expect(high.fragmentScale).toBeGreaterThan(underKeel.fragmentScale);
+    expect(underKeel.underKeel).toBe(true);
+    expect(underKeel.plumeHeightScale).toBeGreaterThan(high.plumeHeightScale);
+    expect(underKeel.underwaterShockScale).toBeGreaterThan(waterline.underwaterShockScale);
+    expect(oilySevere.smokeScale).toBeGreaterThan(waterline.smokeScale);
+    expect(oilySevere.fireballScale).toBeGreaterThan(waterline.fireballScale);
+    expect(deep.bubbleScale).toBeGreaterThan(waterline.bubbleScale);
+    expect(deep.plumeHeightScale).toBeLessThan(waterline.plumeHeightScale);
+  });
+
+  it('classifies vessels cleanly across the four visual destruction tiers', () => {
+    expect(VISUAL_DESTRUCTION_TIERS).toEqual([
+      'intact',
+      'localized',
+      'severe',
+      'extensive',
+      'catastrophic',
+    ]);
+    expect(visualDestructionTierOf({ damageState: 'intact', hullIntegrity: 1 })).toBe('intact');
+    expect(
+      visualDestructionTierOf({ damageState: 'damaged', hullIntegrity: 0.85, openBreaches: 1 }),
+    ).toBe('localized');
+    expect(
+      visualDestructionTierOf({ damageState: 'damaged', hullIntegrity: 0.65, openBreaches: 2 }),
+    ).toBe('severe');
+    expect(visualDestructionTierOf({ damageState: 'heavilyDamaged', hullIntegrity: 0.35 })).toBe(
+      'extensive',
+    );
+    expect(
+      visualDestructionTierOf({
+        damageState: 'heavilyDamaged',
+        hullIntegrity: 0.3,
+        brokenJoint: 2,
+      }),
+    ).toBe('catastrophic');
   });
 
   it('flashes briefly and decays without a hard cut', () => {
@@ -114,7 +199,15 @@ describe('naval VFX timeline', () => {
 
 describe('naval particle textures', () => {
   it('are deterministic, square 2x2 atlases with soft, transparent borders', () => {
-    for (const make of [cloudAtlas, sprayAtlas, flameAtlas, bubbleAtlas, debrisAtlas]) {
+    for (const make of [
+      cloudAtlas,
+      blastSmokeAtlas,
+      sprayAtlas,
+      flameAtlas,
+      emberAtlas,
+      bubbleAtlas,
+      debrisAtlas,
+    ]) {
       const a = make();
       expect(a.width).toBe(a.height);
       expect(a.data.length).toBe(a.width * a.height * 4);

@@ -15,11 +15,15 @@
   per side). Sky dome is 1 draw call. Bow foam and curved stern wake add at most 2 draw calls when
   moving on the surface (disabled on `low` quality or when submerged).
 - No real-time shadow maps or GPU particle systems; allocation-free per-frame render and wave paths.
-- Naval effects: 7 pooled CPU particle systems with fixed capacities (`NAVAL_FX_CONFIG.capacity`,
-  ~5.1k particles in total), emission scaled by `navalFxScale` and camera distance; at most 6
-  concurrent explosions (oldest recycled). Water columns are 1 thin-instanced draw call; foam and
-  ripples cost no draw call (10 patches inside the ocean shader); the flash light stays enabled at
-  intensity 0 so lit materials never recompile. The debug overlay shows live explosions/particles.
+- Naval effects: pooled CPU particle systems with fixed capacities (`NAVAL_FX_CONFIG.capacity`:
+  8 core `naval*` systems + `shipFireEmbers`, plus idle-stopped `ImpactEffects` systems), emission
+  scaled by `navalFxScale`, optical-magnification-aware distance LOD and off-frustum dampening; at
+  most 6 concurrent explosions (oldest recycled). Water columns + surface shock-vapor skirts share
+  1 thin-instanced draw call (`WaterPlumes`); foam, ripples and up to 4 burning-ship fire
+  reflections (`uNavalFire[4]`) cost no extra draw call inside the ocean shader; strictly 2
+  prewarmed dynamic point lights (`navalFlash` + `shipFireLight`) stay enabled at intensity 0 so
+  lit materials (`maxSimultaneousLights = 4`) never recompile mid-battle. The debug overlay shows
+  live explosions/particles.
 
 ## How to measure
 
@@ -30,9 +34,10 @@ dropped ticks, GPU string.
 
 ## Measurements
 
-| Date       | Hardware / browser                            | Resolution × DPR | FPS | Frame avg / max                             | Notes                                                                                                                                                                                                                               |
-| ---------- | --------------------------------------------- | ---------------- | --- | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| —          | Not measured yet                              |                  |     |                                             | Needs visible browser check (Chrome remote debugging was unavailable during integration)                                                                                                                                            |
-| 2026-11-29 | Old HUD, hidden in-app pane (~1 FPS)          | 800×450          | —   | —                                           | 155 UI nodes; 3.1 DOM mutations per (throttled) frame while turning, accelerating and diving                                                                                                                                        |
-| 2026-11-29 | Naval HUD, NullEngine + happy-dom, 600 frames | —                | —   | 0.34 ms per full frame (sim + render + HUD) | 611 UI nodes (lazy station panels excluded); 1.0 DOM mutation per frame in the same manoeuvre. Real FPS still needs a visible browser                                                                                               |
-| 2026-12-03 | Navigation overhaul, NullEngine + happy-dom   | —                | —   | 0.34–0.43 ms per full frame at 30/60/120    | Route + dive manoeuvre; simulation tick 24 µs. Sampled churn ~71 KiB/frame, mostly Babylon mesh/material evaluation; navigation code allocates no per-frame objects (engine mix now reused). Real FPS still needs a visible browser |
+| Date       | Hardware / browser                                                                                               | Resolution × DPR | FPS | Frame avg / max                                    | Notes                                                                                                                                                                                                                                 |
+| ---------- | ---------------------------------------------------------------------------------------------------------------- | ---------------- | --- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| —          | Not measured yet                                                                                                 |                  |     |                                                    | Needs visible browser check (Chrome remote debugging was unavailable during integration)                                                                                                                                              |
+| 2026-11-29 | Old HUD, hidden in-app pane (~1 FPS)                                                                             | 800×450          | —   | —                                                  | 155 UI nodes; 3.1 DOM mutations per (throttled) frame while turning, accelerating and diving                                                                                                                                          |
+| 2026-11-29 | Naval HUD, NullEngine + happy-dom, 600 frames                                                                    | —                | —   | 0.34 ms per full frame (sim + render + HUD)        | 611 UI nodes (lazy station panels excluded); 1.0 DOM mutation per frame in the same manoeuvre. Real FPS still needs a visible browser                                                                                                 |
+| 2026-12-03 | Navigation overhaul, NullEngine + happy-dom                                                                      | —                | —   | 0.34–0.43 ms per full frame at 30/60/120           | Route + dive manoeuvre; simulation tick 24 µs. Sampled churn ~71 KiB/frame, mostly Babylon mesh/material evaluation; navigation code allocates no per-frame objects (engine mix now reused). Real FPS still needs a visible browser   |
+| 2026-12-15 | Naval destruction overhaul (5 damaged ships + 3 simultaneous torpedo blasts), NullEngine + happy-dom, 240 frames | —                | —   | BEFORE: 1.033 / 3.739 ms · AFTER: 0.973 / 3.174 ms | 3 merchants + 2 destroyers burning + 3 blasts (`tests/integration/navalDestructionOverhaul.test.ts`); `totalMeshes=317`, `lights=2` (capped), 0 leaks on dispose. Real WebGL FPS & GPU fill-rate still need visible browser profiling |

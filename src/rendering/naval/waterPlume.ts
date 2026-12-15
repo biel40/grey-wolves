@@ -17,15 +17,17 @@ const SEGMENTS = 32;
 
 /**
  * Shell archetypes rendered through the single GPU thin-instanced lathe:
- * - 0: Dense, opaque main vertical water column with sculpted cauliflower ridges and gravity collapse
+ * - 0: Dense, opaque main vertical water column with sculpted cauliflower ridges, crown curl-over and gravity collapse
  * - 1: Wide churning aerated base boil dome rooting the column solidly into the ocean waves
  * - 2: Asymmetric high-velocity branching water jets shooting outward from the main column
  * - 3: Translucent falling outer water curtain & mist veil shedding off the collapsing crown
+ * - 4: Expanding radial surface shock-vapor & spray skirt racing across the sea on detonation
  */
 export const PLUME_SHELL_CORE = 0;
 export const PLUME_SHELL_DOME = 1;
 export const PLUME_SHELL_JET = 2;
 export const PLUME_SHELL_CURTAIN = 3;
+export const PLUME_SHELL_VAPOR = 4;
 
 const NOISE_GLSL = /* glsl */ `
 float plumeHash(vec3 p) {
@@ -91,14 +93,15 @@ void main(void) {
 
   float isDome = step(0.5, shell) * (1.0 - step(1.5, shell));
   float isJet = step(1.5, shell) * (1.0 - step(2.5, shell));
-  float isCurtain = step(2.5, shell);
+  float isCurtain = step(2.5, shell) * (1.0 - step(3.5, shell));
+  float isVapor = step(3.5, shell);
 
   float g = uGravity;
   float v0 = sqrt(2.0 * g * apex);
 
   // Irregular asymmetric crown & fluted ridges so no two impacts or angles look symmetrical.
-  float flute = plumeNoise(vec3(dir * 2.4 + seed * 1.9, v * 2.6 + seed * 0.7));
-  float launch = mix(0.74, 1.24, flute);
+  float flute = plumeNoise(vec3(dir * 2.6 + seed * 1.9, v * 2.8 + seed * 0.7));
+  float launch = mix(0.72, 1.26, flute);
   float ringPow = mix(0.68, 0.82, isJet);
   float ringSpeed = v0 * (0.14 + 0.86 * pow(v, ringPow)) * (1.0 - isCurtain * 0.1) * mix(1.0, launch, v);
   float t = max(age - v * mix(0.08, 0.14, isCurtain), 0.0);
@@ -109,57 +112,76 @@ void main(void) {
   y = max(y, 0.0);
 
   // Sculpted profile per shell archetype:
-  // - Core: thick fluted trunk flaring into a jagged crown, widening into a heavy curtain on collapse.
+  // - Core: thick fluted trunk flaring into a curling cauliflower crown, widening into heavy curtains.
   // - Dome: broad rounded hemispherical surge hugging the sea surface.
   // - Jet: slim tapering ballistic spout arcing outward along (leanX, leanZ).
-  // - Curtain: outer mist/rain veil trailing slightly wider as gravity pulls it down.
-  float spread = min(age, 3.6);
-  float crown = smoothstep(0.52, 1.0, v);
-  float baseFlare = pow(1.0 - v, 2.2);
+  // - Curtain: outer mist/rain veil trailing wider as gravity pulls it down.
+  // - Vapor: fast expanding radial condensation/spray shock-ring hugging the ocean surface.
+  float spread = min(age, 3.8);
+  float crown = smoothstep(0.50, 1.0, v);
+  float overhang = smoothstep(0.68, 1.0, v) * smoothstep(0.18, 0.85, age / max(tPeak, 0.25));
+  float baseFlare = pow(1.0 - v, 2.3);
   float domeArc = sin(clamp(v, 0.0, 1.0) * 3.14159265);
 
-  float rCore = baseR * (0.78 + 0.5 * baseFlare + 0.22 * crown) * (1.0 + 0.1 * spread);
-  rCore += crown * baseR * (0.2 + 0.16 * spread);
-  rCore += falling * baseR * (0.28 + 0.45 * v);
+  float rCore = baseR * (0.78 + 0.56 * baseFlare + 0.24 * crown) * (1.0 + 0.11 * spread);
+  rCore += crown * baseR * (0.24 + 0.22 * spread) + overhang * baseR * 0.42;
+  rCore += falling * baseR * (0.30 + 0.52 * v);
 
-  float rDome = baseR * (0.72 + 1.05 * domeArc) * (0.9 + 0.42 * min(age, 2.5));
-  float rJet = baseR * (1.25 - 0.45 * v + 0.45 * falling * v) * (1.0 + 0.18 * spread);
+  float rDome = baseR * (0.76 + 1.12 * domeArc) * (0.92 + 0.46 * min(age, 2.5));
+  float rJet = baseR * (1.26 - 0.44 * v + 0.48 * falling * v) * (1.0 + 0.20 * spread);
+
+  // Vapor shock skirt: blasts radially outward in 0.04..1.8 s, curling into a low spray wave.
+  float vaporLife = 1.95;
+  float vaporT = clamp(age / vaporLife, 0.0, 1.0);
+  float vaporExpand = 1.0 - exp(-age * 2.75);
+  float vaporCurl = sin(v * 3.14159265);
+  float rVapor = baseR * (0.85 + 3.45 * vaporExpand * (0.35 + 0.65 * pow(v, 0.65)) + 0.55 * vaporCurl * vaporT);
+  float yVapor = apex * (0.18 + 0.82 * vaporCurl) * (0.45 + 0.55 * vaporExpand) * (1.0 - 0.35 * vaporT * vaporT);
 
   float r = mix(rCore, rDome, isDome);
   r = mix(r, rJet, isJet);
-  r *= 1.0 + isCurtain * (0.16 + 0.22 * v + 0.14 * falling);
+  r *= 1.0 + isCurtain * (0.18 + 0.26 * v + 0.16 * falling);
+  r = mix(r, rVapor, isVapor);
 
   // Multi-scale cauliflower & vertical-streak volumetric displacement.
-  float n1 = plumeNoise(vec3(dir * 2.5 + seed, v * 8.5 - age * 1.1 + seed));
-  float n2 = plumeNoise(vec3(dir * 5.6 - seed * 1.3, v * 19.0 + age * 0.7));
-  float n3 = plumeNoise(vec3(dir * 10.5 + seed * 0.4, v * 32.0 - age * 1.5));
-  float rough = 0.68 + 0.44 * n1 + 0.22 * n2 + 0.1 * n3;
-  r *= mix(rough, 0.82 + 0.32 * n1 + 0.14 * n2, isDome);
-  y += (n1 - 0.48) * apex * mix(0.075, 0.04, isDome) * v;
-  vLump = clamp(n1 * 0.55 + n2 * 0.32 + n3 * 0.13, 0.0, 1.0);
+  float n1 = plumeNoise(vec3(dir * 2.6 + seed, v * 8.8 - age * 1.15 + seed));
+  float n2 = plumeNoise(vec3(dir * 5.8 - seed * 1.3, v * 19.5 + age * 0.72));
+  float n3 = plumeNoise(vec3(dir * 11.2 + seed * 0.4, v * 34.0 - age * 1.55));
+  float rough = 0.66 + 0.46 * n1 + 0.24 * n2 + 0.12 * n3;
+  float domeRough = 0.80 + 0.34 * n1 + 0.16 * n2;
+  float vaporRough = 0.82 + 0.28 * n1 + 0.14 * n2;
+  r *= mix(mix(rough, domeRough, isDome), vaporRough, isVapor);
+
+  // Crown lip curls slightly downward at the very top so the apex reads heavy, not pointed.
+  float crownDroop = overhang * apex * 0.065 * smoothstep(0.84, 1.0, v);
+  y = mix(y + (n1 - 0.48) * apex * mix(0.08, 0.04, isDome) * v - crownDroop, yVapor + (n1 - 0.5) * apex * 0.22, isVapor);
+  y = max(y, 0.0);
+  vLump = clamp(n1 * 0.52 + n2 * 0.33 + n3 * 0.15, 0.0, 1.0);
 
   // Branching jets curve outward smoothly with travel time; core leans subtly away from hull.
-  float leanCurve = isJet > 0.5 ? (y + 1.4 * t * t) : y;
-  vec2 leanOff = vec2(plumeB.z, plumeB.w) * leanCurve;
-  float sinkBase = mix(-1.2, -0.65, isDome);
+  float leanCurve = isJet > 0.5 ? (y + 1.45 * t * t) : y;
+  vec2 leanOff = vec2(plumeB.z, plumeB.w) * leanCurve * (1.0 - isVapor);
+  float sinkBase = mix(mix(-1.15, -0.60, isDome), -0.35, isVapor);
   vec3 local = vec3(dir.x * r + leanOff.x, y + sinkBase, dir.y * r + leanOff.y);
   vec4 wp = finalWorld * vec4(local, 1.0);
   vWorldPos = wp.xyz;
 
   // Perturbed volumetric normal so sculpted cauliflower lumps catch sun & skylight cleanly.
   vec2 tangentDir = vec2(-dir.y, dir.x);
-  float bumpShift = (n2 - 0.5) * 0.65;
-  float ny = mix(0.24 + falling * 0.48 - crown * 0.32 + (n1 - 0.5) * 0.45, 0.72 * (1.0 - v * 0.5), isDome);
+  float bumpShift = (n2 - 0.5) * 0.72;
+  float nyBase = mix(0.26 + falling * 0.46 - crown * 0.34 + (n1 - 0.5) * 0.48, 0.72 * (1.0 - v * 0.5), isDome);
+  float ny = mix(nyBase, 0.58 + 0.35 * (1.0 - v), isVapor);
   vNormal = normalize(vec3(dir.x + tangentDir.x * bumpShift, ny, dir.y + tangentDir.y * bumpShift));
   vHeightFrac = clamp(y / apex, 0.0, 1.2);
-  vFalling = falling;
+  vFalling = mix(falling, vaporT, isVapor);
 
   float life = tPeak * 2.0 + mix(1.4, 2.0, isCurtain);
   float drain = clamp((age - life * 0.62) / (life * 0.55), 0.0, 1.0);
-  // Keep top crown visible longer instead of clipping the top 20% prematurely.
   float lip = 1.0 - smoothstep(0.9, 1.0, v);
-  float onset = clamp(age / 0.09, 0.0, 1.0);
-  vAlpha = onset * (1.0 - landed) * lip * (1.0 - falling * mix(0.32, 0.48, isCurtain)) * (1.0 - drain);
+  float onset = clamp(age / 0.075, 0.0, 1.0);
+  float standardAlpha = onset * (1.0 - landed) * lip * (1.0 - falling * mix(0.30, 0.46, isCurtain)) * (1.0 - drain);
+  float vaporAlpha = clamp(age / 0.04, 0.0, 1.0) * pow(1.0 - vaporT, 1.45) * (0.25 + 0.75 * sin(v * 3.14159265)) * 0.82;
+  vAlpha = mix(standardAlpha, vaporAlpha, isVapor);
   vParams = vec4(age, seed, shell, plumeB.y);
   gl_Position = viewProjection * wp;
 }
@@ -176,6 +198,9 @@ uniform vec3 uDeepWaterColor;
 uniform vec3 uFlashColor;
 uniform vec3 uFogColor;
 uniform float uFogDensity;
+uniform float uWaterLevel;
+uniform float uCameraUnderwater;
+uniform vec3 uUnderwaterFog;
 
 varying vec3 vWorldPos;
 varying vec3 vNormal;
@@ -190,60 +215,91 @@ void main(void) {
   vec3 toCam = uCameraPos - vWorldPos;
   float dist = length(toCam);
   vec3 V = toCam / max(dist, 0.001);
-  vec3 N = normalize(vNormal);
-  float facing = abs(dot(N, V));
 
   float age = vParams.x;
   float seed = vParams.y;
   float shell = vParams.z;
   float isDome = step(0.5, shell) * (1.0 - step(1.5, shell));
   float isJet = step(1.5, shell) * (1.0 - step(2.5, shell));
-  float isCurtain = step(2.5, shell);
+  float isCurtain = step(2.5, shell) * (1.0 - step(3.5, shell));
+  float isVapor = step(3.5, shell);
 
-  // Vertical gravity-streaked density noise: dense aerated core early, tearing into falling
-  // curtains and spray sheets as the column collapses.
+  // Vertical gravity-streaked density noise + finite-difference gradient normal so cauliflower
+  // lumps and cascading water curtains carve sharp volumetric contrast from every camera angle.
   float streakY = mix(0.32, 0.14, vFalling);
-  float n1 = plumeNoise(vec3(vWorldPos.x * 0.34 + seed, vWorldPos.y * streakY - age * 0.75, vWorldPos.z * 0.34));
-  float n2 = plumeNoise(vec3(vWorldPos.x * 0.92, vWorldPos.y * (streakY * 2.4) - age * 1.4, vWorldPos.z * 0.92 + seed));
-  float density = n1 * 0.58 + n2 * 0.42;
+  vec3 sampleP = vec3(vWorldPos.x * 0.34 + seed, vWorldPos.y * streakY - age * 0.78, vWorldPos.z * 0.34);
+  float n1 = plumeNoise(sampleP);
+  float n2 = plumeNoise(vec3(vWorldPos.x * 0.94, vWorldPos.y * (streakY * 2.4) - age * 1.45, vWorldPos.z * 0.94 + seed));
+  float density = n1 * 0.56 + n2 * 0.44;
+
+  // Lightweight 3-tap normal perturbation in fragment space (gives dramatic 3D cauliflower depth).
+  float eps = 0.24;
+  float gx = plumeNoise(sampleP + vec3(eps, 0.0, 0.0)) - n1;
+  float gy = plumeNoise(sampleP + vec3(0.0, eps, 0.0)) - n1;
+  float gz = plumeNoise(sampleP + vec3(0.0, 0.0, eps)) - n1;
+  vec3 N = normalize(vNormal + vec3(gx, gy, gz) * mix(1.35, 0.55, isVapor));
+  float facing = abs(dot(N, V));
 
   // Dense core & base dome hold high solid opacity early so the plume has real physical mass;
-  // only the outer curtain and late-stage falling crown erode into wispy mist.
-  float edgeMin = mix(0.005, 0.05, isCurtain);
-  float edgeMax = mix(0.16, 0.36, isCurtain);
+  // only the outer curtain, vapor skirt and late-stage falling crown erode into wispy mist.
+  float softShell = max(isCurtain, isVapor);
+  float edgeMin = mix(0.004, 0.06, softShell);
+  float edgeMax = mix(0.16, 0.38, softShell);
   float edge = smoothstep(edgeMin, edgeMax, facing);
 
-  float baseErosion = clamp((age - mix(2.6, 1.1, isCurtain)) * mix(0.075, 0.11, isCurtain), 0.0, 0.78);
-  float heightErosion = vHeightFrac * mix(0.08, 0.2, isCurtain) + vFalling * 0.16;
-  float erosion = clamp(baseErosion + heightErosion + isJet * 0.04, 0.0, 0.84);
-  float breakup = smoothstep(erosion - 0.08, erosion + 0.24, density + (1.0 - isCurtain) * 0.28);
+  float baseErosion = clamp((age - mix(2.7, 1.0, softShell)) * mix(0.072, 0.12, softShell), 0.0, 0.78);
+  float heightErosion = vHeightFrac * mix(0.08, 0.20, isCurtain) + vFalling * 0.16;
+  float erosion = clamp(baseErosion + heightErosion + isJet * 0.04 + isVapor * 0.12, 0.0, 0.86);
+  float breakup = smoothstep(erosion - 0.08, erosion + 0.24, density + (1.0 - softShell) * 0.28);
 
-  float shellOpacity = isCurtain > 0.5 ? 0.56 : (isJet > 0.5 ? 0.94 : (isDome > 0.5 ? 0.98 : 1.0));
-  float alpha = clamp(vAlpha * edge * breakup * shellOpacity * mix(1.55, 1.25, isCurtain), 0.0, 0.99);
+  float shellOpacity = isVapor > 0.5
+    ? 0.52
+    : (isCurtain > 0.5 ? 0.58 : (isJet > 0.5 ? 0.95 : (isDome > 0.5 ? 0.98 : 1.0)));
+  float alpha = clamp(vAlpha * edge * breakup * shellOpacity * mix(1.55, 1.22, softShell), 0.0, 0.99);
   if (alpha <= 0.004) discard;
+
+  // Submersion fade for the rooted base below the dynamic waterline so submerged vertices never
+  // glow like sunlit air foam beneath the waves.
+  float underDepth = max(0.0, uWaterLevel - vWorldPos.y);
+  float submersion = smoothstep(0.0, 1.35, underDepth);
 
   // Environmental lighting matched to ocean & sky: heavy seawater green-grey shadows in the
   // dense base/crevices transitioning to crisp aerated sunlit white foam on crests and crown.
   vec3 L = normalize(-uSunDir);
   float NdotL = dot(N, L);
-  float wrap = clamp(NdotL * 0.55 + 0.45, 0.0, 1.0);
-  float back = pow(clamp(dot(-V, L), 0.0, 1.0), 4.0) * 0.36 * (0.4 + 0.6 * vHeightFrac);
-  float foaminess = clamp(0.38 + 0.42 * vHeightFrac + 0.36 * vLump + 0.25 * isCurtain, 0.0, 1.0);
+  float wrap = clamp(NdotL * 0.62 + 0.38, 0.0, 1.0);
+  float rimLight = pow(clamp(1.0 - facing, 0.0, 1.0), 2.4) * 0.24 * (0.35 + 0.65 * vHeightFrac);
+  float back = pow(clamp(dot(-V, L), 0.0, 1.0), 3.6) * 0.42 * (0.35 + 0.65 * vHeightFrac + 0.35 * isVapor);
+  float foaminess = clamp(0.32 + 0.44 * vHeightFrac + 0.36 * vLump + 0.26 * softShell, 0.0, 1.0);
   vec3 albedo = mix(uDeepWaterColor, uWaterColor, foaminess);
-  vec3 col = albedo * (uAmbient * 1.12 + uSunColor * (wrap * 0.88 + back));
+  vec3 col = albedo * (uAmbient * 1.06 + uSunColor * (wrap * 0.94 + back + rimLight));
 
   // Heavy internal self-shadowing gives cauliflower mass & volume from all angles.
-  float verticalAO = 0.68 + 0.32 * smoothstep(0.0, 0.42, vHeightFrac);
-  float lumpAO = 0.64 + 0.46 * density * (0.55 + 0.45 * vLump);
+  float verticalAO = 0.60 + 0.40 * smoothstep(0.0, 0.46, vHeightFrac);
+  float lumpAO = 0.58 + 0.52 * density * (0.50 + 0.50 * vLump);
   col *= verticalAO * lumpAO;
 
   // Intense blast-core fireball & white-hot detonation flash scattering upward through the water column.
-  float baseGlow = (1.0 - smoothstep(0.0, 0.68, vHeightFrac)) * (1.0 - isCurtain * 0.25);
-  float whiteCore = pow(clamp(vParams.w, 0.0, 1.0), 2.0) * (1.0 - smoothstep(0.0, 0.32, vHeightFrac));
-  col += uFlashColor * vParams.w * baseGlow * 2.35 + vec3(1.0, 0.92, 0.72) * whiteCore * 1.4;
+  float baseGlow = (1.0 - smoothstep(0.0, 0.64, vHeightFrac)) * (1.0 - isCurtain * 0.25);
+  float flashPow = clamp(vParams.w, 0.0, 1.0);
+  float whiteCore = pow(flashPow, 1.8) * (1.0 - smoothstep(0.0, 0.34, vHeightFrac));
+  col += uFlashColor * flashPow * baseGlow * 2.55 + vec3(1.0, 0.94, 0.78) * whiteCore * 1.65;
 
-  float fogArg = dist * uFogDensity;
-  col = mix(uFogColor, col, clamp(exp(-(fogArg * fogArg)), 0.0, 1.0));
+  // Blend vertices below the wave trough smoothly into underwater aerated seawater.
+  if (submersion > 0.001) {
+    col = mix(col, uUnderwaterFog * 1.15, submersion * 0.78);
+    alpha *= 1.0 - submersion * 0.48;
+  }
+
+  // Camera-medium aware extinction: underwater camera sees stronger blue-green water attenuation.
+  if (uCameraUnderwater > 0.5) {
+    float uwAtten = clamp(exp(-dist * 0.032), 0.0, 1.0);
+    col = mix(uUnderwaterFog, col * vec3(0.68, 0.90, 0.94), uwAtten);
+    alpha *= mix(0.28, 1.0, uwAtten);
+  } else {
+    float fogArg = dist * uFogDensity;
+    col = mix(uFogColor, col, clamp(exp(-(fogArg * fogArg)), 0.0, 1.0));
+  }
   gl_FragColor = vec4(col, alpha);
 }
 `;
@@ -313,6 +369,9 @@ export class WaterPlumes {
           'uFlashColor',
           'uFogColor',
           'uFogDensity',
+          'uWaterLevel',
+          'uCameraUnderwater',
+          'uUnderwaterFog',
         ],
         needAlphaBlending: true,
       },
@@ -321,6 +380,9 @@ export class WaterPlumes {
     mat.disableDepthWrite = true;
     mat.setFloat('uGravity', 9.81 * NAVAL_FX_CONFIG.waterGravityScale);
     mat.setColor3('uFlashColor', new Color3(1.0, 0.56, 0.22));
+    mat.setFloat('uWaterLevel', 0);
+    mat.setFloat('uCameraUnderwater', 0);
+    mat.setColor3('uUnderwaterFog', lighting.underwaterFog);
     mesh.material = mat;
     this.#material = mat;
     this.applyLighting(lighting);
@@ -341,6 +403,7 @@ export class WaterPlumes {
     mat.setColor3('uWaterColor', lighting.foamColor.scale(0.95));
     // Aerated seawater shadow tint matches the ocean's shallow Atlantic green-grey tone.
     mat.setColor3('uDeepWaterColor', Color3.Lerp(lighting.seaShallow, lighting.foamColor, 0.42));
+    mat.setColor3('uUnderwaterFog', lighting.underwaterFog);
   }
 
   /** Starts a frame's instance list. */
@@ -386,8 +449,14 @@ export class WaterPlumes {
     return true;
   }
 
-  /** Uploads this frame's instances and camera/fog state. */
-  end(cameraPos: Vector3, fogColor: Color3, fogDensity: number): void {
+  /** Uploads this frame's instances and camera/fog/waterline state. */
+  end(
+    cameraPos: Vector3,
+    fogColor: Color3,
+    fogDensity: number,
+    waterLevel = 0,
+    cameraUnderwater = false,
+  ): void {
     const mesh = this.mesh;
     if (this.#count === 0 && this.#prevCount === 0) return;
     // Never drop to zero instances: that would switch the material to its non-instanced
@@ -403,6 +472,8 @@ export class WaterPlumes {
     this.#material.setVector3('uCameraPos', this.#cameraPos);
     this.#material.setColor3('uFogColor', this.#fogColor);
     this.#material.setFloat('uFogDensity', fogDensity);
+    this.#material.setFloat('uWaterLevel', waterLevel);
+    this.#material.setFloat('uCameraUnderwater', cameraUnderwater ? 1 : 0);
   }
 
   dispose(): void {

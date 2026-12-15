@@ -67,7 +67,12 @@ export class NavalSandbox {
 
   /** Torpedo hit whose hull opening sits mostly above the waterline. */
   explodeHigh(): void {
-    this.#fleet.previewExplosion(true);
+    this.#fleet.previewExplosion(true, false);
+  }
+
+  /** Magnetic detonation beneath the keel (towering water dome + underwater pressure shell). */
+  explodeUnderKeel(): void {
+    this.#fleet.previewExplosion(false, true);
   }
 
   replay(): void {

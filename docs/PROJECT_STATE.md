@@ -81,15 +81,15 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   shell, bubbles, cavitation turbulence, sediment), visual-only damped steel hull shudder,
   7-category multi-variant spatial audio prepared for Phase 2 assets, and dev-only `?impacttest`
   lab. See [NAVAL_IMPACT_AUDIOVISUAL](NAVAL_IMPACT_AUDIOVISUAL.md).
-- Naval explosions and sinking: 5-phase overlapping torpedo impact lifecycle with hybrid 3D
-  thin-instanced water plume (opaque core, churning base boil dome, quality-scaled branching jets
-  and collapsing water curtains), ocean shader blast displacement with analytical normals and
-  irregular foam/turbulence, class-scaled damped structural hull vibration & inertial heave/roll
-  response, aerodynamic pooled 3D wreckage, 6 preloaded PD / CC BY recorded spatial impact clips
-  with bus limiting and perspective filtering, seven ship presentation profiles and a dev-only
-  sandbox (`?navalfx` with single/replay/salvo ×3, a hit above the waterline that exposes the interior, close-up view and per-layer isolation toggles).
-  See [naval effects](GAME_SYSTEMS.md#naval-effects) and
-  [ASSETS](ASSETS.md#torpedo-impact--water-explosion-audio-manifest).
+- Naval explosions, destruction & sinking: depth/size/severity-scaled multilayer torpedo blasts
+  at the exact collision point (3D flash core, sparks, steel shards, thin-instanced 3D water plume
+  with crown curl-over, shock-vapor skirt, normal relief & waterline/underwater attenuation,
+  underwater Fresnel shock shell, ocean heave/foam/ripples), 3D buckled/charred breaches with
+  exposed ribs & recessed ember clusters, 4 visual destruction tiers with real two-body splits on
+  destroyers and merchants, multi-focus fires + embers + `shipFireLight` (2-light cap) + ocean
+  fire reflections (`uNavalFire[4]`) + progressive submersion quenching, layered licensed audio
+  (`explosionBody`, `debrisHit`, `hullBreak`) and `?navalfx` sandbox (single/replay/salvo/high/under-keel/lighting).
+  See [naval effects](GAME_SYSTEMS.md#naval-effects), [naval damage](NAVAL_DAMAGE.md) and [ASSETS](ASSETS.md#torpedo-impact--water-explosion-audio-manifest).
 - Torpedo tubes, finite ammunition & sequential reload: four independent bow tubes (`T I`–`T IV`,
   `READY`/`FIRING`/`EMPTY`/`RELOADING`/`DISABLED`, `src/simulation/torpedoSystem.ts`), `12` total
   bow torpedoes (`4` loaded + `8` reserve, zero regeneration/duplication), `2.0 s` global launch

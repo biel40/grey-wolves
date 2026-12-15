@@ -466,6 +466,8 @@ export const NAVAL_SOUNDS = [
   'waterFall',
   'splash',
   'creak',
+  'hullBreak',
+  'debrisHit',
   'plunge',
   'steam',
   'torpedoDoorOpen',
@@ -502,6 +504,37 @@ export const NAVAL_IMPACT_AUDIO_CUES = {
 } as const satisfies Partial<Record<NavalSound, string>>;
 
 export type NavalImpactAudioCue = keyof typeof NAVAL_IMPACT_AUDIO_CUES;
+
+/** Additional verified local `.mp3` destruction layers (heavy blast body & metallic debris). */
+export const NAVAL_DESTRUCTION_AUDIO_CLIPS = {
+  explosionBody: 'sfx/impact/impact-explosion.mp3',
+  metalDebris: 'sfx/impact/metal-plate-hit.mp3',
+} as const;
+
+export type NavalDestructionAudioClip = keyof typeof NAVAL_DESTRUCTION_AUDIO_CLIPS;
+
+/** Perspective shaping for catastrophic structural break and metallic fragment clatter cues. */
+export const NAVAL_DESTRUCTION_PERSPECTIVE_MIX: Readonly<
+  Record<
+    AudioPerspective,
+    Readonly<
+      Record<'hullBreak' | 'debrisHit', { readonly gain: number; readonly cutoffHz: number }>
+    >
+  >
+> = Object.freeze({
+  aboveWater: Object.freeze({
+    hullBreak: Object.freeze({ gain: 1.15, cutoffHz: 4800 }),
+    debrisHit: Object.freeze({ gain: 0.95, cutoffHz: 6200 }),
+  }),
+  underwater: Object.freeze({
+    hullBreak: Object.freeze({ gain: 1.45, cutoffHz: 1150 }),
+    debrisHit: Object.freeze({ gain: 0.72, cutoffHz: 1400 }),
+  }),
+  interior: Object.freeze({
+    hullBreak: Object.freeze({ gain: 0.92, cutoffHz: 860 }),
+    debrisHit: Object.freeze({ gain: 0.55, cutoffHz: 950 }),
+  }),
+});
 
 /**
  * Optional recorded `.mp3` clips for ship-sinking & ambience cues that previously used runtime
@@ -576,6 +609,8 @@ export const NAVAL_AUDIO = {
     waterFall: { level: 2.1, refDistanceM: 85 },
     splash: { level: 1.0, refDistanceM: 42 },
     creak: { level: 0.9, refDistanceM: 65 },
+    hullBreak: { level: 1.95, refDistanceM: 120 },
+    debrisHit: { level: 0.92, refDistanceM: 68 },
     plunge: { level: 1.25, refDistanceM: 90 },
     steam: { level: 0.65, refDistanceM: 30 },
     torpedoDoorOpen: { level: 0.82, refDistanceM: 34 },

@@ -12,6 +12,8 @@ import {
   AUDIO_STORAGE_KEY,
   DEFAULT_AUDIO_SETTINGS,
   NAVAL_AUDIO,
+  NAVAL_DESTRUCTION_AUDIO_CLIPS,
+  NAVAL_DESTRUCTION_PERSPECTIVE_MIX,
   NAVAL_EXTRA_AUDIO_CUES,
   NAVAL_GUNFIRE_AUDIO_CUES,
   NAVAL_GUNFIRE_PERSPECTIVE_MIX,
@@ -31,6 +33,7 @@ import {
   type AudioCue,
   type AudioPerspective,
   type AudioSettings,
+  type NavalDestructionAudioClip,
   type NavalExtraAudioCue,
   type NavalGunfireAudioClip,
   type NavalImpactAudioCue,
@@ -1030,6 +1033,102 @@ export class GameAudio implements Disposable {
         this.#playSpatial(context, buffer, x, y, z, level, cue.refDistanceM, delayS, rate);
       return;
     }
+    if (kind === 'debrisHit') {
+      const shape = NAVAL_DESTRUCTION_PERSPECTIVE_MIX[this.#perspective].debrisHit;
+      const buffer = this.#impactBuffers.get('metalDebris');
+      if (buffer) {
+        this.#playSpatial(
+          context,
+          buffer,
+          x,
+          y,
+          z,
+          level * shape.gain,
+          cue.refDistanceM,
+          delayS,
+          0.84 + 0.34 * variation,
+          false,
+          true,
+          Math.min(shape.cutoffHz, navalAbsorptionHz(distance)),
+        );
+      }
+      return;
+    }
+    if (kind === 'hullBreak') {
+      // Multi-layered catastrophic structural fracture: deep keel collapse, tearing hull deform,
+      // metallic shear and sea inrush using existing licensed recordings (zero synthesis).
+      const shape = NAVAL_DESTRUCTION_PERSPECTIVE_MIX[this.#perspective].hullBreak;
+      const ceilingHz = Math.min(shape.cutoffHz, navalAbsorptionHz(distance));
+      const collapse = this.#submarineBuffers.get('collapse');
+      const deform = this.#submarineBuffers.get('deform');
+      const metal = this.#impactBuffers.get('explosionMetal');
+      const surge = this.#impactBuffers.get('waterDisplacement');
+      if (collapse) {
+        this.#playSpatial(
+          context,
+          collapse,
+          x,
+          y,
+          z,
+          level * shape.gain,
+          cue.refDistanceM,
+          delayS,
+          0.58 + 0.14 * variation,
+          false,
+          true,
+          ceilingHz,
+        );
+      }
+      if (deform) {
+        this.#playSpatial(
+          context,
+          deform,
+          x,
+          y,
+          z,
+          level * 0.85 * shape.gain,
+          cue.refDistanceM,
+          delayS + 0.08,
+          0.66 + 0.16 * this.#nextVariation(),
+          false,
+          true,
+          ceilingHz,
+        );
+      }
+      if (metal) {
+        this.#playSpatial(
+          context,
+          metal,
+          x,
+          y,
+          z,
+          level * 0.7 * shape.gain,
+          cue.refDistanceM * 0.85,
+          delayS + 0.03,
+          0.7 + 0.18 * this.#nextVariation(),
+          false,
+          true,
+          ceilingHz,
+        );
+      }
+      if (surge) {
+        this.#playSpatial(
+          context,
+          surge,
+          x,
+          0,
+          z,
+          level * 0.78 * shape.gain,
+          cue.refDistanceM,
+          delayS + 0.16,
+          0.82 + 0.14 * this.#nextVariation(),
+          false,
+          true,
+          Math.min(2800, ceilingHz),
+        );
+      }
+      return;
+    }
     if (isArtillerySoundKind(kind)) {
       const shape = NAVAL_GUNFIRE_PERSPECTIVE_MIX[this.#perspective];
       const ceilingHz = Math.min(shape.cutoffHz, navalAbsorptionHz(distance));
@@ -1105,6 +1204,49 @@ export class GameAudio implements Disposable {
     const cutoffHz = impactShape
       ? Math.min(impactShape.cutoffHz, navalAbsorptionHz(distance))
       : undefined;
+    if (kind === 'explosion') {
+      // Layer the heavy recorded blast body (CC0) and underwater hydroacoustic pressure surge
+      // underneath the crisp impact transient (played last so primary voice metadata stays latest).
+      const body = this.#impactBuffers.get('explosionBody');
+      if (body && this.#navalVoices < NAVAL_AUDIO.maxVoices - 1) {
+        this.#playSpatial(
+          context,
+          body,
+          x,
+          y,
+          z,
+          level * 0.78,
+          cue.refDistanceM,
+          delayS,
+          0.86 + 0.14 * this.#nextVariation(),
+          false,
+          true,
+          cutoffHz,
+        );
+      }
+      if (
+        (this.#perspective === 'underwater' || this.#listenerBlend > 0.35) &&
+        this.#navalVoices < NAVAL_AUDIO.maxVoices - 1
+      ) {
+        const uwTurb = this.#torpedoBuffers.get('torpedoTurbulence');
+        if (uwTurb) {
+          this.#playSpatial(
+            context,
+            uwTurb,
+            x,
+            Math.min(-1, y),
+            z,
+            level * 0.52,
+            cue.refDistanceM,
+            delayS,
+            0.76 + 0.14 * this.#nextVariation(),
+            false,
+            true,
+            Math.min(980, navalAbsorptionHz(distance)),
+          );
+        }
+      }
+    }
     if (buffer) {
       this.#playSpatial(
         context,
@@ -1436,10 +1578,11 @@ export class GameAudio implements Disposable {
     }
   }
 
-  /** Preloads and decodes the recorded impact and gunfire clips once per AudioContext. */
+  /** Preloads and decodes the recorded impact, destruction and gunfire clips once per AudioContext. */
   #preloadImpactAudio(context: AudioContext): void {
     const files: Readonly<Record<RecordedNavalClip, string>> = {
       ...NAVAL_IMPACT_AUDIO_CUES,
+      ...NAVAL_DESTRUCTION_AUDIO_CLIPS,
       ...NAVAL_GUNFIRE_AUDIO_CUES,
     };
     const cues = Object.keys(files) as RecordedNavalClip[];
@@ -1859,7 +2002,7 @@ export class GameAudio implements Disposable {
 }
 
 /** Recorded clips decoded into `#impactBuffers`. */
-type RecordedNavalClip = NavalImpactAudioCue | NavalGunfireAudioClip;
+type RecordedNavalClip = NavalImpactAudioCue | NavalDestructionAudioClip | NavalGunfireAudioClip;
 
 function isImpactAudioCue(kind: NavalSound): kind is NavalImpactAudioCue {
   return kind in NAVAL_IMPACT_AUDIO_CUES;

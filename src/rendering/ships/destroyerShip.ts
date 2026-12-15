@@ -24,7 +24,7 @@ import type { NavalShipState, ShipDamageState } from '../../simulation/types.ts'
 import { getVesselClassConfig } from '../../simulation/vesselClasses.ts';
 import { HullSinkingView, type HullBodyPose } from '../naval/hullSinkingDynamics.ts';
 import type { HullMotionState } from '../../simulation/hullSinkingDynamics.ts';
-import { NAVAL_FX_CONFIG } from '../naval/navalFxConfig.ts';
+import { NAVAL_FX_CONFIG, visualDestructionTierOf } from '../naval/navalFxConfig.ts';
 import { recoilOffsetM } from '../naval/artilleryFxConfig.ts';
 import type { LightingConfig } from '../lighting.ts';
 import type { NavalEffects, ShipEffectsEmitter } from '../naval/navalEffects.ts';
@@ -63,6 +63,7 @@ import {
   type DestroyerGeometryDamage,
   type GeometryDamageSeverity,
 } from './destroyerDamageGeometry.ts';
+import { buildBreachEmberCluster } from './hullFracture.ts';
 import { getDestroyerTextures } from './destroyerTextures.ts';
 import type { NavalEntityView, PreviewDamage } from './merchantShip.ts';
 import type { MerchantTextureLayer } from './merchantTextures.ts';
@@ -289,7 +290,8 @@ export class DestroyerMaterialSet {
     mat.useRoughnessFromMetallicTextureAlpha = false;
     mat.ambientTextureStrength = 0.85;
     mat.environmentIntensity = 0.85;
-    mat.maxSimultaneousLights = 3;
+    // Sky, sun, explosion flash light and persistent ship-fire light.
+    mat.maxSimultaneousLights = 4;
 
     const addr = wrap ? Texture.WRAP_ADDRESSMODE : Texture.CLAMP_ADDRESSMODE;
     const albedo = this.#makeTex(
@@ -953,12 +955,17 @@ export class DestroyerShip implements NavalEntityView {
       else e.worldB.copyFrom(e.world);
       e.headingRad = headingRad;
       if (dyn && structure) {
-        this.#emitStructureEffects(e, dyn, structure, sinkMax, scaledDt);
+        this.#emitStructureEffects(e, dyn, structure, state, metrics, sinkMax, scaledDt);
         const centre = dyn.broken ? dyn.breakZ : 0;
         e.foamX = x + sinH * centre;
         e.foamZ = z + cosH * centre;
       } else {
         const artFire = state.artilleryDamage?.fireIntensity ?? 0;
+        e.visualTier = visualDestructionTierOf({
+          damageState: state.damageState,
+          maxFire: Math.max(c.fire, artFire),
+          survivalState: state.survivalState,
+        });
         e.smoke = Math.min(1, Math.max(c.smoke, artFire * 0.85));
         e.fire = Math.min(1, Math.max(c.fire, artFire * 0.9));
         e.bubbles = c.bubbles;
@@ -1171,12 +1178,8 @@ export class DestroyerShip implements NavalEntityView {
       scorch.renderingGroupId = 0;
       scorch.alphaIndex = 0;
 
-      const ember = CreateBox(
-        `${this.id}_breachEmber_${i}`,
-        { width: 0.45, height: 1.5, depth: 2.2 },
-        this.#scene,
-      );
-      ember.position.set(-0.65, 0.1, 0);
+      const ember = new Mesh(`${this.id}_breachEmber_${i}`, this.#scene);
+      applyMeshData(ember, buildBreachEmberCluster(2.3, 1.45, 0.95, i * 19 + 11));
       ember.material = this.#materials.emberMaterial;
       ember.parent = slotRoot;
       ember.isPickable = false;
@@ -1560,6 +1563,8 @@ export class DestroyerShip implements NavalEntityView {
     e: ShipEffectsEmitter,
     dyn: HullSinkingView,
     structure: ShipStructureState,
+    state: NavalShipState,
+    metrics: StructuralMetrics | null,
     sinkMax: number,
     dtS: number,
   ): void {
@@ -1567,25 +1572,49 @@ export class DestroyerShip implements NavalEntityView {
     e.beginPoints();
     let maxFire = 0;
     let maxLevel = 0;
+    let totalBreaches = 0;
     for (let i = 0; i < sections.length; i++) {
       const lay = sections[i]!;
       const sec = structure.sections[i];
       if (!sec) continue;
+      totalBreaches += sec.breaches;
       const level = Math.max(sec.fire, 0.18 * sec.visualDamage);
       if (level < 0.03) continue;
       const zMid = (lay.zMinM + lay.zMaxM) * 0.5;
-      e.addDamagePoint(
-        clamp(sec.floodSide, -1, 1) * 1.6,
-        destroyerDeckY(zMid) + 0.7,
-        zMid,
-        level,
-        dyn.isForeAt(zMid) ? 1 : 0,
-      );
+      const body: 0 | 1 = dyn.isForeAt(zMid) ? 1 : 0;
+      const primarySite = sec.breachSites?.[0];
+      if (primarySite && sec.fire > 0.12) {
+        // Vent flames & dense smoke straight out of the struck torpedo/shell breach mouth.
+        const siteSide = primarySite.localX >= 0 ? 1 : -1;
+        e.addDamagePoint(
+          siteSide * Math.max(1.2, destroyerHalfWidth(primarySite.localZ, 1.2) - 0.6),
+          clamp(primarySite.localY + 0.55, 0.35, destroyerDeckY(primarySite.localZ) + 0.4),
+          primarySite.localZ,
+          level,
+          dyn.isForeAt(primarySite.localZ) ? 1 : 0,
+        );
+      } else {
+        e.addDamagePoint(
+          clamp(sec.floodSide, -1, 1) * 1.6,
+          destroyerDeckY(zMid) + 0.7,
+          zMid,
+          level,
+          body,
+        );
+      }
       if (sec.fire > maxFire) maxFire = sec.fire;
       if (level > maxLevel) maxLevel = level;
     }
+    e.visualTier = visualDestructionTierOf({
+      damageState: state.damageState,
+      hullIntegrity: metrics?.hullIntegrity,
+      brokenJoint: dyn.broken ? dyn.brokenJoint : -1,
+      openBreaches: totalBreaches,
+      maxFire,
+      survivalState: state.survivalState,
+    });
     e.smoke = maxLevel > 0 ? clamp(0.55 + 0.45 * maxFire, 0, 1) : 0;
-    e.fire = maxFire > 0.05 ? 1 : 0;
+    e.fire = maxFire > 0.05 ? clamp(0.45 + 0.55 * maxFire, 0, 1) : 0;
 
     const { aft, fore } = dyn;
     const aftBubbleRate = aft.sinkM > 1 && aft.sinkM < 60 && !aft.resting ? aft.sinkRateMps : 0;

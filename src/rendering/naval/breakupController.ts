@@ -57,6 +57,11 @@ export interface BreakupInput {
   readonly sinkRateMps: number;
   readonly variant: SinkingVariant;
   readonly immersion: number;
+  /**
+   * When false, cosmetic hull splitting is suppressed (gameplay structural dynamics owns
+   * catastrophic two-body breakup so non-catastrophic sinkings keep an intact keel).
+   */
+  readonly allowHullBreak?: boolean;
 }
 
 /** Configurable structural breakup thresholds and dynamics (provisional, artistic). */
@@ -456,7 +461,7 @@ export class BreakupController {
     }
 
     // 1. Hull girder fracture (intact -> cracking -> broken).
-    if (sinking && this.#willBreak) {
+    if (sinking && this.#willBreak && input.allowHullBreak !== false) {
       if (this.#breakState === 'intact' && progress >= this.#crackAt) {
         this.#breakSeam = this.#chooseBreakSeam();
         this.#breakState = 'cracking';

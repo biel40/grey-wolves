@@ -200,9 +200,11 @@ export class ShipDebrisPool implements Disposable {
             // Buoyant flotsam: bobs on the displaced wave surface & drifts slowly downwind, then waterlogs.
             const waterlogged = p.ageS > p.floatLifeS;
             if (waterlogged) {
-              p.vy = Math.max(-1.4, p.vy - 0.45 * dt);
+              p.vy = Math.max(-1.2, p.vy - 0.38 * dt);
               p.y += p.vy * dt;
-              if (p.y < SINK_FLOOR_Y) {
+              // Smoothly shrink waterlogged flotsam as it sinks beneath the surface so it never pops out.
+              const fadeDepth = Math.max(0, waveY - p.y - 2.5);
+              if (fadeDepth > 14) {
                 p.active = false;
                 continue;
               }
@@ -242,7 +244,17 @@ export class ShipDebrisPool implements Disposable {
           }
         }
 
-        writeMatrix(ch.matrices, drawn * 16, p.x, p.y, p.z, p.rx, p.ry, p.rz, p.scale);
+        let drawScale = p.scale;
+        if (p.inWater) {
+          if (p.buoyant && p.ageS > p.floatLifeS) {
+            const waveY = sampleWaveHeight(p.x, p.z, timeS, this.#waves);
+            const fade = Math.max(0, 1 - Math.max(0, waveY - p.y - 2.5) / 14);
+            drawScale *= fade;
+          } else if (!p.buoyant && p.y < -28) {
+            drawScale *= Math.max(0, 1 - (-28 - p.y) / 27);
+          }
+        }
+        writeMatrix(ch.matrices, drawn * 16, p.x, p.y, p.z, p.rx, p.ry, p.rz, drawScale);
         drawn++;
       }
 

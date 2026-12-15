@@ -12,15 +12,25 @@ export const NAVAL_FX_CONFIG = Object.freeze({
   maxFoamPatches: 10,
   /** Particle pool capacities (allocated once per scene; emission scales with quality). */
   capacity: Object.freeze({
-    spray: 3800,
-    mist: 1200,
-    smoke: 1250,
-    oilSmoke: 720,
-    fire: 2000,
-    bubbles: 1500,
+    spray: 4000,
+    mist: 1400,
+    smoke: 1400,
+    oilSmoke: 950,
+    fire: 1900,
+    embers: 640,
+    bubbles: 1650,
     debris: 520,
     funnelSmoke: 900,
   }),
+  /** Dynamic lighting & ocean reflection caps (strictly prewarmed; zero mid-battle recompiles). */
+  maxDynamicLights: 2,
+  maxOceanFireLights: 4,
+  fireLightIntensity: 18,
+  fireLightRangeM: 95,
+  /** Height band above the local wave surface (m) over which fires quench smoothly into steam. */
+  fireQuenchBandM: 2.2,
+  /** Emission multiplier for burning ships behind the camera frustum (keeps trailing smoke continuous). */
+  frustumBehindScale: 0.25,
   /**
    * Funnel exhaust (normal steaming smoke) emitted at each funnel mouth in world space.
    * Particles inherit a share of the ship's velocity (momentum leaving the flue) and then
@@ -64,31 +74,168 @@ export const NAVAL_FX_CONFIG = Object.freeze({
   plumeRadiusM: 6.0,
   /** Explosion slot lifetime (plume, falling water, scheduled splashes, audio cues), seconds. */
   explosionLifeS: 17,
-  /** Particle counts per explosion at scale 1, high quality (massive water + intense fireball & debris). */
-  sprayCount: 360,
-  mistCount: 170,
-  smokeCount: 120,
-  fireCount: 340,
-  bubbleCount: 340,
+  /** Particle counts per explosion at scale 1, high quality (water mass, vapor, soot & tight hot core). */
+  sprayCount: 380,
+  mistCount: 210,
+  smokeCount: 165,
+  fireCount: 165,
+  emberCount: 72,
+  bubbleCount: 380,
   /** Secondary splashes scheduled from falling water curtains and debris landing on the waves. */
   maxSplashes: 130,
   splashSprayCount: 16,
   /** Explosion foam, surface heave/displacement, shockwave ring and expanding ripple rings. */
-  foamRadiusM: 54,
-  foamGrowS: 3.7,
+  foamRadiusM: 56,
+  foamGrowS: 3.5,
   foamLifeS: 68,
-  shockRingSpeedMps: 24,
+  shockRingSpeedMps: 26,
   shockRingLifeS: 4.2,
-  rippleSpeedMps: 9.0,
-  rippleLifeS: 13.0,
+  rippleSpeedMps: 9.2,
+  rippleLifeS: 13.5,
   /** Peak vertical ocean surface displacement of the initial blast dome/swell, metres. */
-  surfaceDisplaceM: 4.2,
+  surfaceDisplaceM: 4.6,
   /** Flash point-light peak intensity and range, metres. */
-  flashIntensity: 42,
-  flashRangeM: 320,
+  flashIntensity: 52,
+  flashRangeM: 340,
 });
 
 export type NavalFxConfig = typeof NAVAL_FX_CONFIG;
+
+/** Four progressive destruction visual states driven by the simulation structural damage model. */
+export const VISUAL_DESTRUCTION_TIERS = [
+  'intact',
+  'localized',
+  'severe',
+  'extensive',
+  'catastrophic',
+] as const;
+export type VisualDestructionTier = (typeof VISUAL_DESTRUCTION_TIERS)[number];
+
+/** Minimal simulation state slice used to classify a vessel's visual destruction tier. */
+export interface VisualDestructionInput {
+  readonly damageState: 'intact' | 'damaged' | 'heavilyDamaged' | 'sunk';
+  readonly hullIntegrity?: number | undefined;
+  readonly brokenJoint?: number | undefined;
+  readonly openBreaches?: number | undefined;
+  readonly maxFire?: number | undefined;
+  readonly survivalState?: 'OPERATIONAL' | 'DAMAGED' | 'CRITICAL' | 'DOOMED' | 'SUNK' | undefined;
+}
+
+/**
+ * Classifies a vessel into one of the four visual destruction stages (plus `intact`),
+ * strictly mirroring the simulation damage model without inventing parallel HP logic.
+ */
+export function visualDestructionTierOf(input: VisualDestructionInput): VisualDestructionTier {
+  if (input.brokenJoint !== undefined && input.brokenJoint >= 0) return 'catastrophic';
+  const integrity = input.hullIntegrity ?? (input.damageState === 'intact' ? 1 : 0.65);
+  const breaches = input.openBreaches ?? 0;
+  const fire = input.maxFire ?? 0;
+  if (
+    input.damageState === 'heavilyDamaged' ||
+    input.damageState === 'sunk' ||
+    input.survivalState === 'DOOMED' ||
+    input.survivalState === 'SUNK' ||
+    integrity <= 0.44 ||
+    (breaches >= 3 && fire >= 0.45)
+  ) {
+    return 'extensive';
+  }
+  if (input.survivalState === 'CRITICAL' || integrity <= 0.72 || breaches >= 2 || fire >= 0.5) {
+    return 'severe';
+  }
+  if (input.damageState === 'damaged' || integrity < 0.98 || breaches >= 1 || fire > 0.05) {
+    return 'localized';
+  }
+  return 'intact';
+}
+
+/** Input properties modulating a torpedo/blast detonation's visual layers. */
+export interface ExplosionProfileInput {
+  /** Detonation depth below sea level, m (negative = upper-hull strike above waterline). */
+  readonly depthM: number;
+  /** Target vessel design draught, m (detects magnetic under-keel detonations). */
+  readonly draughtM?: number | undefined;
+  /** Base explosion scale (vessel class + warhead power). */
+  readonly scale: number;
+  /** Damage gravity multiplier in [0.4, 1.8] (1 = nominal hit, > 1.25 = critical/catastrophic). */
+  readonly severity?: number | undefined;
+  /** Fuel-oil / volatile cargo vessel (heavier black smoke & intense fiery breach). */
+  readonly oily: boolean;
+  /** Submerged wreck detonation (suppresses air column in favour of deep boil & bubbles). */
+  readonly deep?: boolean | undefined;
+}
+
+/** Derived layer multipliers so no two depths, ship sizes or damage severities look identical. */
+export interface ResolvedExplosionProfile {
+  readonly plumeHeightScale: number;
+  readonly plumeRadiusScale: number;
+  readonly vaporRingScale: number;
+  readonly flashScale: number;
+  readonly fireballScale: number;
+  readonly smokeScale: number;
+  readonly fragmentScale: number;
+  readonly underwaterShockScale: number;
+  readonly bubbleScale: number;
+  readonly underKeel: boolean;
+  readonly aboveWaterline: boolean;
+}
+
+/**
+ * Computes physically motivated layer ratios for a naval detonation based on detonation depth,
+ * hull draught, vessel scale and recorded damage severity. Pure and deterministic.
+ */
+export function resolveExplosionProfile(input: ExplosionProfileInput): ResolvedExplosionProfile {
+  const s = clamp(input.scale, 0.2, 3);
+  const sev = clamp(input.severity ?? 1, 0.4, 1.8);
+  const draught = Math.max(2.0, input.draughtM ?? 5.5);
+  const deep = Boolean(input.deep);
+  const aboveWaterline = !deep && input.depthM < 0.25;
+  const underKeel = !deep && input.depthM >= draught * 0.88;
+  // Normalized submersion depth: 0 = surface/above, 0.5 = mid-hull waterline, 1+ = under-keel.
+  const depthRatio = clamp(input.depthM / draught, 0, 1.4);
+
+  if (deep) {
+    return {
+      plumeHeightScale: 0.24 * s,
+      plumeRadiusScale: 1.55 * s,
+      vaporRingScale: 0.35 * s,
+      flashScale: 0.25 * s,
+      fireballScale: 0.08 * s,
+      smokeScale: 0.15 * s,
+      fragmentScale: 0.25 * s,
+      underwaterShockScale: 1.35 * s * Math.sqrt(sev),
+      bubbleScale: 2.6 * s,
+      underKeel: false,
+      aboveWaterline: false,
+    };
+  }
+
+  // Shallow/above-water hits vent huge violent flash, sparks, shards & dark soot;
+  // deeper/under-keel hits displace far heavier water domes, tall columns & underwater shock shells.
+  const waterFactor = aboveWaterline ? 0.34 : 0.78 + 0.52 * Math.min(1.15, depthRatio);
+  const fireFactor = aboveWaterline
+    ? 1.38
+    : underKeel
+      ? 0.52
+      : clamp(1.18 - depthRatio * 0.56, 0.55, 1.25);
+  const oilyFireBoost = input.oily ? 1.28 : 1;
+  const oilySmokeBoost = input.oily ? 1.32 : 1;
+  const sevSqrt = Math.sqrt(sev);
+
+  return {
+    plumeHeightScale: s * waterFactor * (0.86 + 0.22 * sevSqrt),
+    plumeRadiusScale: s * (aboveWaterline ? 0.62 : 0.92 + 0.42 * depthRatio) * (0.9 + 0.14 * sev),
+    vaporRingScale: s * (aboveWaterline ? 0.55 : 0.95 + 0.35 * depthRatio) * sevSqrt,
+    flashScale: s * (aboveWaterline ? 1.35 : underKeel ? 0.78 : 1.05) * sevSqrt,
+    fireballScale: s * fireFactor * oilyFireBoost * sevSqrt,
+    smokeScale: s * (0.85 + 0.25 * sev) * oilySmokeBoost * (underKeel ? 0.8 : 1.05),
+    fragmentScale: s * (aboveWaterline ? 1.45 : underKeel ? 0.72 : 1.05) * sev,
+    underwaterShockScale: aboveWaterline ? 0 : s * (0.75 + 0.55 * depthRatio) * sevSqrt,
+    bubbleScale: (aboveWaterline ? 0.25 : 0.85 + 0.75 * depthRatio) * s * sevSqrt,
+    underKeel,
+    aboveWaterline,
+  };
+}
 
 /** Inspectable individual effect layers (used by the dev sandbox & regression tests). */
 export const NAVAL_FX_LAYERS = [
@@ -160,23 +307,33 @@ export function explosionPhaseWeights(
   return { flash, plumeRise, plumeCollapse, surfaceTurbulence, residualSmoke };
 }
 
-/** Particle emission multiplier for an effect `distanceM` from the camera. */
+/**
+ * Particle emission multiplier for an effect `distanceM` from the camera.
+ * `opticMagnification` (> 1 in periscope / binoculars) preserves angular detail at combat range.
+ */
 export function navalLodScale(
   distanceM: number,
   lodDistanceScale = 1,
   cfg: NavalFxConfig = NAVAL_FX_CONFIG,
+  opticMagnification = 1,
 ): number {
+  const effectiveDist = distanceM / Math.max(1, opticMagnification);
   const near = cfg.lodNearM * lodDistanceScale;
   const far = cfg.lodFarM * lodDistanceScale;
-  const t = clamp((distanceM - near) / Math.max(1, far - near), 0, 1);
+  const t = clamp((effectiveDist - near) / Math.max(1, far - near), 0, 1);
   return 1 - (1 - cfg.lodMinScale) * t;
 }
 
-/** Brief explosion flash envelope in [0, 1]: instant attack, fast exponential decay. */
+/**
+ * Brief explosion flash envelope in [0, 1]: instantaneous blinding detonation spike followed
+ * by a rapid incandescent drop and brief warm breach afterglow (no slow arcade fade).
+ */
 export function flashEnvelope(ageS: number, cfg: NavalFxConfig = NAVAL_FX_CONFIG): number {
   if (ageS < 0 || ageS > cfg.flashS * 3) return 0;
-  const attack = clamp(ageS / 0.028, 0, 1);
-  return attack * Math.exp(-ageS / (cfg.flashS * 0.34));
+  const attack = clamp(ageS / 0.018, 0, 1);
+  const coreSpike = Math.exp(-ageS / (cfg.flashS * 0.16));
+  const afterglow = Math.exp(-ageS / (cfg.flashS * 0.44)) * 0.34;
+  return clamp(attack * (coreSpike * 0.82 + afterglow), 0, 1);
 }
 
 /**

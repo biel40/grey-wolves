@@ -136,19 +136,24 @@ Mono 44.1 kHz 96 kbps MP3 in `public/assets/audio/sfx/impact/`, offline-precache
 [audio credits](../public/AUDIO_CREDITS.md#naval-impacts). Registered as variants in
 `IMPACT_AUDIO_REGISTRY` (`src/core/navalImpactRegistry.ts`).
 
-| Asset           | Path                                                  | Origin                                              | Author       | Licence   | Notes                                                                                                                         |
-| --------------- | ----------------------------------------------------- | --------------------------------------------------- | ------------ | --------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Real explosion  | `public/assets/audio/sfx/impact/impact-explosion.mp3` | [Freesound 784163](https://freesound.org/s/784163/) | modusmogulus | CC0 1.0   | 1.70 s, 21 KB; `hull-impact` variant                                                                                          |
-| Metal plate hit | `public/assets/audio/sfx/impact/metal-plate-hit.mp3`  | [Freesound 176669](https://freesound.org/s/176669/) | jorickhoofd  | CC BY 4.0 | 1.30 s, 16 KB; `metal-impact` and `metal-debris` variant. Attribution: "Dry impact hit metal plate" by jorickhoofd, CC BY 4.0 |
+| Asset           | Path                                                  | Origin                                              | Author       | Licence   | Notes                                                                                                                                  |
+| --------------- | ----------------------------------------------------- | --------------------------------------------------- | ------------ | --------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Real explosion  | `public/assets/audio/sfx/impact/impact-explosion.mp3` | [Freesound 784163](https://freesound.org/s/784163/) | modusmogulus | CC0 1.0   | 1.70 s, 21 KB; `hull-impact` variant and torpedo detonation body layer (`NAVAL_DESTRUCTION_AUDIO_CLIPS.explosionBody`)                 |
+| Metal plate hit | `public/assets/audio/sfx/impact/metal-plate-hit.mp3`  | [Freesound 176669](https://freesound.org/s/176669/) | jorickhoofd  | CC BY 4.0 | 1.30 s, 16 KB; `metal-impact`, `metal-debris` and `debrisHit` cue. Attribution: "Dry impact hit metal plate" by jorickhoofd, CC BY 4.0 |
 
-### Pending combat & submarine damage audio slots (no procedural synthesis)
+### Pending combat, naval destruction & submarine damage audio slots (no procedural synthesis)
 
-The following categories are wired in `IMPACT_AUDIO_REGISTRY` (`src/core/navalImpactRegistry.ts`)
-and stay gracefully silent until licensed recordings (CC0, Public Domain, or CC BY 3.0/4.0) are
-placed in their directories and registered in `variants`:
+The following slots are wired in `NAVAL_EXTRA_AUDIO_CUES` (`src/audio/audioConfig.ts`) and
+`IMPACT_AUDIO_REGISTRY` (`src/core/navalImpactRegistry.ts`) and stay gracefully silent until
+licensed recordings (CC0, Public Domain, or CC BY 3.0/4.0) are placed in their directories and
+registered:
 
-| Category              | Target directory                                       | Expected recording                                                            | Status  |
+| Slot / Category       | Config key / Target path                               | Expected recording                                                            | Status  |
 | --------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------------- | ------- |
+| `fireLoop`            | `public/assets/audio/sfx/naval/fire-loop.mp3`          | Seamless heavy shipboard oil/timber fire roar & crackling loop                | Pending |
+| `steam`               | `public/assets/audio/sfx/naval/steam-quench.mp3`       | High-pressure boiler steam eruption & seawater quenching hiss on hot plating  | Pending |
+| `plunge`              | `public/assets/audio/sfx/naval/hull-plunge.mp3`        | Massive plunging hull surge & final vortex splash as a vessel goes under      | Pending |
+| `bubbleLoop`          | `public/assets/audio/sfx/naval/bubble-boil-loop.mp3`   | Continuous escaping air-pocket bubbles & underwater rumble from sinking hull  | Pending |
 | `component-vibration` | `public/assets/audio/sfx/impacts/component-vibration/` | Interior steel valves, gauges and bulkhead rattle under blast shock           | Pending |
 | `water-ingress`       | `public/assets/audio/sfx/impacts/water-ingress/`       | Pressurized seawater spraying/gushing through a hull breach                   | Pending |
 | `electrical-fault`    | `public/assets/audio/sfx/impacts/electrical-fault/`    | Heavy DC breaker trip, electrical arc crackle or fuse blowout                 | Pending |

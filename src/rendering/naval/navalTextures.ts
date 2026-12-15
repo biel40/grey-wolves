@@ -39,51 +39,115 @@ function atlas(cellSize: number, seed: number, shade: CellShader, baseCells = 4)
 }
 
 /**
- * Billowing smoke / mist puffs: lumpy cauliflower edge, soft core, self-shadowed underside.
+ * Billowing smoke / mist puffs: lumpy cauliflower edge, ragged multi-lobe silhouette,
+ * deep self-shadowed underside (eliminates recognisable dark circles or uniform balls).
  * The cell border is fully transparent so atlas bleeding never shows.
  */
-export function cloudAtlas(cellSize = 64, seed = 4101): TextureData {
-  return atlas(cellSize, seed, (u, v, n, cell) => {
-    const r = Math.hypot(u * (1 + cell * 0.06), v);
-    const edge = 0.62 + (n - 0.5) * 0.7;
-    const body = clamp((edge - r) / 0.32, 0, 1);
-    const alpha = body * body * (0.55 + 0.45 * n);
-    // Lit from above: the lower half of each puff is darker (v grows downward).
-    const lum = 0.78 + 0.22 * n - 0.2 * clamp(v * 0.5 + 0.25, 0, 1);
-    return [lum, alpha];
-  });
-}
-
-/**
- * Thrown water: ragged clumps of droplets with a torn, noisy edge, never a clean circle
- * or a thin streak.
- */
-export function sprayAtlas(cellSize = 64, seed = 4202): TextureData {
+export function cloudAtlas(cellSize = 128, seed = 4101): TextureData {
   return atlas(
     cellSize,
     seed,
     (u, v, n, cell) => {
-      const squeeze = 1 + cell * 0.12;
-      const r = Math.hypot(u * squeeze, v) + (n - 0.5) * 0.45;
-      const clumps = clamp((n - 0.3) / 0.35, 0, 1);
-      const core = clamp((0.92 - r) / 0.5, 0, 1);
-      const alpha = core * core * (0.3 + 0.7 * clumps);
-      return [0.84 + 0.16 * n, alpha];
+      const ang = Math.atan2(v, u);
+      const lobe = Math.sin(ang * 3 + cell * 1.9) * 0.12 + Math.cos(ang * 5 - cell * 2.3) * 0.08;
+      const sx = 1 + (cell % 2) * 0.14;
+      const sy = 1 + ((cell >> 1) & 1) * 0.12;
+      const r = Math.hypot(u * sx, v * sy);
+      const edge = 0.56 + lobe + (n - 0.5) * 0.78;
+      const body = clamp((edge - r) / 0.36, 0, 1);
+      const borderFade =
+        clamp((0.96 - Math.abs(u)) / 0.18, 0, 1) * clamp((0.96 - Math.abs(v)) / 0.18, 0, 1);
+      const alpha = Math.pow(body, 1.35) * (0.48 + 0.52 * n) * borderFade;
+      // Lit from above with crisp cauliflower crevice contrast.
+      const topLight = 1 - clamp(v * 0.55 + 0.3, 0, 1);
+      const lum = 0.58 + 0.3 * n + 0.18 * topLight - 0.14 * (1 - body);
+      return [lum, alpha];
+    },
+    5,
+  );
+}
+
+/**
+ * Thrown water: ragged clumps of shattered droplets and irregular spray sheets with torn,
+ * wispy edges — never a clean circle or uniform cotton puff.
+ */
+export function sprayAtlas(cellSize = 128, seed = 4202): TextureData {
+  return atlas(
+    cellSize,
+    seed,
+    (u, v, n, cell) => {
+      const ang = Math.atan2(v, u);
+      const streak = Math.sin(ang * 7 + cell * 2.1 + n * 4.5) * 0.14;
+      const squeeze = 1 + (cell % 2) * 0.16;
+      const r = Math.hypot(u * squeeze, v) + (n - 0.5) * 0.52 + streak;
+      const clumps = clamp((n - 0.28) / 0.32, 0, 1);
+      const core = clamp((0.88 - r) / 0.46, 0, 1);
+      const borderFade =
+        clamp((0.96 - Math.abs(u)) / 0.16, 0, 1) * clamp((0.96 - Math.abs(v)) / 0.16, 0, 1);
+      const alpha = core * core * (0.24 + 0.76 * clumps) * borderFade;
+      return [0.76 + 0.24 * n, alpha];
+    },
+    7,
+  );
+}
+
+/**
+ * Multi-tongued turbulent flame sheets: incandescent hot white-yellow core at the seat
+ * breaking upward (−V) into asymmetric flickering licks and ragged fire wisps.
+ */
+export function flameAtlas(cellSize = 128, seed = 4303): TextureData {
+  return atlas(
+    cellSize,
+    seed,
+    (u, v, n, cell) => {
+      const up = clamp((1 - v) / 2, 0, 1); // 0 at base, 1 at tip
+      // Per-cell asymmetric sway and split flame tongues so adjacent sprites never look repeated.
+      const sway = Math.sin(up * 5.2 + cell * 1.7 + n * 2.4) * (0.14 + 0.18 * up);
+      const uu = u + sway;
+      const baseWidth = 0.66 * (1 - Math.pow(up, 0.85) * 0.76);
+      const tongues = 0.5 + 0.5 * Math.sin((uu * 4.4 + cell * 1.3) * Math.PI + n * 3.8 + up * 2.2);
+      const width = baseWidth * (0.68 + 0.55 * n) + (tongues - 0.5) * 0.24 * (0.3 + up);
+      const across = Math.abs(uu) / Math.max(0.06, width);
+      const vertEnv = clamp((1 - Math.abs(v)) / 0.26, 0, 1) * clamp(1 - up * 0.88 + n * 0.34, 0, 1);
+      const body = clamp(1 - across, 0, 1) * vertEnv;
+      const borderFade =
+        clamp((0.95 - Math.abs(u)) / 0.16, 0, 1) * clamp((0.95 - Math.abs(v)) / 0.16, 0, 1);
+      // Hot inner core is brightest; licking tips flicker and fragment into turbulent wisps.
+      const coreHot = clamp(1 - Math.hypot(uu * 1.7, (up - 0.24) * 2.1), 0, 1);
+      const alpha = Math.pow(body, 1.2) * (0.48 + 0.52 * n) * (0.72 + 0.28 * tongues) * borderFade;
+      const lum = clamp(0.55 + 0.45 * coreHot + 0.22 * (1 - up) + 0.18 * (n - 0.5), 0, 1);
+      return [lum, alpha];
     },
     6,
   );
 }
 
-/** Flame tongues: a teardrop narrowing upward (−V), torn by noise. */
-export function flameAtlas(cellSize = 64, seed = 4303): TextureData {
-  return atlas(cellSize, seed, (u, v, n) => {
-    const up = clamp((1 - v) / 2, 0, 1); // 0 at the bottom, 1 at the top
-    const width = 0.75 * (1 - up * 0.8) + (n - 0.5) * 0.35;
-    const across = Math.abs(u) / Math.max(0.05, width);
-    const body = clamp(1 - across, 0, 1) * clamp((1 - Math.abs(v)) / 0.35, 0, 1);
-    const alpha = Math.pow(body, 1.3) * (0.6 + 0.4 * n);
-    return [0.75 + 0.25 * (1 - up), alpha];
-  });
+/**
+ * Glowing incandescent embers & hot cinders rising from ship fires and hull breaches:
+ * irregular hot shards with soft luminous halo (never crisp uniform dots).
+ */
+export function emberAtlas(cellSize = 64, seed = 4808): TextureData {
+  return atlas(
+    cellSize,
+    seed,
+    (u, v, n, cell) => {
+      const stretch = 1.4 + (cell % 2) * 0.55;
+      const angle = cell * 0.72;
+      const ca = Math.cos(angle);
+      const sa = Math.sin(angle);
+      const rx = (u * ca - v * sa) * stretch;
+      const ry = u * sa + v * ca;
+      const r = Math.hypot(rx, ry) + (n - 0.5) * 0.24;
+      const core = clamp((0.36 - r) / 0.22, 0, 1);
+      const halo = Math.exp(-r * r * 5.2) * 0.55;
+      const borderFade =
+        clamp((0.94 - Math.abs(u)) / 0.2, 0, 1) * clamp((0.94 - Math.abs(v)) / 0.2, 0, 1);
+      const alpha = clamp((core + halo) * borderFade, 0, 1);
+      const lum = clamp(0.75 + 0.25 * core, 0, 1);
+      return [lum, alpha];
+    },
+    4,
+  );
 }
 
 /** Air bubbles: a bright rim and a glint, plus small clusters in two cells. */
@@ -172,20 +236,24 @@ export function sparkTexture(size = 64): TextureData {
  * Turbulent dark blast / soot smoke 2x2 atlas with jagged convective edges and heavy
  * underside self-shadowing (distinct from soft white clouds).
  */
-export function blastSmokeAtlas(cellSize = 64, seed = 4606): TextureData {
+export function blastSmokeAtlas(cellSize = 128, seed = 4606): TextureData {
   return atlas(
     cellSize,
     seed,
     (u, v, n, cell) => {
-      const stretch = 1 + (cell % 2) * 0.14;
-      const r = Math.hypot(u * stretch, v * (1.08 - (cell >> 1) * 0.1));
-      const ragged = 0.54 + (n - 0.5) * 0.78;
-      const body = clamp((ragged - r) / 0.26, 0, 1);
-      const alpha = Math.pow(body, 1.4) * (0.62 + 0.38 * n);
-      const lum = 0.58 + 0.36 * n - 0.26 * clamp(v * 0.55 + 0.3, 0, 1);
+      const ang = Math.atan2(v, u);
+      const billow = Math.sin(ang * 4 + cell * 2.2) * 0.14 + Math.cos(ang * 6 - cell * 1.5) * 0.09;
+      const stretch = 1 + (cell % 2) * 0.16;
+      const r = Math.hypot(u * stretch, v * (1.1 - (cell >> 1) * 0.12));
+      const ragged = 0.52 + billow + (n - 0.5) * 0.84;
+      const body = clamp((ragged - r) / 0.28, 0, 1);
+      const borderFade =
+        clamp((0.95 - Math.abs(u)) / 0.16, 0, 1) * clamp((0.95 - Math.abs(v)) / 0.16, 0, 1);
+      const alpha = Math.pow(body, 1.3) * (0.56 + 0.44 * n) * borderFade;
+      const lum = 0.48 + 0.44 * n - 0.3 * clamp(v * 0.58 + 0.32, 0, 1);
       return [lum, alpha];
     },
-    5,
+    6,
   );
 }
 

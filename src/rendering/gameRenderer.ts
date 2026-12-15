@@ -1172,8 +1172,17 @@ export class GameRenderer implements Disposable {
       if (this.#impactShockLevel < 0.005) this.#impactShockLevel = 0;
     }
 
+    this.scene.activeCamera?.getDirectionToRef(FORWARD, this.#forward);
+
     // Explosions, splashes, smoke, fire, bubbles and foam for everything updated above.
-    this.#naval.update(timeS, simDt, camPos);
+    this.#naval.update(
+      timeS,
+      simDt,
+      camPos,
+      this.#forward,
+      Math.max(this.opticMagnification, this.deckGunMagnification),
+      this.#cameraRig.isUnderwater(surfaceAtCam),
+    );
     const navalShock = this.#naval.consumeShockImpulse();
     const implosionShock = this.#implosionFx.consumeShockImpulse();
     const artilleryShock = this.#artillery.consumeShockImpulse();
@@ -1190,7 +1199,6 @@ export class GameRenderer implements Disposable {
     listener.x = camPos.x;
     listener.y = camPos.y;
     listener.z = camPos.z;
-    this.scene.activeCamera?.getDirectionToRef(FORWARD, this.#forward);
     listener.forwardX = this.#forward.x;
     listener.forwardY = this.#forward.y;
     listener.forwardZ = this.#forward.z;

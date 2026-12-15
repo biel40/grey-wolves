@@ -3,6 +3,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   NAVAL_AUDIO,
+  NAVAL_DESTRUCTION_AUDIO_CLIPS,
+  NAVAL_DESTRUCTION_PERSPECTIVE_MIX,
   NAVAL_EXTRA_AUDIO_CUES,
   NAVAL_GUNFIRE_AUDIO_CUES,
   NAVAL_GUNFIRE_PERSPECTIVE_MIX,
@@ -438,6 +440,52 @@ describe('GameAudio naval cues', () => {
     );
     expect(uwRumbleCut).toBeLessThan(airRumbleCut);
     expect(airRumbleGain).toBeGreaterThan(0);
+  });
+
+  it('layers recorded blast body, metallic debris clatter and catastrophic hullBreak across perspectives', () => {
+    expect(NAVAL_DESTRUCTION_AUDIO_CLIPS.explosionBody).toBe('sfx/impact/impact-explosion.mp3');
+    expect(NAVAL_DESTRUCTION_AUDIO_CLIPS.metalDebris).toBe('sfx/impact/metal-plate-hit.mp3');
+
+    audio.setListenerPose(0, 4, 0, 0, 0, 1);
+    audio.setListenerPerspective('aboveWater');
+    audio.setListenerWater(0);
+
+    // Surface torpedo explosion layers recorded blast body + crisp impact transient (2 voices).
+    const beforeExp = context.sources.length;
+    audio.playNaval('explosion', 0, 2, 120, 1);
+    expect(context.sources.length - beforeExp).toBe(2);
+
+    // Underwater torpedo explosion adds hydroacoustic turbulence layer (3 voices).
+    audio.setListenerPerspective('underwater');
+    audio.setListenerWater(1);
+    const beforeUwExp = context.sources.length;
+    audio.playNaval('explosion', 0, -4, 150, 1);
+    expect(context.sources.length - beforeUwExp).toBe(3);
+
+    // Metallic debris ejection plays recorded metal-plate-hit spatially.
+    audio.setListenerPerspective('aboveWater');
+    audio.setListenerWater(0);
+    const beforeDebris = context.sources.length;
+    audio.playNaval('debrisHit', 0, 3, 95, 1);
+    expect(context.sources.length - beforeDebris).toBe(1);
+    expect(context.filters.at(-1)!.frequency.value).toBeLessThanOrEqual(
+      NAVAL_DESTRUCTION_PERSPECTIVE_MIX.aboveWater.debrisHit.cutoffHz,
+    );
+
+    // Catastrophic hullBreak layers collapse, deform, metal shear and water inrush (4 voices).
+    const beforeBreak = context.sources.length;
+    audio.playNaval('hullBreak', 0, 2, 140, 1.4);
+    expect(context.sources.length - beforeBreak).toBe(4);
+    const airBreakCut = context.filters.at(-1)!.frequency.value;
+
+    audio.setListenerPerspective('underwater');
+    audio.setListenerWater(1);
+    audio.playNaval('hullBreak', 0, -2, 140, 1.4);
+    const uwBreakCut = context.filters.at(-1)!.frequency.value;
+    expect(uwBreakCut).toBeLessThanOrEqual(
+      NAVAL_DESTRUCTION_PERSPECTIVE_MIX.underwater.hullBreak.cutoffHz,
+    );
+    expect(uwBreakCut).toBeLessThan(airBreakCut);
   });
 });
 

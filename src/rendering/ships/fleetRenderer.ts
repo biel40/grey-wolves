@@ -1,7 +1,7 @@
 import type { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import type { Scene } from '@babylonjs/core/scene';
 import type { ShipDamageZone } from '../../simulation/artilleryImpacts.ts';
-import { normalizeHeadingDeg, shortestHeadingDeltaDeg } from '../../simulation/math.ts';
+import { clamp, normalizeHeadingDeg, shortestHeadingDeltaDeg } from '../../simulation/math.ts';
 import type { ShipArtilleryState } from '../../simulation/navalArtillery.ts';
 import type { ImpactEvent, NavalShipState, ShipClass } from '../../simulation/types.ts';
 import type { LightingConfig } from '../lighting.ts';
@@ -359,9 +359,10 @@ export class NavalFleetRenderer {
 
   /**
    * Cosmetic explosion at a seeded point along the test vessel's side. `aboveWaterline`
-   * raises the hull opening so the exposed interior is visible from the surface.
+   * raises the hull opening so the exposed interior is visible from the surface;
+   * `underKeel` detonates beneath the keel (magnetic influence hit with towering water dome).
    */
-  previewExplosion(aboveWaterline = false): void {
+  previewExplosion(aboveWaterline = false, underKeel = false): void {
     const view = this.testVessel;
     if (!view) return;
     const seed = hashSeed(view.id, 1000 + ++this.#devSeed);
@@ -370,15 +371,19 @@ export class NavalFleetRenderer {
     const side = this.#devSeed % 2 === 1 ? 1 : -1;
     const hull = view.profile.hull;
     const localZ = r1 * hull.lengthM * 0.25;
-    const localX = side * hull.beamM * 0.5;
+    const localX = underKeel ? side * hull.beamM * 0.16 : side * hull.beamM * 0.5;
     const m = view.root.getWorldMatrix().m;
-    // Model-space point on the waterline at the hull side -> world (no allocation needed).
+    // Model-space point on the hull side -> world (no allocation needed).
     const x = localX * (m[0] ?? 0) + localZ * (m[8] ?? 0) + (m[12] ?? 0);
     const z = localX * (m[2] ?? 0) + localZ * (m[10] ?? 0) + (m[14] ?? 0);
-    const options = this.#explosionAt(view, x, z, localX, DEV_HIT_DEPTH_M, seed);
-    const impactDepthM = aboveWaterline ? DEV_HIGH_HIT_DEPTH_M : DEV_HIT_DEPTH_M;
+    const impactDepthM = underKeel
+      ? hull.draughtM + 1.2
+      : aboveWaterline
+        ? DEV_HIGH_HIT_DEPTH_M
+        : DEV_HIT_DEPTH_M;
+    const options = this.#explosionAt(view, x, z, localX, impactDepthM, seed, underKeel ? 1.15 : 1);
     this.#lastDevExplosion = { ...options, localX, localZ, impactDepthM };
-    view.registerImpact(localX, localZ, impactDepthM);
+    view.registerImpact(localX, localZ, impactDepthM, underKeel ? 1.15 : 1);
     this.#naval.spawnExplosion(options);
   }
 
@@ -482,13 +487,33 @@ export class NavalFleetRenderer {
     const m = view.root.getWorldMatrix().m;
     // Outward = the struck side's model +X/-X axis in world XZ.
     const side = localX >= 0 ? 1 : -1;
+    // Exact collision world Y (negative depthM = upper-hull strike above waterline).
+    const worldY = -depthM;
+    const hullY =
+      depthM < 0
+        ? Math.max(0.4, -depthM)
+        : (m[13] ?? 0) +
+          Math.min(
+            profile.hull.deckM * 0.45,
+            Math.max(0.55, profile.hull.deckM * 0.36 - depthM * 0.1),
+          );
+    const phaseBoost =
+      view.phase === 'SINKING' || view.phase === 'UNSTABLE' || view.phase === 'SUBMERGED'
+        ? 0.32
+        : view.phase === 'DAMAGED'
+          ? 0.18
+          : 0;
+    const severity = clamp(0.75 + power * 0.35 + phaseBoost, 0.45, 1.75);
     return {
       x,
       z,
       depthM,
       outX: (m[0] ?? 0) * side,
       outZ: (m[2] ?? 0) * side,
-      hullY: (m[13] ?? 0) + profile.hull.deckM * 0.4,
+      hullY,
+      worldY,
+      draughtM: profile.hull.draughtM,
+      severity,
       scale: profile.explosion.scale * power,
       seed,
       debris: Math.round(profile.explosion.debris * power),

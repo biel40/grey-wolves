@@ -47,8 +47,11 @@ compartment while leaving that girder intact.
 - The renderer interpolates the fixed-tick body poses. Wave rocking fades for each body as it
   submerges. Hull fittings, damage and emitters ride the body they belong to.
 - Breaches remove actual triangles from hull and deck LODs. The aperture is an asymmetric,
-  seeded polygon; its contour shows the plate thickness and carries inward-folded petals or
-  jagged teeth in the dark damage material (`HULL_BREACH_STYLE` in `hullFracture.ts`).
+  seeded polygon with subdivided torn rims; surrounding torpedo-breach plating buckles slightly
+  inboard and darkens with blast charring, while its contour carries plate thickness, inward-folded
+  petals, jagged teeth, partially detached hanging strips and recessed exposed interior ribs and
+  stringers (`HULL_BREACH_STYLE` in `hullFracture.ts`). Smoldering breach cores use recessed
+  irregular ember-rib clusters (`buildBreachEmberCluster`) rather than flat boxes.
 - Each class has a simplified interior per compartment (`shipInteriors.ts`, specs next to the
   class geometry): shell liner, tank top, tween deck, deckhead, bulkheads, frames and beams, plus
   contents by kind (cargo holds, engine and boiler rooms, steering, accommodation, magazine,
@@ -79,9 +82,12 @@ FPS scheduling, repeated scene-resource disposal and the merchant foundering pat
 
 Each ship supports one complete fracture and at most two main physical bodies. The model uses
 compartment-level water transfer, a simplified collision envelope and sampled seabed support.
-The merchant drives its modular breakup controller (`breakupController.ts`), funnel exhaust and
-pose from `HullMotionState` in gameplay while keeping `SinkingController` for cosmetic `?navalfx`
-previews; its torpedo and shell hits cut up to `MERCHANT_OPENINGS.max` persistent openings into
-the struck hull section (`merchantShip.ts`). Extending sectional damage to another class
-requires a compartment layout, configured collision dimensions and a view that can expose its
-fracture geometry. Real-device frame cost and browser heap/GPU memory still need profiling.
+The merchant drives its pose, two-body catastrophic split (`#bodies[0]` / `#bodies[1]` along
+`MERCHANT_BREAK_Z.fore` or `.aft`), fracture caps, interior exposure, funnel exhaust and
+superstructure breakup from `HullMotionState` in gameplay (suppressing cosmetic keel splits unless
+a structural joint actually fails), while keeping `SinkingController` / `BreakupController` for
+cosmetic `?navalfx` previews; its torpedo and shell hits cut up to `MERCHANT_OPENINGS.max`
+persistent openings into the struck hull section (`merchantShip.ts`). Extending sectional damage
+to another class requires a compartment layout, configured collision dimensions and a view that can
+expose its fracture geometry. Real-device frame cost and browser heap/GPU memory still need
+profiling.

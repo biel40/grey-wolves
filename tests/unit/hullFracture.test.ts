@@ -5,6 +5,7 @@ import {
   buildDestroyerModel,
 } from '../../src/rendering/ships/destroyerGeometry.ts';
 import {
+  buildBreachEmberCluster,
   cutMeshOpening,
   raggedCutZ,
   splitMeshAtCut,
@@ -109,6 +110,63 @@ describe('hull fracture split', () => {
     expect(
       Array.from(damage.shell!.positions).filter((x, i) => i % 3 === 0 && x === -4),
     ).toHaveLength(4);
+  });
+
+  it('chars and indents surrounding torpedo breach plating and exposes recessed interior ribs', () => {
+    const b = new MeshBuilder();
+    // Subdivided hull plate at x = 4 so vertices sit inside the deformation & charring rim band.
+    const cols = 10;
+    const rows = 6;
+    for (let r = 0; r <= rows; r++) {
+      for (let c = 0; c <= cols; c++) {
+        b.vertex(4, -4 + (8 * r) / rows, -8 + (16 * c) / cols, c / cols, r / rows, 1);
+      }
+    }
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const i0 = r * (cols + 1) + c;
+        b.quad(i0, i0 + 1, i0 + cols + 2, i0 + cols + 1);
+      }
+    }
+    const shell = b.toMeshData();
+    const torpedo = cutMeshOpening(shell, {
+      axis: 'x',
+      side: 1,
+      transverseM: 0,
+      zM: 0,
+      transverseRadiusM: 1.8,
+      longitudinalRadiusM: 3.2,
+      depthM: 1.2,
+      seed: 11,
+    });
+    const crate = cutMeshOpening(shell, {
+      axis: 'x',
+      side: 1,
+      transverseM: 0,
+      zM: 0,
+      transverseRadiusM: 0.45,
+      longitudinalRadiusM: 0.65,
+      depthM: 0.2,
+      seed: 11,
+    });
+    // Torpedo breach rim buckles inboard and darkens vertex colors near the tear.
+    let indented = 0;
+    let charred = 0;
+    for (let i = 0; i < torpedo.shell!.positions.length / 3; i++) {
+      if (torpedo.shell!.positions[i * 3]! < 3.98) indented++;
+      if (torpedo.shell!.colors[i * 4]! < 0.85) charred++;
+    }
+    expect(indented).toBeGreaterThan(4);
+    expect(charred).toBeGreaterThan(4);
+    // Torpedo cavities generate far richer interior framing/ribs than a shallow shell hit.
+    expect(torpedo.torn!.indices.length).toBeGreaterThan(crate.torn!.indices.length * 2);
+
+    // Irregular recessed ember cluster replaces flat rectangular box placeholders.
+    const embers = buildBreachEmberCluster(3.1, 1.9, 1.15, 7);
+    expect(embers.indices.length).toBeGreaterThan(24);
+    for (let i = 0; i < embers.positions.length; i += 3) {
+      expect(embers.positions[i]).toBeLessThanOrEqual(-0.18);
+    }
   });
 
   it('clips a hull into two halves along a ragged cut, conserving surface area', () => {
