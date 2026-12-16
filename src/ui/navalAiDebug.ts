@@ -1,8 +1,21 @@
-import type { DepthChargeState, ShipDepthChargeRackState } from '../simulation/depthCharges.ts';
+import type {
+  DepthChargeEvent,
+  DepthChargeState,
+  ShipDepthChargeRackState,
+} from '../simulation/depthCharges.ts';
 import type { ShipArtilleryState } from '../simulation/navalArtillery.ts';
+import type { AsdicPingEvent } from '../simulation/navalDetection.ts';
 import { getSubmarineSubsystems } from '../simulation/submarineDamage.ts';
 import type { NavalShipState, SimulationSnapshot, Vec2 } from '../simulation/types.ts';
 import { mpsToKnots } from './units.ts';
+
+/** Optional runtime performance telemetry supplied by `GameSession` in dev mode. */
+export interface NavalAiDebugPerfStats {
+  readonly activeParticles: number;
+  readonly simUpdateMs: number;
+  readonly renderFrameMs: number;
+  readonly fps: number;
+}
 
 const MAX_VISIBLE_TRANSITIONS = 8;
 const MAX_VISIBLE_CONTACTS = 6;
@@ -29,6 +42,7 @@ function fmtPct(v: number): string {
 export function formatNavalAiDebugLines(
   snapshot: SimulationSnapshot,
   shipId?: string,
+  perf?: NavalAiDebugPerfStats,
 ): readonly string[] {
   const ship = selectInspectShip(snapshot.ships, shipId);
   if (!ship) {
@@ -36,7 +50,13 @@ export function formatNavalAiDebugLines(
       'DEV · NAVAL AI DEBUG',
       'No operational naval vessels present',
       ...formatSubmarineDamageDebug(snapshot),
-      ...formatDepthChargeDebug(undefined, snapshot.depthCharges ?? [], undefined),
+      ...formatDepthChargeDebug(
+        undefined,
+        snapshot.depthCharges ?? [],
+        snapshot.depthChargeEvents ?? [],
+        undefined,
+      ),
+      ...(perf ? [formatPerfLine(perf)] : []),
       `Entities   ships=0 · shells=${(snapshot.shells?.length ?? 0) + (snapshot.ballisticShells?.length ?? 0)} · torps=${snapshot.torpedoes.length} · depthChg=${snapshot.depthCharges?.length ?? 0}`,
     ];
   }
@@ -57,9 +77,18 @@ export function formatNavalAiDebugLines(
   const lines: string[] = [
     `DEV · NAVAL AI — ${ship.name} [${ship.shipClass}]`,
     `Time       t=${snapshot.timeS.toFixed(1)}s · sensors=${percCfg?.enabled ? 'ON' : 'OFF'} · diff=${percCfg?.difficulty ?? '—'} · weather=${percCfg?.weather ?? percCfg?.lightingPreset ?? 'default'}`,
-    `State      ${ai?.state ?? 'IDLE'} (dwell ${(ai?.stateTimeS ?? 0).toFixed(1)}s) · ${mpsToKnots(ship.speedMps).toFixed(1)} kn · hdg ${ship.headingDeg.toFixed(0)}°`,
+    `State      ${ai?.state ?? 'IDLE'} / ASW:${ai?.aswState ?? 'PATROL'} (dwell ${(ai?.stateTimeS ?? 0).toFixed(1)}s) · ${mpsToKnots(ship.speedMps).toFixed(1)} kn · hdg ${ship.headingDeg.toFixed(0)}°`,
     `Position   ${fmtPos(ship.positionM)} · range to sub ${Math.round(rangeToSubM)} m · integrity ${fmtPct(ship.integrity ?? 1)}`,
   ];
+
+  // Latest ASDIC active sonar ping telemetry for this destroyer
+  const shipPing = findLatestShipPing(snapshot.asdicPings, ship.id);
+  if (shipPing) {
+    const pingAge = Math.max(0, snapshot.timeS - shipPing.timeS);
+    lines.push(
+      `ASDIC      last=${pingAge.toFixed(1)}s ago · cad=${shipPing.cadenceS.toFixed(1)}s · brg=${Math.round(shipPing.sweepBearingDeg)}° · rng=${Math.round(shipPing.rangeM)}m · ${shipPing.hitTarget ? `ECHO ${fmtPct(shipPing.echoStrength)}` : 'no echo'}`,
+    );
+  }
 
   // Perception sensors & environment
   if (perc) {
@@ -99,7 +128,7 @@ export function formatNavalAiDebugLines(
       const idText = c.entityId ?? 'unidentified';
       const ch = c.activeStimuli.length > 0 ? c.activeStimuli.join('+') : c.stimulusKind;
       lines.push(
-        `  ${c.contactId} [${c.status}/${c.hostility}] id=${idText} · ${ch} · ${fmtPct(c.confidence)} · last=${fmtPos(c.lastKnownPositionM)} ±${Math.round(c.uncertaintyRadiusM)}m`,
+        `  ${c.contactId} [${c.status}/${c.hostility}] id=${idText} · ${ch} · ${fmtPct(c.confidence)} · hits=${c.consecutiveHits ?? 0} · age=${(c.ageS ?? 0).toFixed(1)}s · last=${fmtPos(c.lastKnownPositionM)} ±${Math.round(c.uncertaintyRadiusM)}m`,
       );
     }
   }
@@ -122,11 +151,13 @@ export function formatNavalAiDebugLines(
     ...formatDepthChargeDebug(
       dcRack,
       snapshot.depthCharges ?? [],
+      snapshot.depthChargeEvents ?? [],
       targeting?.depthChargeBlockReason,
     ),
   );
+  if (perf) lines.push(formatPerfLine(perf));
   lines.push(
-    `Entities   ships=${snapshot.ships.length} · shells=${(snapshot.shells?.length ?? 0) + (snapshot.ballisticShells?.length ?? 0)} · torps=${snapshot.torpedoes.length} · depthChg=${snapshot.depthCharges?.length ?? 0}`,
+    `Entities   ships=${snapshot.ships.length} · shells=${(snapshot.shells?.length ?? 0) + (snapshot.ballisticShells?.length ?? 0)} · torps=${snapshot.torpedoes.length} · depthChg=${snapshot.depthCharges?.length ?? 0} · asdicPings=${snapshot.asdicPings?.length ?? 0}`,
   );
 
   // Chronological FSM transitions
@@ -209,6 +240,7 @@ function formatSubmarineDamageDebug(snapshot: SimulationSnapshot): string[] {
 function formatDepthChargeDebug(
   rack: ShipDepthChargeRackState | undefined,
   charges: readonly DepthChargeState[],
+  events: readonly DepthChargeEvent[],
   targetingBlockReason: string | undefined,
 ): string[] {
   let dep = 0;
@@ -221,9 +253,41 @@ function formatDepthChargeDebug(
     else if (st === 'ACTIVE') act++;
   }
   const counts = `live=${charges.length}(D:${dep}/S:${sub}/A:${act})`;
-  if (!rack) return [`DepthChg   none · ${counts}`];
-  const reason = rack.fireBlockReason ?? targetingBlockReason ?? 'noValidTarget';
-  return [
-    `DepthChg   ${rack.status} · ammo=${rack.ammoRemaining}/${rack.maxAmmo} · cd=${rack.salvoCooldownS.toFixed(1)}s · ${counts} · notDropping=${reason}`,
-  ];
+  const out: string[] = [];
+  if (!rack) {
+    out.push(`DepthChg   none · ${counts}`);
+  } else {
+    const reason = rack.fireBlockReason ?? targetingBlockReason ?? 'noValidTarget';
+    out.push(
+      `DepthChg   ${rack.status} · ammo=${rack.ammoRemaining}/${rack.maxAmmo} · cd=${rack.salvoCooldownS.toFixed(1)}s · ${counts} · notDropping=${reason}`,
+    );
+  }
+  // Surface latest detonation origin, radial damage breakdown & faults produced.
+  for (let i = events.length - 1; i >= 0; i--) {
+    const ev = events[i];
+    if (!ev || ev.kind !== 'detonation') continue;
+    const faults = ev.affectedSubsystems?.length ? ev.affectedSubsystems.join(',') : 'none';
+    out.push(
+      `LastBlast  origin=${fmtPos(ev.positionM)} @ ${ev.depthM.toFixed(0)}m (int ${(ev.intensity ?? 1).toFixed(2)}) · dist=${ev.distanceToSubM !== undefined ? `${ev.distanceToSubM.toFixed(1)}m` : '—'}`,
+      `  radial   dmg=${fmtPct(ev.damage ?? 0)} · comp=${fmtPct(ev.shockFactor ?? 0)} · phys=${fmtPct(ev.physicalImpulse ?? 0)} · av=${fmtPct(ev.audiovisualIntensity ?? 0)} · faults=${faults}`,
+    );
+    break;
+  }
+  return out;
+}
+
+function findLatestShipPing(
+  pings: readonly AsdicPingEvent[] | undefined,
+  shipId: string,
+): AsdicPingEvent | null {
+  if (!pings || pings.length === 0) return null;
+  for (let i = pings.length - 1; i >= 0; i--) {
+    const p = pings[i];
+    if (p && p.shipId === shipId) return p;
+  }
+  return null;
+}
+
+function formatPerfLine(perf: NavalAiDebugPerfStats): string {
+  return `Perf       fps=${perf.fps.toFixed(0)} · sim=${perf.simUpdateMs.toFixed(2)}ms · render=${perf.renderFrameMs.toFixed(2)}ms · particles=${perf.activeParticles}`;
 }

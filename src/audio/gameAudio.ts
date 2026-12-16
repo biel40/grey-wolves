@@ -44,6 +44,7 @@ import {
   type TorpedoFeedbackCue,
 } from './audioConfig.ts';
 import type { StructuralStressLevel } from '../simulation/pressure.ts';
+import { AsdicAudioController, type AsdicAudioSlotStatus } from './asdicAudio.ts';
 import { ImpactAudioController, type ImpactAudioCategoryStatus } from './impactAudioController.ts';
 
 export interface SpatialEmitterPose {
@@ -169,6 +170,7 @@ export class GameAudio implements Disposable {
   readonly #submarineLoops = new Map<SubmarineLoop, LoopPlayback>();
   #submarinePreloaded = false;
   readonly #impactAudio = new ImpactAudioController();
+  #asdicAudio: AsdicAudioController | null = null;
   readonly #listener = { x: 0, y: 0, z: 0 };
   readonly #fire: Ambience = { voice: null, level: 0, x: 0, y: 0, z: 0 };
   readonly #bubbles: Ambience = { voice: null, level: 0, x: 0, y: 0, z: 0 };
@@ -301,6 +303,7 @@ export class GameAudio implements Disposable {
     this.#lastSeabedImpactTimeS = -10;
     this.#lastDepthChargeAudioEventId = 0;
     this.#primedDepthChargeAudio = false;
+    this.#asdicAudio?.reset();
     this.#lastTorpedoAudioEventId = 0;
     this.#primedTorpedoAudio = false;
     this.#torpedoFeedbackLastTime.clear();
@@ -463,6 +466,18 @@ export class GameAudio implements Disposable {
     } else if (!this.#primedDepthChargeAudio) {
       this.#primedDepthChargeAudio = true;
     }
+
+    // 1b. Spatial active ASDIC sonar pings on dedicated sub-bus.
+    this.#asdicAudio?.syncPings(
+      snapshot.asdicPings,
+      {
+        x: this.#listener.x,
+        y: this.#listener.y,
+        z: this.#listener.z,
+        perspective: this.#perspective,
+      },
+      snapshot.paused,
+    );
 
     // 2. Submarine leak, electrical fault, hull creak and critical damage alarm cues.
     const dmg = sub.damage;
@@ -980,6 +995,11 @@ export class GameAudio implements Disposable {
     return this.#impactAudio.getStatus();
   }
 
+  /** Diagnostic overview of ASDIC sonar recording slots vs metallic fallback status. */
+  asdicAudioStatus(): readonly AsdicAudioSlotStatus[] {
+    return this.#asdicAudio ? this.#asdicAudio.getStatus() : [];
+  }
+
   /**
    * Spatial one-shot at a world position: distance attenuation, air absorption, arrival delay
    * at the speed of sound, perspective shaping and anti-stacking headroom protection.
@@ -1332,6 +1352,7 @@ export class GameAudio implements Disposable {
     this.#navalLastCue.clear();
     this.#propulsionEmitters.clear();
     this.#impactAudio.stopAll();
+    this.#asdicAudio?.stopAll();
     for (const voice of this.#voices) {
       voice.source.stop();
       this.#releaseVoice(voice);
@@ -1354,6 +1375,8 @@ export class GameAudio implements Disposable {
     this.#bag.dispose();
     this.endSession();
     this.#impactAudio.dispose();
+    this.#asdicAudio?.dispose();
+    this.#asdicAudio = null;
     this.#outsideSfx?.disconnect();
     this.#outsideAmbience?.disconnect();
     this.#hullFilter?.disconnect();
@@ -1434,6 +1457,7 @@ export class GameAudio implements Disposable {
         this.#hullFilter.connect(this.#sfxBus);
         this.#hullCutoffHz = this.#hullFilter.frequency.value;
         this.#appliedBlend = this.#listenerBlend;
+        this.#asdicAudio = new AsdicAudioController(context, this.#sfxBus);
       }
       const context = this.#context;
       void context

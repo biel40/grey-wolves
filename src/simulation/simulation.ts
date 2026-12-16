@@ -34,7 +34,7 @@ import {
   syncArtilleryBatteries,
   type ArtilleryDebugCommand,
 } from './navalArtillery.ts';
-import { stepNavalDetection, type VisualObstacle } from './navalDetection.ts';
+import { stepNavalDetection, type AsdicPingEvent, type VisualObstacle } from './navalDetection.ts';
 import { planNavalGroups, resolveNavalGroups, type NavalGroupState } from './navalGroups.ts';
 import {
   addSmokeStimulus,
@@ -81,6 +81,7 @@ import type {
   SubmarineState,
   TorpedoState,
 } from './types.ts';
+import { recordDirectAiTransition } from './vesselAi.ts';
 import type { VesselIntelEvent } from './vesselEvents.ts';
 import type { VesselFsmCallbacks } from './vesselFsm.ts';
 import { createPerceptionConfig, type VesselPerceptionConfig } from './vesselPerception.ts';
@@ -146,6 +147,7 @@ export class Simulation {
   #nextArtilleryEventId = 1;
   #nextDepthChargeId = 1;
   #nextDepthChargeEventId = 1;
+  #nextAsdicPingId = 1;
   #nextTorpedoEventId = 1;
   readonly #pendingShipIntel = new Map<string, VesselIntelEvent[]>();
 
@@ -229,6 +231,7 @@ export class Simulation {
     let depthChargeRacks = previous.depthChargeRacks ?? [];
     let depthCharges = previous.depthCharges ?? [];
     let depthChargeEvents = previous.depthChargeEvents ?? [];
+    let asdicPings: readonly AsdicPingEvent[] = previous.asdicPings ?? [];
     const prevTorpedoEvents = previous.torpedoEvents ?? EMPTY_TORPEDO_EVENTS;
     let addedTorpedoEvents: TorpedoEvent[] | null = null;
     const pushTorpedoEvent = (ev: Omit<TorpedoEvent, 'id'>): void => {
@@ -568,7 +571,7 @@ export class Simulation {
           const launchMode = k === 1 ? 'throwerPort' : k === 2 ? 'throwerStarboard' : 'sternRail';
           const triggerM =
             command.action === 'detonateNear'
-              ? Math.max(18, submarine.depthM)
+              ? Math.max(12, command.triggerDepthM ?? Math.max(18, submarine.depthM))
               : baseDepth + (k - (count - 1) * 0.5) * 6;
           const baseCharge = createDeployedDepthCharge({
             id,
@@ -579,6 +582,7 @@ export class Simulation {
             triggerDepthM: triggerM,
             launchMode,
             timeS: eventTimeS,
+            ...(command.intensity !== undefined ? { intensity: command.intensity } : {}),
             config: this.#aiConfig.depthCharges,
           });
           const charge =
@@ -606,6 +610,97 @@ export class Simulation {
         }
         depthCharges = Object.freeze([...depthCharges, ...spawned]);
         depthChargeEvents = Object.freeze([...depthChargeEvents, ...newEvents]);
+      } else if (command.type === 'debugAsdicPing') {
+        const eventTimeS = paused ? previous.timeS : previous.timeS + dtS;
+        const sender =
+          (command.shipId ? ships.find((s) => s.id === command.shipId) : undefined) ??
+          ships.find((s) => s.role !== 'merchant' && s.damageState !== 'sunk');
+        if (sender) {
+          const dx = submarine.positionM.x - sender.positionM.x;
+          const dz = submarine.positionM.z - sender.positionM.z;
+          const dist = Math.hypot(dx, dz);
+          const bearingDeg = ((Math.atan2(dx, dz) * 180) / Math.PI + 360) % 360;
+          const hit =
+            command.hitTarget ??
+            (submarine.depthM >= this.#aiConfig.sonar.minTargetDepthM &&
+              dist <= this.#aiConfig.sonar.baseRangeM);
+          const echo = hit
+            ? Math.max(0.25, 1 - dist / Math.max(1, this.#aiConfig.sonar.baseRangeM))
+            : 0;
+          asdicPings = Object.freeze([
+            ...asdicPings,
+            Object.freeze({
+              id: this.#nextAsdicPingId++,
+              timeS: eventTimeS,
+              shipId: sender.id,
+              positionM: Object.freeze({ x: sender.positionM.x, z: sender.positionM.z }),
+              headingDeg: sender.headingDeg,
+              sweepBearingDeg: bearingDeg,
+              rangeM: this.#aiConfig.sonar.baseRangeM,
+              cadenceS: this.#aiConfig.sonar.activePingIntervalS,
+              hitTarget: hit,
+              echoStrength: echo,
+              pingIntensity: hit ? 0.96 : 0.78,
+              inActiveHunt: true,
+            }),
+          ]);
+        }
+      } else if (command.type === 'debugForceContactLost') {
+        const eventTimeS = paused ? previous.timeS : previous.timeS + dtS;
+        const targetShip =
+          (command.shipId ? ships.find((s) => s.id === command.shipId) : undefined) ??
+          ships.find((s) => s.role !== 'merchant' && s.damageState !== 'sunk');
+        if (targetShip) {
+          ships = ships.map((s) => {
+            if (s.id !== targetShip.id) return s;
+            const lostContacts = (s.contacts ?? []).map((c) =>
+              Object.freeze({
+                ...c,
+                active: false,
+                activeStimuli: Object.freeze([]),
+                hasVisualLock: false,
+                hasSubmergedTrack: false,
+                status: 'lost' as const,
+                consecutiveHits: 0,
+                confidence: Math.min(c.confidence, 0.28),
+              }),
+            );
+            return {
+              ...s,
+              contacts: Object.freeze(lostContacts),
+              targeting: s.targeting
+                ? Object.freeze({
+                    ...s.targeting,
+                    selectedTarget: null,
+                    invalidReason: 'contactLost' as const,
+                    recommendedWeapon: 'none' as const,
+                    gunBlockReason: 'noValidTarget' as const,
+                    depthChargeBlockReason: 'noValidTarget' as const,
+                  })
+                : s.targeting,
+              ...(s.ai
+                ? {
+                    ai: recordDirectAiTransition(
+                      {
+                        ...s.ai,
+                        knowledge: Object.freeze({
+                          ...s.ai.knowledge,
+                          confidence: Math.min(s.ai.knowledge.confidence, 0.25),
+                          lastIntelKind: 'contactLost' as const,
+                          lastIntelTimeS: eventTimeS,
+                        }),
+                      },
+                      'SEARCHING',
+                      eventTimeS,
+                      'contactLost',
+                      24,
+                      'contactLost',
+                    ),
+                  }
+                : {}),
+            };
+          });
+        }
       } else if (command.type === 'debugSpawnEscort') {
         const escortIndex = ships.filter((s) => s.shipClass === 'gClassDestroyer').length + 1;
         const rad = submarine.headingDeg * DEG_TO_RAD;
@@ -788,6 +883,10 @@ export class Simulation {
         smokeConfig: this.#aiConfig.smoke,
         explosionConfig: this.#aiConfig.explosions,
       });
+      const pingRetention = this.#aiConfig.sonar.pingEventRetentionS ?? 5;
+      if (asdicPings.length > 0) {
+        asdicPings = Object.freeze(asdicPings.filter((p) => nextTimeS - p.timeS <= pingRetention));
+      }
       if (this.#perceptionConfig.enabled) {
         const perc = stepNavalDetection({
           ships,
@@ -798,9 +897,14 @@ export class Simulation {
           dtS,
           perceptionConfig: this.#perceptionConfig,
           aiConfig: this.#aiConfig,
+          nextAsdicPingId: this.#nextAsdicPingId,
           ...(this.#obstacles ? { obstacles: this.#obstacles } : {}),
         });
         ships = perc.ships;
+        this.#nextAsdicPingId = perc.nextAsdicPingId;
+        if (perc.asdicPings.length > 0) {
+          asdicPings = Object.freeze([...asdicPings, ...perc.asdicPings]);
+        }
         if (perc.eventsByShipId.size > 0) {
           vesselEventsByShipId ??= new Map();
           for (const [shipId, evs] of perc.eventsByShipId) {
@@ -974,6 +1078,49 @@ export class Simulation {
       if (dcResult.submarineCombatDamage) {
         submarine = { ...submarine, damage: dcResult.submarineCombatDamage };
       }
+      if (dcResult.submarineBlastImpulses.length > 0 && !submarine.pressure?.imploded) {
+        // Restrained, heavy-mass damped hydrodynamic response (temporary roll/pitch/vertical/heading kick)
+        // that recovers smoothly via existing diving & steering stability without compromising control.
+        let rollRateKick = 0;
+        let pitchRateKick = 0;
+        let vertKickMps = 0;
+        let headingKickDeg = 0;
+        for (let k = 0; k < dcResult.submarineBlastImpulses.length; k++) {
+          const imp = dcResult.submarineBlastImpulses[k];
+          if (!imp) continue;
+          const p = imp.physicalImpulse;
+          const latSign = Math.abs(imp.localX) > 1 ? -Math.sign(imp.localX) : 1;
+          const longArm = Math.max(-1, Math.min(1, imp.localZ / 28));
+          const vertSign = imp.localY >= 0 ? 1 : -0.75; // shallower blast pushes boat gently downward
+          rollRateKick += latSign * p * 5.2;
+          pitchRateKick += (longArm >= 0 ? 1 : -1) * Math.max(0.35, Math.abs(longArm)) * p * 3.4;
+          vertKickMps += vertSign * p * 0.42;
+          headingKickDeg += latSign * longArm * p * 2.2;
+        }
+        rollRateKick = Math.max(-9.5, Math.min(9.5, rollRateKick));
+        pitchRateKick = Math.max(-6.0, Math.min(6.0, pitchRateKick));
+        vertKickMps = Math.max(-0.75, Math.min(0.75, vertKickMps));
+        headingKickDeg = Math.max(-4.5, Math.min(4.5, headingKickDeg));
+        submarine = {
+          ...submarine,
+          headingDeg: (submarine.headingDeg + headingKickDeg + 360) % 360,
+          dive: {
+            ...submarine.dive,
+            rollRateDegPerS: Math.max(
+              -14,
+              Math.min(14, submarine.dive.rollRateDegPerS + rollRateKick),
+            ),
+            pitchRateDegPerS: Math.max(
+              -10,
+              Math.min(10, submarine.dive.pitchRateDegPerS + pitchRateKick),
+            ),
+            verticalSpeedMps: Math.max(
+              -3.5,
+              Math.min(3.5, submarine.dive.verticalSpeedMps + vertKickMps),
+            ),
+          },
+        };
+      }
       if (
         (dcResult.submarineDamage > 0 ||
           dcResult.submarineFloodingAdded > 0 ||
@@ -1063,6 +1210,7 @@ export class Simulation {
       depthChargeRacks,
       depthCharges,
       depthChargeEvents,
+      asdicPings,
       torpedoEvents: mergeTorpedoEvents(
         prevTorpedoEvents,
         addedTorpedoEvents ?? EMPTY_TORPEDO_EVENTS,

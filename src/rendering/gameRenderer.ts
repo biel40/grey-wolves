@@ -362,6 +362,21 @@ export class GameRenderer implements Disposable {
     return this.#depthCharges.activeCount;
   }
 
+  /** Total live naval + impact + depth-charge particles (debug telemetry). */
+  get activeNavalParticles(): number {
+    return (
+      this.#naval.activeParticles +
+      this.#depthCharges.activeParticles +
+      this.#diveEffects.activeParticles +
+      this.#underwaterParticles.activeParticles
+    );
+  }
+
+  /** Sets accessibility camera motion multiplier in [0, 1] (scales blast shake & stress vibration). */
+  setCameraMotionScale(scale: number): void {
+    this.#cameraRig.setMotionScale(scale);
+  }
+
   /** Current decaying hull/concussion shock level in [0, 1] for HUD instrument vibration. */
   get impactShockLevel(): number {
     return this.#impactShockLevel;
@@ -929,7 +944,12 @@ export class GameRenderer implements Disposable {
       this.#implosionFx.trigger(pose.x, -pose.depthM + 2.4, pose.z, pose.headingRad);
     }
     this.#implosionFx.update(pose.x, -pose.depthM + 2.4, pose.z, simDt);
-    this.#submarine.setImplosionDeformation(this.#implosionFx.collapseDeformation);
+    const hullInt = pressure?.hullIntegrity ?? 1;
+    const preCollapseDeform =
+      !pressure?.imploded && hullInt < 0.28 ? ((0.28 - hullInt) / 0.28) * 0.16 : 0;
+    this.#submarine.setImplosionDeformation(
+      Math.max(this.#implosionFx.collapseDeformation, preCollapseDeform),
+    );
     this.#submarine.update(pose, timeS, simDt, this.#cameraRig.activePosition, this.#tubes.tubes);
     this.#submarineDamageFx.update(current.submarine.damage, pose.depthM, simDt);
     this.#submarine.applyDeckGun(
@@ -1132,33 +1152,43 @@ export class GameRenderer implements Disposable {
               ev.launchMode === 'sternRail' ? 0.55 : 0.78,
             );
           } else if (ev.kind === 'detonation') {
+            const scale = Math.min(2.0, Math.max(0.45, (ev.intensity ?? 1) * 0.98));
             this.#naval.spawnUnderwaterExplosion({
               x: ev.positionM.x,
               depthM: ev.depthM,
               z: ev.positionM.z,
-              scale: 0.95,
+              scale,
               seed: ev.chargeId * 131 + 17,
             });
             const camDx = ev.positionM.x - camPos.x;
             const camDz = ev.positionM.z - camPos.z;
             const camDy = -ev.depthM - camPos.y;
             const camDist = Math.hypot(camDx, camDz, camDy);
-            if (camDist < 120 && blend.water > 0.15) {
-              const turbAdd = Math.pow(1 - camDist / 120, 1.35) * blend.water;
+            if (camDist < 130 && blend.water > 0.15) {
+              const turbAdd = Math.pow(1 - camDist / 130, 1.35) * blend.water * Math.sqrt(scale);
               this.#uwBlastTurbidity = Math.min(1, Math.max(this.#uwBlastTurbidity, turbAdd));
             }
             const dx = ev.positionM.x - pose.x;
             const dz = ev.positionM.z - pose.z;
             const dy = ev.depthM - pose.depthM;
             const dist3D = Math.hypot(dx, dz, dy);
-            if (dist3D < 95) {
-              const atten = Math.pow(1 - dist3D / 95, 1.4);
-              const dcImpulse = IMPACT_PROFILES['underwater-explosion'].hullImpulse * atten;
+            const physAtten =
+              ev.physicalImpulse !== undefined
+                ? ev.physicalImpulse
+                : dist3D < 96
+                  ? Math.pow(1 - dist3D / 96, 1.45) * Math.sqrt(scale)
+                  : 0;
+            if (physAtten > 0.02) {
+              const dcImpulse = IMPACT_PROFILES['underwater-explosion'].hullImpulse * physAtten;
               this.#submarine.applyImpactImpulse(dcImpulse, dx * 0.15, -dy * 0.25, dz * 0.15, true);
               this.#impactShockLevel = Math.min(
                 1,
                 Math.max(this.#impactShockLevel, dcImpulse * 1.05),
               );
+            } else if ((ev.audiovisualIntensity ?? 0) > 0.08) {
+              // Audible distant detonation: subtle non-damaging vibration feel.
+              const mild = (ev.audiovisualIntensity ?? 0) * 0.18;
+              this.#impactShockLevel = Math.min(1, Math.max(this.#impactShockLevel, mild));
             }
           }
         }

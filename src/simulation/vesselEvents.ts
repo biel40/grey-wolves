@@ -22,6 +22,23 @@ export const VESSEL_AI_STATES = [
 ] as const;
 export type VesselAiState = (typeof VESSEL_AI_STATES)[number];
 
+/**
+ * Eight-state Anti-Submarine Warfare (ASW) tactical doctrine state derived with hysteresis
+ * from perception, contact memory and vessel FSM state (never raw player coordinates).
+ */
+export const ASW_TACTICAL_STATES = [
+  'PATROL',
+  'SEARCH',
+  'INVESTIGATE',
+  'TRACKING',
+  'ATTACK',
+  'CONTACT_LOST',
+  'REACQUIRE',
+  'DISENGAGE',
+  'DISABLED',
+] as const;
+export type AswTacticalState = (typeof ASW_TACTICAL_STATES)[number];
+
 export const VESSEL_INTEL_KINDS = [
   'acousticContact',
   'sonarContact',
@@ -140,6 +157,10 @@ const DEFAULT_CONFIDENCE_BY_KIND: Readonly<Record<VesselIntelKind, number>> = Ob
 
 export function isVesselAiState(value: string): value is VesselAiState {
   return (VESSEL_AI_STATES as readonly string[]).includes(value);
+}
+
+export function isAswTacticalState(value: string): value is AswTacticalState {
+  return (ASW_TACTICAL_STATES as readonly string[]).includes(value);
 }
 
 export function isVesselIntelKind(value: string): value is VesselIntelKind {

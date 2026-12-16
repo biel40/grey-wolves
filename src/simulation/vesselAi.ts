@@ -4,9 +4,12 @@ import type { VesselTargetingState } from './targetingSystem.ts';
 import type { ShipDamageState, Vec2 } from './types.ts';
 import type { VesselClassConfig } from './vesselClasses.ts';
 import {
+  ASW_TACTICAL_STATES,
   EMPTY_VESSEL_KNOWLEDGE,
+  isAswTacticalState,
   isVesselAiState,
   VESSEL_AI_STATES,
+  type AswTacticalState,
   type VesselAiState,
   type VesselFsmLifecycleEvent,
   type VesselIntelEvent,
@@ -26,8 +29,9 @@ import {
   type VesselSearchPattern,
 } from './vesselFsm.ts';
 
-export { isVesselAiState, VESSEL_AI_STATES };
+export { ASW_TACTICAL_STATES, isAswTacticalState, isVesselAiState, VESSEL_AI_STATES };
 export type {
+  AswTacticalState,
   VesselAiState,
   VesselFsmLifecycleEvent,
   VesselIntelEvent,
@@ -67,6 +71,12 @@ export interface VesselPatrolRoute {
 /** Persistent per-vessel AI + FSM state carried inside `NavalShipState`. */
 export interface VesselAiStateData {
   readonly state: VesselAiState;
+  /** Eight-state ASW tactical state (PATROL/SEARCH/INVESTIGATE/TRACKING/ATTACK/CONTACT_LOST/REACQUIRE/DISENGAGE/DISABLED). */
+  readonly aswState?: AswTacticalState;
+  /** Seconds spent in the current `aswState` (for hysteresis & contact-lost dwell). */
+  readonly aswStateTimeS?: number;
+  /** Locked compass heading during a committed depth-charge attack run (prevents 180° flip over datum). */
+  readonly attackRunHeadingDeg?: number | null;
   /** Seconds spent in the current AI state. */
   readonly stateTimeS: number;
   readonly patrol?: VesselPatrolRoute;
@@ -154,8 +164,25 @@ export function createVesselAiState(options: {
       : undefined;
   const state: VesselAiState = options.initialState ?? (patrol !== undefined ? 'PATROL' : 'IDLE');
   const fsm = createInitialFsmSnapshot(state);
+  const aswState: AswTacticalState =
+    state === 'DISABLED' || state === 'SINKING' || state === 'DESTROYED'
+      ? 'DISABLED'
+      : state === 'RETURNING_TO_PATROL'
+        ? 'DISENGAGE'
+        : state === 'SEARCHING' || state === 'REEVALUATING'
+          ? 'REACQUIRE'
+          : state === 'ENGAGING'
+            ? 'TRACKING'
+            : state === 'INVESTIGATING'
+              ? 'INVESTIGATE'
+              : state === 'SUSPICIOUS'
+                ? 'SEARCH'
+                : 'PATROL';
   return Object.freeze({
     state: fsm.state,
+    aswState,
+    aswStateTimeS: 0,
+    attackRunHeadingDeg: null,
     stateTimeS: fsm.stateTimeS,
     ...(patrol ? { patrol } : {}),
     targetHeadingDeg: normalizeHeadingDeg(options.headingDeg),
@@ -249,9 +276,29 @@ export function recordDirectAiTransition(
       : [...ai.transitionHistory, tr];
 
   const stopped = to === 'DISABLED' || to === 'SINKING' || to === 'DESTROYED';
+  const aswState: AswTacticalState = stopped
+    ? 'DISABLED'
+    : to === 'RETURNING_TO_PATROL'
+      ? 'DISENGAGE'
+      : to === 'SEARCHING'
+        ? reason === 'contactLost'
+          ? 'CONTACT_LOST'
+          : 'REACQUIRE'
+        : to === 'REEVALUATING'
+          ? 'REACQUIRE'
+          : to === 'ENGAGING'
+            ? 'TRACKING'
+            : to === 'INVESTIGATING'
+              ? 'INVESTIGATE'
+              : to === 'SUSPICIOUS'
+                ? 'SEARCH'
+                : 'PATROL';
   return Object.freeze({
     ...ai,
     state: to,
+    aswState,
+    aswStateTimeS: 0,
+    attackRunHeadingDeg: null,
     stateTimeS: 0,
     ...(stopped ? { targetSpeedMps: 0 } : {}),
     ...(to === 'SEARCHING'
@@ -290,7 +337,86 @@ function findNearestWaypointIndex(positionM: Vec2, waypoints: readonly VesselWay
   return bestIdx;
 }
 
-/** Default modular deterministic naval AI controller (six-state FSM + tactical helm orders). */
+/** ASW tactical sub-state thresholds (pure, deterministic hysteresis). */
+const ASW_ATTACK_COMMIT_RANGE_M = 120;
+const ASW_ATTACK_RELEASE_RANGE_M = 175;
+const ASW_ATTACK_MIN_DWELL_S = 5.0;
+const ASW_CONTACT_LOST_DWELL_S = 5.5;
+
+/**
+ * Resolves the 8-state ASW tactical doctrine state with hysteresis so warships cleanly
+ * distinguish `TRACKING` vs committed `ATTACK`, and initial `CONTACT_LOST` vs `REACQUIRE` sweep.
+ */
+function resolveAswTacticalState(input: {
+  readonly fsmState: VesselAiState;
+  readonly prevAswState: AswTacticalState;
+  readonly prevAswStateTimeS: number;
+  readonly transitionReason?: VesselTransitionReason;
+  readonly withdrawing: boolean;
+  readonly distToDatumM: number | null;
+  readonly submergedRun: boolean;
+  readonly hasSurfaceLock: boolean;
+  readonly dtS: number;
+}): { readonly state: AswTacticalState; readonly timeS: number } {
+  const { fsmState, prevAswState, prevAswStateTimeS, withdrawing, distToDatumM, submergedRun } =
+    input;
+  let next: AswTacticalState;
+
+  if (fsmState === 'DISABLED' || fsmState === 'SINKING' || fsmState === 'DESTROYED') {
+    next = 'DISABLED';
+  } else if (withdrawing || fsmState === 'RETURNING_TO_PATROL') {
+    next = 'DISENGAGE';
+  } else if (fsmState === 'PATROL' || fsmState === 'IDLE') {
+    next = 'PATROL';
+  } else if (fsmState === 'SUSPICIOUS') {
+    next = 'SEARCH';
+  } else if (fsmState === 'INVESTIGATING') {
+    next = 'INVESTIGATE';
+  } else if (fsmState === 'REEVALUATING') {
+    next = 'REACQUIRE';
+  } else if (fsmState === 'SEARCHING') {
+    // Enter CONTACT_LOST first when losing an active track, dwell smoothly, then expand into REACQUIRE.
+    if (
+      prevAswState === 'TRACKING' ||
+      prevAswState === 'ATTACK' ||
+      input.transitionReason === 'contactLost'
+    ) {
+      next = 'CONTACT_LOST';
+    } else if (prevAswState === 'CONTACT_LOST') {
+      next = prevAswStateTimeS >= ASW_CONTACT_LOST_DWELL_S ? 'REACQUIRE' : 'CONTACT_LOST';
+    } else if (prevAswState === 'REACQUIRE') {
+      next = 'REACQUIRE';
+    } else {
+      next = 'SEARCH';
+    }
+  } else {
+    // fsmState === 'ENGAGING': distinguish TRACKING (closing/positioning) vs ATTACK (committed strike).
+    if (submergedRun) {
+      if (prevAswState === 'ATTACK') {
+        const stillHolding =
+          prevAswStateTimeS < ASW_ATTACK_MIN_DWELL_S ||
+          (distToDatumM !== null && distToDatumM <= ASW_ATTACK_RELEASE_RANGE_M);
+        next = stillHolding ? 'ATTACK' : 'TRACKING';
+      } else {
+        next =
+          distToDatumM !== null && distToDatumM <= ASW_ATTACK_COMMIT_RANGE_M
+            ? 'ATTACK'
+            : 'TRACKING';
+      }
+    } else if (input.hasSurfaceLock) {
+      next = 'ATTACK';
+    } else {
+      next = 'TRACKING';
+    }
+  }
+
+  return {
+    state: next,
+    timeS: next === prevAswState ? prevAswStateTimeS + input.dtS : 0,
+  };
+}
+
+/** Default modular deterministic naval AI controller (six-state FSM + 8-state ASW tactics + smooth helm orders). */
 export const DEFAULT_VESSEL_AI_CONTROLLER: VesselAiController = Object.freeze({
   step(ctx: VesselAiContext): VesselAiStepResult {
     const { ai, classConfig, dtS, timeS, targeting } = ctx;
@@ -410,6 +536,34 @@ export const DEFAULT_VESSEL_AI_CONTROLLER: VesselAiController = Object.freeze({
     let targetHeadingDeg = ctx.headingDeg;
     let targetSpeedMps = 0;
     let steeringEnabled = true;
+    let attackRunHeadingDeg: number | null = ai.attackRunHeadingDeg ?? null;
+
+    const sel = targeting?.selectedTarget ?? null;
+    const engageDatum = sel?.aimPositionM ?? nextFsm.knowledge.datumPositionM;
+    const submergedRun = sel?.recommendedWeapon === 'depthCharges';
+    const distToEngageDatum =
+      engageDatum !== null
+        ? Math.hypot(engageDatum.x - ctx.positionM.x, engageDatum.z - ctx.positionM.z)
+        : null;
+
+    const prevAswState: AswTacticalState = ai.aswState ?? 'PATROL';
+    const aswResolved = resolveAswTacticalState({
+      fsmState: nextFsm.state,
+      prevAswState,
+      prevAswStateTimeS: ai.aswStateTimeS ?? 0,
+      ...(fsmResult.transition?.reason ? { transitionReason: fsmResult.transition.reason } : {}),
+      withdrawing: Boolean(ctx.withdrawing),
+      distToDatumM: distToEngageDatum,
+      submergedRun,
+      hasSurfaceLock: Boolean(sel?.hasVisualLock && sel.recommendedWeapon === 'guns'),
+      dtS,
+    });
+    const aswState = aswResolved.state;
+    const aswStateTimeS = aswResolved.timeS;
+
+    if (aswState !== 'ATTACK' || !submergedRun) {
+      attackRunHeadingDeg = null;
+    }
 
     const smooth01 = (v: number): number => {
       const t = clamp(v, 0, 1);
@@ -494,15 +648,28 @@ export const DEFAULT_VESSEL_AI_CONTROLLER: VesselAiController = Object.freeze({
           nav.maxSpeedMps,
           nav.cruiseSpeedMps * fsmCfg.encounterSpeedFactor,
         );
-        const sel = targeting?.selectedTarget ?? null;
-        const datum = sel?.aimPositionM ?? nextFsm.knowledge.datumPositionM;
-        const submergedRun = sel?.recommendedWeapon === 'depthCharges';
+        const datum = engageDatum;
         if (datum) {
-          const dist = Math.hypot(datum.x - ctx.positionM.x, datum.z - ctx.positionM.z);
+          const dist =
+            distToEngageDatum ?? Math.hypot(datum.x - ctx.positionM.x, datum.z - ctx.positionM.z);
           const bearingToDatum = bearingToWaypointDeg(ctx.positionM, datum);
           if (submergedRun) {
-            // ASW depth-charge attack run: steam straight over the submerged datum at controlled speed.
-            steerTowardPoint(datum, Math.min(engageSpeed, nav.cruiseSpeedMps * 1.4));
+            // ASW submerged pursuit:
+            // - TRACKING: close smoothly onto the estimated datum with quiet-enough ASDIC speed.
+            // - ATTACK: lock a steady final attack-run heading once committed inside the drop
+            //   corridor so passing over the datum NEVER triggers a 180° flip or erratic oscillation.
+            if (aswState === 'ATTACK' && dist <= 55) {
+              // Final overpass lock: hold steady run heading straight through the drop zone so
+              // passing over the datum NEVER triggers a 180° flip or erratic oscillation.
+              if (attackRunHeadingDeg === null) {
+                attackRunHeadingDeg = dist > 24 ? bearingToDatum : ctx.headingDeg;
+              }
+              targetHeadingDeg = attackRunHeadingDeg;
+              targetSpeedMps = Math.min(engageSpeed, nav.cruiseSpeedMps * 1.4) * damageSpeedScale;
+            } else {
+              attackRunHeadingDeg = null;
+              steerTowardPoint(datum, Math.min(engageSpeed, nav.cruiseSpeedMps * 1.4));
+            }
           } else {
             // Heavily damaged destroyers keep a wider cautious standoff instead of charging in.
             const standoffM =
@@ -600,8 +767,27 @@ export const DEFAULT_VESSEL_AI_CONTROLLER: VesselAiController = Object.freeze({
       }
     }
 
+    // Damp small ASDIC fix-jitter heading oscillations during submerged tracking while keeping
+    // deliberate tactical turns responsive (hull yaw inertia lives in `stepVesselNavigation`).
+    if (
+      steeringEnabled &&
+      dtS > 0 &&
+      !fsmResult.transitioned &&
+      submergedRun &&
+      aswState === 'TRACKING'
+    ) {
+      const prevOrder = normalizeHeadingDeg(ai.targetHeadingDeg);
+      const delta = shortestHeadingDeltaDeg(prevOrder, targetHeadingDeg);
+      if (Math.abs(delta) <= 22) {
+        targetHeadingDeg = normalizeHeadingDeg(prevOrder + delta * clamp(dtS * 2.5, 0, 1));
+      }
+    }
+
     const nextAi: VesselAiStateData = Object.freeze({
       state: nextFsm.state,
+      aswState,
+      aswStateTimeS,
+      attackRunHeadingDeg,
       stateTimeS: nextFsm.stateTimeS,
       ...(patrol ? { patrol } : {}),
       targetHeadingDeg,

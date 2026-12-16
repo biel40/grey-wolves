@@ -533,7 +533,10 @@ export class Hud implements Disposable {
     this.#diveControls.update(snapshot);
 
     // Contextual mechanical instrument shock & electrical-system flicker feedback.
-    const shock = !snapshot.paused ? Math.min(1, Math.max(0, view.impactShock ?? 0)) : 0;
+    const motionScale = this.#options.prefs.value.reducedCameraMotion ? 0.25 : 1;
+    const shock = !snapshot.paused
+      ? Math.min(1, Math.max(0, view.impactShock ?? 0)) * motionScale
+      : 0;
     if (shock > 0.015) {
       this.#shockPhase += Math.max(0.016, frameDtS) * 48;
       const sx = (Math.sin(this.#shockPhase) * 2.8 * shock).toFixed(2);
@@ -546,8 +549,13 @@ export class Hud implements Disposable {
       this.#shockApplied = false;
     }
     const elecStatus = sub.damage?.subsystems?.electricalSystems.status ?? 'operational';
+    const transientFlicker = (sub.damage?.instrumentFlickerS ?? 0) > 0.05;
     const elecFlag =
-      elecStatus === 'inoperative' ? 'offline' : elecStatus === 'critical' ? 'critical' : '';
+      elecStatus === 'inoperative'
+        ? 'offline'
+        : elecStatus === 'critical' || transientFlicker
+          ? 'critical'
+          : '';
     if (elecFlag !== this.#lastElectricalFault) {
       this.#lastElectricalFault = elecFlag;
       if (elecFlag) this.#instruments.dataset['electricalFault'] = elecFlag;

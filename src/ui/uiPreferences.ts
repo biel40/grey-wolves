@@ -12,6 +12,8 @@ export interface UiPreferences {
   readonly showHints: boolean;
   /** Show a subtle external marker locating the submarine below 30 m depth. */
   readonly submarinePositionIndicator: boolean;
+  /** Accessibility: reduces camera blast shake and structural vibration intensity. */
+  readonly reducedCameraMotion: boolean;
 }
 
 export const UI_STORAGE_KEY = 'grey-wolves.ui.v1';
@@ -23,6 +25,7 @@ export const DEFAULT_UI_PREFERENCES: UiPreferences = Object.freeze({
   logCollapsed: false,
   showHints: true,
   submarinePositionIndicator: true,
+  reducedCameraMotion: false,
 });
 
 function clamp(value: unknown, min: number, max: number, fallback: number): number {
@@ -47,6 +50,10 @@ export function readUiPreferences(storage: Storage | null): UiPreferences {
         typeof raw?.submarinePositionIndicator === 'boolean'
           ? raw.submarinePositionIndicator
           : d.submarinePositionIndicator,
+      reducedCameraMotion:
+        typeof raw?.reducedCameraMotion === 'boolean'
+          ? raw.reducedCameraMotion
+          : d.reducedCameraMotion,
     };
   } catch {
     return DEFAULT_UI_PREFERENCES;
@@ -93,6 +100,10 @@ export class UiPreferenceStore {
         patch.submarinePositionIndicator !== undefined
           ? Boolean(patch.submarinePositionIndicator)
           : d.submarinePositionIndicator,
+      reducedCameraMotion:
+        patch.reducedCameraMotion !== undefined
+          ? Boolean(patch.reducedCameraMotion)
+          : d.reducedCameraMotion,
     };
     this.#value = next;
     if (options?.persist ?? true) {

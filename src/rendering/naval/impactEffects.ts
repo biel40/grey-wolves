@@ -28,13 +28,19 @@ import type { LightingConfig } from '../lighting.ts';
 import type { QualityProfile } from '../quality.ts';
 import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight, type WaveComponent } from '../waves.ts';
 import { ImpactTextureLoader, type ImpactTextureCategoryStatus } from './impactTextureLoader.ts';
-import { NAVAL_FX_CONFIG, ballisticLandingS, navalLodScale } from './navalFxConfig.ts';
+import {
+  NAVAL_FX_CONFIG,
+  ballisticLandingS,
+  navalLodScale,
+  resolveDepthChargeExplosionProfile,
+} from './navalFxConfig.ts';
 import { sparkTexture, type TextureData } from './navalTextures.ts';
 import {
   PLUME_SHELL_CORE,
   PLUME_SHELL_CURTAIN,
   PLUME_SHELL_DOME,
   PLUME_SHELL_JET,
+  PLUME_SHELL_VAPOR,
   type WaterPlumes,
 } from './waterPlume.ts';
 
@@ -168,6 +174,24 @@ interface UnderwaterExplosionSlot {
   bubblesDone: number;
   turbulenceDone: number;
   sedimentDone: number;
+  dropletsDone: number;
+  curtainDone: number;
+  surfaceDelayS: number;
+  columnApexM: number;
+  columnRadiusM: number;
+  domeApexM: number;
+  domeRadiusM: number;
+  jetCount: number;
+  vaporSkirtScale: number;
+  curtainScale: number;
+  oceanFoamScale: number;
+  dropletScale: number;
+  secondarySplashCount: number;
+  underwaterGasScale: number;
+  shockShellRadiusM: number;
+  coreLeanX: number;
+  coreLeanZ: number;
+  surfaceTriggered: boolean;
   suppressSurfaceDome: boolean;
 }
 
@@ -737,6 +761,24 @@ export class ImpactEffects implements Disposable {
         bubblesDone: 0,
         turbulenceDone: 0,
         sedimentDone: 0,
+        dropletsDone: 0,
+        curtainDone: 0,
+        surfaceDelayS: 0.4,
+        columnApexM: 0,
+        columnRadiusM: 0,
+        domeApexM: 0,
+        domeRadiusM: 0,
+        jetCount: 0,
+        vaporSkirtScale: 0,
+        curtainScale: 0,
+        oceanFoamScale: 0,
+        dropletScale: 0,
+        secondarySplashCount: 0,
+        underwaterGasScale: 1,
+        shockShellRadiusM: 18.5,
+        coreLeanX: 0,
+        coreLeanZ: 0,
+        surfaceTriggered: false,
         suppressSurfaceDome: false,
       });
     }
@@ -761,6 +803,15 @@ export class ImpactEffects implements Disposable {
   get activeMetalFragments(): number {
     let n = 0;
     for (const f of this.#fragments) if (f.active) n++;
+    return n;
+  }
+
+  /** Total live CPU particles across all pooled impact/underwater systems (debug telemetry). */
+  get activeParticleCount(): number {
+    let n = 0;
+    for (let i = 0; i < this.#systems.length; i++) {
+      n += this.#systems[i]!.getActiveCount();
+    }
     return n;
   }
 
@@ -1093,6 +1144,7 @@ export class ImpactEffects implements Disposable {
     const seaY = sampleWaveHeight(options.x, options.z, this.#timeS, this.#waves);
     const worldY = seaY - depthM;
     const seed = ((options.seed ?? ++this.#serial * 193) % 997) + 0.5;
+    const dcProfile = resolveDepthChargeExplosionProfile(depthM, scale, seed);
 
     const wasActive = slot.active;
     slot.active = true;
@@ -1105,34 +1157,48 @@ export class ImpactEffects implements Disposable {
     slot.scale = scale;
     slot.seed = seed;
     slot.ageS = 0;
-    slot.lifeS = 6.5 * Math.sqrt(scale);
+    const gWater = GRAVITY * NAVAL_FX_CONFIG.waterGravityScale;
+    const colFallS =
+      dcProfile.columnApexM > 2
+        ? 2 * Math.sqrt((2 * dcProfile.columnApexM) / gWater) + 2.4
+        : dcProfile.domeApexM > 1
+          ? 4.2
+          : 0;
+    slot.lifeS = Math.max(6.8 * Math.sqrt(scale), dcProfile.surfaceDelayS + colFallS);
     slot.lod = navalLodScale(this.#dist(options.x, worldY, options.z), this.#lodDistanceScale);
     slot.bubblesDone = 0;
     slot.turbulenceDone = 0;
     slot.sedimentDone = 0;
+    slot.dropletsDone = 0;
+    slot.curtainDone = 0;
+    slot.surfaceDelayS = dcProfile.surfaceDelayS;
+    slot.columnApexM = dcProfile.columnApexM;
+    slot.columnRadiusM = dcProfile.columnRadiusM;
+    slot.domeApexM = dcProfile.domeApexM;
+    slot.domeRadiusM = dcProfile.domeRadiusM;
+    slot.jetCount = dcProfile.jetCount;
+    slot.vaporSkirtScale = dcProfile.vaporSkirtScale;
+    slot.curtainScale = dcProfile.curtainScale;
+    slot.oceanFoamScale = dcProfile.oceanFoamScale;
+    slot.dropletScale = dcProfile.dropletScale;
+    slot.secondarySplashCount = dcProfile.secondarySplashCount;
+    slot.underwaterGasScale = dcProfile.underwaterGasScale;
+    slot.shockShellRadiusM = dcProfile.shockShellRadiusM;
+    slot.coreLeanX = dcProfile.coreLeanX;
+    slot.coreLeanZ = dcProfile.coreLeanZ;
+    slot.surfaceTriggered = false;
     slot.suppressSurfaceDome = false;
     this.#shockDirty = true;
 
-    // Subtle cool cyan-white underwater pressure flash through the shared dynamic light.
+    // Brief localized cool cyan-white underwater pressure flash (zero persistent fireball).
     this.#lightX = options.x;
     this.#lightY = worldY;
     this.#lightZ = options.z;
     this.#lightRangeM = profile.lightRangeM * scale;
     this.#lightAgeS = 0;
     this.#lightLifeS = profile.flashDurationS;
-    this.#lightPeak = profile.lightIntensity * scale;
+    this.#lightPeak = dcProfile.underwaterFlashIntensity;
     this.#lightUnderwater = true;
-
-    // Shallow underwater detonations (< 28 m) disturb the ocean surface with a foaming boil dome.
-    if (depthM < 28) {
-      const surfaceFactor = clamp(1 - depthM / 28, 0.25, 1);
-      this.#host.claimOceanFoam(
-        options.x,
-        options.z,
-        profile.oceanFoamScale * scale * surfaceFactor,
-        seed,
-      );
-    }
   }
 
   /** Clears all live impact effects immediately (dev reset). */
@@ -1597,30 +1663,204 @@ export class ImpactEffects implements Disposable {
         this.#shockDirty = true;
       }
 
-      // 2. Shallow detonations push a broad churning dome on the sea surface (no fire/plume).
-      if (!u.suppressSurfaceDome && u.depthM < 28 && u.ageS < 3.4) {
-        const surfaceFactor = clamp(1 - u.depthM / 28, 0.25, 1);
+      // 2. Depth-dependent delayed surface eruption: circular ocean heave/foam + multi-layer
+      //    organic water column (dense core, churning base boil dome, irregular branching lateral
+      //    jets, collapsing outer water curtain, shock-vapor skirt, ballistic droplets & splashes).
+      const surfAge = u.ageS - u.surfaceDelayS;
+      if (!u.suppressSurfaceDome && surfAge >= 0) {
+        if (!u.surfaceTriggered) {
+          u.surfaceTriggered = true;
+          if (u.oceanFoamScale > 0.02) {
+            this.#host.claimOceanFoam(u.x, u.z, u.oceanFoamScale, u.seed);
+          }
+          const gWater = GRAVITY * NAVAL_FX_CONFIG.waterGravityScale;
+          // Schedule staggered gravity-fall secondary splashes around the collapsing column base.
+          if (u.secondarySplashCount > 0 && q > 0.22) {
+            const baseFallS =
+              u.columnApexM > 2.5 ? 2 * Math.sqrt((2 * u.columnApexM) / gWater) * 0.72 : 1.15;
+            const ringR = Math.max(4.5, u.domeRadiusM * 1.15);
+            for (let k = 0; k < u.secondarySplashCount; k++) {
+              const ang =
+                u.seed * 1.9 + (k * Math.PI * 2) / u.secondarySplashCount + (k % 2) * 0.35;
+              const rad = ringR * (0.72 + ((k * 37) % 10) * 0.075);
+              this.#host.scheduleSplash(
+                u.x + Math.cos(ang) * rad,
+                u.z + Math.sin(ang) * rad,
+                baseFallS + k * 0.22,
+                clamp(0.45 + u.dropletScale * 0.42, 0.35, 1.15),
+              );
+            }
+          }
+        }
+
         const seaY = sampleWaveHeight(u.x, u.z, this.#timeS, this.#waves);
-        this.#host.pushPlume(
-          u.x,
-          seaY,
-          u.z,
-          Math.max(0, u.ageS - 0.14),
-          profile.waterColumnHeightM * s * surfaceFactor * 0.7,
-          profile.waterColumnRadiusM * s * (0.9 + 0.35 * surfaceFactor),
-          u.seed,
-          PLUME_SHELL_DOME,
-          0,
-          0,
-          0,
-        );
+        const surfColFallS =
+          u.columnApexM > 2.5
+            ? 2 * Math.sqrt((2 * u.columnApexM) / (GRAVITY * NAVAL_FX_CONFIG.waterGravityScale))
+            : 2.2;
+        const surfMaxLifeS = surfColFallS + 2.2;
+
+        if (surfAge < surfMaxLifeS) {
+          // 2a. Wide churning aerated base boil dome rooting the column into the ocean waves.
+          if (u.domeApexM > 0.8 && surfAge < 4.4) {
+            this.#host.pushPlume(
+              u.x,
+              seaY,
+              u.z,
+              surfAge,
+              u.domeApexM,
+              u.domeRadiusM,
+              u.seed,
+              PLUME_SHELL_DOME,
+              0,
+              0,
+              0,
+            );
+          }
+
+          // 2b. Dense sculpted ascending water column core (shallow & medium detonations).
+          if (u.columnApexM > 2.5) {
+            this.#host.pushPlume(
+              u.x,
+              seaY,
+              u.z,
+              surfAge,
+              u.columnApexM,
+              u.columnRadiusM,
+              u.seed + 3.1,
+              PLUME_SHELL_CORE,
+              0,
+              u.coreLeanX,
+              u.coreLeanZ,
+            );
+          }
+
+          // 2c. Asymmetric irregular lateral branching water jets (scaled cleanly by LOD & quality).
+          const jets = Math.min(u.jetCount, q >= 0.72 ? u.jetCount : q >= 0.38 ? 2 : 1);
+          for (let j = 0; j < jets; j++) {
+            const jDelay = 0.03 + j * 0.045;
+            if (surfAge < jDelay) continue;
+            const jAng = u.seed * 2.31 + (j * Math.PI * 2) / Math.max(1, u.jetCount) + j * 0.41;
+            const jTilt = 0.24 + ((j * 29 + Math.floor(u.seed)) % 7) * 0.048;
+            const jHeight =
+              (u.columnApexM > 2.5 ? u.columnApexM : u.domeApexM * 1.45) *
+              (0.66 + ((j * 17) % 5) * 0.09);
+            const jRadius = Math.max(
+              1.15,
+              (u.columnRadiusM || u.domeRadiusM * 0.45) * (0.34 + (j % 2) * 0.08),
+            );
+            this.#host.pushPlume(
+              u.x + Math.cos(jAng) * jRadius * 0.65,
+              seaY,
+              u.z + Math.sin(jAng) * jRadius * 0.65,
+              surfAge - jDelay,
+              jHeight,
+              jRadius,
+              u.seed + 19.3 + j * 7.7,
+              PLUME_SHELL_JET,
+              0,
+              Math.cos(jAng) * jTilt,
+              Math.sin(jAng) * jTilt,
+            );
+          }
+
+          // 2d. Translucent collapsing outer water curtain & mist veil shedding under gravity.
+          if (u.curtainScale > 0.05 && q > 0.25 && u.columnApexM > 3) {
+            this.#host.pushPlume(
+              u.x,
+              seaY,
+              u.z,
+              Math.max(0, surfAge * 0.92 - 0.06),
+              u.columnApexM * 0.96,
+              u.columnRadiusM * (1.16 + 0.12 * u.curtainScale),
+              u.seed + 37.9,
+              PLUME_SHELL_CURTAIN,
+              0,
+              u.coreLeanX * 0.6,
+              u.coreLeanZ * 0.6,
+            );
+          }
+
+          // 2e. Expanding radial surface shock-vapor & spray skirt racing outward at emergence.
+          if (u.vaporSkirtScale > 0.08 && surfAge < 2.0 && q > 0.3) {
+            this.#host.pushPlume(
+              u.x,
+              seaY,
+              u.z,
+              surfAge,
+              Math.max(3.5, u.domeApexM * 0.58 * u.vaporSkirtScale),
+              Math.max(2.6, u.domeRadiusM * 0.78),
+              u.seed + 61.4,
+              PLUME_SHELL_VAPOR,
+              0,
+              0,
+              0,
+            );
+          }
+
+          // 2f. Varied ballistic water droplets & falling curtain spray raining back into the ocean.
+          if (dtS > 0 && u.dropletScale > 0.05 && q > 0.18) {
+            const dropTotal = 165 * u.dropletScale * q;
+            const v0 = Math.sqrt(2 * GRAVITY * Math.max(5, u.columnApexM || u.domeApexM * 1.4));
+            const burstT = clamp(surfAge / 0.44, 0, 1);
+            const targetDrops = Math.floor(dropTotal * (1 - (1 - burstT) ** 2.1));
+            const addDrops = targetDrops - u.dropletsDone;
+            if (addDrops > 0) {
+              u.dropletsDone += addDrops;
+              this.#dropletQueue.push(
+                u.x,
+                seaY + 0.3,
+                u.z,
+                0,
+                1,
+                0,
+                clamp(u.dropletScale, 0.45, 1.45),
+                v0 * 0.34,
+                v0 * 0.96,
+                0.7,
+                surfColFallS,
+                addDrops,
+                0,
+              );
+            }
+
+            const curtainT = clamp(
+              (surfAge - surfColFallS * 0.28) / Math.max(0.4, surfColFallS * 0.6),
+              0,
+              1,
+            );
+            const targetCurtain = Math.floor(dropTotal * 0.58 * curtainT);
+            const addCurtain = targetCurtain - u.curtainDone;
+            if (addCurtain > 0) {
+              u.curtainDone += addCurtain;
+              this.#dropletQueue.push(
+                u.x,
+                seaY + Math.max(3, u.columnApexM * 0.48),
+                u.z,
+                Math.max(3, (u.columnRadiusM || u.domeRadiusM) * 1.2),
+                Math.max(2, (u.columnApexM || u.domeApexM) * 0.38),
+                0,
+                clamp(u.dropletScale, 0.45, 1.45),
+                -1.6,
+                3.4,
+                0.55,
+                surfColFallS * 0.65,
+                addCurtain,
+                1,
+              );
+            }
+          }
+        }
       }
 
       if (dtS <= 0) continue;
 
-      // 3. Dense expanding underwater bubble clouds (initial shock burst + buoyant rising trail).
-      const bubbleT = clamp(u.ageS / 1.45, 0, 1);
-      const targetBubbles = Math.floor(profile.bubbleCount * s * q * (1 - (1 - bubbleT) ** 2.4));
+      const gasScale = u.underwaterGasScale;
+      // 3. Dense expanding underwater gas-bubble clouds (initial rapid expansion + buoyant varied rise).
+      const bubbleT = clamp(u.ageS / 1.55, 0, 1);
+      const targetBubbles = Math.floor(
+        profile.bubbleCount * gasScale * q * (1 - (1 - bubbleT) ** 2.4),
+      );
       const addBubbles = targetBubbles - u.bubblesDone;
       if (addBubbles > 0) {
         u.bubblesDone += addBubbles;
@@ -1631,18 +1871,20 @@ export class ImpactEffects implements Disposable {
           0,
           1,
           0,
-          s * 1.25,
+          gasScale * 1.28,
           1.4,
-          6.8 * Math.sqrt(s),
+          7.2 * Math.sqrt(gasScale),
           2.2,
-          6.4,
+          6.8,
           addBubbles,
         );
       }
 
-      // 4. Dark cavitation & underwater turbulence plumes expanding under water drag.
-      const turbT = clamp(u.ageS / 0.65, 0, 1);
-      const targetTurb = Math.floor(profile.turbulenceCount * s * q * (1 - (1 - turbT) ** 2.0));
+      // 4. Volumetric gas-cloud & cavitation turbulence expanding rapidly from exact world origin.
+      const turbT = clamp(u.ageS / 0.7, 0, 1);
+      const targetTurb = Math.floor(
+        profile.turbulenceCount * gasScale * q * (1 - (1 - turbT) ** 2.0),
+      );
       const addTurb = targetTurb - u.turbulenceDone;
       if (addTurb > 0) {
         u.turbulenceDone += addTurb;
@@ -1653,19 +1895,19 @@ export class ImpactEffects implements Disposable {
           0,
           1,
           0,
-          s,
-          2.2,
-          8.5 * Math.sqrt(s),
-          1.4,
-          4.2,
+          gasScale,
+          2.4,
+          9.2 * Math.sqrt(gasScale),
+          1.5,
+          4.6,
           addTurb,
           0,
         );
       }
 
-      // 5. Suspended particulates & stirred sediment lingering in the blast volume.
-      const sedT = clamp(u.ageS / 0.85, 0, 1);
-      const targetSed = Math.floor(profile.sedimentCount * s * q * sedT);
+      // 5. Suspended water particulates & stirred debris/sediment lingering in the blast volume.
+      const sedT = clamp(u.ageS / 0.9, 0, 1);
+      const targetSed = Math.floor(profile.sedimentCount * gasScale * q * sedT);
       const addSed = targetSed - u.sedimentDone;
       if (addSed > 0) {
         u.sedimentDone += addSed;
@@ -1676,11 +1918,11 @@ export class ImpactEffects implements Disposable {
           0,
           1,
           0,
-          s,
+          gasScale,
           1.2,
-          5.6 * Math.sqrt(s),
+          5.8 * Math.sqrt(gasScale),
           2.8,
-          6.2,
+          6.6,
           addSed,
           1,
         );
@@ -1701,7 +1943,7 @@ export class ImpactEffects implements Disposable {
       const shockDur = profile.shockShellDurationS * Math.sqrt(u.scale);
       if (u.ageS >= shockDur) continue;
       const t = u.ageS / shockDur;
-      const radius = 0.8 + profile.shockShellRadiusM * u.scale * Math.pow(t, 0.58);
+      const radius = 0.8 + u.shockShellRadiusM * Math.pow(t, 0.58);
       const alpha = Math.pow(1 - t, 1.65) * 0.85;
       const o = count * 16;
       this.#shockMatrices.fill(0, o, o + 16);

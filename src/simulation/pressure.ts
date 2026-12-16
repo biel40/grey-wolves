@@ -498,8 +498,9 @@ export function stepPressure(
 
   // Diving/hydroplane authority degrades under heavy flooding or critical structural distortion.
   const criticalPenalty =
-    stressLevel === 'critical' ? 0.22 : stressLevel === 'dangerous' ? 0.08 : 0;
-  const controlAuthority = clamp(1 - flooding * 0.48 - criticalPenalty, 0.3, 1);
+    stressLevel === 'critical' ? 0.24 : stressLevel === 'dangerous' ? 0.08 : 0;
+  const hullLossPenalty = hullIntegrity < 0.35 ? (0.35 - hullIntegrity) * 0.65 : 0;
+  const controlAuthority = clamp(1 - flooding * 0.48 - criticalPenalty - hullLossPenalty, 0.16, 1);
 
   return {
     submarineClass: prev.submarineClass,
@@ -564,8 +565,9 @@ export function applyExternalHullDamage(
     stressLevel = 'warning';
   }
   const criticalPenalty =
-    stressLevel === 'critical' ? 0.22 : stressLevel === 'dangerous' ? 0.08 : 0;
-  const controlAuthority = clamp(1 - flooding * 0.48 - criticalPenalty, 0.3, 1);
+    stressLevel === 'critical' ? 0.24 : stressLevel === 'dangerous' ? 0.08 : 0;
+  const hullLossPenalty = hullIntegrity < 0.35 ? (0.35 - hullIntegrity) * 0.65 : 0;
+  const controlAuthority = clamp(1 - flooding * 0.48 - criticalPenalty - hullLossPenalty, 0.16, 1);
   return {
     ...prev,
     hullIntegrity,

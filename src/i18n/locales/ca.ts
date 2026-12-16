@@ -88,6 +88,9 @@ export const ca: Messages = {
   'settings.submarinePositionIndicator': 'Indicador de posició del submarí',
   'settings.submarinePositionIndicatorDesc':
     'Mostra un marcador discret sobre el submarí per sota dels 30 m en càmeres exteriors.',
+  'settings.reducedCameraMotion': 'Reduir moviment de càmera',
+  'settings.reducedCameraMotionDesc':
+    'Atenua les sacsejades de càmera i vibracions estructurals davant explosions properes (accessibilitat).',
   'hud.submarineIndicator.label': 'U-BOAT',
   'settings.appliedNotice': 'Canvis aplicats.',
   'settings.defaultsRestoredNotice':

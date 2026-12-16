@@ -11,7 +11,7 @@ import {
   PERCEPTION_DIFFICULTY_PRESETS,
 } from '../simulation/vesselPerception.ts';
 import { setText } from './dom.ts';
-import { formatNavalAiDebugLines } from './navalAiDebug.ts';
+import { formatNavalAiDebugLines, type NavalAiDebugPerfStats } from './navalAiDebug.ts';
 
 const REFRESH_S = 0.1;
 
@@ -20,6 +20,7 @@ export interface NavalAiDebugHost {
   readonly toggleFreeRoam: () => void;
   readonly setVizVisible?: (visible: boolean) => void;
   readonly isVizVisible?: () => boolean;
+  readonly getPerfStats?: () => NavalAiDebugPerfStats;
 }
 
 /**
@@ -193,9 +194,46 @@ export class NavalAiDebugPanel implements Disposable {
       type: 'debugDepthCharge',
       action: 'dropStick',
     });
-    addCombatBtn('DC Blast', 'combat-dc-blast', {
+    addCombatBtn('DC 20m', 'combat-dc-shallow', {
       type: 'debugDepthCharge',
       action: 'detonateNear',
+      triggerDepthM: 20,
+      offsetM: 18,
+      intensity: 1.0,
+    });
+    addCombatBtn('DC 45m', 'combat-dc-medium', {
+      type: 'debugDepthCharge',
+      action: 'detonateNear',
+      triggerDepthM: 45,
+      offsetM: 22,
+      intensity: 1.0,
+    });
+    addCombatBtn('DC 85m', 'combat-dc-deep', {
+      type: 'debugDepthCharge',
+      action: 'detonateNear',
+      triggerDepthM: 85,
+      offsetM: 22,
+      intensity: 1.0,
+    });
+    addCombatBtn('DC Low FX', 'combat-dc-low', {
+      type: 'debugDepthCharge',
+      action: 'detonateNear',
+      triggerDepthM: 22,
+      offsetM: 26,
+      intensity: 0.55,
+    });
+    addCombatBtn('DC High FX', 'combat-dc-high', {
+      type: 'debugDepthCharge',
+      action: 'detonateNear',
+      triggerDepthM: 22,
+      offsetM: 14,
+      intensity: 1.55,
+    });
+    addCombatBtn('ASDIC Ping', 'combat-asdic-ping', {
+      type: 'debugAsdicPing',
+    });
+    addCombatBtn('Force Lost', 'combat-force-lost', {
+      type: 'debugForceContactLost',
     });
     addCombatBtn('Kill Diesel', 'combat-kill-diesel', {
       type: 'debugSubmarineDamage',
@@ -242,7 +280,11 @@ export class NavalAiDebugPanel implements Disposable {
     this.#elapsedS = 0;
 
     this.#syncShips(snapshot.ships);
-    const text = formatNavalAiDebugLines(snapshot, this.#shipId || undefined).join('\n');
+    const text = formatNavalAiDebugLines(
+      snapshot,
+      this.#shipId || undefined,
+      this.#host.getPerfStats?.(),
+    ).join('\n');
     if (text !== this.#lastText) {
       this.#lastText = text;
       setText(this.readoutElement, text);

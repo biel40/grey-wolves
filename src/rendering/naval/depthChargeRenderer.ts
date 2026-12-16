@@ -76,6 +76,11 @@ export class DepthChargeRenderer implements Disposable {
     return this.#activeCount;
   }
 
+  /** Active bubble-trail particles belonging to sinking depth charges (debug telemetry). */
+  get activeParticles(): number {
+    return this.#bubbles?.getActiveCount() ?? 0;
+  }
+
   setQuality(profile: QualityProfile): void {
     this.#quality = clamp(profile.navalFxScale, 0.25, 1.5);
   }
@@ -163,6 +168,18 @@ export class DepthChargeRenderer implements Disposable {
         this.#trailY[trailCount] = y + 0.25;
         this.#trailZ[trailCount] = z;
         trailCount++;
+        // Fresh water entry entrains a brief extra pocket of air bubbles right after splashdown.
+        if (
+          c.waterEntryAtS !== undefined &&
+          timeS - c.waterEntryAtS >= 0 &&
+          timeS - c.waterEntryAtS < 1.1 &&
+          trailCount < MAX_RENDERED_CHARGES
+        ) {
+          this.#trailX[trailCount] = x;
+          this.#trailY[trailCount] = y + 0.55;
+          this.#trailZ[trailCount] = z;
+          trailCount++;
+        }
       }
     }
 

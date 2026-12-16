@@ -107,6 +107,8 @@ export interface SubmarineCombatDamageState {
   readonly lastHitTimeS: number | null;
   /** Most recently degraded subsystem (for concise crew & HUD notifications). */
   readonly lastDamagedSubsystem: SubmarineSubsystemId | null;
+  /** Remaining transient instrument lamp/dial flicker duration after electrical/blast shock, s. */
+  readonly instrumentFlickerS?: number;
   /** Persistent 3D hull/tower impact locations for rendering decals, smoke and fires. */
   readonly scars: readonly SubmarineHitScar[];
 }
@@ -165,6 +167,7 @@ export const INTACT_SUBMARINE_DAMAGE: SubmarineCombatDamageState = Object.freeze
   lastHitZone: null,
   lastHitTimeS: null,
   lastDamagedSubsystem: null,
+  instrumentFlickerS: 0,
   scars: Object.freeze([]),
 });
 
@@ -204,6 +207,7 @@ function buildDamageState(
     readonly lastHitZone: SubmarineHitZone | null;
     readonly lastHitTimeS: number | null;
     readonly lastDamagedSubsystem: SubmarineSubsystemId | null;
+    readonly instrumentFlickerS?: number;
     readonly scars: readonly SubmarineHitScar[];
   },
   cfg: SubmarineCombatDamageConfig,
@@ -244,6 +248,7 @@ function buildDamageState(
     lastHitZone: patch.lastHitZone,
     lastHitTimeS: patch.lastHitTimeS,
     lastDamagedSubsystem: patch.lastDamagedSubsystem,
+    instrumentFlickerS: Math.max(0, patch.instrumentFlickerS ?? prev.instrumentFlickerS ?? 0),
     scars: patch.scars,
   });
 }
@@ -621,7 +626,11 @@ export interface SubmarineDepthChargeBlastInput {
   readonly shockFactor: number;
   /** Hull integrity damage calculated by the depth-charge blast radius curve. */
   readonly hullDamage: number;
-  /** Submarine-local longitudinal coordinate (+Z bow, -Z stern) of the blast direction. */
+  /** Submarine-local lateral coordinate (+X starboard) of the blast origin, m. */
+  readonly localX?: number;
+  /** Submarine-local vertical coordinate (+Y shallower/above) of the blast origin, m. */
+  readonly localY?: number;
+  /** Submarine-local longitudinal coordinate (+Z bow, -Z stern) of the blast direction, m. */
   readonly localZ: number;
   readonly timeS: number;
 }
@@ -635,9 +644,13 @@ export interface SubmarineDepthChargeBlastOutcome {
 }
 
 /**
- * Resolves an underwater depth-charge shockwave on the submarine:
- * pressure-hull compression, seam leaks, electrical/battery concussion, hydrophone shock,
- * and longitudinal bow/midships/stern subsystem faults.
+ * Resolves an underwater depth-charge shockwave on the submarine with tiered, localized severity:
+ * - Minor shock (`f < 0.24`): brief electrical/instrument flicker & mild hydrophone jar ONLY
+ *   (never breaks every system indiscriminately).
+ * - Moderate shock (`0.24 <= f < 0.52`): localized to the nearest hull zone (bow/midships/stern/above)
+ *   plus mild watertightness/electrical concussion.
+ * - Severe close blast (`f >= 0.52`): pressure-hull compression, progressive seam flooding,
+ *   stability loss, electrical/battery faults and zone-focused propulsion/steering/diving damage.
  */
 export function applySubmarineDepthChargeBlast(
   input: SubmarineDepthChargeBlastInput,
@@ -645,7 +658,7 @@ export function applySubmarineDepthChargeBlast(
 ): SubmarineDepthChargeBlastOutcome {
   const prev = input.damage ?? INTACT_SUBMARINE_DAMAGE;
   const f = clamp(input.shockFactor, 0, 1);
-  if (f <= 0) {
+  if (f <= 0 && input.hullDamage <= 0) {
     return {
       damage: prev,
       hullDamage: 0,
@@ -658,37 +671,82 @@ export function applySubmarineDepthChargeBlast(
   const h = cloneSubsystemHealth(prev, input.pressure, cfg);
   const affected: SubmarineSubsystemId[] = [];
   const hitSub = (id: SubmarineSubsystemId, amount: number): void => {
-    if (amount <= 0) return;
+    if (amount <= 0.002) return;
     h[id] = clamp(h[id] - amount, 0, 1);
     if (!affected.includes(id)) affected.push(id);
   };
 
-  hitSub('pressureHull', input.hullDamage);
-  hitSub('watertightness', cfg.divingHitPenalty * (0.45 + 0.9 * f) * f);
-  hitSub('electricalSystems', cfg.electricalHitPenalty * (0.35 + 0.75 * f) * f);
-  hitSub('batteries', cfg.batteryHitPenalty * (0.3 + 0.8 * f) * f);
-  hitSub('hydrophones', cfg.hydrophoneHitPenalty * (0.4 + 0.7 * f) * f);
-
-  let zone: SubmarineHitZone = 'midships';
-  if (input.localZ > 8) {
-    zone = 'bow';
-    hitSub('torpedoTubes', cfg.torpedoTubeHitPenalty * 0.95 * f);
-    hitSub('hydrophones', cfg.hydrophoneHitPenalty * 0.45 * f);
-  } else if (input.localZ < -8) {
-    zone = 'stern';
-    hitSub('electricMotors', cfg.electricMotorHitPenalty * 1.15 * f);
-    hitSub('rudders', cfg.steeringHitPenalty * 1.05 * f);
-    hitSub('dieselEngines', cfg.engineHitPenalty * 0.55 * f);
-  } else {
-    hitSub('electricMotors', cfg.electricMotorHitPenalty * 0.7 * f);
-    hitSub('dieselEngines', cfg.engineHitPenalty * 0.5 * f);
-    hitSub('periscopes', cfg.periscopeHitPenalty * 0.45 * f);
+  if (input.hullDamage > 0) {
+    hitSub('pressureHull', input.hullDamage);
   }
 
-  const diving = clamp(prev.diving - cfg.divingHitPenalty * 0.9 * f, 0, 1);
-  const floodingAdded = f > 0.18 ? cfg.baseFloodingJump * (0.55 + 1.35 * f) * f : 0;
-  const leakAdd = f > 0.25 ? cfg.breachLeakRatePerS * (0.65 + 1.45 * f) * f : 0;
-  const stressAdded = clamp(cfg.hitStressSpike * (0.75 + 1.45 * f), 0.1, 0.55);
+  let zone: SubmarineHitZone = 'midships';
+  if (input.localZ > 8) zone = 'bow';
+  else if (input.localZ < -8) zone = 'stern';
+  else if ((input.localY ?? 0) > 4) zone = 'conningTower';
+
+  let diving = prev.diving;
+  let floodingAdded = 0;
+  let leakAdd = 0;
+
+  if (f < 0.24) {
+    // Minor distant concussion: gentle electrical flicker & hydrophone rattle only.
+    if (f >= 0.14) {
+      hitSub('electricalSystems', cfg.electricalHitPenalty * 0.24 * f);
+      hitSub('hydrophones', cfg.hydrophoneHitPenalty * 0.22 * f);
+    }
+  } else if (f < 0.52) {
+    // Moderate proximity: localized zone faults + mild watertightness & electrical shock.
+    const tier = (f - 0.2) / 0.35;
+    hitSub('watertightness', cfg.divingHitPenalty * 0.45 * f * tier);
+    hitSub('electricalSystems', cfg.electricalHitPenalty * 0.55 * f);
+    if (zone === 'bow') {
+      hitSub('hydrophones', cfg.hydrophoneHitPenalty * 0.65 * f);
+      hitSub('torpedoTubes', cfg.torpedoTubeHitPenalty * 0.48 * f * tier);
+    } else if (zone === 'stern') {
+      hitSub('rudders', cfg.steeringHitPenalty * 0.62 * f * tier);
+      hitSub('electricMotors', cfg.electricMotorHitPenalty * 0.52 * f * tier);
+    } else if (zone === 'conningTower') {
+      hitSub('periscopes', cfg.periscopeHitPenalty * 0.58 * f * tier);
+      hitSub('hydrophones', cfg.hydrophoneHitPenalty * 0.42 * f);
+    } else {
+      hitSub('batteries', cfg.batteryHitPenalty * 0.48 * f * tier);
+      diving = clamp(prev.diving - cfg.divingHitPenalty * 0.38 * f * tier, 0, 1);
+    }
+    if (f >= 0.34) {
+      floodingAdded = cfg.baseFloodingJump * 0.42 * f * tier;
+      leakAdd = cfg.breachLeakRatePerS * 0.45 * f * tier;
+    }
+  } else {
+    // Heavy close detonation: serious structural, watertightness, electrical & zone machinery faults.
+    hitSub('watertightness', cfg.divingHitPenalty * (0.45 + 0.9 * f) * f);
+    hitSub('electricalSystems', cfg.electricalHitPenalty * (0.35 + 0.75 * f) * f);
+    hitSub('batteries', cfg.batteryHitPenalty * (0.3 + 0.8 * f) * f);
+    hitSub('hydrophones', cfg.hydrophoneHitPenalty * (0.35 + 0.65 * f) * f);
+
+    if (zone === 'bow') {
+      hitSub('torpedoTubes', cfg.torpedoTubeHitPenalty * 0.95 * f);
+      hitSub('hydrophones', cfg.hydrophoneHitPenalty * 0.45 * f);
+    } else if (zone === 'stern') {
+      hitSub('electricMotors', cfg.electricMotorHitPenalty * 1.15 * f);
+      hitSub('rudders', cfg.steeringHitPenalty * 1.05 * f);
+      hitSub('dieselEngines', cfg.engineHitPenalty * 0.55 * f);
+    } else if (zone === 'conningTower') {
+      hitSub('periscopes', cfg.periscopeHitPenalty * 0.92 * f);
+      hitSub('electricalSystems', cfg.electricalHitPenalty * 0.35 * f);
+    } else {
+      hitSub('electricMotors', cfg.electricMotorHitPenalty * 0.7 * f);
+      hitSub('dieselEngines', cfg.engineHitPenalty * 0.5 * f);
+      hitSub('periscopes', cfg.periscopeHitPenalty * 0.45 * f);
+    }
+
+    diving = clamp(prev.diving - cfg.divingHitPenalty * 0.9 * f, 0, 1);
+    floodingAdded = cfg.baseFloodingJump * (0.55 + 1.35 * f) * f;
+    leakAdd = cfg.breachLeakRatePerS * (0.65 + 1.45 * f) * f;
+  }
+
+  const stressAdded = clamp(cfg.hitStressSpike * (0.35 + 1.65 * f) * Math.max(0.25, f), 0.04, 0.55);
+  const flickerAdd = f >= 0.14 ? clamp(0.85 + f * 3.1, 0.85, 4.2) : 0;
 
   return {
     damage: buildDamageState(
@@ -700,12 +758,14 @@ export function applySubmarineDepthChargeBlast(
         smokeIntensity: prev.smokeIntensity,
         leakRatePerS: clamp(prev.leakRatePerS + leakAdd, 0, cfg.maxLeakRatePerS),
         hitCount: prev.hitCount,
-        depthChargeHitCount: (prev.depthChargeHitCount ?? 0) + 1,
+        depthChargeHitCount:
+          (prev.depthChargeHitCount ?? 0) + (f >= 0.24 || input.hullDamage > 0 ? 1 : 0),
         nearMissCount: prev.nearMissCount ?? 0,
         totalCombatDamage: prev.totalCombatDamage + input.hullDamage,
         lastHitZone: zone,
         lastHitTimeS: input.timeS,
-        lastDamagedSubsystem: affected[1] ?? affected[0] ?? 'pressureHull',
+        lastDamagedSubsystem: affected[1] ?? affected[0] ?? prev.lastDamagedSubsystem,
+        instrumentFlickerS: Math.max(prev.instrumentFlickerS ?? 0, flickerAdd),
         scars: prev.scars,
       },
       cfg,
@@ -777,7 +837,14 @@ export function stepSubmarineCombatDamage(
   timeS = 0,
   cfg: SubmarineCombatDamageConfig = DEFAULT_SUBMARINE_COMBAT_DAMAGE_CONFIG,
 ): StepSubmarineDamageResult {
-  if (!prev || (prev.fireIntensity <= 0 && prev.smokeIntensity <= 0 && prev.leakRatePerS <= 0)) {
+  const prevFlicker = prev?.instrumentFlickerS ?? 0;
+  if (
+    !prev ||
+    (prev.fireIntensity <= 0 &&
+      prev.smokeIntensity <= 0 &&
+      prev.leakRatePerS <= 0 &&
+      prevFlicker <= 0)
+  ) {
     return {
       damage: prev ?? INTACT_SUBMARINE_DAMAGE,
       fireHullDamage: 0,
@@ -828,10 +895,13 @@ export function stepSubmarineCombatDamage(
   const watertightAmp = 1 + (1 - subs.watertightness.health) * 0.75;
   const effectiveLeakRatePerS = leakRatePerS * pressureScale * watertightAmp;
 
+  const instrumentFlickerS = prevFlicker > 0 ? Math.max(0, prevFlicker - dtS) : 0;
+
   if (
     fireIntensity === prev.fireIntensity &&
     smokeIntensity === prev.smokeIntensity &&
     leakRatePerS === prev.leakRatePerS &&
+    instrumentFlickerS === prevFlicker &&
     scars === prev.scars
   ) {
     return { damage: prev, fireHullDamage, effectiveLeakRatePerS };
@@ -843,6 +913,7 @@ export function stepSubmarineCombatDamage(
       fireIntensity,
       smokeIntensity,
       leakRatePerS,
+      instrumentFlickerS,
       scars,
     }),
     fireHullDamage,

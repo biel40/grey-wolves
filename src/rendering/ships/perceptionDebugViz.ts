@@ -5,13 +5,20 @@ import type { LinesMesh } from '@babylonjs/core/Meshes/linesMesh';
 import type { Scene } from '@babylonjs/core/scene';
 import type { Disposable } from '../../core/lifecycle.ts';
 import { getSubmarineColliderBoxes } from '../../simulation/artilleryProjectiles.ts';
+import type { DepthChargeEvent, DepthChargeState } from '../../simulation/depthCharges.ts';
 import { DEG_TO_RAD } from '../../simulation/math.ts';
+import {
+  DEFAULT_DEPTH_CHARGE_CONFIG,
+  DEFAULT_NAVAL_SONAR_CONFIG,
+} from '../../simulation/navalAiConfig.ts';
 import type { ShipArtilleryState } from '../../simulation/navalArtillery.ts';
 import type { NavalShipState, SubmarineState } from '../../simulation/types.ts';
 import type { AwarenessLevel } from '../../simulation/vesselPerception.ts';
 
 const RING_SEGMENTS = 48;
 const VIZ_Y = 0.45;
+const MAX_DEBUG_BLAST_RINGS = 6;
+const MAX_DEBUG_CHARGE_MARKERS = 16;
 
 const LEVEL_COLORS: Readonly<Record<AwarenessLevel, Color3>> = Object.freeze({
   UNAWARE: new Color3(0.45, 0.56, 0.62),
@@ -27,16 +34,27 @@ const SEARCH_RING_COLOR = new Color3(0.88, 0.64, 0.96);
 const DISPERSION_RING_COLOR = new Color3(1.0, 0.35, 0.25);
 const COLLIDER_ACTIVE_COLOR = new Color3(0.25, 1.0, 0.55);
 const COLLIDER_INACTIVE_COLOR = new Color3(0.45, 0.55, 0.62);
+const ASDIC_CONE_COLOR = new Color3(0.45, 0.85, 1.0);
+const DC_CHARGE_COLOR = new Color3(1.0, 0.78, 0.25);
+const DC_STRUCTURAL_RING_COLOR = new Color3(1.0, 0.28, 0.22);
+const DC_COMPONENT_RING_COLOR = new Color3(1.0, 0.68, 0.18);
 
 interface VesselVizRig {
   readonly visualRing: LinesMesh;
   readonly acousticRing: LinesMesh;
   readonly sonarRing: LinesMesh;
+  readonly asdicCone: LinesMesh;
   readonly uncertaintyRing: LinesMesh;
   readonly dispersionRing: LinesMesh;
   readonly datumCross: LinesMesh;
   readonly sightRay: LinesMesh;
   readonly searchMarker: LinesMesh;
+}
+
+interface BlastZoneRig {
+  readonly structuralRing: LinesMesh;
+  readonly componentRing: LinesMesh;
+  readonly originCross: LinesMesh;
 }
 
 /**
@@ -52,6 +70,8 @@ export class PerceptionDebugVisualizer implements Disposable {
   readonly #seen = new Set<string>();
   readonly #subHullBox: LinesMesh;
   readonly #subTowerBox: LinesMesh;
+  readonly #blastRigs: BlastZoneRig[] = [];
+  readonly #chargeMarkers: LinesMesh[] = [];
   #visible = true;
   #disposed = false;
 
@@ -60,6 +80,18 @@ export class PerceptionDebugVisualizer implements Disposable {
     this.#visible = visible;
     this.#subHullBox = createUnitWireBox('combatViz_subHull', scene, COLLIDER_ACTIVE_COLOR);
     this.#subTowerBox = createUnitWireBox('combatViz_subTower', scene, COLLIDER_ACTIVE_COLOR);
+    for (let i = 0; i < MAX_DEBUG_BLAST_RINGS; i++) {
+      this.#blastRigs.push({
+        structuralRing: createUnitCircle(`dcViz_struct_${i}`, scene, DC_STRUCTURAL_RING_COLOR),
+        componentRing: createUnitCircle(`dcViz_comp_${i}`, scene, DC_COMPONENT_RING_COLOR),
+        originCross: createUnitCross(`dcViz_origin_${i}`, scene),
+      });
+    }
+    for (let i = 0; i < MAX_DEBUG_CHARGE_MARKERS; i++) {
+      const marker = createUnitCross(`dcViz_charge_${i}`, scene);
+      marker.color = DC_CHARGE_COLOR;
+      this.#chargeMarkers.push(marker);
+    }
   }
 
   get visible(): boolean {
@@ -77,6 +109,7 @@ export class PerceptionDebugVisualizer implements Disposable {
       for (const rig of this.#rigs.values()) setRigEnabled(rig, false);
       this.#subHullBox.setEnabled(false);
       this.#subTowerBox.setEnabled(false);
+      this.#hideDepthChargeViz();
     }
   }
 
@@ -85,6 +118,8 @@ export class PerceptionDebugVisualizer implements Disposable {
     ships: readonly NavalShipState[],
     submarine?: SubmarineState,
     artillery?: readonly ShipArtilleryState[],
+    depthCharges?: readonly DepthChargeState[],
+    depthChargeEvents?: readonly DepthChargeEvent[],
   ): void {
     if (this.#disposed) return;
     this.#seen.clear();
@@ -166,9 +201,13 @@ export class PerceptionDebugVisualizer implements Disposable {
 
       const showSonar = alive && p.effectiveSonarRangeM > 5;
       rig.sonarRing.setEnabled(showSonar);
+      rig.asdicCone.setEnabled(showSonar);
       if (showSonar) {
         rig.sonarRing.position.set(sx, VIZ_Y + 0.06, sz);
         rig.sonarRing.scaling.set(p.effectiveSonarRangeM, 1, p.effectiveSonarRangeM);
+        rig.asdicCone.position.set(sx, VIZ_Y + 0.09, sz);
+        rig.asdicCone.rotation.y = ship.headingDeg * DEG_TO_RAD;
+        rig.asdicCone.scaling.set(p.effectiveSonarRangeM, 1, p.effectiveSonarRangeM);
       }
 
       // 2. Uncertain contact datum, uncertainty radius ring & sightline ray.
@@ -232,6 +271,68 @@ export class PerceptionDebugVisualizer implements Disposable {
         this.#rigs.delete(id);
       }
     }
+
+    // 4. Pooled active depth charges & recent detonation origins + abstract damage zones.
+    if (!this.#visible) {
+      this.#hideDepthChargeViz();
+      return;
+    }
+
+    let chargeIdx = 0;
+    if (depthCharges) {
+      for (let i = 0; i < depthCharges.length && chargeIdx < MAX_DEBUG_CHARGE_MARKERS; i++) {
+        const c = depthCharges[i];
+        if (!c || c.state === 'DETONATED' || c.state === 'REMOVED') continue;
+        const m = this.#chargeMarkers[chargeIdx++]!;
+        m.setEnabled(true);
+        m.position.set(c.positionM.x, -c.depthM, c.positionM.z);
+        m.scaling.set(2.8, 1, 2.8);
+      }
+    }
+    for (let i = chargeIdx; i < MAX_DEBUG_CHARGE_MARKERS; i++) {
+      this.#chargeMarkers[i]!.setEnabled(false);
+    }
+
+    let blastIdx = 0;
+    if (depthChargeEvents) {
+      for (let i = depthChargeEvents.length - 1; i >= 0 && blastIdx < MAX_DEBUG_BLAST_RINGS; i--) {
+        const ev = depthChargeEvents[i];
+        if (!ev || ev.kind !== 'detonation') continue;
+        const b = this.#blastRigs[blastIdx++]!;
+        const scaleR = Math.pow(ev.intensity ?? 1, 0.35);
+        const structR = DEFAULT_DEPTH_CHARGE_CONFIG.structuralRadiusM * scaleR;
+        const compR = DEFAULT_DEPTH_CHARGE_CONFIG.componentRadiusM * scaleR;
+        const y = -ev.depthM;
+        b.structuralRing.setEnabled(true);
+        b.structuralRing.position.set(ev.positionM.x, y, ev.positionM.z);
+        b.structuralRing.scaling.set(structR, 1, structR);
+        b.componentRing.setEnabled(true);
+        b.componentRing.position.set(ev.positionM.x, y, ev.positionM.z);
+        b.componentRing.scaling.set(compR, 1, compR);
+        b.originCross.setEnabled(true);
+        b.originCross.color = DC_STRUCTURAL_RING_COLOR;
+        b.originCross.position.set(ev.positionM.x, y, ev.positionM.z);
+        b.originCross.scaling.set(5, 1, 5);
+      }
+    }
+    for (let i = blastIdx; i < MAX_DEBUG_BLAST_RINGS; i++) {
+      const b = this.#blastRigs[i]!;
+      b.structuralRing.setEnabled(false);
+      b.componentRing.setEnabled(false);
+      b.originCross.setEnabled(false);
+    }
+  }
+
+  #hideDepthChargeViz(): void {
+    for (let i = 0; i < this.#chargeMarkers.length; i++) {
+      this.#chargeMarkers[i]!.setEnabled(false);
+    }
+    for (let i = 0; i < this.#blastRigs.length; i++) {
+      const b = this.#blastRigs[i]!;
+      b.structuralRing.setEnabled(false);
+      b.componentRing.setEnabled(false);
+      b.originCross.setEnabled(false);
+    }
   }
 
   dispose(): void {
@@ -239,6 +340,12 @@ export class PerceptionDebugVisualizer implements Disposable {
     this.#disposed = true;
     this.#subHullBox.dispose();
     this.#subTowerBox.dispose();
+    for (const m of this.#chargeMarkers) m.dispose();
+    for (const b of this.#blastRigs) {
+      b.structuralRing.dispose();
+      b.componentRing.dispose();
+      b.originCross.dispose();
+    }
     for (const rig of this.#rigs.values()) disposeRig(rig);
     this.#rigs.clear();
   }
@@ -335,11 +442,29 @@ function placeWireBox(
   mesh.scaling.set(box.maxX - box.minX, box.maxY - box.minY, box.maxZ - box.minZ);
 }
 
+function createUnitAsdicCone(name: string, scene: Scene, color: Color3): LinesMesh {
+  const halfRad = DEFAULT_NAVAL_SONAR_CONFIG.coneHalfAngleDeg * DEG_TO_RAD;
+  const pts: Vector3[] = [new Vector3(0, 0, 0)];
+  const steps = 16;
+  for (let i = 0; i <= steps; i++) {
+    const a = -halfRad + (i / steps) * (halfRad * 2);
+    pts.push(new Vector3(Math.sin(a), 0, Math.cos(a)));
+  }
+  pts.push(new Vector3(0, 0, 0));
+  const mesh = CreateLines(name, { points: pts }, scene);
+  mesh.color = color;
+  mesh.isPickable = false;
+  mesh.renderingGroupId = 1;
+  mesh.setEnabled(false);
+  return mesh;
+}
+
 function createRig(scene: Scene, id: string): VesselVizRig {
   return {
     visualRing: createUnitCircle(`percViz_vis_${id}`, scene, VISUAL_RING_COLOR),
     acousticRing: createUnitCircle(`percViz_ac_${id}`, scene, ACOUSTIC_RING_COLOR),
     sonarRing: createUnitCircle(`percViz_sonar_${id}`, scene, SONAR_RING_COLOR),
+    asdicCone: createUnitAsdicCone(`percViz_asdic_${id}`, scene, ASDIC_CONE_COLOR),
     uncertaintyRing: createUnitCircle(`percViz_unc_${id}`, scene, LEVEL_COLORS.SUSPICIOUS),
     dispersionRing: createUnitCircle(`percViz_disp_${id}`, scene, DISPERSION_RING_COLOR),
     datumCross: createUnitCross(`percViz_cross_${id}`, scene),
@@ -352,6 +477,7 @@ function setRigEnabled(rig: VesselVizRig, enabled: boolean): void {
   rig.visualRing.setEnabled(enabled);
   rig.acousticRing.setEnabled(enabled);
   rig.sonarRing.setEnabled(enabled);
+  rig.asdicCone.setEnabled(enabled);
   rig.uncertaintyRing.setEnabled(enabled);
   rig.dispersionRing.setEnabled(enabled);
   rig.datumCross.setEnabled(enabled);
@@ -363,6 +489,7 @@ function disposeRig(rig: VesselVizRig): void {
   rig.visualRing.dispose();
   rig.acousticRing.dispose();
   rig.sonarRing.dispose();
+  rig.asdicCone.dispose();
   rig.uncertaintyRing.dispose();
   rig.dispersionRing.dispose();
   rig.datumCross.dispose();

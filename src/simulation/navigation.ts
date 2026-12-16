@@ -387,6 +387,8 @@ export function applyHelmCommand(
     case 'debugArtillery':
     case 'debugSubmarineDamage':
     case 'debugDepthCharge':
+    case 'debugAsdicPing':
+    case 'debugForceContactLost':
     case 'debugSpawnEscort':
       return state;
   }

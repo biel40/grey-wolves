@@ -87,3 +87,4 @@ Template:
 - [2026-12-12 Happy Times mission completed](2026-12-12-happy-times-mission.md)
 - [2026-12-12 Happy Times far start and dusk](2026-12-12-happy-times-dusk.md)
 - [2026-12-15 Naval destruction & torpedo impact overhaul](2026-12-15-naval-destruction-overhaul.md)
+- [2026-12-16 Advanced ASW, ASDIC sonar and depth-charge overhaul](2026-12-16-asw-asdic-depth-charges-overhaul.md)

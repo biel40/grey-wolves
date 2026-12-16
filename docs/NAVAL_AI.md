@@ -21,8 +21,12 @@ graphics quality:
    - **Smoke & world cues**: logical smoke plumes generate **suspicious** contacts only (never
      auto-identifying the submarine); explosions and damaged/sinking vessels produce investigation
      cues.
-   - **Acoustic & simulated ASDIC sonar**: abstract hydrophone cues plus periodic active sonar
-     pings against submerged boats with aspect/depth/speed sensitivity and bounded datum error.
+   - **Acoustic & simulated ASDIC sonar**: abstract hydrophone cues plus discrete periodic active
+     sonar pings (`AsdicPingEvent` on `SimulationSnapshot.asdicPings`) with organic cadence
+     variation, forward cone, thermal layer, escort flow noise, depth-charge wake masking,
+     consecutive-hit confidence convergence (`consecutiveHits`, `ageS`), bounded datum error, and
+     dedicated spatial ASDIC audio (`src/audio/asdicAudio.ts`, prioritizing licensed recordings in
+     `ASDIC_AUDIO_SLOTS` with metallic quartz-transducer fallback).
 3. **Contact Registry** (`src/simulation/navalContacts.ts`): independent per-vessel contact list
    differentiating `clue`, `suspicious`, `identified`, `hostile` and `lost`. Confidence rises and
    decays gradually; losing sensor contact freezes `lastKnownPositionM` rather than tracking live
@@ -33,16 +37,20 @@ graphics quality:
    `'estimated'` position fixes, recommends `'guns'`, `'depthCharges'` or `'none'`, and records
    explicit invalid-target (`TargetInvalidReason`) and weapon fire-block (`WeaponFireBlockReason`)
    diagnostics.
-5. **Seven-state destroyer FSM & tactics** (`src/simulation/vesselFsm.ts`, `vesselAi.ts`,
-   `vesselEvents.ts`): `PATROL`, `SUSPICIOUS`, `INVESTIGATING`, `ENGAGING`, `REEVALUATING`,
-   `SEARCHING`, `RETURNING_TO_PATROL` (plus `IDLE` and damage interrupts `DISABLED`, `SINKING`,
-   `DESTROYED`), with dwell hysteresis, cooldowns and perception-driven transitions. After
-   completing a depth-charge stick, escorts enter `REEVALUATING` to clear ASDIC wake turbulence
-   before re-engaging or shifting to `SEARCHING`. Structural damage feeds in: an immobilized hull
-   goes `DISABLED`, a badly damaged one withdraws (`damageWithdraw`) from fresh threats at its
-   reduced speed ([naval damage](NAVAL_DAMAGE.md)). In `ENGAGING`, surface targets drive a
-   broadside standoff orbit (`encounterStandoffM` > gun `minRangeM`) while submerged targets drive
-   ASW depth-charge runs.
+5. **Seven-state destroyer FSM & 8-state ASW tactics** (`src/simulation/vesselFsm.ts`,
+   `vesselAi.ts`, `vesselEvents.ts`): `PATROL`, `SUSPICIOUS`, `INVESTIGATING`, `ENGAGING`,
+   `REEVALUATING`, `SEARCHING`, `RETURNING_TO_PATROL` (plus `IDLE` and damage interrupts
+   `DISABLED`, `SINKING`, `DESTROYED`), paired with the 8-state ASW tactical doctrine
+   (`PATROL`, `SEARCH`, `INVESTIGATE`, `TRACKING`, `ATTACK`, `CONTACT_LOST`, `REACQUIRE`,
+   `DISENGAGE`, `DISABLED`) with dwell hysteresis, cooldowns, locked attack-run heading
+   (`attackRunHeadingDeg`, preventing 180° flips over the datum), heading-order slewing, and
+   perception-driven transitions. After completing a depth-charge stick, escorts enter
+   `REEVALUATING` / `REACQUIRE` to clear ASDIC wake turbulence before re-engaging or shifting to
+   `SEARCHING`. Structural damage feeds in: an immobilized hull goes `DISABLED`, a badly damaged
+   one withdraws (`damageWithdraw` / `DISENGAGE`) from fresh threats at its reduced speed
+   ([naval damage](NAVAL_DAMAGE.md)). In `ENGAGING`, surface targets drive a broadside standoff
+   orbit (`encounterStandoffM` > gun `minRangeM`) while submerged targets drive ASW depth-charge
+   runs.
 6. **Combat integration** (`src/simulation/navalArtillery.ts`, `depthCharges.ts`):
    - **4.7-inch batteries**: read `ship.targeting.selectedTarget`, require a valid visual/surface
      lock (guns never fire at submerged boats), widen dispersion on `'estimated'` fixes, compute
@@ -51,11 +59,15 @@ graphics quality:
      audio.
    - **Depth-charge entities**: `stepDepthCharges` deploys independent entities from stern chutes
      and K-gun throwers progressing through `DEPLOYED` → `SUBMERGED` → `ACTIVE` → `DETONATED` →
-     `REMOVED`, rendered via pooled thin-instanced 3D drums (`DepthChargeRenderer`), clamping sink
-     depth above the shared seabed (`getSeabedDepthAt`), masking ASDIC briefly after detonations,
-     applying 3D concussion & 10-subsystem submarine damage (`SubmarineLossCause: 'depthCharge'`)
-     and triggering underwater explosions, temporary underwater visibility turbidity and spatial
-     audio.
+     `REMOVED` (with `damageApplied` deduplication guard), rendered via pooled thin-instanced 3D
+     drums (`DepthChargeRenderer`), clamping sink depth above the shared seabed (`getSeabedDepthAt`),
+     masking ASDIC briefly after detonations, evaluating continuous C1 radial damage curves
+     (`evaluateDepthChargeRadialEffects`: structural hull damage, tiered localized subsystem faults,
+     physical roll/pitch/heave/heading impulse, and distant audiovisual shock), and triggering
+     depth-dependent underwater explosions & multi-layer organic water columns
+     (`resolveDepthChargeExplosionProfile`), localized ocean wave/foam ripples, temporary
+     underwater turbidity, transient HUD instrument flicker, accessibility-scalable camera shake
+     (`reducedCameraMotion`) and differentiated interior/underwater/surface spatial audio.
 
 ## Configuration and debugging
 

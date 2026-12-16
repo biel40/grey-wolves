@@ -763,6 +763,54 @@ export const PRESSURE_AUDIO_CONFIG = Object.freeze({
   seabedImpactCooldownS: 0.85,
 });
 
+/**
+ * Dedicated licensed-recording slots for WWII destroyer ASDIC active sonar emissions
+ * (relative to `public/assets/audio/`).
+ *
+ * Priority #1: when a licensed CC0/CC-BY recording is placed in a slot (e.g.
+ * `'sfx/asdic/asdic-ping-primary.mp3'`), `AsdicAudioController` loads and plays it directly.
+ * Priority #2: while `null` (pending licensed recordings documented in `docs/ASSETS.md`),
+ * `AsdicAudioController` falls back to a pre-baked physically modeled metallic quartz-transducer
+ * pulse with ocean reverberation so players still receive spatial underwater ASDIC audio cues.
+ */
+export const ASDIC_AUDIO_SLOTS: Readonly<
+  Record<'pingPrimary' | 'pingReturn' | 'pingReverbTail', string | null>
+> = Object.freeze({
+  pingPrimary: null,
+  pingReturn: null,
+  pingReverbTail: null,
+});
+
+export type AsdicAudioSlot = keyof typeof ASDIC_AUDIO_SLOTS;
+
+/** Spatialization, perspective filtering and voice-budget tuning for active ASDIC pings. */
+export const ASDIC_AUDIO_CONFIG = Object.freeze({
+  /** Dedicated sub-bus master level relative to SFX bus (kept separate from explosions). */
+  busLevel: 0.68,
+  /** Reference distance (m) for inverse-distance underwater attenuation. */
+  refDistanceM: 185,
+  /** Roll-off exponent for underwater ASDIC propagation. */
+  rolloff: 0.92,
+  /** Maximum audible distance in seawater, m. */
+  maxDistanceM: 2800,
+  /** Maximum simultaneous spatial ASDIC ping voices across multiple escorts. */
+  maxVoices: 4,
+  /** Per-ping subtle playback-rate variation to prevent mechanical/artificial repetition. */
+  pitchRange: [0.965, 1.035] as readonly [number, number],
+  /** Per-ping subtle volume variation multiplier. */
+  volumeVariation: [0.9, 1.08] as readonly [number, number],
+  /** Water speed of sound for arrival-delay calculation, m/s. */
+  waterSoundSpeedMps: 1480,
+  /** Distance scale (m) for progressive underwater high-frequency absorption. */
+  underwaterAbsorptionM: 1650,
+  /** Perspective-based acoustic shaping (barely audible above water, eerie & resonant underwater/interior). */
+  perspective: Object.freeze({
+    aboveWater: Object.freeze({ gain: 0.14, cutoffHz: 740 }),
+    underwater: Object.freeze({ gain: 1.08, cutoffHz: 2950 }),
+    interior: Object.freeze({ gain: 1.24, cutoffHz: 2150 }),
+  }) as Readonly<Record<AudioPerspective, { readonly gain: number; readonly cutoffHz: number }>>,
+});
+
 /** Inverse-distance gain (Web Audio `inverse` model) for a cue at `distanceM`. */
 export function navalDistanceGain(distanceM: number, refDistanceM: number): number {
   const d = Math.max(refDistanceM, Math.min(NAVAL_AUDIO.maxDistanceM, distanceM));

@@ -181,6 +181,9 @@ export class GameSession implements Disposable {
   readonly #watch?: MissionWatch;
   #lightSecond = -1;
   #lastTorpedoDepthLocked: boolean | null = null;
+  #lastSimStepMs = 0;
+  #lastRenderMs = 0;
+  #lastFps = 60;
   readonly #prefs: UiPreferenceStore;
   readonly #view: HudView = {
     cameraMode: 'orbit',
@@ -251,6 +254,12 @@ export class GameSession implements Disposable {
           bathymetry,
           ...(deps.quality ? { quality: deps.quality } : {}),
           ...(deps.lighting ? { lighting: deps.lighting } : {}),
+        }),
+      );
+      this.#renderer.setCameraMotionScale(this.#prefs.value.reducedCameraMotion ? 0.25 : 1);
+      this.#bag.add(
+        this.#prefs.subscribe((prefs) => {
+          this.#renderer.setCameraMotionScale(prefs.reducedCameraMotion ? 0.25 : 1);
         }),
       );
       this.#hud = this.#bag.use(
@@ -482,6 +491,12 @@ export class GameSession implements Disposable {
                 this.selectStation(this.#station === 'external' ? 'command' : 'external'),
               setVizVisible: (visible) => this.#perceptionViz?.setVisible(visible),
               isVizVisible: () => this.#perceptionViz?.visible ?? false,
+              getPerfStats: () => ({
+                activeParticles: this.#renderer.activeNavalParticles,
+                simUpdateMs: this.#lastSimStepMs,
+                renderFrameMs: this.#lastRenderMs,
+                fps: this.#lastFps,
+              }),
             },
             () => this.#deps.focusTarget?.focus({ preventScroll: true }),
           ),
@@ -710,7 +725,9 @@ export class GameSession implements Disposable {
       commands = buffer;
     }
     this.#previous = this.#current;
+    const simT0 = this.#navalAiDebugPanel ? performance.now() : 0;
     this.#current = this.simulation.step(dtS, commands);
+    if (simT0 > 0) this.#lastSimStepMs = performance.now() - simT0;
     if (this.#mission) {
       this.#mission.update(this.#current, this.#pending);
       this.#updateMissionLighting(this.#mission);
@@ -757,6 +774,7 @@ export class GameSession implements Disposable {
       this.#pauseMenu.open();
     }
 
+    const renderT0 = this.#navalAiDebugPanel ? performance.now() : 0;
     this.#renderer.render(
       this.#previous,
       this.#current,
@@ -765,6 +783,10 @@ export class GameSession implements Disposable {
       input,
       this.loop.timeScale,
     );
+    if (renderT0 > 0) {
+      this.#lastRenderMs = performance.now() - renderT0;
+      if (frameDtS > 0.0005) this.#lastFps = 1 / frameDtS;
+    }
     if (!this.#implosionActive && !this.#current.paused && this.#station === 'deckGun') {
       const aim = this.#renderer.consumeDeckGunAim();
       if (aim) {
@@ -813,6 +835,8 @@ export class GameSession implements Disposable {
       this.#current.ships,
       this.#current.submarine,
       this.#current.artillery,
+      this.#current.depthCharges,
+      this.#current.depthChargeEvents,
     );
     this.#sandboxPanel?.update(frameDtS);
     this.#oceanTestPanel?.update(frameDtS);

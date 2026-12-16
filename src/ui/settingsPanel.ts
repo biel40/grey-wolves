@@ -166,7 +166,8 @@ export function snapshotsEqual(a: PlayerSettingsSnapshot, b: PlayerSettingsSnaps
     pctEqual(a.ui.logOpacity, b.ui.logOpacity) &&
     a.ui.logCollapsed === b.ui.logCollapsed &&
     a.ui.showHints === b.ui.showHints &&
-    a.ui.submarinePositionIndicator === b.ui.submarinePositionIndicator
+    a.ui.submarinePositionIndicator === b.ui.submarinePositionIndicator &&
+    a.ui.reducedCameraMotion === b.ui.reducedCameraMotion
   );
 }
 
@@ -215,6 +216,7 @@ export class SettingsPanel implements Disposable {
   #logCollapsedToggle!: ToggleControlHandle;
   #showHintsToggle!: ToggleControlHandle;
   #submarineIndicatorToggle!: ToggleControlHandle;
+  #reducedMotionToggle!: ToggleControlHandle;
   #controlsListHost!: HTMLElement;
 
   #open = false;
@@ -329,6 +331,7 @@ export class SettingsPanel implements Disposable {
     this.#logCollapsedToggle.refreshLabels();
     this.#showHintsToggle.refreshLabels();
     this.#submarineIndicatorToggle.refreshLabels();
+    this.#reducedMotionToggle.refreshLabels();
     this.#renderControlsReference();
   }
 
@@ -756,6 +759,28 @@ export class SettingsPanel implements Disposable {
       this.#bag.signal,
     );
 
+    const dividerE = document.createElement('hr');
+    dividerE.className = 'settings-divider';
+
+    this.#reducedMotionToggle = createToggleControl(
+      {
+        id: 'settings-reduced-camera-motion',
+        label: () => t('settings.reducedCameraMotion'),
+        description: () => t('settings.reducedCameraMotionDesc'),
+        initial: this.#draft.ui.reducedCameraMotion,
+        dataAttr: 'reduced-camera-motion',
+        onChange: (reducedCameraMotion) => {
+          this.#draft = {
+            ...this.#draft,
+            ui: { ...this.#draft.ui, reducedCameraMotion },
+          };
+          this.#options.playSound?.('click');
+          this.#onDraftChanged();
+        },
+      },
+      this.#bag.signal,
+    );
+
     group.append(
       this.#illuminationControl.element,
       dividerA,
@@ -766,6 +791,8 @@ export class SettingsPanel implements Disposable {
       this.#showHintsToggle.element,
       dividerD,
       this.#submarineIndicatorToggle.element,
+      dividerE,
+      this.#reducedMotionToggle.element,
     );
     pane.append(group);
   }
@@ -802,6 +829,7 @@ export class SettingsPanel implements Disposable {
     this.#logCollapsedToggle.setChecked(d.ui.logCollapsed);
     this.#showHintsToggle.setChecked(d.ui.showHints);
     this.#submarineIndicatorToggle.setChecked(d.ui.submarinePositionIndicator);
+    this.#reducedMotionToggle.setChecked(d.ui.reducedCameraMotion);
   }
 
   #syncMutedDimming(): void {

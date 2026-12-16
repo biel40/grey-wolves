@@ -236,6 +236,14 @@ export interface NavalSonarConfig {
   readonly depthEstimateErrorM: number;
   /** Base positional uncertainty radius of a sonar fix, m. */
   readonly baseUncertaintyM: number;
+  /** Organic deterministic cadence variation fraction in [0, 0.25] (avoids robotic ticks). */
+  readonly pingCadenceJitterFraction: number;
+  /** Additional confidence multiplier per consecutive ASDIC ping hit (capped at 4 hits). */
+  readonly consecutivePingBoost: number;
+  /** Seconds an emitted `AsdicPingEvent` is retained in `SimulationSnapshot` for audio/debug. */
+  readonly pingEventRetentionS: number;
+  /** Maximum distance at which player submarine/cameras hear destroyer ASDIC transmissions, m. */
+  readonly maxPingAudibleRangeM: number;
 }
 
 export const DEFAULT_NAVAL_SONAR_CONFIG: NavalSonarConfig = Object.freeze({
@@ -251,6 +259,10 @@ export const DEFAULT_NAVAL_SONAR_CONFIG: NavalSonarConfig = Object.freeze({
   maxQuietSpeedMps: 11.5,
   depthEstimateErrorM: 9,
   baseUncertaintyM: 52,
+  pingCadenceJitterFraction: 0.06,
+  consecutivePingBoost: 0.06,
+  pingEventRetentionS: 5,
+  maxPingAudibleRangeM: 2600,
 });
 
 export interface NavalContactConfig {
@@ -348,12 +360,34 @@ export interface DepthChargeConfig {
   readonly throwerUpwardSpeedMps: number;
   /** Underwater horizontal drag decay rate, 1/s. */
   readonly waterDragPerS: number;
-  /** Maximum 3D blast damage radius, m. */
+  /** Maximum 3D blast damage radius, m (legacy alias for structural damage outer radius). */
   readonly blastRadiusM: number;
-  /** Inner severe-damage radius, m. */
+  /** Inner severe-damage reference radius, m. */
   readonly lethalRadiusM: number;
-  /** Peak hull integrity damage at lethal center. */
+  /** Peak hull integrity damage at close center for intensity = 1. */
   readonly maxHullDamage: number;
+  /** Configurable fictional gameplay detonation intensity scalar (default 1.0). */
+  readonly defaultIntensity: number;
+  /** Continuous radial structural-damage outer taper radius, m. */
+  readonly structuralRadiusM: number;
+  /** Half-power distance for continuous structural-damage attenuation curve, m. */
+  readonly structuralHalfRadiusM: number;
+  /** Steepness exponent for continuous structural-damage curve. */
+  readonly structuralFalloffExponent: number;
+  /** Continuous radial component/subsystem concussion outer radius, m. */
+  readonly componentRadiusM: number;
+  /** Half-power distance for component/subsystem concussion curve, m. */
+  readonly componentHalfRadiusM: number;
+  /** Steepness exponent for component/subsystem concussion curve. */
+  readonly componentFalloffExponent: number;
+  /** Outer radius for physical hull impulse (vibration, roll, pitch, heave), m. */
+  readonly physicalRadiusM: number;
+  /** Outer radius for audiovisual perception (muffled boom, subtle rattle), m. */
+  readonly audibleRadiusM: number;
+  /** Extra vulnerability factor when pressure hull is already weakened (0..0.6). */
+  readonly damagedHullVulnerabilityFactor: number;
+  /** Extra vulnerability factor from accumulated combat shock fatigue (0..0.5). */
+  readonly accumulatedDamageVulnerabilityFactor: number;
   /** Charges released per attack-run pattern (stick). */
   readonly patternCount: number;
   /** Seconds between consecutive charges within a single drop stick. */
@@ -378,9 +412,20 @@ export const DEFAULT_DEPTH_CHARGE_CONFIG: DepthChargeConfig = Object.freeze({
   throwerLateralSpeedMps: 9.5,
   throwerUpwardSpeedMps: 5.2,
   waterDragPerS: 2.8,
-  blastRadiusM: 36,
+  blastRadiusM: 42,
   lethalRadiusM: 10,
   maxHullDamage: 0.24,
+  defaultIntensity: 1.0,
+  structuralRadiusM: 42,
+  structuralHalfRadiusM: 16,
+  structuralFalloffExponent: 2.0,
+  componentRadiusM: 58,
+  componentHalfRadiusM: 24,
+  componentFalloffExponent: 1.75,
+  physicalRadiusM: 96,
+  audibleRadiusM: 240,
+  damagedHullVulnerabilityFactor: 0.35,
+  accumulatedDamageVulnerabilityFactor: 0.22,
   patternCount: 4,
   dropIntervalS: 1.35,
   salvoCooldownS: 26,

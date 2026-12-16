@@ -18,6 +18,7 @@ import type {
   ShipArtilleryState,
 } from './navalArtillery.ts';
 import type { NavalContact } from './navalContacts.ts';
+import type { AsdicPingEvent } from './navalDetection.ts';
 import type { NavalGroupState } from './navalGroups.ts';
 import type {
   NavalExplosionStimulus,
@@ -421,6 +422,19 @@ export type Command =
       readonly action: 'dropStick' | 'dropSingle' | 'detonateNear';
       readonly triggerDepthM?: number;
       readonly offsetM?: number;
+      /** Optional fictional blast intensity scalar in [0.4, 2.0] for sandbox visual/damage testing. */
+      readonly intensity?: number;
+    }
+  | {
+      /** Development sandbox command: forces a destroyer to emit a spatial ASDIC ping immediately. */
+      readonly type: 'debugAsdicPing';
+      readonly shipId?: string;
+      readonly hitTarget?: boolean;
+    }
+  | {
+      /** Development sandbox command: forces a destroyer to lose sensor contact and enter CONTACT_LOST / REACQUIRE. */
+      readonly type: 'debugForceContactLost';
+      readonly shipId?: string;
     }
   | {
       /** Development sandbox command: spawns an additional hostile escort destroyer for multi-ship tests. */
@@ -482,6 +496,8 @@ export interface SimulationSnapshot {
   readonly depthCharges?: readonly DepthChargeState[];
   /** Recent depth-charge drop & detonation events (retained for renderers/audio). */
   readonly depthChargeEvents?: readonly DepthChargeEvent[];
+  /** Recent active ASDIC sonar ping transmissions (retained for spatial audio & debug viz). */
+  readonly asdicPings?: readonly AsdicPingEvent[];
   /** Recent torpedo launch, reload and block feedback events (retained for audio/UI). */
   readonly torpedoEvents?: readonly TorpedoEvent[];
 }

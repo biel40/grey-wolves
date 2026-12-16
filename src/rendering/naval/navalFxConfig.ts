@@ -237,6 +237,179 @@ export function resolveExplosionProfile(input: ExplosionProfileInput): ResolvedE
   };
 }
 
+/** Configurable artistic parameters governing depth-charge underwater blasts and water columns. */
+export interface DepthChargePlumeConfig {
+  /** Maximum column apex height for shallow detonations (~14–22 m), m. */
+  readonly shallowApexM: number;
+  /** Base column radius for shallow detonations, m. */
+  readonly shallowRadiusM: number;
+  /** Depth beyond which a full tall column transitions into a heavy surface boil dome, m. */
+  readonly columnTransitionDepthM: number;
+  /** Depth beyond which surface boils taper into subtle surface heave/foam ripples, m. */
+  readonly surfaceBoilMaxDepthM: number;
+  /** Depth beyond which no surface disturbance breaches at all, m. */
+  readonly surfaceCutoffDepthM: number;
+  /** Apparent upward hydro-shock / gas-bubble travel speed to the ocean surface, m/s. */
+  readonly surfaceRiseSpeedMps: number;
+  /** Minimum and maximum lateral branching water jets on shallow/medium plumes. */
+  readonly minJets: number;
+  readonly maxJets: number;
+  /** Maximum surface ocean foam/ripple patch scale for shallow blasts. */
+  readonly maxFoamScale: number;
+  /** Underwater Fresnel shock shell base radius, m. */
+  readonly shockShellRadiusM: number;
+  /** Underwater brief localized cool flash intensity. */
+  readonly underwaterFlashIntensity: number;
+}
+
+export const DEFAULT_DEPTH_CHARGE_PLUME_CONFIG: DepthChargePlumeConfig = Object.freeze({
+  shallowApexM: 34,
+  shallowRadiusM: 4.4,
+  columnTransitionDepthM: 58,
+  surfaceBoilMaxDepthM: 105,
+  surfaceCutoffDepthM: 140,
+  surfaceRiseSpeedMps: 36,
+  minJets: 2,
+  maxJets: 5,
+  maxFoamScale: 0.96,
+  shockShellRadiusM: 19.5,
+  underwaterFlashIntensity: 19,
+});
+
+export interface DepthChargeExplosionProfile {
+  /** Delay from underwater detonation until surface eruption/boil starts, s. */
+  readonly surfaceDelayS: number;
+  /** Main ascending water column apex height, m (0 when too deep for a vertical column). */
+  readonly columnApexM: number;
+  /** Main ascending water column base radius, m. */
+  readonly columnRadiusM: number;
+  /** Churning aerated surface boil dome height, m (0 beyond surface cutoff). */
+  readonly domeApexM: number;
+  /** Churning aerated surface boil dome radius, m. */
+  readonly domeRadiusM: number;
+  /** Number of irregular lateral branching water jets (0..maxJets). */
+  readonly jetCount: number;
+  /** Expanding radial surface shock-vapor skirt scale in [0, 1.3]. */
+  readonly vaporSkirtScale: number;
+  /** Translucent falling outer water curtain & mist scale in [0, 1.3]. */
+  readonly curtainScale: number;
+  /** Ocean shader circular wave/foam disturbance scale in [0, 1.3]. */
+  readonly oceanFoamScale: number;
+  /** Ballistic water droplet burst multiplier in [0, 1.4]. */
+  readonly dropletScale: number;
+  /** Number of staggered secondary gravity-fall splashes around the base. */
+  readonly secondarySplashCount: number;
+  /** Underwater expanding gas cloud / cavitation / bubble scale in [0.6, 1.8]. */
+  readonly underwaterGasScale: number;
+  /** Underwater Fresnel pressure-wave distortion shell max radius, m. */
+  readonly shockShellRadiusM: number;
+  /** Brief localized underwater cool illumination intensity (0 fireballs). */
+  readonly underwaterFlashIntensity: number;
+  /** Seeded subtle column lean X/Z so no two depth charges share the same silhouette. */
+  readonly coreLeanX: number;
+  readonly coreLeanZ: number;
+}
+
+/**
+ * Resolves depth-dependent, artistically varied underwater explosion & water-column parameters
+ * for a depth-charge detonation. Shallow charges erupt into towering asymmetric multi-branch
+ * columns; medium charges raise broader heavier domes/columns after a hydro delay; deep charges
+ * create intense underwater gas/bubble/cavitation clouds with subdued delayed surface boils.
+ */
+export function resolveDepthChargeExplosionProfile(
+  depthM: number,
+  scale = 1,
+  seed = 17,
+  cfg: DepthChargePlumeConfig = DEFAULT_DEPTH_CHARGE_PLUME_CONFIG,
+): DepthChargeExplosionProfile {
+  const d = Math.max(4, Number.isFinite(depthM) ? depthM : 25);
+  const s = clamp(Number.isFinite(scale) ? scale : 1, 0.4, 2.0);
+  const sqrtS = Math.sqrt(s);
+
+  // Deterministic pseudo-random variations per seed so consecutive blasts never look identical.
+  const h1 = Math.abs(Math.sin(seed * 12.9898 + 4.1414) * 43758.5453) % 1;
+  const h2 = Math.abs(Math.sin(seed * 78.233 + 1.713) * 28461.1234) % 1;
+  const h3 = Math.abs(Math.sin(seed * 39.425 + 7.319) * 19384.7721) % 1;
+  const heightVar = 0.86 + h1 * 0.28;
+  const widthVar = 0.88 + h2 * 0.24;
+
+  const surfaceDelayS = clamp(d / Math.max(10, cfg.surfaceRiseSpeedMps), 0.1, 4.2);
+
+  // Smooth depth falloff factors (no abrupt cliffs):
+  // - columnFactor: strong at 10..28 m, tapers smoothly to 0 by columnTransitionDepthM (~58 m).
+  const colT = clamp(1 - (d - 14) / Math.max(10, cfg.columnTransitionDepthM - 14), 0, 1);
+  const columnFactor = colT * colT * (3 - 2 * colT);
+
+  // - boilFactor: persists deeper as a broad foaming surface boil / heave up to surfaceBoilMaxDepthM.
+  const boilT = clamp(1 - (d - 16) / Math.max(15, cfg.surfaceBoilMaxDepthM - 16), 0, 1);
+  const boilFactor = boilT * boilT * (3 - 2 * boilT);
+
+  // - surfaceRippleFactor: faint circular wave/foam disturbance visible up to surfaceCutoffDepthM.
+  const ripT = clamp(1 - (d - 18) / Math.max(15, cfg.surfaceCutoffDepthM - 18), 0, 1);
+  const surfaceRippleFactor = ripT * ripT * (3 - 2 * ripT);
+
+  const columnApexM = columnFactor > 0.04 ? cfg.shallowApexM * columnFactor * sqrtS * heightVar : 0;
+  const columnRadiusM =
+    columnFactor > 0.04
+      ? cfg.shallowRadiusM * (0.85 + 0.52 * (1 - columnFactor)) * sqrtS * widthVar
+      : 0;
+
+  const domeApexM = boilFactor > 0.03 ? (5.5 + 8.5 * boilFactor) * sqrtS * (0.9 + h2 * 0.2) : 0;
+  const domeRadiusM =
+    boilFactor > 0.03 ? (5.2 + 4.8 * (1 - columnFactor * 0.5)) * sqrtS * widthVar : 0;
+
+  const rawJets =
+    columnFactor > 0.14
+      ? Math.round(cfg.minJets + (cfg.maxJets - cfg.minJets) * columnFactor * (0.65 + 0.35 * h3))
+      : boilFactor > 0.35
+        ? 1
+        : 0;
+  const jetCount = clamp(rawJets, 0, cfg.maxJets);
+
+  const vaporSkirtScale = columnFactor > 0.2 ? clamp(columnFactor * 1.08 * sqrtS, 0, 1.3) : 0;
+  const curtainScale = columnFactor > 0.08 ? clamp(columnFactor * 1.15 * sqrtS, 0, 1.3) : 0;
+  const oceanFoamScale =
+    surfaceRippleFactor > 0.03
+      ? clamp(
+          cfg.maxFoamScale *
+            (0.28 + 0.72 * Math.max(boilFactor, surfaceRippleFactor * 0.7)) *
+            sqrtS,
+          0,
+          1.3,
+        )
+      : 0;
+  const dropletScale = boilFactor > 0.08 ? clamp((0.25 + 0.95 * columnFactor) * s, 0, 1.45) : 0;
+  const secondarySplashCount = columnFactor > 0.35 ? 4 : boilFactor > 0.25 ? 2 : 0;
+
+  // Deeper hydrostatic pressure compresses the initial flash slightly while intensifying dark cavitation & rising bubbles.
+  const depthFactor = clamp((d - 12) / 90, 0, 1);
+  const underwaterGasScale = clamp((0.88 + 0.42 * depthFactor) * s, 0.55, 1.85);
+  const shockShellRadiusM = cfg.shockShellRadiusM * (1 - 0.18 * depthFactor) * sqrtS;
+  const underwaterFlashIntensity = cfg.underwaterFlashIntensity * (1 - 0.28 * depthFactor) * s;
+
+  const leanAngle = h3 * Math.PI * 2;
+  const leanMag = 0.05 + h1 * 0.07;
+
+  return {
+    surfaceDelayS,
+    columnApexM,
+    columnRadiusM,
+    domeApexM,
+    domeRadiusM,
+    jetCount,
+    vaporSkirtScale,
+    curtainScale,
+    oceanFoamScale,
+    dropletScale,
+    secondarySplashCount,
+    underwaterGasScale,
+    shockShellRadiusM,
+    underwaterFlashIntensity,
+    coreLeanX: Math.cos(leanAngle) * leanMag,
+    coreLeanZ: Math.sin(leanAngle) * leanMag,
+  };
+}
+
 /** Inspectable individual effect layers (used by the dev sandbox & regression tests). */
 export const NAVAL_FX_LAYERS = [
   'plume',

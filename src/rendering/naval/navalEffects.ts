@@ -1051,6 +1051,10 @@ export class NavalEffects implements Disposable {
     const worldY = seaY - Math.max(3, options.depthM);
     if (emitAudio) {
       this.#cue('impactUnderwater', options.x, worldY, options.z, scale);
+      if (options.depthM < 68) {
+        const surfGain = clamp((1 - (options.depthM - 12) / 56) * scale * 0.92, 0.2, 1.15);
+        this.#cue('waterDisplacement', options.x, seaY, options.z, surfGain);
+      }
     }
     const dist = this.#distanceTo(options.x, worldY, options.z);
     const shock = (profile.cameraShake * scale) / (1 + Math.pow(dist / 95, 1.45));

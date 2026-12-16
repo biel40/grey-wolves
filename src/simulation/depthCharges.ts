@@ -86,9 +86,36 @@ export interface DepthChargeState {
   readonly triggerDepthM: number;
   readonly sinkRateMps: number;
   readonly armingDepthM: number;
+  /** Configurable fictional gameplay detonation intensity scalar (default 1.0). */
+  readonly intensity?: number;
+  /** Simulated time of water surface entry (undefined while still airborne). */
+  readonly waterEntryAtS?: number;
   readonly droppedAtS: number;
   readonly ageS: number;
   readonly detonatedAtS?: number;
+  /** Monotonic guard preventing duplicate blast damage application for the same charge. */
+  readonly damageApplied?: boolean;
+}
+
+/** Continuous radial outcome of a depth-charge detonation relative to the submarine. */
+export interface DepthChargeRadialEvaluation {
+  readonly distance3DM: number;
+  readonly intensity: number;
+  /** Continuous structural pressure-hull integrity damage in [0, maxHullDamage * 1.6]. */
+  readonly structuralDamage: number;
+  /** Continuous subsystem/component concussion shock in [0, 1]. */
+  readonly componentShock: number;
+  /** Physical hull impulse factor in [0, 1] (vibration, damped roll/pitch/heave). */
+  readonly physicalImpulse: number;
+  /** Audiovisual perception intensity in [0, 1] (audible boom/rattle even at zero damage). */
+  readonly audiovisualIntensity: number;
+}
+
+export interface DepthChargeBlastImpulse {
+  readonly physicalImpulse: number;
+  readonly localX: number;
+  readonly localY: number;
+  readonly localZ: number;
 }
 
 export type DepthChargeEventKind = 'drop' | 'waterEntry' | 'detonation';
@@ -102,10 +129,18 @@ export interface DepthChargeEvent {
   readonly positionM: Vec2;
   readonly depthM: number;
   readonly launchMode?: DepthChargeLaunchMode;
-  /** Hull integrity damage inflicted on the submarine (detonation only, > 0 when within blast). */
+  /** Fictional gameplay blast intensity scalar for VFX/audio scaling. */
+  readonly intensity?: number;
+  /** 3D distance from detonation origin to the submarine at detonation time, m. */
+  readonly distanceToSubM?: number;
+  /** Hull integrity damage inflicted on the submarine (detonation only, > 0 when within structural curve). */
   readonly damage?: number;
   /** Normalized 3D concussion shock factor on the submarine in (0, 1] (detonation only). */
   readonly shockFactor?: number;
+  /** Normalized physical hull impulse in (0, 1] (detonation only). */
+  readonly physicalImpulse?: number;
+  /** Normalized audiovisual shock intensity in (0, 1] (detonation only). */
+  readonly audiovisualIntensity?: number;
   /** Submarine subsystems affected by this detonation. */
   readonly affectedSubsystems?: readonly SubmarineSubsystemId[];
 }
@@ -132,6 +167,8 @@ export interface DepthChargeStepResult {
   readonly submarineFloodingAdded: number;
   readonly submarineStressAdded: number;
   readonly submarineCombatDamage: SubmarineCombatDamageState | undefined;
+  /** Accumulated physical blast impulses on the submarine this tick (for damped navigation disturbance). */
+  readonly submarineBlastImpulses: readonly DepthChargeBlastImpulse[];
   /** Ships that completed an attack-run stick this tick (signals AI reevaluation). */
   readonly stickCompletedShipIds: readonly string[];
   readonly nextChargeId: number;
@@ -139,6 +176,99 @@ export interface DepthChargeStepResult {
 }
 
 const GRAVITY_MPS2 = 9.81;
+
+/** Smooth C1 radial falloff: 1 at d = 0, monotonically decreasing, smoothly 0 at d >= outerRadiusM. */
+function smoothRadialFalloff(
+  distM: number,
+  halfRadiusM: number,
+  outerRadiusM: number,
+  exponent: number,
+): number {
+  if (distM >= outerRadiusM || outerRadiusM <= 0) return 0;
+  if (distM <= 0) return 1;
+  const h = Math.max(1, halfRadiusM);
+  const ratio = distM / h;
+  const base = 1 / (1 + Math.pow(ratio, Math.max(0.5, exponent)));
+  // Smooth Hermite taper near outerRadiusM so there is zero step discontinuity at the boundary.
+  const u = clamp(1 - distM / outerRadiusM, 0, 1);
+  const edgeWindow = u * u * (3 - 2 * u);
+  return clamp(base * edgeWindow, 0, 1);
+}
+
+/**
+ * Evaluates continuous 3D radial depth-charge effects separated cleanly into structural hull damage,
+ * component concussion shock, physical hull impulse, and audiovisual perception intensity.
+ * Pure gameplay balance curve (no hard step jumps between zones).
+ */
+export function evaluateDepthChargeRadialEffects(
+  input: {
+    readonly distance3DM: number;
+    readonly intensity?: number;
+    readonly hullIntegrity?: number;
+    readonly accumulatedCombatDamage?: number;
+  },
+  config: DepthChargeConfig = DEFAULT_DEPTH_CHARGE_CONFIG,
+): DepthChargeRadialEvaluation {
+  const dist = Math.max(0, Number.isFinite(input.distance3DM) ? input.distance3DM : Infinity);
+  const intensity = clamp(input.intensity ?? config.defaultIntensity ?? 1, 0.25, 2.5);
+  const scaleR = Math.pow(intensity, 0.35);
+  const hullIntegrity = clamp(input.hullIntegrity ?? 1, 0, 1);
+  const accum = clamp(input.accumulatedCombatDamage ?? 0, 0, 1);
+
+  const vulnerability =
+    1 +
+    (1 - hullIntegrity) * (config.damagedHullVulnerabilityFactor ?? 0.35) +
+    accum * (config.accumulatedDamageVulnerabilityFactor ?? 0.22);
+
+  const structOuter = (config.structuralRadiusM ?? config.blastRadiusM) * scaleR;
+  const structHalf = (config.structuralHalfRadiusM ?? 16) * scaleR;
+  const structFactor = smoothRadialFalloff(
+    dist,
+    structHalf,
+    structOuter,
+    config.structuralFalloffExponent ?? 2.0,
+  );
+  const structuralDamage =
+    structFactor > 0.002
+      ? clamp(
+          config.maxHullDamage * intensity * structFactor * vulnerability,
+          0,
+          config.maxHullDamage * 1.65,
+        )
+      : 0;
+
+  const compOuter = (config.componentRadiusM ?? 58) * scaleR;
+  const compHalf = (config.componentHalfRadiusM ?? 24) * scaleR;
+  const componentShock = clamp(
+    smoothRadialFalloff(dist, compHalf, compOuter, config.componentFalloffExponent ?? 1.75) *
+      Math.pow(intensity, 0.75),
+    0,
+    1,
+  );
+
+  const physOuter = (config.physicalRadiusM ?? 96) * scaleR;
+  const physicalImpulse = clamp(
+    smoothRadialFalloff(dist, physOuter * 0.36, physOuter, 1.55) * Math.pow(intensity, 0.7),
+    0,
+    1,
+  );
+
+  const audOuter = (config.audibleRadiusM ?? 240) * scaleR;
+  const audiovisualIntensity = clamp(
+    smoothRadialFalloff(dist, audOuter * 0.32, audOuter, 1.35) * Math.pow(intensity, 0.65),
+    0,
+    1,
+  );
+
+  return Object.freeze({
+    distance3DM: dist,
+    intensity,
+    structuralDamage,
+    componentShock,
+    physicalImpulse,
+    audiovisualIntensity,
+  });
+}
 
 export function depthChargeLayoutFor(ship: NavalShipState): DepthChargeLayout | undefined {
   return getVesselClassConfig(ship.shipClass).depthCharges;
@@ -219,6 +349,7 @@ export function createDeployedDepthCharge(options: {
   readonly triggerDepthM: number;
   readonly launchMode: DepthChargeLaunchMode;
   readonly timeS: number;
+  readonly intensity?: number;
   readonly config?: DepthChargeConfig;
 }): DepthChargeState {
   const cfg = options.config ?? DEFAULT_DEPTH_CHARGE_CONFIG;
@@ -253,8 +384,10 @@ export function createDeployedDepthCharge(options: {
     triggerDepthM: clamp(options.triggerDepthM, cfg.minTriggerDepthM, cfg.maxTriggerDepthM),
     sinkRateMps: cfg.sinkRateMps,
     armingDepthM: cfg.armingDepthM,
+    intensity: clamp(options.intensity ?? cfg.defaultIntensity ?? 1, 0.25, 2.5),
     droppedAtS: options.timeS,
     ageS: 0,
+    damageApplied: false,
   });
 }
 
@@ -279,7 +412,9 @@ export function stepDepthCharges(
   let submarineFloodingAdded = 0;
   let submarineStressAdded = 0;
   let submarineCombatDamage: SubmarineCombatDamageState | undefined = submarine.damage;
+  const submarineBlastImpulses: DepthChargeBlastImpulse[] = [];
   const stickCompletedShipIds: string[] = [];
+  const processedDetonationIds = new Set<number>();
 
   // 1. Advance active depth charges through airborne drop -> water entry -> sinking -> detonation -> removal.
   const remainingCharges: DepthChargeState[] = [];
@@ -287,7 +422,7 @@ export function stepDepthCharges(
     const charge = input.charges[i];
     if (!charge) continue;
     // Purge already-detonated or removed charges cleanly (zero entity accumulation).
-    if (charge.state === 'DETONATED' || charge.state === 'REMOVED') {
+    if (charge.state === 'DETONATED' || charge.state === 'REMOVED' || charge.damageApplied) {
       continue;
     }
 
@@ -298,8 +433,10 @@ export function stepDepthCharges(
     let vx = charge.velocityMps?.x ?? 0;
     let vy = charge.velocityMps?.y ?? charge.sinkRateMps;
     let vz = charge.velocityMps?.z ?? 0;
+    let waterEntryAtS = charge.waterEntryAtS;
     const ageS = (charge.ageS ?? 0) + dtS;
     const armingDepthM = charge.armingDepthM ?? config.armingDepthM;
+    const intensity = clamp(charge.intensity ?? config.defaultIntensity ?? 1, 0.25, 2.5);
 
     if (state === 'DEPLOYED') {
       // Airborne gravity arc from stern rail / K-gun thrower down to the sea surface (depthM = 0).
@@ -311,6 +448,7 @@ export function stepDepthCharges(
       if (depthM >= 0) {
         depthM = Math.max(0.05, depthM);
         state = 'SUBMERGED';
+        waterEntryAtS = timeS;
         // Water impact absorbs most horizontal momentum & damps vertical entry speed toward sink rate.
         vx *= 0.42;
         vz *= 0.42;
@@ -325,6 +463,7 @@ export function stepDepthCharges(
             positionM: Object.freeze({ x: px, z: pz }),
             depthM: 0,
             launchMode: charge.launchMode ?? 'sternRail',
+            intensity,
           }),
         );
       }
@@ -350,48 +489,74 @@ export function stepDepthCharges(
     if (state !== 'DEPLOYED' && depthM >= detonateAtM) {
       let dmg = 0;
       let shockFactor = 0;
+      let physicalImpulse = 0;
+      let audiovisualIntensity = 0;
+      let distanceToSubM = Infinity;
       let affectedSubsystems: readonly SubmarineSubsystemId[] | undefined;
 
-      if (!submarine.pressure?.imploded) {
-        const dx = submarine.positionM.x - px;
-        const dz = submarine.positionM.z - pz;
-        const dy = submarine.depthM - detonateAtM;
-        const dist3D = Math.hypot(dx, dz, dy);
-        if (dist3D <= config.blastRadiusM) {
-          shockFactor =
-            dist3D <= config.lethalRadiusM
-              ? 1
-              : Math.pow(
-                  1 -
-                    (dist3D - config.lethalRadiusM) /
-                      Math.max(1, config.blastRadiusM - config.lethalRadiusM),
-                  1.6,
-                );
-          dmg = clamp(config.maxHullDamage * shockFactor, 0, config.maxHullDamage);
+      if (!processedDetonationIds.has(charge.id)) {
+        processedDetonationIds.add(charge.id);
+        const dx = px - submarine.positionM.x;
+        const dz = pz - submarine.positionM.z;
+        const dy = detonateAtM - submarine.depthM;
+        distanceToSubM = Math.hypot(dx, dz, dy);
 
-          // Project blast origin into submarine-local longitudinal axis (+Z bow, -Z stern).
+        const currentHull = clamp((submarine.pressure?.hullIntegrity ?? 1) - submarineDamage, 0, 1);
+        const radial = evaluateDepthChargeRadialEffects(
+          {
+            distance3DM: distanceToSubM,
+            intensity,
+            hullIntegrity: currentHull,
+            accumulatedCombatDamage: submarineCombatDamage?.totalCombatDamage ?? 0,
+          },
+          config,
+        );
+        audiovisualIntensity = radial.audiovisualIntensity;
+        physicalImpulse = radial.physicalImpulse;
+
+        if (!submarine.pressure?.imploded) {
+          // Project blast origin into submarine-local coordinates (+X stbd, +Y up, +Z bow).
           const subRad = submarine.headingDeg * DEG_TO_RAD;
-          const relX = px - submarine.positionM.x;
-          const relZ = pz - submarine.positionM.z;
-          const localZ = relX * Math.sin(subRad) + relZ * Math.cos(subRad);
+          const sinH = Math.sin(subRad);
+          const cosH = Math.cos(subRad);
+          const localX = dx * cosH - dz * sinH;
+          const localZ = dx * sinH + dz * cosH;
+          const localY = -dy; // positive when blast is shallower (above) than submarine
 
-          const outcome = applySubmarineDepthChargeBlast(
-            {
-              damage: submarineCombatDamage,
-              pressure: submarine.pressure,
-              shockFactor,
-              hullDamage: dmg,
-              localZ,
-              timeS,
-            },
-            dmgCfg,
-          );
-          submarineCombatDamage = outcome.damage;
-          submarineDamage += outcome.hullDamage;
-          submarineFloodingAdded += outcome.floodingAdded;
-          submarineStressAdded += outcome.stressAdded;
-          if (outcome.affectedSubsystems.length > 0) {
-            affectedSubsystems = outcome.affectedSubsystems;
+          if (physicalImpulse > 0.02) {
+            submarineBlastImpulses.push(
+              Object.freeze({
+                physicalImpulse,
+                localX,
+                localY,
+                localZ,
+              }),
+            );
+          }
+
+          if (radial.structuralDamage > 0 || radial.componentShock > 0.06) {
+            shockFactor = radial.componentShock;
+            dmg = radial.structuralDamage;
+            const outcome = applySubmarineDepthChargeBlast(
+              {
+                damage: submarineCombatDamage,
+                pressure: submarine.pressure,
+                shockFactor: radial.componentShock,
+                hullDamage: radial.structuralDamage,
+                localX,
+                localY,
+                localZ,
+                timeS,
+              },
+              dmgCfg,
+            );
+            submarineCombatDamage = outcome.damage;
+            submarineDamage += outcome.hullDamage;
+            submarineFloodingAdded += outcome.floodingAdded;
+            submarineStressAdded += outcome.stressAdded;
+            if (outcome.affectedSubsystems.length > 0) {
+              affectedSubsystems = outcome.affectedSubsystems;
+            }
           }
         }
       }
@@ -406,12 +571,16 @@ export function stepDepthCharges(
           positionM: Object.freeze({ x: px, z: pz }),
           depthM: detonateAtM,
           launchMode: charge.launchMode ?? 'sternRail',
+          intensity,
+          ...(Number.isFinite(distanceToSubM) ? { distanceToSubM } : {}),
           ...(dmg > 0 ? { damage: dmg } : {}),
           ...(shockFactor > 0 ? { shockFactor } : {}),
+          ...(physicalImpulse > 0 ? { physicalImpulse } : {}),
+          ...(audiovisualIntensity > 0 ? { audiovisualIntensity } : {}),
           ...(affectedSubsystems ? { affectedSubsystems } : {}),
         }),
       );
-      // Lifecycle transitions to DETONATED briefly and is removed on the next tick.
+      // Lifecycle transitions to DETONATED briefly (with damageApplied latch) and is removed on the next tick.
       remainingCharges.push(
         Object.freeze({
           ...charge,
@@ -419,8 +588,10 @@ export function stepDepthCharges(
           positionM: Object.freeze({ x: px, z: pz }),
           depthM: detonateAtM,
           velocityMps: Object.freeze({ x: 0, y: 0, z: 0 }),
+          ...(waterEntryAtS !== undefined ? { waterEntryAtS } : {}),
           ageS,
           detonatedAtS: timeS,
+          damageApplied: true,
         }),
       );
     } else {
@@ -431,6 +602,7 @@ export function stepDepthCharges(
           positionM: Object.freeze({ x: px, z: pz }),
           depthM,
           velocityMps: Object.freeze({ x: vx, y: vy, z: vz }),
+          ...(waterEntryAtS !== undefined ? { waterEntryAtS } : {}),
           ageS,
         }),
       );
@@ -615,6 +787,7 @@ export function stepDepthCharges(
     submarineFloodingAdded,
     submarineStressAdded,
     submarineCombatDamage,
+    submarineBlastImpulses: Object.freeze(submarineBlastImpulses),
     stickCompletedShipIds: Object.freeze(stickCompletedShipIds),
     nextChargeId,
     nextEventId,

@@ -90,6 +90,9 @@ export const es = {
   'settings.submarinePositionIndicator': 'Indicador de posición del submarino',
   'settings.submarinePositionIndicatorDesc':
     'Muestra un marcador discreto sobre el submarino por debajo de los 30 m en cámaras exteriores.',
+  'settings.reducedCameraMotion': 'Reducir movimiento de cámara',
+  'settings.reducedCameraMotionDesc':
+    'Atenúa las sacudidas de cámara y vibraciones estructurales ante explosiones cercanas (accesibilidad).',
   'hud.submarineIndicator.label': 'U-BOAT',
   'settings.appliedNotice': 'Cambios aplicados.',
   'settings.defaultsRestoredNotice':

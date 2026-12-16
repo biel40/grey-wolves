@@ -148,13 +148,19 @@ The following slots are wired in `NAVAL_EXTRA_AUDIO_CUES` (`src/audio/audioConfi
 licensed recordings (CC0, Public Domain, or CC BY 3.0/4.0) are placed in their directories and
 registered:
 
-| Slot / Category       | Config key / Target path                               | Expected recording                                                            | Status  |
-| --------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------------- | ------- |
-| `fireLoop`            | `public/assets/audio/sfx/naval/fire-loop.mp3`          | Seamless heavy shipboard oil/timber fire roar & crackling loop                | Pending |
-| `steam`               | `public/assets/audio/sfx/naval/steam-quench.mp3`       | High-pressure boiler steam eruption & seawater quenching hiss on hot plating  | Pending |
-| `plunge`              | `public/assets/audio/sfx/naval/hull-plunge.mp3`        | Massive plunging hull surge & final vortex splash as a vessel goes under      | Pending |
-| `bubbleLoop`          | `public/assets/audio/sfx/naval/bubble-boil-loop.mp3`   | Continuous escaping air-pocket bubbles & underwater rumble from sinking hull  | Pending |
-| `component-vibration` | `public/assets/audio/sfx/impacts/component-vibration/` | Interior steel valves, gauges and bulkhead rattle under blast shock           | Pending |
-| `water-ingress`       | `public/assets/audio/sfx/impacts/water-ingress/`       | Pressurized seawater spraying/gushing through a hull breach                   | Pending |
-| `electrical-fault`    | `public/assets/audio/sfx/impacts/electrical-fault/`    | Heavy DC breaker trip, electrical arc crackle or fuse blowout                 | Pending |
-| `depth-charge-drop`   | `public/assets/audio/sfx/impacts/depth-charge-drop/`   | Heavy steel drum rolling off stern rails and K-gun depth-charge thrower thump | Pending |
+| Slot / Category        | Config key / Target path                               | Expected recording                                                            | Status                                                       |
+| ---------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `fireLoop`             | `public/assets/audio/sfx/naval/fire-loop.mp3`          | Seamless heavy shipboard oil/timber fire roar & crackling loop                | Pending                                                      |
+| `steam`                | `public/assets/audio/sfx/naval/steam-quench.mp3`       | High-pressure boiler steam eruption & seawater quenching hiss on hot plating  | Pending                                                      |
+| `plunge`               | `public/assets/audio/sfx/naval/hull-plunge.mp3`        | Massive plunging hull surge & final vortex splash as a vessel goes under      | Pending                                                      |
+| `bubbleLoop`           | `public/assets/audio/sfx/naval/bubble-boil-loop.mp3`   | Continuous escaping air-pocket bubbles & underwater rumble from sinking hull  | Pending                                                      |
+| `component-vibration`  | `public/assets/audio/sfx/impacts/component-vibration/` | Interior steel valves, gauges and bulkhead rattle under blast shock           | Pending                                                      |
+| `water-ingress`        | `public/assets/audio/sfx/impacts/water-ingress/`       | Pressurized seawater spraying/gushing through a hull breach                   | Pending                                                      |
+| `electrical-fault`     | `public/assets/audio/sfx/impacts/electrical-fault/`    | Heavy DC breaker trip, electrical arc crackle or fuse blowout                 | Pending                                                      |
+| `depth-charge-drop`    | `public/assets/audio/sfx/impacts/depth-charge-drop/`   | Heavy steel drum rolling off stern rails and K-gun depth-charge thrower thump | Pending                                                      |
+| `asdic.pingPrimary`    | `public/assets/audio/sfx/asdic/asdic-ping-primary.mp3` | Real WWII ASDIC/sonar metallic transducer ping + underwater reverberation     | Pending (metallic buffer fallback active in `asdicAudio.ts`) |
+| `asdic.pingReturn`     | `public/assets/audio/sfx/asdic/asdic-ping-return.mp3`  | ASDIC active ping with subtle metallic pressure-hull return ring              | Pending (metallic buffer fallback active in `asdicAudio.ts`) |
+| `asdic.pingReverbTail` | `public/assets/audio/sfx/asdic/asdic-reverb-tail.mp3`  | Deep Atlantic underwater sonar reverberation decay tail                       | Pending (baked into fallback buffer in `asdicAudio.ts`)      |
+| `asdic.pingPrimary`    | `public/assets/audio/sfx/asdic/asdic-ping-primary.mp3` | Real WWII ASDIC/sonar metallic transducer ping + underwater reverberation     | Pending (metallic buffer fallback active in `asdicAudio.ts`) |
+| `asdic.pingReturn`     | `public/assets/audio/sfx/asdic/asdic-ping-return.mp3`  | ASDIC active ping with subtle metallic pressure-hull return ring              | Pending (metallic buffer fallback active in `asdicAudio.ts`) |
+| `asdic.pingReverbTail` | `public/assets/audio/sfx/asdic/asdic-reverb-tail.mp3`  | Deep Atlantic underwater sonar reverberation decay tail                       | Pending (baked into fallback buffer in `asdicAudio.ts`)      |

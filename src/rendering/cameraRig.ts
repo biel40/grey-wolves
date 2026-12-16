@@ -64,6 +64,8 @@ export class CameraRig {
   #shakeMode: CameraMode | null = null;
   #shakeX = 0;
   #shakeY = 0;
+  /** Accessibility motion multiplier in [0, 1] (0.25 when reduced camera motion is enabled). */
+  #motionScale = 1;
 
   constructor(scene: Scene, target: TransformNode, options: CameraRigOptions) {
     this.#scene = scene;
@@ -197,6 +199,15 @@ export class CameraRig {
 
   setPaused(paused: boolean): void {
     this.freeRoam.setPaused(paused);
+  }
+
+  /** Sets accessibility motion multiplier in [0, 1] applied to blast shake and stress vibration. */
+  setMotionScale(scale: number): void {
+    this.#motionScale = Math.min(1, Math.max(0, Number.isFinite(scale) ? scale : 1));
+  }
+
+  get motionScale(): number {
+    return this.#motionScale;
   }
 
   /** Adds a damped cinematic shockwave camera shake from a shell impact, torpedo or depth charge. */
@@ -357,7 +368,7 @@ export class CameraRig {
         const t = this.#shakeTimeS;
         const fScale =
           this.#shakeProfile === 'impact' ? 1.38 : this.#shakeProfile === 'underwater' ? 0.72 : 1;
-        const scale = this.isStationView ? 0.0085 : 0.0155;
+        const scale = (this.isStationView ? 0.0085 : 0.0155) * this.#motionScale;
         dx += env * scale * (Math.sin(t * 31 * fScale) + 0.55 * Math.sin(t * 53 * fScale + 1.2));
         dy +=
           env *
@@ -371,7 +382,11 @@ export class CameraRig {
       this.#stressTimeS += stepDt;
       const st = this.#stressTimeS;
       // Restrained metallic hull shudder (subtle in warning, firm in critical, never arcade).
-      const amp = this.#stressVib * this.#stressVib * (this.isStationView ? 0.0022 : 0.0036);
+      const amp =
+        this.#stressVib *
+        this.#stressVib *
+        (this.isStationView ? 0.0022 : 0.0036) *
+        this.#motionScale;
       const pulse = 0.65 + 0.35 * Math.sin(st * 4.3);
       dx += amp * pulse * (Math.sin(st * 37) + 0.45 * Math.sin(st * 61 + 0.9));
       dy += amp * pulse * 0.8 * (Math.sin(st * 29 + 1.4) + 0.4 * Math.sin(st * 53 + 2.3));

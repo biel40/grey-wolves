@@ -83,6 +83,9 @@ export const en: Messages = {
   'settings.submarinePositionIndicator': 'Submarine Position Indicator',
   'settings.submarinePositionIndicatorDesc':
     'Shows a subtle marker locating the submarine below 30 m depth in external cameras.',
+  'settings.reducedCameraMotion': 'Reduce camera motion',
+  'settings.reducedCameraMotionDesc':
+    'Softens camera blast shake and structural hull vibration during nearby detonations (accessibility).',
   'hud.submarineIndicator.label': 'U-BOAT',
   'settings.appliedNotice': 'Changes applied.',
   'settings.defaultsRestoredNotice': 'Default values loaded. Press Apply changes to save.',

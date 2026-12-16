@@ -145,6 +145,7 @@ describe('SettingsPanel', () => {
     panel.element.querySelector<HTMLButtonElement>('#settings-log-collapsed')!.click();
     panel.element.querySelector<HTMLButtonElement>('#settings-show-hints')!.click();
     panel.element.querySelector<HTMLButtonElement>('#settings-submarine-indicator')!.click();
+    panel.element.querySelector<HTMLButtonElement>('#settings-reduced-camera-motion')!.click();
 
     applyBtn.click();
 
@@ -166,6 +167,7 @@ describe('SettingsPanel', () => {
         logCollapsed: true,
         showHints: false,
         submarinePositionIndicator: false,
+        reducedCameraMotion: true,
       },
     });
     expect(applyBtn.disabled).toBe(true);
