@@ -176,6 +176,7 @@ export interface VesselFsmStateSnapshot {
 }
 
 export interface VesselFsmStepInput {
+  readonly convoyAlert?: boolean;
   readonly current: VesselFsmStateSnapshot;
   readonly positionM: Vec2;
   readonly damageState: ShipDamageState;
@@ -306,6 +307,7 @@ export function stepVesselFsm(input: VesselFsmStepInput): VesselFsmStepOutput {
   let hasSuspiciousIntel = false;
   let hasAlertIntel = false;
   let hasConfirmedIntel = false;
+  let convoyReport = false;
   let hasContactLost = false;
   let hasAllClear = false;
   let hasAttackRunCompleted = false;
@@ -314,6 +316,8 @@ export function stepVesselFsm(input: VesselFsmStepInput): VesselFsmStepOutput {
   for (let i = 0; i < events.length; i++) {
     const ev = events[i];
     if (!ev) continue;
+    if (input.convoyAlert && ev.kind === 'allClear') continue;
+    if (ev.kind === 'distressReport' && input.convoyAlert) convoyReport = true;
     knowledge = applyIntelEventToKnowledge(
       knowledge,
       ev,
@@ -339,7 +343,11 @@ export function stepVesselFsm(input: VesselFsmStepInput): VesselFsmStepOutput {
       if (conf >= config.suspiciousConfidenceThreshold) hasSuspiciousIntel = true;
       if (conf >= config.alertConfidenceThreshold) hasAlertIntel = true;
       // Smoke sightings alone NEVER confirm hostile engagement!
-      if (ev.kind !== 'smokeSighting' && conf >= config.encounterConfidenceThreshold) {
+      if (
+        !(ev.kind === 'distressReport' && input.convoyAlert) &&
+        ev.kind !== 'smokeSighting' &&
+        conf >= config.encounterConfidenceThreshold
+      ) {
         hasConfirmedIntel = true;
         primaryTrigger = ev.kind;
       } else {
@@ -395,6 +403,17 @@ export function stepVesselFsm(input: VesselFsmStepInput): VesselFsmStepOutput {
       reason = 'damageWithdraw';
       triggerKind = undefined;
     }
+  } else if (
+    convoyReport &&
+    !canEngageNow &&
+    (from === 'IDLE' ||
+      from === 'PATROL' ||
+      from === 'SUSPICIOUS' ||
+      from === 'RETURNING_TO_PATROL')
+  ) {
+    targetState = 'INVESTIGATING';
+    reason = 'intelAlert';
+    triggerKind = 'distressReport';
   } else if (
     hasAllClear &&
     (from === 'SUSPICIOUS' ||
@@ -562,6 +581,7 @@ export function stepVesselFsm(input: VesselFsmStepInput): VesselFsmStepOutput {
         } else if (
           dwellMet &&
           deescalationS <= 0 &&
+          !input.convoyAlert &&
           (input.searchCompleted || nextStateTimeS >= config.searchDurationS)
         ) {
           targetState = input.hasPatrolRoute ? 'RETURNING_TO_PATROL' : 'IDLE';

@@ -97,6 +97,7 @@ export const LIGHTING_VISIBILITY_PROFILES: Readonly<Record<string, LightingVisib
 export interface NavalVisualConfig {
   /** Base visual spotting range for a full surfaced U-boat in clear daylight, m. */
   readonly baseHullRangeM: number;
+  readonly hullGainScale: number;
   /** Range multiplier when only the conning tower is awash. */
   readonly awashRangeFactor: number;
   /** Range multiplier when only the periscope mast + feather is exposed. */
@@ -121,6 +122,7 @@ export interface NavalVisualConfig {
 
 export const DEFAULT_NAVAL_VISUAL_CONFIG: NavalVisualConfig = Object.freeze({
   baseHullRangeM: 3100,
+  hullGainScale: 1.55,
   awashRangeFactor: 0.52,
   periscopeRangeFactor: 0.19,
   observerEyeHeightM: 14.5,
@@ -437,12 +439,14 @@ export const DEFAULT_DEPTH_CHARGE_CONFIG: DepthChargeConfig = Object.freeze({
 export interface NavalAiSchedulingConfig {
   /** Fixed simulation interval between perception/contact evaluations per vessel, s. */
   readonly evalIntervalS: number;
+  readonly alertIntervalScale: number;
   /** Number of deterministic phase slots distributing evaluations across vessels. */
   readonly staggerSlots: number;
 }
 
 export const DEFAULT_NAVAL_AI_SCHEDULING: NavalAiSchedulingConfig = Object.freeze({
   evalIntervalS: 0.2,
+  alertIntervalScale: 0.5,
   staggerSlots: 4,
 });
 

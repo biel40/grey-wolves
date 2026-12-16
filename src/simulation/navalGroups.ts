@@ -46,12 +46,14 @@ export interface NavalGroupMember {
   readonly slot: FormationSlotOffset;
   /** Last observed hit count on this member (detects fresh damage without omniscient polling). */
   readonly lastKnownHits: number;
+  readonly foundering?: boolean;
 }
 
 export interface NavalGroupEvent {
   readonly id: number;
   readonly timeS: number;
   readonly kind: NavalGroupEventKind;
+  readonly reportKind?: VesselIntelEvent['kind'];
   readonly shipId?: string;
   readonly datumM?: Vec2;
 }
@@ -81,6 +83,7 @@ export interface NavalGroupState {
   readonly alertDatumM: Vec2 | null;
   /** Simulation time of the last shared group alert broadcast, s. */
   readonly lastBroadcastS: number;
+  readonly pendingDamage?: boolean;
   /** Bounded chronological log of group lifecycle & alert events. */
   readonly events: readonly NavalGroupEvent[];
   readonly nextEventId: number;
@@ -362,6 +365,7 @@ export function planNavalGroups(
   timeS: number,
   dtS: number,
   config: NavalGroupConfig = DEFAULT_NAVAL_GROUP_CONFIG,
+  observations?: ReadonlyMap<string, readonly VesselIntelEvent[]>,
 ): NavalGroupPlan {
   const guidance = new Map<string, FormationGuidance>();
   const intel = new Map<string, VesselIntelEvent[]>();
@@ -433,47 +437,38 @@ export function planNavalGroups(
       }
     }
 
-    // 2. Check for fresh non-omniscient member alerts/encounters to share within the group.
-    //    Strict `lastIntelTimeS > lastBroadcastS` prevents re-broadcasting stale or relayed intel.
-    let sharedDatum: Vec2 | null = null;
+    // Damage is queued after navigation. Consume it once, even on a broadcast tick.
+    // Only local sensor events may initiate a relay. Never echo another ship's report.
+    let broadcastDatum = group.pendingDamage ? alertDatumM : null;
     let triggerShipId: string | null = null;
-    for (let i = 0; i < mobileMembers.length; i++) {
-      const s = mobileMembers[i]!.ship;
-      const st = s.ai?.state;
-      const kn = s.ai?.knowledge;
-      if (
-        (st === 'INVESTIGATING' || st === 'ENGAGING') &&
-        kn?.datumPositionM &&
-        kn.lastIntelTimeS !== null &&
-        kn.lastIntelTimeS > lastBroadcastS
-      ) {
-        sharedDatum = kn.datumPositionM;
-        triggerShipId = s.id;
-        if (st === 'ENGAGING') break;
-      }
-    }
-
-    // Also relay an unbroadcast damage/loss alert raised in resolveNavalGroups.
-    let unbroadcastDamageDatum: Vec2 | null = null;
-    if (status === 'alerted' && alertDatumM !== null) {
-      for (let e = events.length - 1; e >= 0; e--) {
-        const ev = events[e]!;
-        if (ev.kind === 'memberDamaged' || ev.kind === 'memberLost') {
-          if (ev.timeS > lastBroadcastS) unbroadcastDamageDatum = ev.datumM ?? alertDatumM;
+    let reportKind: VesselIntelEvent['kind'] | undefined;
+    if (
+      !broadcastDatum &&
+      observations?.size &&
+      (status !== 'alerted' || timeS - lastBroadcastS >= config.reportCooldownS)
+    ) {
+      for (const { ship } of mobileMembers) {
+        const reports = observations.get(ship.id);
+        if (!reports) continue;
+        for (const report of reports) {
+          if (
+            !report.positionM ||
+            report.kind === 'smokeSighting' ||
+            report.source === 'detection:clue' ||
+            report.kind === 'damagedVesselCue'
+          )
+            continue;
+          broadcastDatum = report.positionM;
+          triggerShipId = ship.id;
+          reportKind = report.kind;
           break;
         }
+        if (broadcastDatum) break;
       }
     }
-
-    const broadcastDatum = sharedDatum ?? unbroadcastDamageDatum;
-    const cooldownElapsed = timeS - lastBroadcastS >= 12;
-
-    if (
-      broadcastDatum !== null &&
-      (status !== 'alerted' || cooldownElapsed || unbroadcastDamageDatum !== null)
-    ) {
+    if (broadcastDatum) {
       status = 'alerted';
-      alertRemainingS = config.alertDurationS;
+      alertRemainingS = Math.max(alertRemainingS, config.alertDurationS);
       alertDatumM = broadcastDatum;
       lastBroadcastS = timeS;
 
@@ -483,7 +478,7 @@ export function planNavalGroups(
         const entry = mobileMembers[i]!;
         if (entry.mem.role !== 'escort' || entry.ship.id === triggerShipId) continue;
         const est = entry.ship.ai?.state;
-        if (est === 'ENGAGING' || est === 'SEARCHING') continue;
+        if (est === 'ENGAGING' || entry.ship.targeting?.selectedTarget) continue;
         const dist = Math.hypot(
           broadcastDatum.x - entry.ship.positionM.x,
           broadcastDatum.z - entry.ship.positionM.z,
@@ -493,36 +488,35 @@ export function planNavalGroups(
       candidates.sort((a, b) => a.dist - b.dist || (a.ship.id < b.ship.id ? -1 : 1));
 
       const responderCount = Math.min(config.respondersPerAlert, candidates.length);
-      if (responderCount > 0) {
-        const jitter = deterministicShareJitter(group.id, nextEventId, 110);
-        const sharedPos: Vec2 = Object.freeze({
-          x: broadcastDatum.x + jitter.x,
-          z: broadcastDatum.z + jitter.z,
-        });
-        for (let r = 0; r < responderCount; r++) {
-          const escort = candidates[r]!.ship;
-          let list = intel.get(escort.id);
-          if (!list) {
-            list = [];
-            intel.set(escort.id, list);
-          }
-          list.push({
-            kind: 'acousticContact',
-            positionM: sharedPos,
-            confidence: config.sharedIntelConfidence,
-            source: `groupAlert:${group.id}`,
-          });
+      const jitter = deterministicShareJitter(group.id, nextEventId, config.reportErrorM);
+      const sharedPos: Vec2 = Object.freeze({
+        x: broadcastDatum.x + jitter.x,
+        z: broadcastDatum.z + jitter.z,
+      });
+      for (let r = 0; r < responderCount; r++) {
+        const escort = candidates[r]!.ship;
+        let list = intel.get(escort.id);
+        if (!list) {
+          list = [];
+          intel.set(escort.id, list);
         }
-        const logged = appendGroupEvent(events, nextEventId, config.maxEventLog, {
-          timeS,
-          kind: 'contactShared',
-          ...(triggerShipId ? { shipId: triggerShipId } : {}),
-          datumM: sharedPos,
+        list.push({
+          kind: 'distressReport',
+          positionM: sharedPos,
+          confidence: config.sharedIntelConfidence,
+          source: `groupAlert:${group.id}`,
         });
-        events = logged.events;
-        nextEventId = logged.nextEventId;
       }
-    } else if (status === 'alerted' && alertRemainingS <= 0 && broadcastDatum === null) {
+      const logged = appendGroupEvent(events, nextEventId, config.maxEventLog, {
+        timeS,
+        kind: 'contactShared',
+        ...(triggerShipId ? { shipId: triggerShipId } : {}),
+        ...(reportKind ? { reportKind } : {}),
+        datumM: sharedPos,
+      });
+      events = logged.events;
+      nextEventId = logged.nextEventId;
+    } else if (status === 'alerted' && alertRemainingS <= 0) {
       status = 'cruising';
       alertDatumM = null;
       const logged = appendGroupEvent(events, nextEventId, config.maxEventLog, {
@@ -628,12 +622,21 @@ export function planNavalGroups(
       const mem = group.members[m]!;
       const ship = shipById.get(mem.shipId);
       if (!ship || !isOperationalMember(ship)) continue;
+      // Spread columns outwards while preserving the order of ships in each column.
+      const scatter =
+        status === 'alerted' && mem.role === 'merchant' && ship.damageState === 'intact';
+      const side = Math.sign(mem.slot.rightM) || (mem.slot.forwardM < 0 ? -1 : 1);
+      const slot =
+        scatter && mem.slot.rightM !== 0
+          ? { ...mem.slot, rightM: mem.slot.rightM + side * config.scatterM }
+          : mem.slot;
       guidance.set(mem.shipId, {
+        alerted: status === 'alerted',
         groupId: group.id,
         role: mem.role,
-        stationM: stationWorldPosition(nextRef, headingDeg, mem.slot),
+        stationM: stationWorldPosition(nextRef, headingDeg, slot),
         headingDeg,
-        speedMps,
+        speedMps: scatter ? speedMps * (1 + side * config.speedVariation) : speedMps,
       });
     }
 
@@ -648,6 +651,7 @@ export function planNavalGroups(
         formingTimeS,
         alertRemainingS,
         alertDatumM,
+        pendingDamage: false,
         lastBroadcastS,
         events,
         nextEventId,
@@ -702,6 +706,19 @@ export function resolveNavalGroups(
     let nextEventId = group.nextEventId;
     const keptMembers: NavalGroupMember[] = [];
     let memberChanged = false;
+    let pendingDamage = group.pendingDamage ?? false;
+    function raiseAlert(position: Vec2) {
+      status = 'alerted';
+      pendingDamage = true;
+      alertRemainingS =
+        alertRemainingS > 0
+          ? Math.max(
+              config.alertDurationS,
+              Math.min(config.maxAlertS, alertRemainingS + config.repeatIncidentS),
+            )
+          : config.alertDurationS;
+      alertDatumM = position;
+    }
 
     for (let m = 0; m < group.members.length; m++) {
       const mem = group.members[m]!;
@@ -719,20 +736,15 @@ export function resolveNavalGroups(
         });
         events = logged.events;
         nextEventId = logged.nextEventId;
-        if (ship) {
-          status = 'alerted';
-          alertRemainingS = config.alertDurationS;
-          alertDatumM = ship.positionM;
-        }
+        if (ship) raiseAlert(ship.positionM);
         continue;
       }
 
       // Detect fresh hull hits -> log `memberDamaged` and raise abstract group alert.
-      if (ship.hitCount > mem.lastKnownHits) {
+      const foundering = ship.damageState === 'heavilyDamaged';
+      if (ship.hitCount > mem.lastKnownHits || (foundering && !mem.foundering)) {
         memberChanged = true;
-        status = 'alerted';
-        alertRemainingS = config.alertDurationS;
-        alertDatumM = ship.positionM;
+        raiseAlert(ship.positionM);
         const logged = appendGroupEvent(events, nextEventId, config.maxEventLog, {
           timeS,
           kind: 'memberDamaged',
@@ -741,7 +753,7 @@ export function resolveNavalGroups(
         });
         events = logged.events;
         nextEventId = logged.nextEventId;
-        keptMembers.push(Object.freeze({ ...mem, lastKnownHits: ship.hitCount }));
+        keptMembers.push(Object.freeze({ ...mem, foundering, lastKnownHits: ship.hitCount }));
       } else {
         keptMembers.push(mem);
       }
@@ -767,6 +779,7 @@ export function resolveNavalGroups(
           ...group,
           status,
           speedMps: status === 'dissolved' ? 0 : group.speedMps,
+          pendingDamage,
           members: Object.freeze(keptMembers),
           alertRemainingS,
           alertDatumM,

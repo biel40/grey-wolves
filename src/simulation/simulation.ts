@@ -887,6 +887,7 @@ export class Simulation {
       if (asdicPings.length > 0) {
         asdicPings = Object.freeze(asdicPings.filter((p) => nextTimeS - p.timeS <= pingRetention));
       }
+      let sensorReports: ReadonlyMap<string, readonly VesselIntelEvent[]> | undefined;
       if (this.#perceptionConfig.enabled) {
         const perc = stepNavalDetection({
           ships,
@@ -901,6 +902,7 @@ export class Simulation {
           ...(this.#obstacles ? { obstacles: this.#obstacles } : {}),
         });
         ships = perc.ships;
+        sensorReports = perc.eventsByShipId;
         this.#nextAsdicPingId = perc.nextAsdicPingId;
         if (perc.asdicPings.length > 0) {
           asdicPings = Object.freeze([...asdicPings, ...perc.asdicPings]);
@@ -917,7 +919,7 @@ export class Simulation {
           }
         }
       }
-      const plan = planNavalGroups(groups, ships, nextTimeS, dtS, this.#groupConfig);
+      const plan = planNavalGroups(groups, ships, nextTimeS, dtS, this.#groupConfig, sensorReports);
       groups = plan.groups;
       ships = plan.ships;
       for (const [shipId, evs] of plan.intel) {

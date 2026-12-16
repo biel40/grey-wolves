@@ -911,6 +911,7 @@ export function stepShips(
           ? ship.integrity
           : clamp(1 - ship.hitCount / ship.maxHits, 0, 1);
       const events = eventsByShipId?.get(ship.id);
+      const guidance = formation?.get(ship.id);
       const aiStep = stepVesselAi(
         {
           positionM: ship.positionM,
@@ -926,6 +927,7 @@ export function stepShips(
               ? { operationalState: ship.operationalState }
               : {}),
           ai: ship.ai,
+          convoyAlert: guidance?.alerted === true && guidance.role === 'escort',
           classConfig: cls,
           timeS,
           dtS,
@@ -937,7 +939,6 @@ export function stepShips(
       );
       // Group members keep station while their own FSM allows it; everyone avoids collisions.
       let orders = aiStep.orders;
-      const guidance = formation?.get(ship.id);
       if (guidance && groupConfig && keepsStation(guidance.role, aiStep.ai.state)) {
         const damagedFactor = ship.damageState === 'damaged' ? groupConfig.damagedSpeedFactor : 1;
         orders = stationKeepingOrders(
@@ -945,7 +946,9 @@ export function stepShips(
           guidance,
           cls.navigation,
           groupConfig.steering,
-          cls.navigation.maxSpeedMps * damagedFactor,
+          guidance.alerted && guidance.role === 'merchant' && ship.damageState === 'damaged'
+            ? Math.min(guidance.speedMps, cls.navigation.maxSpeedMps) * damagedFactor
+            : cls.navigation.maxSpeedMps * damagedFactor,
           aiStep.ai.state === 'RETURNING_TO_PATROL',
         );
       }

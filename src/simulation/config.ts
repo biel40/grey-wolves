@@ -1038,6 +1038,12 @@ export interface NavalGroupConfig {
   readonly alertDurationS: number;
   /** Formation speed multiplier while alerted (still capped by the margin). */
   readonly alertSpeedFactor: number;
+  readonly repeatIncidentS: number;
+  readonly maxAlertS: number;
+  readonly reportCooldownS: number;
+  readonly reportErrorM: number;
+  readonly scatterM: number;
+  readonly speedVariation: number;
   /** Number of escorts sent to investigate an alert datum. */
   readonly respondersPerAlert: number;
   /** Confidence of the shared report escorts receive. */
@@ -1074,7 +1080,13 @@ export const DEFAULT_NAVAL_GROUP_CONFIG: NavalGroupConfig = Object.freeze({
   objectiveArrivalRadiusM: 260,
   alertDurationS: 150,
   alertSpeedFactor: 1.15,
-  respondersPerAlert: 1,
+  repeatIncidentS: 60,
+  maxAlertS: 360,
+  reportCooldownS: 12,
+  reportErrorM: 110,
+  scatterM: 100,
+  speedVariation: 0.14,
+  respondersPerAlert: 2,
   sharedIntelConfidence: 0.7,
   damagedSpeedFactor: 0.72,
   maxEventLog: 32,

@@ -62,6 +62,14 @@ export function formatNavalAiDebugLines(
   }
 
   const ai = ship.ai;
+  const group = snapshot.groups?.find((g) => g.id === ship.groupId);
+  const incident = group?.events.findLast(
+    (e) =>
+      e.kind === 'memberDamaged' ||
+      e.kind === 'memberLost' ||
+      (e.kind === 'contactShared' && !!e.reportKind),
+  );
+  const contact = ship.contacts?.find((c) => c.entityKind === 'submarine');
   const perc = ship.perception;
   const percCfg = snapshot.perception;
   const targeting = ship.targeting;
@@ -77,6 +85,8 @@ export function formatNavalAiDebugLines(
   const lines: string[] = [
     `DEV · NAVAL AI — ${ship.name} [${ship.shipClass}]`,
     `Time       t=${snapshot.timeS.toFixed(1)}s · sensors=${percCfg?.enabled ? 'ON' : 'OFF'} · diff=${percCfg?.difficulty ?? '—'} · weather=${percCfg?.weather ?? percCfg?.lightingPreset ?? 'default'}`,
+    `${group?.status ?? '—'} ${(group?.alertRemainingS ?? 0).toFixed(1)}s · ${incident?.reportKind ?? incident?.kind ?? '—'} @${incident?.timeS.toFixed(1) ?? '—'} · ${ai?.transitionHistory.at(-1)?.reason ?? '—'}`,
+    `${perc?.level ?? '—'} · ${contact?.stimulusKind ?? '—'} ${fmtPct(contact?.confidence ?? 0)} · Δt=${contact ? (snapshot.timeS - contact.lastUpdateTimeS).toFixed(1) : '—'}s`,
     `State      ${ai?.state ?? 'IDLE'} / ASW:${ai?.aswState ?? 'PATROL'} (dwell ${(ai?.stateTimeS ?? 0).toFixed(1)}s) · ${mpsToKnots(ship.speedMps).toFixed(1)} kn · hdg ${ship.headingDeg.toFixed(0)}°`,
     `Position   ${fmtPos(ship.positionM)} · range to sub ${Math.round(rangeToSubM)} m · integrity ${fmtPct(ship.integrity ?? 1)}`,
   ];

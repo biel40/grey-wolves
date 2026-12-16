@@ -452,7 +452,7 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
   const subVis = computeSubmarineVisualProfile(submarine, aiCfg);
   const eventsByShipId = new Map<string, VesselIntelEvent[]>();
   const asdicPings: AsdicPingEvent[] = [];
-  const evalIntervalS = Math.max(0.05, config.evalIntervalS ?? aiCfg.scheduling.evalIntervalS);
+  const routineIntervalS = Math.max(0.05, config.evalIntervalS ?? aiCfg.scheduling.evalIntervalS);
   const staggerSlots = Math.max(1, aiCfg.scheduling.staggerSlots);
 
   let anyShipUpdated = false;
@@ -483,6 +483,19 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
       continue;
     }
 
+    const aiState = ship.ai?.state ?? 'PATROL';
+    const inActiveHunt =
+      aiState === 'SUSPICIOUS' ||
+      aiState === 'INVESTIGATING' ||
+      aiState === 'ENGAGING' ||
+      aiState === 'SEARCHING' ||
+      aiState === 'REEVALUATING';
+    // Search more often until acquisition. A confirmed track keeps its normal refresh cadence.
+    const searching =
+      aiState === 'INVESTIGATING' || aiState === 'SEARCHING' || aiState === 'REEVALUATING';
+    const evalIntervalS = searching
+      ? Math.max(0.05, routineIntervalS * aiCfg.scheduling.alertIntervalScale)
+      : routineIntervalS;
     const prev = ship.perception ?? EMPTY_VESSEL_PERCEPTION;
     const lastEval = prev.lastEvalTimeS ?? Number.NEGATIVE_INFINITY;
     const slotOffset = ((i % staggerSlots) / staggerSlots) * evalIntervalS;
@@ -501,7 +514,7 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
     const evalDtS = isFirstEval ? dtS : Math.min(1, Math.max(dtS, timeS - lastEval));
     const shipHash = hashId(ship.id);
     const observerFaction = ship.faction ?? 'royalNavy';
-    const aiState = ship.ai?.state ?? 'PATROL';
+
     const bucket = Math.floor(timeS / Math.max(0.5, config.estimateRefreshS));
     obsBuffer.length = 0;
 
@@ -549,7 +562,7 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
       escortSelfNoise *
       env.acousticMult *
       (0.14 + 0.86 * subCues.acousticEmission);
-    let acousticSignal =
+    const acousticSignal =
       !submarine.pressure?.imploded &&
       effectiveAcousticRangeM > 1 &&
       subDistM < effectiveAcousticRangeM
@@ -566,11 +579,7 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
     let sonarSignal = 0;
     let sonarActive = false;
     let lastSonarPingS = prev.lastSonarPingS ?? -Infinity;
-    const inActiveHunt =
-      aiState === 'SUSPICIOUS' ||
-      aiState === 'INVESTIGATING' ||
-      aiState === 'ENGAGING' ||
-      aiState === 'SEARCHING';
+
     const baseSonarIntervalS = inActiveHunt
       ? sonarCfg.activePingIntervalS
       : sonarCfg.patrolPingIntervalS;
@@ -696,6 +705,7 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
     }
 
     // 1d. Fresh nearby torpedo launch transient.
+    let launchSignal = 0;
     let torpedoAlertCue: {
       readonly bearingDeg: number;
       readonly rangeM: number;
@@ -710,7 +720,7 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
       const tDist = Math.hypot(tdx, tdz);
       if (tDist <= torpedoRangeM) {
         const tSignal = clamp(1 - tDist / torpedoRangeM, 0.25, 0.9);
-        if (tSignal > acousticSignal) acousticSignal = tSignal;
+        launchSignal = tSignal;
         torpedoAlertCue = {
           bearingDeg: normalizeHeadingDeg(Math.atan2(tdx, tdz) * RAD_TO_DEG),
           rangeM: tDist,
@@ -755,7 +765,11 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
         estimatedDepthM: isPeriscope ? submarine.depthM : 0,
         uncertaintyRadiusM: visUnc,
         confidenceGain:
-          config.baseGainPerS * diff.gainRateScale * (0.35 + 1.55 * visualSignal) * evalDtS,
+          config.baseGainPerS *
+          diff.gainRateScale *
+          (0.35 + 1.55 * visualSignal) *
+          evalDtS *
+          (searching && subVis.exposedPart === 'fullHull' ? aiCfg.visual.hullGainScale : 1),
         confidenceCeiling: clamp(
           isPeriscope ? 0.36 + visualSignal * 0.85 : 0.44 + visualSignal * 0.95,
           0.36,
@@ -824,7 +838,7 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
         config.maxUncertaintyM,
       );
       const acPos = synthesizeUncertainPosition(
-        torpedoAlertCue ? torpedoAlertCue.pos : subCues.positionM,
+        subCues.positionM,
         acUnc,
         config.seed + 37,
         shipHash,
@@ -832,22 +846,21 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
       );
       obsBuffer.push({
         correlationKey: TARGET_SUBMARINE_ENTITY_ID,
-        identifiedEntityId:
-          torpedoAlertCue || acousticSignal > 0.35 ? TARGET_SUBMARINE_ENTITY_ID : null,
+        identifiedEntityId: acousticSignal > 0.35 ? TARGET_SUBMARINE_ENTITY_ID : null,
         entityKind: 'submarine',
-        observedFaction: torpedoAlertCue || acousticSignal > 0.35 ? 'kriegsmarine' : undefined,
-        stimulusKind: torpedoAlertCue ? 'torpedo' : 'acoustic',
+        observedFaction: acousticSignal > 0.35 ? 'kriegsmarine' : undefined,
+        stimulusKind: 'acoustic',
         estimatedPositionM: acPos,
         estimatedDepthM:
           submarine.depthM > aiCfg.visual.surfacedCutoffDepthM ? Math.max(15, submarine.depthM) : 0,
         uncertaintyRadiusM: acUnc,
         confidenceGain:
           config.baseGainPerS * diff.gainRateScale * (0.28 + 1.45 * acousticSignal) * evalDtS,
-        confidenceCeiling: clamp(torpedoAlertCue ? 0.88 : 0.32 + acousticSignal * 0.88, 0.32, 0.92),
+        confidenceCeiling: clamp(0.32 + acousticSignal * 0.88, 0.32, 0.92),
         visualLock: false,
         submergedTrack:
           submarine.depthM > aiCfg.visual.surfacedCutoffDepthM && acousticSignal >= 0.48,
-        impliesHostile: Boolean(torpedoAlertCue || acousticSignal >= 0.4),
+        impliesHostile: acousticSignal >= 0.4,
       });
     }
 
@@ -1120,7 +1133,7 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
       0,
       1,
     );
-    const envPeakSignal = Math.max(bestSmokeSignal * 0.65, bestIncidentSignal * 0.85);
+    const envPeakSignal = Math.max(bestSmokeSignal * 0.65, bestIncidentSignal * 0.85, launchSignal);
     const peakSignal = Math.max(subPeakSignal, envPeakSignal);
 
     let awareness = prev.awareness;
@@ -1131,8 +1144,8 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
       const subCeiling =
         subPeakSignal > config.minSignalFloor ? clamp(0.32 + subPeakSignal * 0.95, 0.32, 1) : 0;
       const envCeiling =
-        bestIncidentSignal > config.minSignalFloor
-          ? clamp(0.45 + bestIncidentSignal * 0.25, 0.45, 0.66)
+        Math.max(launchSignal, bestIncidentSignal) > config.minSignalFloor
+          ? clamp(0.45 + Math.max(launchSignal, bestIncidentSignal) * 0.25, 0.45, 0.66)
           : bestSmokeSignal > config.minSignalFloor
             ? clamp(0.28 + bestSmokeSignal * 0.24, 0.28, 0.5)
             : 0;
@@ -1225,13 +1238,19 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
     const canEmit = timeS - lastEmitTimeS >= config.intelEmitIntervalS;
 
     const sel = nextTargeting.selectedTarget;
-    if (torpedoAlertCue && awareness >= diff.alertEmitThreshold && canEmit) {
+    if (!sel && torpedoAlertCue && awareness >= diff.alertEmitThreshold && canEmit) {
       emitted.push({
         kind: 'torpedoAlert',
         bearingDeg: torpedoAlertCue.bearingDeg,
         estimatedRangeM: torpedoAlertCue.rangeM,
-        ...(estimatedDatumM ? { positionM: estimatedDatumM } : {}),
-        confidence: clamp(Math.max(awareness, 0.8), 0, 1),
+        positionM: synthesizeUncertainPosition(
+          torpedoAlertCue.pos,
+          config.baseUncertaintyM,
+          config.seed,
+          shipHash,
+          bucket,
+        ),
+        confidence: clamp(awareness, 0.42, 0.68),
         source: 'detection:torpedo',
       });
       lastEmitTimeS = timeS;
@@ -1328,6 +1347,7 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
       sel === null &&
       activeChannel === 'none' &&
       bestSmokeSignal <= config.minSignalFloor &&
+      !torpedoAlertCue &&
       bestIncidentSignal <= config.minSignalFloor
     ) {
       if (

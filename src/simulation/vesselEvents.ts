@@ -235,7 +235,14 @@ export function applyIntelEventToKnowledge(
   let lastKnownPositionM: Vec2 | null = current.lastKnownPositionM;
   if (hasValidPos && event.positionM) {
     const pos = Object.freeze({ x: event.positionM.x, z: event.positionM.z });
-    lastKnownPositionM = pos;
+    if (
+      event.kind !== 'distressReport' &&
+      event.kind !== 'torpedoAlert' &&
+      event.kind !== 'smokeSighting' &&
+      event.kind !== 'damagedVesselCue' &&
+      event.kind !== 'explosionCue'
+    )
+      lastKnownPositionM = pos;
     datumPositionM = pos;
   } else if (bearingDeg !== null) {
     const range =

@@ -121,6 +121,7 @@ export interface VesselAiContext {
   readonly targeting?: VesselTargetingState;
   /** Non-omniscient gameplay intel events delivered to this vessel during this tick. */
   readonly events?: readonly VesselIntelEvent[];
+  readonly convoyAlert?: boolean;
   /** Optional synchronous state-exit / state-entry hooks for diagnostics or future audio/comms. */
   readonly callbacks?: VesselFsmCallbacks;
 }
@@ -513,6 +514,7 @@ export const DEFAULT_VESSEL_AI_CONTROLLER: VesselAiController = Object.freeze({
       timeS,
       dtS,
       events: ctx.events ?? [],
+      convoyAlert: ctx.convoyAlert ?? false,
       config: fsmCfg,
       ...(ctx.callbacks ? { callbacks: ctx.callbacks } : {}),
     });

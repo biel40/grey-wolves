@@ -54,7 +54,7 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
 - Modular convoy & escort system (`navalGroups.ts`, `formationSteering.ts`): configurable
   data-driven naval groups (`spawnNavalGroup`), moving formation station-keeping through turns,
   pairwise CPA collision avoidance, persistent vessel damage with damaged-ship convoy speed pacing,
-  abstract non-omniscient group alert relay (`memberDamaged`/`memberLost`/`contactShared`),
+  [group alerts](NAVAL_AI.md#convoy-alerts) with persistent escort search and merchant manoeuvres,
   automatic post-sinking wreck removal into `SimulationSnapshot.wrecks` (preserving HUD & Game Over
   tallies via `tallySinkings`), clean group dissolution, and dev-only 3-merchant + 2-destroyer
   convoy sandbox (`?convoy`) with multi-vessel inspection and group telemetry overlay.

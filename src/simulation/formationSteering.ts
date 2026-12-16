@@ -27,6 +27,7 @@ export type NavalGroupMemberRole = 'merchant' | 'escort';
 export interface FormationGuidance {
   readonly groupId: string;
   readonly role: NavalGroupMemberRole;
+  readonly alerted?: boolean;
   /** World position of the member's station this tick, m. */
   readonly stationM: Vec2;
   /** Formation course, deg [0, 360). */

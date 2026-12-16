@@ -69,6 +69,24 @@ graphics quality:
      underwater turbidity, transient HUD instrument flicker, accessibility-scalable camera shake
      (`reducedCameraMotion`) and differentiated interior/underwater/surface spatial audio.
 
+## Convoy alerts
+
+A group's alert represents a reported threat. The escort's perception level, individual contact
+confidence and selected target remain independent. A launch transient alone supplies an uncertain
+incident location. It cannot create a submarine track.
+
+Group planning consumes local sensor reports directly. Damage, foundering and losses queue a
+single area for the next planning tick, even if a sighting was broadcast on the impact tick.
+The group log retains individual incidents. Available responders enter INVESTIGATING immediately.
+SEARCHING persists through a group alert, including after contact loss. Repeated damage extends
+the alert up to a cap. Merchants spread the outer columns and vary speed through normal steering.
+Happy Times keeps the separate delayed encounter for distant patrols.
+
+Investigation, search and reevaluation increase sampling frequency and speed up recognition of
+an exposed hull. Other visual profiles retain their own gain. Group timing, relay and formation
+settings live in DEFAULT_NAVAL_GROUP_CONFIG. The development panel shows the group timer, latest
+event, transition reason, local awareness, contact confidence and time since observation.
+
 ## Configuration and debugging
 
 - **Centralized config**: `DEFAULT_NAVAL_AI_CONFIG` in `src/simulation/navalAiConfig.ts` (weather

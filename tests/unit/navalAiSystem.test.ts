@@ -57,6 +57,45 @@ function advance(sim: Simulation, seconds: number): void {
 }
 
 describe('NavalDetectionSystem — visual profile, LOS occlusion, weather & fog', () => {
+  it('treats a nearby launch transient as an incident without creating a submarine track', () => {
+    const dd = createGClassDestroyer({ id: 'watch', positionM: { x: 0, z: 0 }, headingDeg: 0 });
+    const submarine = makeSub({ positionM: { x: 10000, z: 10000 }, depthM: 50 });
+    const perceptionConfig = createPerceptionConfig({ enabled: true });
+    let ships: readonly NavalShipState[] = [dd];
+    let reported = false;
+    for (let i = 1; i <= 12; i++) {
+      const timeS = i / 5;
+      const result = stepNavalDetection({
+        ships,
+        submarine,
+        timeS,
+        dtS: 0.2,
+        perceptionConfig,
+        stimuli: EMPTY_WORLD_STIMULI,
+        torpedoes: [
+          {
+            id: 1,
+            positionM: { x: 100, z: 0 },
+            depthM: 3,
+            targetDepthM: 3,
+            headingDeg: 0,
+            speedMps: 0,
+            ageS: timeS,
+            maxLifetimeS: 60,
+            distanceTravelledM: 0,
+            maxRangeM: 1000,
+            tubeSide: 'port',
+          },
+        ],
+      });
+      ships = result.ships;
+      if (result.eventsByShipId.get(dd.id)?.some((e) => e.kind === 'torpedoAlert')) reported = true;
+      expect(ships[0]?.targeting?.selectedTarget).toBeNull();
+      expect(ships[0]?.contacts?.length).toBe(0);
+    }
+    expect(reported).toBe(true);
+  });
+
   it('classifies exposed submarine model parts accurately and drops visibility to 0 when submerged', () => {
     const surfaced = computeSubmarineVisualProfile(makeSub({ depthM: 4.74, speedMps: 6 }));
     expect(surfaced.exposedPart).toBe('fullHull');
