@@ -1139,10 +1139,13 @@ export interface ShipHitResult {
   readonly localX: number;
   readonly localZ: number;
   readonly localY?: number;
+  /** Exact interpolated impact depth along the swept 3D segment, metres below waterline. */
+  readonly depthM?: number;
 }
 
 /**
- * Swept segment vs oriented hull box test (prevents tunneling at any tick size).
+ * Swept 3D segment vs oriented hull box test (prevents tunneling at any tick size and
+ * captures exact contact depth along curved torpedo ascent/descent paths).
  * Depth check tests the underwater hull from waterline down to keel + torpedo radius.
  */
 export function testSegmentShipCollision(
@@ -1150,24 +1153,26 @@ export function testSegmentShipCollision(
   z0: number,
   x1: number,
   z1: number,
-  depthM: number,
+  depth0M: number,
   radiusM: number,
   ship: NavalShipState,
+  depth1M: number = depth0M,
 ): ShipHitResult | null {
   // A sunk / destroyed ship has gone down: torpedoes run over the wreck with no floating collision box.
   if (ship.damageState === 'sunk' || ship.ai?.state === 'DESTROYED') return null;
   if (ship.hullMotion) {
-    const contact = intersectShipStructure(x0, -depthM, z0, x1, -depthM, z1, ship, radiusM);
+    const contact = intersectShipStructure(x0, -depth0M, z0, x1, -depth1M, z1, ship, radiusM);
     if (!contact) return null;
+    const hitDepthM = depth0M + (depth1M - depth0M) * contact.hit.t;
     return {
       ...contact.hit,
       worldX: x0 + (x1 - x0) * contact.hit.t,
       worldZ: z0 + (z1 - z0) * contact.hit.t,
+      depthM: hitDepthM,
     };
   }
   const maxHullDepth = ship.hull.draughtM + ship.damageSinkM + radiusM + 0.6;
   const minHullDepth = -ship.hull.freeboardM + ship.damageSinkM - radiusM;
-  if (depthM > maxHullDepth || depthM < minHullDepth) return null;
 
   // Transform segment endpoints into the ship's local XZ frame (+Z bow, +X starboard).
   const rad = ship.headingDeg * DEG_TO_RAD;
@@ -1187,11 +1192,28 @@ export function testSegmentShipCollision(
   const hx = ship.hull.halfBeamM + radiusM;
   const hz = ship.hull.halfLengthM + radiusM;
 
-  // Slab intersection in local XZ.
+  // 3D slab intersection in local X, depth (vertical) and local Z.
   const dLx = lx1 - lx0;
   const dLz = lz1 - lz0;
+  const dDepth = depth1M - depth0M;
   let tMin = 0;
   let tMax = 1;
+
+  if (Math.abs(dDepth) < 1e-9) {
+    if (depth0M > maxHullDepth || depth0M < minHullDepth) return null;
+  } else {
+    const inv = 1 / dDepth;
+    let t1 = (minHullDepth - depth0M) * inv;
+    let t2 = (maxHullDepth - depth0M) * inv;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    tMin = Math.max(tMin, t1);
+    tMax = Math.min(tMax, t2);
+    if (tMin > tMax) return null;
+  }
 
   if (Math.abs(dLx) < 1e-9) {
     if (lx0 < -hx || lx0 > hx) return null;
@@ -1228,11 +1250,14 @@ export function testSegmentShipCollision(
   const t = clamp(tMin, 0, 1);
   const localX = lx0 + dLx * t;
   const localZ = lz0 + dLz * t;
+  const hitDepthM = depth0M + dDepth * t;
   return {
     t,
     worldX: x0 + (x1 - x0) * t,
     worldZ: z0 + (z1 - z0) * t,
     localX,
     localZ,
+    localY: -hitDepthM + ship.damageSinkM,
+    depthM: hitDepthM,
   };
 }

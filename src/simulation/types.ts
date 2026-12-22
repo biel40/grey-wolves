@@ -270,7 +270,18 @@ export interface WreckRecord {
 /** Historical WWII German 533 mm torpedo propulsion variants (visual wake differentiation). */
 export type TorpedoType = 'G7a' | 'G7e';
 
-/** Active underwater test torpedo projectile state. */
+/** Lifecycle and underwater trajectory phases of a launched torpedo. */
+export const TORPEDO_PHASES = [
+  'EJECTING',
+  'ADJUSTING_DEPTH',
+  'CRUISING',
+  'IMPACTED',
+  'EXPIRED',
+] as const;
+
+export type TorpedoPhase = (typeof TORPEDO_PHASES)[number];
+
+/** Active underwater torpedo projectile state. */
 export interface TorpedoState {
   readonly id: number;
   readonly positionM: Vec2;
@@ -290,6 +301,18 @@ export interface TorpedoState {
   readonly torpedoType?: TorpedoType;
   /** Normalized propulsion & warhead power buildup in [0, 1] (ramps to 1.0 over `torpedoPowerRampS`). */
   readonly powerFraction?: number;
+  /** Authoritative trajectory & lifecycle phase (`EJECTING` -> `ADJUSTING_DEPTH` -> `CRUISING` -> terminal). */
+  readonly phase?: TorpedoPhase;
+  /** Hydrodynamic 3D pitch angle in radians (+ = nose down, - = nose up; Babylon convention). */
+  readonly pitchRad?: number;
+  /** Current vertical velocity in depth coordinates, m/s (+ = diving deeper, - = ascending). */
+  readonly verticalSpeedMps?: number;
+  /** Distance travelled along the bore ejection path relative to the tube since launch, metres. */
+  readonly ejectDistanceM?: number;
+  /** Initial bore pitch angle inherited from the submarine tube at launch, radians (+ = nose down). */
+  readonly launchPitchRad?: number;
+  /** Submarine speed component along the firing tube axis at launch, m/s (for bore-relative clearance). */
+  readonly launchPlatformSpeedMps?: number;
 }
 
 /** Recorded torpedo hit against a naval entity, retained briefly so renderers never miss a tick. */

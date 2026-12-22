@@ -32,12 +32,12 @@ Observable behaviour per system. Numbers live in code: simulation limits and rat
 - Route (`route.ts`): only orders the course to each waypoint; a course or rudder order cancels it.
 - The periscope mast is raised and lowered manually (`P`, HUD toggle chip, or touch `PER`) and
   eases smoothly at the configured rate (`periscopeExtendRatePerS`).
-- Torpedo shutters (`TorpedoTubeController`, bow I–IV & stern V) run 6-state visual machines
-  (`G`/HUD/touch `TUB`), auto-closing on diving or at `>= maxTorpedoOperationalDepth`.
-- Bow armament (`torpedoSystem.ts`, `DEFAULT_TORPEDO_ARMAMENT_CONFIG`): four tubes (`T I`–`T IV`:
-  `READY`/`FIRING`/`EMPTY`/`RELOADING`/`DISABLED`), finite ammo (`4` loaded + `8` reserve), `2 s`
-  global interval, sequential single-tube `35 s` sim-clock reload queue (non-blocking) and `< 20 m`
-  depth lock. `T` fires bow, `R` (`STR`) stern V; `torpedoEvents` drives audio & crew reports.
+- Torpedo shutters (`TorpedoTubeController`, I–V; `G`/HUD/`TUB`) auto-close on dive or
+  `>= maxTorpedoOperationalDepth`. Bow armament (`torpedoSystem.ts`): 4 tubes (`4+8` ammo, `2 s`
+  interval, sequential `35 s` reload, `< 20 m` lock; `T` bow, `R`/`STR` stern V).
+- Torpedo trajectory (`torpedoes.ts`, `DEFAULT_TORPEDO_TRAJECTORY_CONFIG`): 3D pose-aligned launch,
+  5-state FSM (`EJECTING`→`ADJUSTING_DEPTH`→`CRUISING`→`IMPACTED`/`EXPIRED`), curved depth glide
+  (non-breaching), 3D swept collisions, synced pitch, rear turbulence & curved wakes (`torpedoRenderer.ts`).
 - Pause freezes the simulation; a hidden tab pauses automatically.
 
 ## Controls

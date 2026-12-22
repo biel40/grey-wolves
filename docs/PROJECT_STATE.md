@@ -100,11 +100,12 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   `DEFAULT_TORPEDO_ARMAMENT_CONFIG` (`src/simulation/config.ts`).
 - Torpedo tube & launch polish: independent 6-state per-tube visual state machines (bow I–IV,
   stern V), hull-proportioned flush outer shutters with curved guide rails plus recessed circular
-  inner muzzle doors (`90°` clear) and multi-ring bore interiors, C1/C2 bore-aligned torpedo
-  emergence with seamless brass warhead handoff and anti-aliased twin propellers, pooled irregular
-  bubble clusters/micro-fizz/turbulence veils and `G7a`/`G7e` wakes responding to underwater
-  lighting, and 10 preloaded PD / CC BY 4.0 spatial audio clips (submarine-, water-column-, and
-  torpedo-bound, including muffled underwater launch transient and interior metallic resonance).
+  inner muzzle doors (`90°` clear) and multi-ring bore interiors, 3D submarine-pose-aligned tube
+  spawning and 5-state hydrodynamic trajectory FSM (`EJECTING` → `ADJUSTING_DEPTH` → `CRUISING` →
+  `IMPACTED`/`EXPIRED`) with curved depth transition, dynamic 3D pitch orientation, 3D swept hull
+  collisions, C1/C2 bore-aligned emergence, anti-aliased twin propellers, pooled irregular bubble
+  clusters/micro-fizz/posterior turbulence veils and world-space curved `G7a`/`G7e` wakes
+  responding to underwater lighting, plus 10 preloaded PD / CC BY 4.0 spatial audio clips.
   See [navigation](GAME_SYSTEMS.md#navigation) and [ASSETS](ASSETS.md#torpedo-tube--launch-audio-manifest).
 - Displaced ocean shader sharing the wave spectrum with vessel buoyancy (heave, pitch, roll),
   dynamic bow foam collar, curved stern wake and clear-coat hull wetness.

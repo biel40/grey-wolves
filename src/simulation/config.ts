@@ -90,6 +90,8 @@ export interface SubmarineConfig {
   readonly torpedoRunDepthM: number;
   /** Maximum vertical depth-keeping climb/dive rate for a torpedo, m/s. */
   readonly torpedoDepthRateMps: number;
+  /** Configurable hydrodynamic ejection, curved depth-transition and pitch tuning. */
+  readonly torpedoTrajectory: TorpedoTrajectoryConfig;
   /** Maximum travel distance before a test torpedo expires, metres. */
   readonly torpedoMaxRangeM: number;
   /** Maximum lifetime before a test torpedo expires, seconds. */
@@ -353,6 +355,55 @@ export interface TorpedoArmamentConfig {
   readonly maxOperationalDepthM: number;
 }
 
+/** Configurable hydrodynamic trajectory, tube ejection and depth-keeping tuning for torpedoes. */
+export interface TorpedoTrajectoryConfig {
+  /** Distance along the tube bore axis until the torpedo clears the muzzle rails (m). */
+  readonly ejectionClearanceM: number;
+  /** Maximum duration of the initial tube-ejection phase (s). */
+  readonly ejectionDurationS: number;
+  /** Hard minimum safe water depth below the waterline so torpedoes never breach into air (m). */
+  readonly minSafeDepthM: number;
+  /** Depth margin below `minSafeDepthM` across which upward pitch is smoothly suppressed (m). */
+  readonly surfaceSafetyBufferM: number;
+  /** Maximum bow-up hydrodynamic pitch angle during depth ascent, degrees. */
+  readonly maxAscentPitchDeg: number;
+  /** Maximum bow-down hydrodynamic pitch angle during depth descent, degrees. */
+  readonly maxDivePitchDeg: number;
+  /** First-order hydrodynamic pitch response rate k_p (1/s). */
+  readonly pitchResponsePerS: number;
+  /** Maximum pitch angular slew rate to prevent abrupt direction changes (deg/s). */
+  readonly maxPitchRateDegPerS: number;
+  /**
+   * Depth-to-vertical-speed gain k_d (1/s). Keeping `depthGainPerS <= pitchResponsePerS / 4`
+   * guarantees a critically/overdamped approach with zero sinusoidal oscillation or overshoot.
+   */
+  readonly depthGainPerS: number;
+  /** Depth error tolerance to settle from `ADJUSTING_DEPTH` into `CRUISING` (m). */
+  readonly depthSettleToleranceM: number;
+  /** Pitch angle tolerance to settle from `ADJUSTING_DEPTH` into `CRUISING` (deg). */
+  readonly pitchSettleToleranceDeg: number;
+  /** Vertical speed tolerance to settle from `ADJUSTING_DEPTH` into `CRUISING` (m/s). */
+  readonly verticalSpeedSettleMps: number;
+  /** Maximum internal integration substep for FPS-independent curved trajectories (s). */
+  readonly maxSubstepS: number;
+}
+
+export const DEFAULT_TORPEDO_TRAJECTORY_CONFIG: TorpedoTrajectoryConfig = Object.freeze({
+  ejectionClearanceM: 7.2,
+  ejectionDurationS: 1.35,
+  minSafeDepthM: 0.8,
+  surfaceSafetyBufferM: 0.9,
+  maxAscentPitchDeg: 15,
+  maxDivePitchDeg: 13,
+  pitchResponsePerS: 2.2,
+  maxPitchRateDegPerS: 22,
+  depthGainPerS: 0.46,
+  depthSettleToleranceM: 0.14,
+  pitchSettleToleranceDeg: 0.85,
+  verticalSpeedSettleMps: 0.08,
+  maxSubstepS: 1 / 60,
+});
+
 export const DEFAULT_TORPEDO_ARMAMENT_CONFIG: TorpedoArmamentConfig = Object.freeze({
   bowTubeCount: 4,
   initialLoadedBow: 4,
@@ -400,6 +451,7 @@ export const DEFAULT_SUBMARINE_CONFIG: SubmarineConfig = Object.freeze({
   torpedoMinPowerFraction: 0.35,
   torpedoRunDepthM: 3.2,
   torpedoDepthRateMps: 3.2,
+  torpedoTrajectory: DEFAULT_TORPEDO_TRAJECTORY_CONFIG,
   torpedoMaxRangeM: 1800,
   torpedoMaxLifetimeS: 95,
   torpedoRadiusM: 0.27,

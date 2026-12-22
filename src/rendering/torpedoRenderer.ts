@@ -46,8 +46,8 @@ import type { Uboat } from './uboat/uboat.ts';
 import { attachUnderwaterOptics, type OceanOpticsUniforms } from './underwaterOpticsPlugin.ts';
 import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight, type WaveComponent } from './waves.ts';
 
-const TRAIL_NODES = 40;
-const TRAIL_NODE_SPACING_M = 2.0;
+const TRAIL_NODES = 56;
+const TRAIL_NODE_SPACING_M = 1.5;
 const SURFACE_TRACK_MAX_DEPTH_M = 8.5;
 const BUBBLE_TEX_SIZE = 64;
 const PARTICLE_STEP_S = 1 / 60;
@@ -72,10 +72,12 @@ export interface TorpedoLaunchFxConfig {
   readonly doorBubbleRatePerTube: number;
   /** Cavitation bubble emission rate per running G7a torpedo tail screw (particles/s). */
   readonly propBubbleRate: number;
+  /** Localized water-turbulence eddy rate behind a running G7a torpedo tail (particles/s). */
+  readonly propTurbulenceRate: number;
 }
 
 export const DEFAULT_TORPEDO_LAUNCH_FX_CONFIG: TorpedoLaunchFxConfig = Object.freeze({
-  emergenceDurationS: 1.45,
+  emergenceDurationS: 1.35,
   recessOffsetM: 3.73,
   wakeIgniteAgeS: 0.54,
   plumeDurationS: 2.65,
@@ -83,7 +85,8 @@ export const DEFAULT_TORPEDO_LAUNCH_FX_CONFIG: TorpedoLaunchFxConfig = Object.fr
   launchBubbleBurst: 38,
   launchMicroBubbleBurst: 46,
   doorBubbleRatePerTube: 14,
-  propBubbleRate: 26,
+  propBubbleRate: 24,
+  propTurbulenceRate: 12,
 });
 
 /** World-space pose of an active running torpedo (used to track spatial propulsion audio). */
@@ -179,16 +182,19 @@ interface TorpedoVisual {
   readonly samples: TrailSample[];
   headIndex: number;
   lastX: number;
+  lastY: number;
   lastZ: number;
   cumulativeDistM: number;
   propAngle: number;
   uvScroll: number;
   cavitationCarry: number;
   microCarry: number;
+  turbulenceCarry: number;
   tailX: number;
   tailY: number;
   tailZ: number;
   dirX: number;
+  dirY: number;
   dirZ: number;
   initialized: boolean;
 }
@@ -363,6 +369,11 @@ export class TorpedoRenderer {
   readonly #scene: Scene;
   readonly #waves: readonly WaveComponent[];
   readonly #fxConfig: TorpedoLaunchFxConfig;
+  readonly #emergenceParams: {
+    readonly emergenceDurationS: number;
+    readonly recessOffsetM: number;
+    readonly tailHalfLengthM: number;
+  };
   readonly #geom: TorpedoGeometryCache;
   readonly #bodyMat: PBRMaterial;
   readonly #brassMat: PBRMaterial;
@@ -436,6 +447,11 @@ export class TorpedoRenderer {
     this.#scene = scene;
     this.#waves = waves;
     this.#fxConfig = fxConfig;
+    this.#emergenceParams = Object.freeze({
+      emergenceDurationS: fxConfig.emergenceDurationS,
+      recessOffsetM: fxConfig.recessOffsetM,
+      tailHalfLengthM: DEFAULT_TORPEDO_TAIL_HALF_LENGTH_M,
+    });
     this.#lighting = lighting;
     this.#wakesEnabled = profile.wakeAndFoam;
     this.#fxScale = profile.diveEffectsScale;
@@ -677,11 +693,6 @@ export class TorpedoRenderer {
     this.#boilSystem.updateSpeed = step;
 
     const fx = this.#fxConfig;
-    const emergenceParams = {
-      emergenceDurationS: fx.emergenceDurationS,
-      recessOffsetM: fx.recessOffsetM,
-      tailHalfLengthM: DEFAULT_TORPEDO_TAIL_HALF_LENGTH_M,
-    };
 
     // 1. Index previous torpedo states for smooth sub-tick interpolation.
     this.#prevById.clear();
@@ -727,7 +738,10 @@ export class TorpedoRenderer {
       const headingDeg =
         prev.headingDeg + shortestHeadingDeltaDeg(prev.headingDeg, curr.headingDeg) * alpha;
       const simHeadingRad = headingDeg * DEG_TO_RAD;
-      const simPitchRad = clamp((curr.targetDepthM - depthM) * 0.045, -0.18, 0.18);
+      // Directly synchronize 3D model pitch with the simulation's hydrodynamic pitch angle.
+      const prevPitchRad = prev.pitchRad ?? 0;
+      const currPitchRad = curr.pitchRad ?? 0;
+      const simPitchRad = prevPitchRad + (currPitchRad - prevPitchRad) * alpha;
 
       if (ageS < fx.emergenceDurationS) {
         uboat.getTorpedoMuzzleWorldPose(vis.tube, this.#tmpMuzzlePos, this.#tmpMuzzleDir);
@@ -747,12 +761,17 @@ export class TorpedoRenderer {
         this.#tmpMuzzleDir.x,
         this.#tmpMuzzleDir.y,
         this.#tmpMuzzleDir.z,
-        emergenceParams,
+        this.#emergenceParams,
         this.#tmpPose,
       );
 
       const sinH = Math.sin(pose.headingRad);
       const cosH = Math.cos(pose.headingRad);
+      const sinP = Math.sin(pose.pitchRad);
+      const cosP = Math.cos(pose.pitchRad);
+      const fwdX = sinH * cosP;
+      const fwdY = -sinP;
+      const fwdZ = cosH * cosP;
 
       vis.root.position.set(pose.x, pose.y, pose.z);
       vis.root.rotation.set(pose.pitchRad, pose.headingRad, 0);
@@ -773,12 +792,13 @@ export class TorpedoRenderer {
         vis.propBlurMesh.rotation.z = vis.propAngle * 0.5;
       }
 
-      // Tail world position for wake ribbon, cavitation bubbles and positional propulsion audio.
-      vis.tailX = pose.x - sinH * DEFAULT_TORPEDO_TAIL_HALF_LENGTH_M;
-      vis.tailY = pose.y + Math.sin(pose.pitchRad) * DEFAULT_TORPEDO_TAIL_HALF_LENGTH_M;
-      vis.tailZ = pose.z - cosH * DEFAULT_TORPEDO_TAIL_HALF_LENGTH_M;
-      vis.dirX = sinH;
-      vis.dirZ = cosH;
+      // Exact 3D tail world position & unit heading axis (fully synchronized with pitch & heading).
+      vis.tailX = pose.x - fwdX * DEFAULT_TORPEDO_TAIL_HALF_LENGTH_M;
+      vis.tailY = pose.y - fwdY * DEFAULT_TORPEDO_TAIL_HALF_LENGTH_M;
+      vis.tailZ = pose.z - fwdZ * DEFAULT_TORPEDO_TAIL_HALF_LENGTH_M;
+      vis.dirX = fwdX;
+      vis.dirY = fwdY;
+      vis.dirZ = fwdZ;
 
       // Register continuous torpedo-bound propulsion audio emitter on the moving tail.
       if (pose.spinFactor > 0.06) {
@@ -808,9 +828,9 @@ export class TorpedoRenderer {
 
       this.#updateTorpedoTrails(
         vis,
-        pose.x,
-        pose.y,
-        pose.z,
+        vis.tailX,
+        vis.tailY,
+        vis.tailZ,
         depthM,
         pose.headingRad,
         curr.speedMps,
@@ -820,7 +840,7 @@ export class TorpedoRenderer {
         simDt,
       );
 
-      // Emit irregular cavitation bubbles & lingering micro-fizz from the spinning twin screws.
+      // Emit irregular cavitation bubbles, fine micro-fizz & subtle localized rear turbulence.
       const wakeProfile = TORPEDO_WAKE_PROFILES[vis.torpedoType];
       const visIndex = this.#torpedoList.length;
       this.#torpedoList.push(vis);
@@ -837,6 +857,13 @@ export class TorpedoRenderer {
         if (nm > 0) {
           vis.microCarry -= nm;
           this.#microQueue.push(K_PROP, visIndex, nm);
+        }
+        const turbRate = fx.propTurbulenceRate * wakeProfile.propBubbleMultiplier;
+        vis.turbulenceCarry += turbRate * pose.wakeStrength * this.#fxScale * simDt;
+        const nt = Math.floor(vis.turbulenceCarry);
+        if (nt > 0) {
+          vis.turbulenceCarry -= nt;
+          this.#jetQueue.push(K_PROP, visIndex, nt);
         }
       }
     }
@@ -1041,16 +1068,19 @@ export class TorpedoRenderer {
       samples,
       headIndex: 0,
       lastX: state.positionM.x,
+      lastY: depthToWorldY(state.depthM),
       lastZ: state.positionM.z,
       cumulativeDistM: 0,
       propAngle: 0,
       uvScroll: 0,
       cavitationCarry: 0,
       microCarry: 0,
+      turbulenceCarry: 0,
       tailX: state.positionM.x,
       tailY: depthToWorldY(state.depthM),
       tailZ: state.positionM.z,
       dirX: 0,
+      dirY: 0,
       dirZ: 1,
       initialized: false,
     };
@@ -1064,9 +1094,9 @@ export class TorpedoRenderer {
 
   #updateTorpedoTrails(
     vis: TorpedoVisual,
-    x: number,
-    y: number,
-    z: number,
+    tailX: number,
+    tailY: number,
+    tailZ: number,
     depthM: number,
     headingRad: number,
     speedMps: number,
@@ -1086,19 +1116,18 @@ export class TorpedoRenderer {
     const cosH = Math.cos(headingRad);
     const rightX = cosH;
     const rightZ = -sinH;
-    const tailX = x - sinH * DEFAULT_TORPEDO_TAIL_HALF_LENGTH_M;
-    const tailZ = z - cosH * DEFAULT_TORPEDO_TAIL_HALF_LENGTH_M;
 
     if (!vis.initialized) {
       vis.initialized = true;
       vis.lastX = tailX;
+      vis.lastY = tailY;
       vis.lastZ = tailZ;
       vis.cumulativeDistM = 0;
       for (let i = 0; i < TRAIL_NODES; i++) {
         const s = vis.samples[i];
         if (!s) continue;
         s.x = tailX;
-        s.y = y;
+        s.y = tailY;
         s.z = tailZ;
         s.rightX = rightX;
         s.rightZ = rightZ;
@@ -1113,22 +1142,25 @@ export class TorpedoRenderer {
       const s = vis.samples[i];
       if (!s) continue;
       s.ageS += dt;
-      s.y = Math.min(-0.18, s.y + dt * profile.uwRiseRateMps);
+      // Independent buoyant rise of the world-space wake samples (never crosses into air).
+      s.y = Math.min(-0.14, s.y + dt * profile.uwRiseRateMps);
     }
 
-    const moved = Math.hypot(tailX - vis.lastX, tailZ - vis.lastZ);
+    const moved = Math.hypot(tailX - vis.lastX, tailY - vis.lastY, tailZ - vis.lastZ);
     if (moved >= TRAIL_NODE_SPACING_M) {
       vis.cumulativeDistM += moved;
       vis.headIndex = (vis.headIndex + TRAIL_NODES - 1) % TRAIL_NODES;
       vis.lastX = tailX;
+      vis.lastY = tailY;
       vis.lastZ = tailZ;
     }
 
     const head = vis.samples[vis.headIndex];
-    const headDistM = vis.cumulativeDistM + Math.hypot(tailX - vis.lastX, tailZ - vis.lastZ);
+    const headDistM =
+      vis.cumulativeDistM + Math.hypot(tailX - vis.lastX, tailY - vis.lastY, tailZ - vis.lastZ);
     if (head) {
       head.x = tailX;
-      head.y = y;
+      head.y = tailY;
       head.z = tailZ;
       head.rightX = rightX;
       head.rightZ = rightZ;
@@ -1143,12 +1175,8 @@ export class TorpedoRenderer {
     const surfUvs = vis.surfUvs;
     const surfCols = vis.surfColors;
     const surfStrength = clamp(1 - depthM / SURFACE_TRACK_MAX_DEPTH_M, 0, 1);
-    const depthShade = clamp(
-      underwaterLight * Math.exp(-Math.max(0, depthM - 1.5) * 0.032),
-      0.22,
-      1,
-    );
     const persist = Math.max(0.25, profile.trailPersistence);
+    const maxSampleAgeS = 5.6 * persist;
 
     for (let i = 0; i < TRAIL_NODES; i++) {
       const s = vis.samples[(vis.headIndex + i) % TRAIL_NODES];
@@ -1157,7 +1185,16 @@ export class TorpedoRenderer {
       const tScaled = clamp(t / persist, 0, 1);
       const halfW =
         profile.uwStartHalfWidthM + (profile.uwEndHalfWidthM - profile.uwStartHalfWidthM) * tScaled;
-      const fade = Math.sin(Math.min(1, t * 9) * (Math.PI / 2)) * Math.pow(1 - tScaled, 1.45);
+      const ageFade = clamp(1 - s.ageS / maxSampleAgeS, 0, 1);
+      const spatialFade =
+        Math.sin(Math.min(1, t * 10) * (Math.PI / 2)) * Math.pow(1 - tScaled, 1.45);
+      const fade = spatialFade * (0.25 + 0.75 * ageFade * ageFade);
+      const sampleDepthM = Math.max(0, -s.y);
+      const depthShade = clamp(
+        underwaterLight * Math.exp(-Math.max(0, sampleDepthM - 1.2) * 0.036),
+        0.18,
+        1,
+      );
       const uwAlpha = clamp(fade * profile.uwOpacity * wakeStrength, 0, 1);
       // World-distance anchored V coordinate eliminates periodic ribbon UV popping.
       const vCoord = s.distM * 0.15 - vis.uvScroll;
@@ -1169,11 +1206,11 @@ export class TorpedoRenderer {
         const side = k % 2 === 0 ? -1 : 1;
         if (k < 2) {
           uwPos[po] = s.x + s.rightX * side * halfW;
-          uwPos[po + 1] = s.y;
+          uwPos[po + 1] = Math.min(-0.08, s.y);
           uwPos[po + 2] = s.z + s.rightZ * side * halfW;
         } else {
           uwPos[po] = s.x;
-          uwPos[po + 1] = s.y + side * halfW * 0.68;
+          uwPos[po + 1] = Math.min(-0.08, s.y + side * halfW * 0.65);
           uwPos[po + 2] = s.z;
         }
         const uo = v * 2;
@@ -1398,6 +1435,41 @@ export class TorpedoRenderer {
 
   readonly #spawnJetParticle = (_world: Matrix, out: Vector3, particle: Particle): void => {
     const kind = this.#jetQueue.next();
+    if (kind === K_PROP) {
+      const v = this.#torpedoList[this.#jetQueue.index];
+      if (!v) {
+        particle.lifeTime = 0;
+        particle.size = 0;
+        return;
+      }
+      // Subtle localized posterior screw-wash turbulence (small, wispy, never missile-like smoke).
+      out.set(
+        v.tailX + (Math.random() - 0.5) * 0.22,
+        v.tailY + (Math.random() - 0.5) * 0.22,
+        v.tailZ + (Math.random() - 0.5) * 0.22,
+      );
+      const surfaceY = sampleWaveHeight(out.x, out.z, this.#spawnTimeS, this.#waves);
+      const depth = surfaceY - out.y;
+      if (depth < 0.14) {
+        particle.lifeTime = 0;
+        particle.size = 0;
+        return;
+      }
+      const washSpeed = 0.85 + Math.random() * 1.15;
+      const rise = 0.16 + Math.random() * 0.28;
+      particle.direction.set(
+        -v.dirX * washSpeed + (Math.random() - 0.5) * 0.55,
+        -v.dirY * washSpeed + rise + (Math.random() - 0.5) * 0.35,
+        -v.dirZ * washSpeed + (Math.random() - 0.5) * 0.55,
+      );
+      particle.angle = Math.random() * Math.PI * 2;
+      particle.size *= 0.44 + Math.random() * 0.3;
+      particle.lifeTime = Math.min(
+        particle.lifeTime * (0.42 + Math.random() * 0.26),
+        maxSubmergedLifeS(depth, Math.max(0.15, rise), 0.85),
+      );
+      return;
+    }
     const p = kind === K_PLUME ? this.#plumes[this.#jetQueue.index] : undefined;
     if (!p) {
       particle.lifeTime = 0;
@@ -1481,10 +1553,11 @@ export class TorpedoRenderer {
       particle.lifeTime =
         depth > 0.1 ? Math.min(particle.lifeTime, maxSubmergedLifeS(depth, rise, 1.35)) : 0;
       particle.size *= 0.42 + Math.pow(Math.random(), 1.7) * 0.65;
+      const slip = 1.1 + Math.random() * 1.4;
       particle.direction.set(
-        -v.dirX * (1.1 + Math.random() * 1.4) + (Math.random() - 0.5) * 0.85,
-        rise,
-        -v.dirZ * (1.1 + Math.random() * 1.4) + (Math.random() - 0.5) * 0.85,
+        -v.dirX * slip + (Math.random() - 0.5) * 0.85,
+        -v.dirY * slip + rise + (Math.random() - 0.5) * 0.35,
+        -v.dirZ * slip + (Math.random() - 0.5) * 0.85,
       );
       return;
     }
@@ -1563,10 +1636,11 @@ export class TorpedoRenderer {
       const rise = 0.18 + Math.random() * 0.35;
       particle.lifeTime =
         depth > 0.1 ? Math.min(particle.lifeTime, maxSubmergedLifeS(depth, rise, 0.48)) : 0;
+      const slip = 0.7 + Math.random() * 1.0;
       particle.direction.set(
-        -v.dirX * (0.7 + Math.random() * 1.0) + (Math.random() - 0.5) * 0.75,
-        rise,
-        -v.dirZ * (0.7 + Math.random() * 1.0) + (Math.random() - 0.5) * 0.75,
+        -v.dirX * slip + (Math.random() - 0.5) * 0.75,
+        -v.dirY * slip + rise + (Math.random() - 0.5) * 0.3,
+        -v.dirZ * slip + (Math.random() - 0.5) * 0.75,
       );
       return;
     }
