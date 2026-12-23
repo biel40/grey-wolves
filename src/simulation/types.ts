@@ -433,7 +433,8 @@ export type Command =
   | {
       /** Development sandbox command: reproducible submarine hits, near-misses, subsystem faults & repair. */
       readonly type: 'debugSubmarineDamage';
-      readonly action: 'shellHit' | 'nearMiss' | 'subsystem' | 'flooding' | 'destroy' | 'repairAll';
+      readonly action:
+        'shellHit' | 'nearMiss' | 'subsystem' | 'flooding' | 'critical' | 'destroy' | 'repairAll';
       readonly zone?: SubmarineHitZone;
       readonly surfaceKind?: SubmarineHitSurfaceKind;
       readonly subsystem?: SubmarineSubsystemId;

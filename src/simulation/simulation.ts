@@ -25,9 +25,14 @@ import {
   type EncounterDefinition,
 } from './encounters.ts';
 import { appendGameplayEvents, detectShipFounderingEvents } from './gameplayEvents.ts';
-import { DEG_TO_RAD } from './math.ts';
-import { DEFAULT_NAVAL_AI_CONFIG, type NavalAiSystemConfig } from './navalAiConfig.ts';
+import { DEG_TO_RAD, clamp } from './math.ts';
+import {
+  DEFAULT_DEPTH_CHARGE_CONFIG,
+  DEFAULT_NAVAL_AI_CONFIG,
+  type NavalAiSystemConfig,
+} from './navalAiConfig.ts';
 import { applyHelmCommand, getDiveState, sanitizeState, stepSubmarine } from './navigation.ts';
+import { STEERING_AT_REST } from './steering.ts';
 import {
   applyArtilleryControl,
   stepNavalArtillery,
@@ -380,6 +385,50 @@ export class Simulation {
               physics: this.config.pressurePhysics,
               hull: this.config.pressureHull,
             }),
+          };
+        } else if (command.action === 'critical' && submarine.pressure) {
+          let nextDmg = applyDirectSubsystemDamage(
+            submarine.damage,
+            'watertightness',
+            0.72,
+            eventTimeS,
+            this.#artilleryConfig.submarineDamage,
+          );
+          nextDmg = applyDirectSubsystemDamage(
+            nextDmg,
+            'electricalSystems',
+            0.68,
+            eventTimeS,
+            this.#artilleryConfig.submarineDamage,
+          );
+          nextDmg = applyDirectSubsystemDamage(
+            nextDmg,
+            'rudders',
+            0.55,
+            eventTimeS,
+            this.#artilleryConfig.submarineDamage,
+          );
+          const targetHull = 0.2;
+          const hullDelta = Math.max(0, submarine.pressure.hullIntegrity - targetHull);
+          submarine = {
+            ...submarine,
+            damage: Object.freeze({
+              ...nextDmg,
+              leakRatePerS: Math.max(nextDmg.leakRatePerS, 0.018),
+              instrumentFlickerS: Math.max(nextDmg.instrumentFlickerS ?? 0, 2.2),
+            }),
+            pressure: applyExternalHullDamage(
+              submarine.pressure,
+              hullDelta,
+              'depthCharge',
+              eventTimeS,
+              submarine.depthM,
+              submarine.positionM,
+              {
+                floodingAdded: Math.max(0, 0.52 - submarine.pressure.flooding),
+                stressAdded: 0.45,
+              },
+            ),
           };
         } else if (command.action === 'destroy' && submarine.pressure) {
           submarine = {
@@ -1081,45 +1130,58 @@ export class Simulation {
         submarine = { ...submarine, damage: dcResult.submarineCombatDamage };
       }
       if (dcResult.submarineBlastImpulses.length > 0 && !submarine.pressure?.imploded) {
-        // Restrained, heavy-mass damped hydrodynamic response (temporary roll/pitch/vertical/heading kick)
-        // that recovers smoothly via existing diving & steering stability without compromising control.
+        // Restrained, heavy-mass damped hydrodynamic response (temporary roll/pitch/vertical/yaw-rate/sway
+        // impulse) that integrates smoothly through steering & diving stability without instantaneous jumps.
+        const br =
+          this.#aiConfig.depthCharges.blastResponse ?? DEFAULT_DEPTH_CHARGE_CONFIG.blastResponse!;
         let rollRateKick = 0;
         let pitchRateKick = 0;
         let vertKickMps = 0;
-        let headingKickDeg = 0;
+        let yawRateKickDegPerS = 0;
+        let swayKickMps = 0;
         for (let k = 0; k < dcResult.submarineBlastImpulses.length; k++) {
           const imp = dcResult.submarineBlastImpulses[k];
           if (!imp) continue;
           const p = imp.physicalImpulse;
           const latSign = Math.abs(imp.localX) > 1 ? -Math.sign(imp.localX) : 1;
-          const longArm = Math.max(-1, Math.min(1, imp.localZ / 28));
+          const longArm = clamp(imp.localZ / 28, -1, 1);
           const vertSign = imp.localY >= 0 ? 1 : -0.75; // shallower blast pushes boat gently downward
-          rollRateKick += latSign * p * 5.2;
-          pitchRateKick += (longArm >= 0 ? 1 : -1) * Math.max(0.35, Math.abs(longArm)) * p * 3.4;
-          vertKickMps += vertSign * p * 0.42;
-          headingKickDeg += latSign * longArm * p * 2.2;
+          rollRateKick += latSign * p * br.rollRateGainDegPerS;
+          pitchRateKick +=
+            (longArm >= 0 ? 1 : -1) *
+            Math.max(0.35, Math.abs(longArm)) *
+            p *
+            br.pitchRateGainDegPerS;
+          vertKickMps += vertSign * p * br.verticalSpeedGainMps;
+          yawRateKickDegPerS += latSign * longArm * p * br.yawRateGainDegPerS;
+          swayKickMps += latSign * p * br.swayGainMps;
         }
-        rollRateKick = Math.max(-9.5, Math.min(9.5, rollRateKick));
-        pitchRateKick = Math.max(-6.0, Math.min(6.0, pitchRateKick));
-        vertKickMps = Math.max(-0.75, Math.min(0.75, vertKickMps));
-        headingKickDeg = Math.max(-4.5, Math.min(4.5, headingKickDeg));
+        rollRateKick = clamp(rollRateKick, -br.maxRollRateKickDegPerS, br.maxRollRateKickDegPerS);
+        pitchRateKick = clamp(
+          pitchRateKick,
+          -br.maxPitchRateKickDegPerS,
+          br.maxPitchRateKickDegPerS,
+        );
+        vertKickMps = clamp(vertKickMps, -br.maxVerticalKickMps, br.maxVerticalKickMps);
+        yawRateKickDegPerS = clamp(
+          yawRateKickDegPerS,
+          -br.maxYawRateKickDegPerS,
+          br.maxYawRateKickDegPerS,
+        );
+        swayKickMps = clamp(swayKickMps, -br.maxSwayKickMps, br.maxSwayKickMps);
+        const prevSteer = submarine.steering ?? STEERING_AT_REST;
         submarine = {
           ...submarine,
-          headingDeg: (submarine.headingDeg + headingKickDeg + 360) % 360,
+          steering: {
+            ...prevSteer,
+            yawRateDegPerS: clamp(prevSteer.yawRateDegPerS + yawRateKickDegPerS, -6.5, 6.5),
+            swayMps: clamp(prevSteer.swayMps + swayKickMps, -1.8, 1.8),
+          },
           dive: {
             ...submarine.dive,
-            rollRateDegPerS: Math.max(
-              -14,
-              Math.min(14, submarine.dive.rollRateDegPerS + rollRateKick),
-            ),
-            pitchRateDegPerS: Math.max(
-              -10,
-              Math.min(10, submarine.dive.pitchRateDegPerS + pitchRateKick),
-            ),
-            verticalSpeedMps: Math.max(
-              -3.5,
-              Math.min(3.5, submarine.dive.verticalSpeedMps + vertKickMps),
-            ),
+            rollRateDegPerS: clamp(submarine.dive.rollRateDegPerS + rollRateKick, -14, 14),
+            pitchRateDegPerS: clamp(submarine.dive.pitchRateDegPerS + pitchRateKick, -10, 10),
+            verticalSpeedMps: clamp(submarine.dive.verticalSpeedMps + vertKickMps, -3.5, 3.5),
           },
         };
       }

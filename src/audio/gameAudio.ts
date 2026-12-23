@@ -1538,6 +1538,7 @@ export class GameAudio implements Disposable {
     this.#preloadExtraNavalAudio(this.#context);
     this.#preloadSubmarineAudio(this.#context);
     this.#impactAudio.preload(this.#context);
+    this.#asdicAudio?.preloadSlots(import.meta.env.BASE_URL);
     this.#syncSubmarineMix();
     this.#flushSubmarineEffects();
   }

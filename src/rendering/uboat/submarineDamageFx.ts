@@ -22,6 +22,7 @@ import type { LightingConfig } from '../lighting.ts';
 import { ImpactTextureLoader } from '../naval/impactTextureLoader.ts';
 import {
   blastSmokeAtlas,
+  bubbleAtlas,
   flameAtlas,
   hullScorchTexture,
   type TextureData,
@@ -30,12 +31,19 @@ import type { QualityProfile } from '../quality.ts';
 import { hullHalfWidth, hullStation, TOWER } from './typeVIIC.ts';
 
 const MAX_SCARS = 16;
+const LEAK_SEAM_OFFSETS: ReadonlyArray<readonly [number, number, number]> = [
+  [1.6, 1.4, 8.5],
+  [-1.6, 1.3, 1.5],
+  [1.5, 1.2, -9.5],
+  [-1.4, 1.5, -16.5],
+];
 const PARTICLE_STEP_S = 1 / 60;
 const UP = new Vector3(0, 1, 0);
 
 let cachedScorchTex: TextureData | null = null;
 let cachedSmokeAtlas: TextureData | null = null;
 let cachedFlameAtlas: TextureData | null = null;
+let cachedBubbleAtlas: TextureData | null = null;
 
 export interface ProjectedHullSurfacePoint {
   readonly x: number;
@@ -141,6 +149,7 @@ export class SubmarineDamageEffects implements Disposable {
   readonly #textureLoader: ImpactTextureLoader;
   readonly #scars: ScarSlot[] = [];
   readonly #worldPoints: Vector3[] = [];
+  readonly #leakPoints: Vector3[] = [];
   readonly #burnFlags = new Uint8Array(MAX_SCARS);
   readonly #smokeWeights = new Float32Array(MAX_SCARS);
   readonly #previewScars: SubmarineHitScar[] = [];
@@ -155,20 +164,25 @@ export class SubmarineDamageEffects implements Disposable {
   #scorchTex: Texture | null = null;
   #smokeTex: Texture | null = null;
   #flameTex: Texture | null = null;
+  #bubbleTex: Texture | null = null;
   #smoke: ParticleSystem | null = null;
   #fire: ParticleSystem | null = null;
+  #bubbles: ParticleSystem | null = null;
   #lighting: LightingConfig;
   #initialized = false;
   #activePointCount = 0;
   #activeBurnCount = 0;
+  #activeLeakPointCount = 0;
   #lastScarKey = -1;
   #previewSerial = 10_000;
   #previewVersion = 0;
   #quality = 1;
   #smokeCarry = 0;
   #fireCarry = 0;
+  #bubbleCarry = 0;
   #smokePick = 0;
   #firePick = 0;
+  #bubblePick = 0;
   #disposed = false;
 
   constructor(
@@ -186,6 +200,11 @@ export class SubmarineDamageEffects implements Disposable {
 
   get activeScarCount(): number {
     return this.#activePointCount;
+  }
+
+  /** Active submerged hull leak bubble emission points (diagnostics & tests). */
+  get activeLeakBubblePoints(): number {
+    return this.#activeLeakPointCount;
   }
 
   setQuality(profile: QualityProfile): void {
@@ -232,27 +251,53 @@ export class SubmarineDamageEffects implements Disposable {
     this.#previewVersion++;
     this.#smoke?.reset();
     this.#fire?.reset();
+    this.#bubbles?.reset();
   }
 
-  /** Updates scar meshes and persistent smoke/fire emission from simulation damage state. */
-  update(damage: SubmarineCombatDamageState | undefined, depthM: number, simDtS: number): void {
+  /**
+   * Updates scar meshes, topside smoke/fire (surfaced), and rising trapped-air bubble streams
+   * from hull breaches/critical flooding when submerged. Allocation-free per frame.
+   */
+  update(
+    damage: SubmarineCombatDamageState | undefined,
+    depthM: number,
+    simDtS: number,
+    hullIntegrity = 1,
+    flooding = 0,
+    imploded = false,
+  ): void {
     if (this.#disposed) return;
 
     const simScars = damage?.scars ?? [];
     const totalCount = Math.min(MAX_SCARS, simScars.length + this.#previewScars.length);
-    if (totalCount === 0 && !this.#initialized) {
+    const submerged = depthM > 5.5;
+    const leakSignal = submerged
+      ? clamp(
+          (damage?.leakRatePerS ?? 0) * 32 +
+            clamp((0.48 - hullIntegrity) / 0.48, 0, 1) * 0.72 +
+            clamp((flooding - 0.14) / 0.86, 0, 1) * 0.85 +
+            (imploded ? 1.0 : 0),
+          0,
+          1,
+        )
+      : 0;
+
+    if (totalCount === 0 && leakSignal <= 0.02 && !this.#initialized) {
       this.#activePointCount = 0;
       this.#activeBurnCount = 0;
+      this.#activeLeakPointCount = 0;
       return;
     }
     if (!this.#initialized) this.#initPool();
 
     const smoke = this.#smoke!;
     const fire = this.#fire!;
+    const bubbles = this.#bubbles!;
     const running = simDtS > 0;
     const step = running ? PARTICLE_STEP_S : 0;
     smoke.updateSpeed = step;
     fire.updateSpeed = step;
+    bubbles.updateSpeed = step;
 
     const key =
       totalCount * 10_000 +
@@ -301,7 +346,62 @@ export class SubmarineDamageEffects implements Disposable {
       : 0;
     const fireLevel = surfaced ? clamp(Math.max(damage?.fireIntensity ?? 0, previewFire), 0, 1) : 0;
 
-    if (!running || totalCount === 0 || (smokeLevel <= 0.02 && fireLevel <= 0.02)) {
+    if (!running || (totalCount === 0 && leakSignal <= 0.02)) {
+      smoke.manualEmitCount = 0;
+      fire.manualEmitCount = 0;
+      bubbles.manualEmitCount = 0;
+      this.#activePointCount = totalCount;
+      this.#activeBurnCount = 0;
+      this.#activeLeakPointCount = 0;
+      return;
+    }
+
+    const worldMatrix = this.#parent.getWorldMatrix();
+
+    // Submerged leaking / critical pressure-hull air-bubble streams (from scars or hull seams).
+    if (submerged && leakSignal > 0.02) {
+      let leakCount = 0;
+      for (let i = 0; i < totalCount && leakCount < this.#leakPoints.length; i++) {
+        const s = i < simScars.length ? simScars[i]! : this.#previewScars[i - simScars.length]!;
+        const surf = projectScarToUboatSurface(s.localX, s.localY, s.localZ, s.zone);
+        this.#tmpLocal.set(
+          surf.x + surf.nx * 0.22,
+          surf.y + surf.ny * 0.22,
+          surf.z + surf.nz * 0.22,
+        );
+        Vector3.TransformCoordinatesToRef(
+          this.#tmpLocal,
+          worldMatrix,
+          this.#leakPoints[leakCount++]!,
+        );
+      }
+      if (leakCount === 0) {
+        const seamCount =
+          imploded || leakSignal > 0.55
+            ? LEAK_SEAM_OFFSETS.length
+            : Math.min(2, LEAK_SEAM_OFFSETS.length);
+        for (let i = 0; i < seamCount; i++) {
+          const seam = LEAK_SEAM_OFFSETS[i]!;
+          this.#tmpLocal.set(seam[0], seam[1], seam[2]);
+          Vector3.TransformCoordinatesToRef(
+            this.#tmpLocal,
+            worldMatrix,
+            this.#leakPoints[leakCount++]!,
+          );
+        }
+      }
+      this.#activeLeakPointCount = leakCount;
+      const bubbleRate = (8 + leakSignal * 46) * this.#quality;
+      this.#bubbleCarry += bubbleRate * simDtS;
+      const emitBubbles = Math.floor(this.#bubbleCarry);
+      this.#bubbleCarry -= emitBubbles;
+      bubbles.manualEmitCount = Math.min(26, emitBubbles);
+    } else {
+      bubbles.manualEmitCount = 0;
+      this.#activeLeakPointCount = 0;
+    }
+
+    if (totalCount === 0 || (smokeLevel <= 0.02 && fireLevel <= 0.02)) {
       smoke.manualEmitCount = 0;
       fire.manualEmitCount = 0;
       this.#activePointCount = totalCount;
@@ -309,7 +409,6 @@ export class SubmarineDamageEffects implements Disposable {
       return;
     }
 
-    const worldMatrix = this.#parent.getWorldMatrix();
     let burnCount = 0;
     let smokePoints = 0;
     for (let i = 0; i < totalCount; i++) {
@@ -358,6 +457,7 @@ export class SubmarineDamageEffects implements Disposable {
     this.#textureLoader.dispose();
     this.#smoke?.dispose(false);
     this.#fire?.dispose(false);
+    this.#bubbles?.dispose(false);
     for (const slot of this.#scars) slot.anchor.dispose(false, false);
     this.#scars.length = 0;
     this.#scorchMat?.dispose(false, false);
@@ -366,6 +466,7 @@ export class SubmarineDamageEffects implements Disposable {
     this.#scorchTex?.dispose();
     this.#smokeTex?.dispose();
     this.#flameTex?.dispose();
+    this.#bubbleTex?.dispose();
   }
 
   #orientAnchor(node: TransformNode, nx: number, ny: number, nz: number, spinRad: number): void {
@@ -389,10 +490,12 @@ export class SubmarineDamageEffects implements Disposable {
     cachedScorchTex ??= hullScorchTexture(128, 4707);
     cachedSmokeAtlas ??= blastSmokeAtlas(64, 4606);
     cachedFlameAtlas ??= flameAtlas(64, 4303);
+    cachedBubbleAtlas ??= bubbleAtlas(32, 4404);
 
     this.#scorchTex = this.#createTexture('subDamageScorchTex', cachedScorchTex);
     this.#smokeTex = this.#createTexture('subDamageSmokeTex', cachedSmokeAtlas);
     this.#flameTex = this.#createTexture('subDamageFlameTex', cachedFlameAtlas);
+    this.#bubbleTex = this.#createTexture('subDamageBubbleTex', cachedBubbleAtlas);
 
     const scorchMat = new StandardMaterial('subDamageScorchMat', this.#scene);
     scorchMat.diffuseTexture = this.#scorchTex;
@@ -447,6 +550,7 @@ export class SubmarineDamageEffects implements Disposable {
       anchor.setEnabled(false);
       this.#scars.push({ anchor, scorch, breach });
       this.#worldPoints.push(new Vector3());
+      this.#leakPoints.push(new Vector3());
     }
 
     const smoke = this.#createSystem('subDamageSmoke', 200, this.#smokeTex, false, 64);
@@ -477,6 +581,22 @@ export class SubmarineDamageEffects implements Disposable {
     fire.addColorGradient(1, new Color4(0.35, 0.06, 0.01, 0));
     fire.startPositionFunction = this.#spawnFire;
     this.#fire = fire;
+
+    const bubbles = this.#createSystem('subDamageLeakBubbles', 180, this.#bubbleTex, false, 32);
+    bubbles.minLifeTime = 1.6;
+    bubbles.maxLifeTime = 3.8;
+    bubbles.minAngularSpeed = -0.45;
+    bubbles.maxAngularSpeed = 0.45;
+    bubbles.addSizeGradient(0, 0.14, 0.28);
+    bubbles.addSizeGradient(0.45, 0.34, 0.62);
+    bubbles.addSizeGradient(1, 0.52, 0.85);
+    bubbles.gravity.set(0, 1.35, 0);
+    bubbles.addColorGradient(0, new Color4(0.76, 0.9, 0.96, 0));
+    bubbles.addColorGradient(0.16, new Color4(0.8, 0.93, 0.98, 0.62));
+    bubbles.addColorGradient(0.72, new Color4(0.72, 0.86, 0.92, 0.38));
+    bubbles.addColorGradient(1, new Color4(0.65, 0.82, 0.9, 0));
+    bubbles.startPositionFunction = this.#spawnLeakBubble;
+    this.#bubbles = bubbles;
 
     this.applyLighting(this.#lighting);
   }
@@ -520,6 +640,26 @@ export class SubmarineDamageEffects implements Disposable {
       (Math.random() - 0.5) * 0.65,
       1.6 + Math.random() * 1.45,
       (Math.random() - 0.5) * 0.65,
+    );
+  };
+
+  readonly #spawnLeakBubble = (_w: Matrix, out: Vector3, p: Particle): void => {
+    const n = this.#activeLeakPointCount;
+    if (n <= 0) {
+      p.lifeTime = 0;
+      out.set(0, -10000, 0);
+      return;
+    }
+    const pt = this.#leakPoints[this.#bubblePick++ % n]!;
+    out.set(
+      pt.x + (Math.random() - 0.5) * 0.9,
+      pt.y + (Math.random() - 0.5) * 0.35,
+      pt.z + (Math.random() - 0.5) * 1.1,
+    );
+    p.direction.set(
+      (Math.random() - 0.5) * 0.85,
+      1.45 + Math.random() * 1.85,
+      (Math.random() - 0.5) * 0.85,
     );
   };
 

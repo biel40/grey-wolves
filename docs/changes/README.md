@@ -90,3 +90,5 @@ Template:
 - [2026-12-16 Advanced ASW, ASDIC sonar and depth-charge overhaul](2026-12-16-asw-asdic-depth-charges-overhaul.md)
 - [2026-12-16 Convoy reaction in Happy Times](2026-12-16-convoy-alert.md)
 - [2026-12-22 Torpedo 3D launch, curved depth transition & underwater presentation](2026-12-22-torpedo-3d-trajectory-overhaul.md)
+- [2026-12-23 ASW, ASDIC, underwater explosions, localized damage & stability overhaul](2026-12-23-asw-asdic-depth-charges-refinement.md)
+- [2026-12-23 Camera Collision System](2026-12-23-camera-collision-system.md)

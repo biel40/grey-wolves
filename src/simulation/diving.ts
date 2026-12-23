@@ -21,6 +21,12 @@ export interface DiveModifiers {
   readonly ballastRateScale?: number;
   /** Extra downward acceleration from water ingress or implosion negative buoyancy, m/s^2. */
   readonly extraSinkAccelMps2?: number;
+  /** Persistent restrained list bias from severe flooding/hull damage, deg (+ = starboard). */
+  readonly damageListDeg?: number;
+  /** Persistent restrained heavy trim bias from severe flooding/hull damage, deg (+ = bow down). */
+  readonly damageTrimDeg?: number;
+  /** Roll/pitch stability recovery stiffness scale in [0.55, 1] (lower = slower damped recovery). */
+  readonly stabilityDampingScale?: number;
   /** True after catastrophic hull implosion: disables planesman and sinks wreck to the seabed. */
   readonly imploded?: boolean;
 }
@@ -253,12 +259,15 @@ export function stepDive(
     verticalSpeedMps = Math.max(verticalSpeedMps, 0);
   }
 
-  // 6. Trim follows the flight path and the planes; critically damped second order.
+  // 6. Trim follows the flight path, the planes, and any restrained flooding/damage bias; critically damped second order.
+  const stabScale = clamp(modifiers?.stabilityDampingScale ?? 1, 0.55, 1);
+  const damageTrimDeg = clamp(modifiers?.damageTrimDeg ?? 0, -6, 10);
   const pitchSpeed = Math.max(Math.abs(speedMps), cfg.minPitchSpeedMps);
   const pitchTarget = clamp(
     cfg.pitchCouplingGain * Math.atan2(verticalSpeedMps, pitchSpeed) * RAD_TO_DEG +
       cfg.planePitchDeg * actualPlanes * immersion +
-      (phase === 'crashDiving' ? cfg.crashTrimDeg : 0),
+      (phase === 'crashDiving' ? cfg.crashTrimDeg : 0) +
+      damageTrimDeg,
     -cfg.maxRisePitchDeg,
     emergency ? cfg.maxCrashPitchDeg : cfg.maxDivePitchDeg,
   );
@@ -266,21 +275,23 @@ export function stepDive(
     dive.pitchDeg,
     dive.pitchRateDegPerS,
     pitchTarget,
-    cfg.pitchResponseRadPerS,
+    cfg.pitchResponseRadPerS * stabScale,
     dtS,
   );
 
-  // 7. Heel: outward in a surfaced turn, slightly inward when deep (sail effect).
+  // 7. Heel: outward in a surfaced turn, slightly inward when deep (sail effect), plus restrained damage list.
+  const damageListDeg = clamp(modifiers?.damageListDeg ?? 0, -12, 12);
+  const heelLimitDeg = Math.min(16, cfg.maxHeelDeg + Math.abs(damageListDeg));
   const heelTarget = clamp(
-    -cfg.heelPerTurnRateDeg * turnRateDegPerS * (1 - 1.6 * immersion),
-    -cfg.maxHeelDeg,
-    cfg.maxHeelDeg,
+    -cfg.heelPerTurnRateDeg * turnRateDegPerS * (1 - 1.6 * immersion) + damageListDeg,
+    -heelLimitDeg,
+    heelLimitDeg,
   );
   const roll = secondOrder(
     dive.rollDeg,
     dive.rollRateDegPerS,
     heelTarget,
-    cfg.rollResponseRadPerS,
+    cfg.rollResponseRadPerS * stabScale,
     dtS,
   );
 

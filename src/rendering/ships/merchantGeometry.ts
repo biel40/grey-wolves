@@ -103,6 +103,8 @@ export interface MerchantPartData {
   readonly parent: MerchantPartParent;
   /** Local pivot offset relative to `parent` (metres). Vertices are in pivot-local space. */
   readonly pivot: readonly [number, number, number];
+  /** Ship-space origin subtracted from vertices when converting to pivot-local space. */
+  readonly worldPivot: readonly [number, number, number];
   readonly meshes: readonly MerchantModelMesh[];
   /** Hidden while intact; enabled only when the adjacent hull seam fractures open. */
   readonly fractureOnly?: boolean;
@@ -402,8 +404,8 @@ class PartBuilders {
       meshes.push({ material: slot, data: b.toMeshData() });
     }
     return fractureOnly
-      ? { id, parent, pivot: localPivot, meshes, fractureOnly: true }
-      : { id, parent, pivot: localPivot, meshes };
+      ? { id, parent, pivot: localPivot, worldPivot, meshes, fractureOnly: true }
+      : { id, parent, pivot: localPivot, worldPivot, meshes };
   }
 }
 

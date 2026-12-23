@@ -3,6 +3,14 @@ import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import type { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import type { Scene } from '@babylonjs/core/scene';
 import type { ActionSource } from '../core/input/actions.ts';
+import { clamp } from '../simulation/math.ts';
+import type {
+  CameraCollisionSolver,
+  DepenetrationResult,
+  FreeRoamResolution,
+  OrbitResolution,
+} from './cameraCollision/solver.ts';
+import type { CameraCollisionPolicySpec } from './cameraCollision/types.ts';
 import { DeckGunCamera } from './deckGunCamera.ts';
 import {
   DEFAULT_FREE_ROAM_CONFIG,
@@ -27,12 +35,28 @@ export const CAMERA_MODES = [
 ] as const;
 export type CameraMode = (typeof CAMERA_MODES)[number];
 
+/**
+ * Explicit collision policy per camera mode. Station views intentionally anchored on or
+ * inside the conning tower/deck gun (`bridge`, `periscope`, `deckGun`) use `'none'`.
+ */
+export const CAMERA_COLLISION_POLICIES: Readonly<Record<CameraMode, CameraCollisionPolicySpec>> =
+  Object.freeze({
+    orbit: Object.freeze({ policy: 'orbit', domain: 'exterior' }),
+    chase: Object.freeze({ policy: 'orbit', domain: 'exterior' }),
+    freeRoam: Object.freeze({ policy: 'freeRoam', domain: 'exterior' }),
+    bridge: Object.freeze({ policy: 'none', domain: 'exterior' }),
+    periscope: Object.freeze({ policy: 'none', domain: 'exterior' }),
+    deckGun: Object.freeze({ policy: 'none', domain: 'exterior' }),
+  });
+
 export interface CameraRigOptions {
   /** Attach pointer/wheel controls to the engine's input element. */
   readonly attachControls: boolean;
   readonly freeRoamConfig?: FreeRoamConfig;
   /** Playable U-boat view (enables the articulated 8.8 cm Deck Gun station camera). */
   readonly uboat?: Uboat;
+  /** Optional centralized camera collision solver. */
+  readonly collisionSolver?: CameraCollisionSolver;
 }
 
 export type CameraShakeProfile = 'blast' | 'impact' | 'underwater';
@@ -54,6 +78,42 @@ export class CameraRig {
   readonly #scene: Scene;
   readonly #attachControls: boolean;
   readonly #savedTarget = new Vector3();
+  readonly #safeEye = new Vector3();
+  readonly #depenRes: DepenetrationResult = {
+    x: 0,
+    y: 0,
+    z: 0,
+    resolved: false,
+    hitVesselId: null,
+    hitShapeIndex: -1,
+  };
+  readonly #freeRes: FreeRoamResolution = {
+    x: 0,
+    y: 0,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    collided: false,
+    penetrationResolved: false,
+  };
+  readonly #orbitRes: OrbitResolution = {
+    radius: 86,
+    x: 0,
+    y: 0,
+    z: 0,
+    squeezed: false,
+    collided: false,
+  };
+  #collisionSolver: CameraCollisionSolver | null;
+  #desiredOrbitRadius = 86;
+  #appliedOrbitRadius = 86;
+  #smoothedOrbitRadius = 86;
+  #squeezeAlpha = 0;
+  #squeezeBeta = 0;
+  #prevFreeX = 0;
+  #prevFreeY = 10;
+  #prevFreeZ = 0;
   #mode: CameraMode = 'orbit';
   #previousFollowMode: FollowCameraMode = 'orbit';
   #shakeAmp = 0;
@@ -70,6 +130,7 @@ export class CameraRig {
   constructor(scene: Scene, target: TransformNode, options: CameraRigOptions) {
     this.#scene = scene;
     this.#attachControls = options.attachControls;
+    this.#collisionSolver = options.collisionSolver ?? null;
 
     const camera = new ArcRotateCamera('externalCamera', 0, 1.28, 86, Vector3.Zero(), scene);
     camera.setTarget(target);
@@ -174,16 +235,42 @@ export class CameraRig {
     return this.#mode;
   }
 
+  /** Attaches or replaces the centralized camera collision solver. */
+  setCollisionSolver(solver: CameraCollisionSolver | null): void {
+    this.#collisionSolver = solver;
+  }
+
+  /** Requested orbital distance before collision pull-in / self-hull push-out. */
+  get desiredOrbitRadius(): number {
+    return this.#desiredOrbitRadius;
+  }
+
   /**
    * Switches to Free Roam looking from `eye` at `target` (dev inspection presets).
+   * Validates the starting eye against vessel colliders so presets never spawn inside a hull.
    * Returns true when Free Roam was entered by this call.
    */
   inspectFrom(eye: Vector3, target: Vector3): boolean {
     this.#clearShakeOffset();
+    this.#clearSqueezeOffset();
     const entered = this.#mode !== 'freeRoam';
     if (this.isStationView) this.#exitStation();
     if (entered) this.#enterFreeRoam(false);
-    this.freeRoam.activateFrom(eye, target, false);
+    this.#safeEye.copyFrom(eye);
+    if (this.#collisionSolver) {
+      this.#collisionSolver.resolveDepenetration(
+        eye.x,
+        eye.y,
+        eye.z,
+        this.#collisionSolver.config.cameraRadiusM,
+        this.#depenRes,
+      );
+      this.#safeEye.set(this.#depenRes.x, this.#depenRes.y, this.#depenRes.z);
+    }
+    this.freeRoam.activateFrom(this.#safeEye, target, false);
+    this.#prevFreeX = this.#safeEye.x;
+    this.#prevFreeY = this.#safeEye.y;
+    this.#prevFreeZ = this.#safeEye.z;
     return entered;
   }
 
@@ -226,6 +313,7 @@ export class CameraRig {
   /** Switches cleanly to an external cinematic framing around the submarine (e.g. implosion). */
   frameExternalCinematic(): void {
     this.#clearShakeOffset();
+    this.#clearSqueezeOffset();
     if (this.#mode === 'freeRoam') {
       this.#exitFreeRoam();
     } else if (this.isStationView) {
@@ -233,11 +321,18 @@ export class CameraRig {
     }
     this.#mode = 'orbit';
     this.#previousFollowMode = 'orbit';
-    this.camera.radius = Math.min(72, Math.max(42, this.camera.radius));
+    const nextRadius = Math.min(72, Math.max(42, this.#desiredOrbitRadius));
+    this.camera.radius = nextRadius;
+    this.#desiredOrbitRadius = nextRadius;
+    this.#appliedOrbitRadius = nextRadius;
+    this.#smoothedOrbitRadius = nextRadius;
     this.camera.beta = 1.48;
   }
 
-  /** Per-frame update. Allocation-free. */
+  /**
+   * Per-frame desired camera update (inputs, chase easing, shake). Call `resolveCollisions`
+   * immediately after syncing vessel transforms and before rendering the scene. Allocation-free.
+   */
   update(
     headingRad: number,
     frameDtS: number,
@@ -246,20 +341,143 @@ export class CameraRig {
     periscopeExtension = 0,
   ): void {
     this.#clearShakeOffset();
+    this.#clearSqueezeOffset();
+
     if (this.#mode === 'freeRoam') {
+      const st = this.freeRoam.motionState;
+      this.#prevFreeX = st.x;
+      this.#prevFreeY = st.y;
+      this.#prevFreeZ = st.z;
       this.freeRoam.update(input, frameDtS, paused);
     } else if (this.#mode === 'deckGun' && this.deckGun) {
       this.deckGun.update(frameDtS, input, paused);
     } else if (this.#mode === 'bridge' || this.#mode === 'periscope') {
       this.station.update(headingRad, periscopeExtension, frameDtS, input, paused);
-    } else if (this.#mode === 'chase' && frameDtS > 0 && !paused) {
-      // ArcRotate places the camera at (cos a, sin a) on the XZ plane around the target;
-      // astern of a boat heading h is (-sin h, -cos h).
-      const desiredAlpha = Math.atan2(-Math.cos(headingRad), -Math.sin(headingRad));
-      const delta = wrapPi(desiredAlpha - this.camera.alpha);
-      this.camera.alpha += delta * (1 - Math.exp(-frameDtS * CHASE_EASE_PER_S));
+    } else {
+      const lower = this.camera.lowerRadiusLimit ?? 1;
+      const upper = this.camera.upperRadiusLimit ?? 1000;
+      if (Math.abs(this.camera.radius - this.#appliedOrbitRadius) > 1e-4) {
+        this.#desiredOrbitRadius = clamp(this.camera.radius, lower, upper);
+        this.#smoothedOrbitRadius = this.#desiredOrbitRadius;
+      }
+      this.camera.radius = this.#desiredOrbitRadius;
+      // Process ArcRotate pointer/wheel/inertia deltas once here so collision resolution
+      // runs on the exact final frame orientation and zoom before rendering.
+      this.camera.update();
+      this.#desiredOrbitRadius = clamp(this.camera.radius, lower, upper);
+
+      if (this.#mode === 'chase' && frameDtS > 0 && !paused) {
+        // ArcRotate places the camera at (cos a, sin a) on the XZ plane around the target;
+        // astern of a boat heading h is (-sin h, -cos h).
+        const desiredAlpha = Math.atan2(-Math.cos(headingRad), -Math.sin(headingRad));
+        const delta = wrapPi(desiredAlpha - this.camera.alpha);
+        this.camera.alpha += delta * (1 - Math.exp(-frameDtS * CHASE_EASE_PER_S));
+      }
+      this.camera.getViewMatrix(true);
     }
     this.#applyShakeOffset(paused ? 0 : frameDtS);
+    if (this.#mode === 'orbit' || this.#mode === 'chase') {
+      this.camera.getViewMatrix(true);
+    }
+  }
+
+  /**
+   * Enforces the active camera mode's collision policy against all synced vessel colliders
+   * and refreshes the active camera's view/projection matrices prior to rendering. Allocation-free.
+   */
+  resolveCollisions(frameDtS: number): void {
+    const solver = this.#collisionSolver;
+    const spec = CAMERA_COLLISION_POLICIES[this.#mode];
+
+    if (!solver || spec.policy === 'none') {
+      if (solver) {
+        const p = this.activePosition;
+        solver.recordBypass(p.x, p.y, p.z);
+      }
+      this.#refreshActiveCameraMatrices();
+      return;
+    }
+
+    if (spec.policy === 'orbit') {
+      const lower = this.camera.lowerRadiusLimit ?? 1;
+      const upper = this.camera.upperRadiusLimit ?? 1000;
+      const target = this.camera.getTarget();
+      const sinB = Math.sin(this.camera.beta);
+      const cosB = Math.cos(this.camera.beta);
+      const cosA = Math.cos(this.camera.alpha);
+      const sinA = Math.sin(this.camera.alpha);
+      const dirX = sinB * cosA;
+      const dirY = cosB;
+      const dirZ = sinB * sinA;
+
+      solver.resolveOrbit(
+        target.x,
+        target.y,
+        target.z,
+        dirX,
+        dirY,
+        dirZ,
+        this.#desiredOrbitRadius,
+        this.#smoothedOrbitRadius,
+        lower,
+        upper,
+        frameDtS,
+        solver.domainState.hostVesselId,
+        this.#orbitRes,
+      );
+
+      if (this.#orbitRes.squeezed) {
+        const sdx = this.#orbitRes.x - target.x;
+        const sdy = this.#orbitRes.y - target.y;
+        const sdz = this.#orbitRes.z - target.z;
+        const sRad = Math.max(0.01, Math.hypot(sdx, sdy, sdz));
+        const safeAlpha = Math.atan2(sdz, sdx);
+        const safeBeta = Math.acos(clamp(sdy / sRad, -1, 1));
+        this.#squeezeAlpha = wrapPi(safeAlpha - this.camera.alpha);
+        this.#squeezeBeta = safeBeta - this.camera.beta;
+        this.camera.alpha += this.#squeezeAlpha;
+        this.camera.beta += this.#squeezeBeta;
+        this.camera.radius = sRad;
+        this.#appliedOrbitRadius = sRad;
+        this.#smoothedOrbitRadius = sRad;
+      } else {
+        this.camera.radius = this.#orbitRes.radius;
+        this.#appliedOrbitRadius = this.#orbitRes.radius;
+        this.#smoothedOrbitRadius = this.#orbitRes.radius;
+      }
+      this.camera.getViewMatrix(true);
+      this.camera.getProjectionMatrix();
+      return;
+    }
+
+    if (spec.policy === 'freeRoam') {
+      const st = this.freeRoam.motionState;
+      solver.resolveFreeRoam(
+        this.#prevFreeX,
+        this.#prevFreeY,
+        this.#prevFreeZ,
+        st.x,
+        st.y,
+        st.z,
+        st.vx,
+        st.vy,
+        st.vz,
+        this.#freeRes,
+      );
+      this.freeRoam.applyResolvedPose(
+        this.#freeRes.x,
+        this.#freeRes.y,
+        this.#freeRes.z,
+        this.#freeRes.vx,
+        this.#freeRes.vy,
+        this.#freeRes.vz,
+      );
+      this.#prevFreeX = this.#freeRes.x;
+      this.#prevFreeY = this.#freeRes.y;
+      this.#prevFreeZ = this.#freeRes.z;
+      this.freeRoam.camera.getViewMatrix(true);
+      this.freeRoam.camera.getProjectionMatrix();
+    }
   }
 
   /** True when the active camera eye is below the local sea surface. */
@@ -281,9 +499,23 @@ export class CameraRig {
     // Ensure ArcRotateCamera world position is up to date before handoff.
     this.camera.getViewMatrix();
     this.#savedTarget.copyFrom(this.camera.getTarget());
+    this.#safeEye.copyFrom(this.camera.globalPosition);
+    if (this.#collisionSolver) {
+      this.#collisionSolver.resolveDepenetration(
+        this.#safeEye.x,
+        this.#safeEye.y,
+        this.#safeEye.z,
+        this.#collisionSolver.config.cameraRadiusM,
+        this.#depenRes,
+      );
+      this.#safeEye.set(this.#depenRes.x, this.#depenRes.y, this.#depenRes.z);
+    }
     this.camera.detachControl();
     this.#mode = 'freeRoam';
-    this.freeRoam.activateFrom(this.camera.globalPosition, this.#savedTarget, lockPointer);
+    this.freeRoam.activateFrom(this.#safeEye, this.#savedTarget, lockPointer);
+    this.#prevFreeX = this.#safeEye.x;
+    this.#prevFreeY = this.#safeEye.y;
+    this.#prevFreeZ = this.#safeEye.z;
     this.#scene.activeCamera = this.freeRoam.camera;
   }
 
@@ -326,10 +558,26 @@ export class CameraRig {
 
   #exitFreeRoam(): void {
     this.#clearShakeOffset();
+    this.#clearSqueezeOffset();
     this.freeRoam.deactivate();
     this.#mode = this.#previousFollowMode;
     this.#scene.activeCamera = this.camera;
     if (this.#attachControls) this.camera.attachControl();
+  }
+
+  #clearSqueezeOffset(): void {
+    if (this.#squeezeAlpha === 0 && this.#squeezeBeta === 0) return;
+    this.camera.alpha -= this.#squeezeAlpha;
+    this.camera.beta -= this.#squeezeBeta;
+    this.#squeezeAlpha = 0;
+    this.#squeezeBeta = 0;
+  }
+
+  #refreshActiveCameraMatrices(): void {
+    const active = this.#scene.activeCamera;
+    if (!active) return;
+    active.getViewMatrix(true);
+    active.getProjectionMatrix();
   }
 
   #clearShakeOffset(): void {

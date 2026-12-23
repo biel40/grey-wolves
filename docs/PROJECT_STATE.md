@@ -126,9 +126,9 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   audio and camera vibration, deep-water light/fog attenuation & suspended particles, fast
   non-pyrotechnic hull implosion VFX/SFX, Silent Hunter-inspired **SUBMARINE LOST** Game Over
   dossier with restart/menu lifecycle, extended depth/UKC/hull HUD and dev test range (`?depthtest`).
-- External camera (`V` orbit / chase) plus independent 3D Free Roam observation camera (`C`,
-  `WASD`, `Q/E`, `Shift`/`Ctrl`, pointer-lock mouse look, wheel speed, above/below water),
-  keyboard and touch helm, contextual HUD, pause menu, restart.
+- External camera (`V` orbit / chase) and Free Roam (`C`, `WASD`, `Q/E`, `Shift`/`Ctrl`, above/below
+  water) with swept-sphere vessel collision (sinking/split-synced, interior-domain ready,
+  `?camdebug`), keyboard/touch helm, contextual HUD, pause menu, restart.
 - Developer overlay (`?debug`, `?debug=vectors`: performance, navigation readouts and vectors),
   production PWA build with offline precache and prompt-to-update.
 - Main menu: two-shot moonlit intro (periscope on the merchant, iris, Type VIIC reveal timed to

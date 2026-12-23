@@ -4849,8 +4849,29 @@
   color: var(--ivory);
 }
 
+@keyframes electricalFlicker {
+  0%,
+  72%,
+  100% {
+    filter: brightness(0.86) contrast(1.05);
+  }
+  75% {
+    filter: brightness(0.68) contrast(1.08);
+  }
+  78% {
+    filter: brightness(0.88) contrast(1.04);
+  }
+  83% {
+    filter: brightness(0.74) contrast(1.08);
+  }
+  87% {
+    filter: brightness(0.86) contrast(1.05);
+  }
+}
+
 .strip-instruments[data-electrical-fault='critical'] {
   filter: brightness(0.84) contrast(1.06);
+  animation: electricalFlicker 2.8s ease-in-out infinite;
 }
 
 .strip-instruments[data-electrical-fault='offline'] {
@@ -4860,6 +4881,10 @@
 @media (prefers-reduced-motion: reduce) {
   .strip-instruments {
     transform: none !important;
+  }
+
+  .strip-instruments[data-electrical-fault='critical'] {
+    animation: none;
   }
 
   .comms-panel,

@@ -21,12 +21,14 @@ graphics quality:
    - **Smoke & world cues**: logical smoke plumes generate **suspicious** contacts only (never
      auto-identifying the submarine); explosions and damaged/sinking vessels produce investigation
      cues.
-   - **Acoustic & simulated ASDIC sonar**: abstract hydrophone cues plus discrete periodic active
-     sonar pings (`AsdicPingEvent` on `SimulationSnapshot.asdicPings`) with organic cadence
-     variation, forward cone, thermal layer, escort flow noise, depth-charge wake masking,
-     consecutive-hit confidence convergence (`consecutiveHits`, `ageS`), bounded datum error, and
-     dedicated spatial ASDIC audio (`src/audio/asdicAudio.ts`, prioritizing licensed recordings in
-     `ASDIC_AUDIO_SLOTS` with metallic quartz-transducer fallback).
+   - **Acoustic & simulated ASDIC sonar**: abstract hydrophone cues plus strictly ping-gated
+     discrete active sonar pings (`AsdicPingEvent` on `SimulationSnapshot.asdicPings`) with organic
+     cadence variation, forward cone, thermal layer, escort flow noise, bow/hull structural sensor
+     degradation, depth-charge wake masking, consecutive-hit confidence convergence
+     (`consecutiveHits`, `ageS`), sonar-aware inter-ping grace (`sonarLostGraceS`), bounded datum
+     error, and dedicated spatial ASDIC audio (`src/audio/asdicAudio.ts`, prioritizing licensed
+     recordings in `ASDIC_AUDIO_SLOTS` via `preloadSlots` with metallic quartz-transducer fallback
+     and interior pressure-hull resonance).
 3. **Contact Registry** (`src/simulation/navalContacts.ts`): independent per-vessel contact list
    differentiating `clue`, `suspicious`, `identified`, `hostile` and `lost`. Confidence rises and
    decays gradually; losing sensor contact freezes `lastKnownPositionM` rather than tracking live
@@ -59,15 +61,19 @@ graphics quality:
      audio.
    - **Depth-charge entities**: `stepDepthCharges` deploys independent entities from stern chutes
      and K-gun throwers progressing through `DEPLOYED` → `SUBMERGED` → `ACTIVE` → `DETONATED` →
-     `REMOVED` (with `damageApplied` deduplication guard), rendered via pooled thin-instanced 3D
-     drums (`DepthChargeRenderer`), clamping sink depth above the shared seabed (`getSeabedDepthAt`),
-     masking ASDIC briefly after detonations, evaluating continuous C1 radial damage curves
-     (`evaluateDepthChargeRadialEffects`: structural hull damage, tiered localized subsystem faults,
-     physical roll/pitch/heave/heading impulse, and distant audiovisual shock), and triggering
-     depth-dependent underwater explosions & multi-layer organic water columns
-     (`resolveDepthChargeExplosionProfile`), localized ocean wave/foam ripples, temporary
-     underwater turbidity, transient HUD instrument flicker, accessibility-scalable camera shake
-     (`reducedCameraMotion`) and differentiated interior/underwater/surface spatial audio.
+     `REMOVED` (with `damageApplied` deduplication guard), rendered via pooled thin-instanced
+     sculpted WWII Mk VII 3D drums (`DepthChargeRenderer`, integrated with underwater Beer-Lambert
+     optics and distance-LOD bubble trails), clamping sink depth above the shared seabed
+     (`getSeabedDepthAt`), masking ASDIC briefly after detonations, evaluating continuous C1 radial
+     damage curves (`evaluateDepthChargeRadialEffects`: structural hull damage scaled by hull
+     integrity, accumulated damage and affected-system wear, tiered localized subsystem faults
+     including periscope lockout and flooding stability loss, damped steering/diving physical
+     impulses via `blastResponse`, and distant audiovisual shock), and triggering depth-dependent
+     volumetric underwater gas globes, Fresnel shockwaves & asymmetric multi-layer water columns
+     (`resolveDepthChargeExplosionProfile`), localized multi-crest dispersive ocean wave/foam
+     ripples, temporary underwater turbidity/distortion, submerged leak bubbles, restrained HUD
+     electrical flicker, accessibility-scalable camera shake (`reducedCameraMotion`) and
+     differentiated interior/underwater/surface spatial audio.
 
 ## Convoy alerts
 

@@ -35,6 +35,7 @@ import {
   isSinkingVariant,
 } from '../rendering/naval/shipProfiles.ts';
 import type { SinkingPhase } from '../rendering/naval/sinkingController.ts';
+import type { CameraCollisionDebugViz } from '../rendering/debug/cameraCollisionDebugViz.ts';
 import type { PerceptionDebugVisualizer } from '../rendering/ships/perceptionDebugViz.ts';
 import {
   DEFAULT_FIXED_DT_S,
@@ -127,6 +128,8 @@ export interface GameSessionDeps {
   readonly navalAiDebug?: boolean;
   /** Development builds only: show the audiovisual naval impact test panel (`?impacttest`). */
   readonly impactTestPanel?: boolean;
+  /** Development builds only: visualize camera collision volumes & desired/resolved eye (`?camdebug`). */
+  readonly cameraCollisionDebug?: boolean;
   /** Callback invoked when the dev depth-test panel applies a fresh scenario configuration. */
   readonly onScenarioOverride?: (scenario: Scenario) => void;
   /** Called only when torpedo controls cross the operational depth lock threshold (for TouchHelm). */
@@ -173,6 +176,7 @@ export class GameSession implements Disposable {
   #navalAiDebugPanel: NavalAiDebugPanel | null = null;
   #impactTestPanel: ImpactTestPanel | null = null;
   #perceptionViz: PerceptionDebugVisualizer | null = null;
+  #cameraCollisionViz: CameraCollisionDebugViz | null = null;
   #disposed = false;
   #implosionActive = false;
   #implosionElapsedS = 0;
@@ -538,6 +542,18 @@ export class GameSession implements Disposable {
       });
     }
 
+    if (import.meta.env.DEV && deps.cameraCollisionDebug) {
+      void import('../rendering/debug/cameraCollisionDebugViz.ts').then(
+        ({ CameraCollisionDebugViz }) => {
+          if (this.#disposed) return;
+          const viz = this.#bag.use(new CameraCollisionDebugViz(this.#renderer.scene, true));
+          this.#cameraCollisionViz = viz;
+          this.#renderer.setCameraCollisionDebugHook((solver) => viz.update(solver));
+          viz.update(this.#renderer.cameraCollision);
+        },
+      );
+    }
+
     this.#hud.setTimeScaleLimits(false, TIME_COMPRESSION_RATES.length > 1);
     this.#syncTorpedoDepthLock();
     this.#updateHud();
@@ -850,6 +866,7 @@ export class GameSession implements Disposable {
       () => this.#renderer.getStats(),
       this.loop.droppedSteps,
       this.#current,
+      this.#cameraCollisionViz?.visible ? this.#renderer.cameraCollisionDiagnostics : undefined,
     );
   };
 
@@ -957,6 +974,15 @@ export class GameSession implements Disposable {
         t(destroyed ? 'report.deckGunDestroyed' : 'report.deckGunCleared'),
         current.timeS,
         destroyed ? 'alert' : 'report',
+      );
+    }
+    if (this.#station === 'periscope' && !stationAvailability('periscope', current).available) {
+      this.selectStation('command');
+      this.#hud.report(
+        t('source.controlRoom'),
+        t('report.periscopeDisabled'),
+        current.timeS,
+        'alert',
       );
     }
     const hit = current.impacts.some((impact) => impact.timeS === current.timeS);

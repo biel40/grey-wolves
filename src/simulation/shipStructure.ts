@@ -334,12 +334,22 @@ export function damagedNavigation(
   };
 }
 
-/** Class config whose navigation reflects structural damage (same object when undamaged). */
+/** Class config whose navigation reflects structural and surface-artillery propulsion damage. */
 export function damagedClassConfig(
   cls: VesselClassConfig,
   metrics: StructuralMetrics | null,
+  artilleryPropulsionFactor = 1,
 ): VesselClassConfig {
-  if (!metrics) return cls;
-  const navigation = damagedNavigation(cls.navigation, metrics);
-  return navigation === cls.navigation ? cls : { ...cls, navigation };
+  const artProp = clamp(artilleryPropulsionFactor, 0.1, 1);
+  let nav = metrics ? damagedNavigation(cls.navigation, metrics) : cls.navigation;
+  if (artProp < 0.999) {
+    const maxSpeedMps = nav.maxSpeedMps * artProp;
+    nav = {
+      ...nav,
+      maxSpeedMps,
+      cruiseSpeedMps: Math.min(nav.cruiseSpeedMps, maxSpeedMps),
+      accelerationMps2: nav.accelerationMps2 * clamp(0.35 + 0.65 * artProp, 0.2, 1),
+    };
+  }
+  return nav === cls.navigation ? cls : { ...cls, navigation: nav };
 }

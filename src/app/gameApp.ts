@@ -57,6 +57,8 @@ export interface GameAppOptions {
   readonly navalAiDebug?: boolean;
   /** Dev-only: show the audiovisual naval impact test panel (`?impacttest`). */
   readonly impactTestPanel?: boolean;
+  /** Dev-only: visualize camera collision volumes, desired vs resolved eye (`?camdebug`). */
+  readonly cameraCollisionDebug?: boolean;
   /** Optional deterministic vessel hull-resistance seed override. */
   readonly vesselSeed?: number;
   readonly webGLVersion?: number;
@@ -408,6 +410,7 @@ export class GameApp implements Disposable {
       encounterDebug: o.encounterDebug ?? false,
       navalAiDebug: o.navalAiDebug ?? false,
       impactTestPanel: o.impactTestPanel ?? false,
+      cameraCollisionDebug: o.cameraCollisionDebug ?? false,
       onScenarioOverride: (scenario) => this.loadScenario(scenario),
       onTorpedoDepthLockChange: (locked, reason) =>
         this.#touchHelm.setTorpedoLocked(locked, reason),

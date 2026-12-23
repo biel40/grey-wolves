@@ -255,6 +255,7 @@ export const en: Messages = {
   'station.external.mark': 'EXT',
   'station.external.tooltip': 'External free-roam observation camera',
   'station.bridgeClosed': 'Bridge cleared: the boat is not surfaced',
+  'station.periscopeDamaged': 'Periscope inoperative due to battle damage',
 
   // --- Camera modes ---
   'camera.orbit': 'External · orbit',
@@ -565,6 +566,8 @@ export const en: Messages = {
   'report.clearSeabed': 'Clear of the seabed.',
   'report.underFire': 'Gun flashes on the destroyer! We are under fire!',
   'report.depthCharges': 'Depth charges in the water!',
+  'report.asdicPing': 'Active ASDIC sonar pinging our hull!',
+  'report.periscopeDisabled': 'Periscope knocked out — optics out of service.',
   'report.shellHit': 'Shell hit on the hull! Integrity {integrity}%.',
   'report.shellNearMiss': 'Shell close aboard. They are finding the range!',
   'report.engineOrder': '{order} — {knots} kn, aye.',

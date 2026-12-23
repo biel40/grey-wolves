@@ -9,7 +9,7 @@ export const NAVAL_FX_CONFIG = Object.freeze({
   /** Concurrent explosions; the oldest is recycled beyond this. */
   maxExplosions: 6,
   /** Ocean foam/ripple/displacement patches available to the ocean shader. */
-  maxFoamPatches: 10,
+  maxFoamPatches: 14,
   /** Particle pool capacities (allocated once per scene; emission scales with quality). */
   capacity: Object.freeze({
     spray: 4000,
@@ -297,6 +297,8 @@ export interface DepthChargeExplosionProfile {
   readonly oceanFoamScale: number;
   /** Ballistic water droplet burst multiplier in [0, 1.4]. */
   readonly dropletScale: number;
+  /** Fine wind-drifted spray mist / pulverization halo multiplier in [0, 1.3]. */
+  readonly mistScale: number;
   /** Number of staggered secondary gravity-fall splashes around the base. */
   readonly secondarySplashCount: number;
   /** Underwater expanding gas cloud / cavitation / bubble scale in [0.6, 1.8]. */
@@ -379,6 +381,7 @@ export function resolveDepthChargeExplosionProfile(
         )
       : 0;
   const dropletScale = boilFactor > 0.08 ? clamp((0.25 + 0.95 * columnFactor) * s, 0, 1.45) : 0;
+  const mistScale = columnFactor > 0.1 ? clamp(columnFactor * 1.05 * sqrtS, 0, 1.3) : 0;
   const secondarySplashCount = columnFactor > 0.35 ? 4 : boilFactor > 0.25 ? 2 : 0;
 
   // Deeper hydrostatic pressure compresses the initial flash slightly while intensifying dark cavitation & rising bubbles.
@@ -401,6 +404,7 @@ export function resolveDepthChargeExplosionProfile(
     curtainScale,
     oceanFoamScale,
     dropletScale,
+    mistScale,
     secondarySplashCount,
     underwaterGasScale,
     shockShellRadiusM,

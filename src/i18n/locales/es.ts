@@ -264,6 +264,7 @@ export const es = {
   'station.external.mark': 'EXT',
   'station.external.tooltip': 'Cámara exterior libre de observación',
   'station.bridgeClosed': 'Puente despejado: el submarino no está en superficie',
+  'station.periscopeDamaged': 'Periscopio inoperativo por avería',
 
   // --- Camera modes ---
   'camera.orbit': 'Exterior · órbita',
@@ -579,6 +580,8 @@ export const es = {
   'report.clearSeabed': 'Separados del fondo.',
   'report.underFire': '¡Fogonazos en el destructor! ¡Nos están disparando!',
   'report.depthCharges': '¡Cargas de profundidad en el agua!',
+  'report.asdicPing': '¡Sonar activo ASDIC barriendo el casco!',
+  'report.periscopeDisabled': 'Periscopio inutilizado: óptica fuera de servicio.',
   'report.shellHit': '¡Impacto de proyectil en el casco! Integridad {integrity} %.',
   'report.shellNearMiss': 'Proyectil cayendo muy cerca. ¡Están corrigiendo el tiro!',
   'report.engineOrder': '{order} — {knots} kn, a la orden.',

@@ -75,6 +75,8 @@ export interface NavalContact {
   readonly hasSubmergedTrack: boolean;
   readonly firstSeenTimeS: number;
   readonly lastUpdateTimeS: number;
+  /** Simulated time of the most recent positive active ASDIC sonar return (undefined if none). */
+  readonly lastSonarTimeS?: number;
   /** Elapsed seconds since the last positive sensor refresh (`0` while actively sensed). */
   readonly ageS?: number;
   /** Consecutive positive sensor refreshes / ASDIC returns (resets to 0 on contact loss). */
@@ -134,9 +136,10 @@ function classifyContactStatus(
   hostility: ContactHostility,
   active: boolean,
   ageWithoutStimulusS: number,
+  lostGraceS: number,
   cfg: NavalContactConfig,
 ): ContactStatus {
-  if (!active && (ageWithoutStimulusS >= cfg.lostGraceS || confidence < cfg.lostThreshold)) {
+  if (!active && (ageWithoutStimulusS >= lostGraceS || confidence < cfg.lostThreshold)) {
     return 'lost';
   }
   if (entityId !== null && hostility === 'hostile' && confidence >= cfg.hostileThreshold) {
@@ -275,14 +278,20 @@ export function updateContactRegistry(
     const prev = working[i];
     if (!prev) continue;
     const ageWithoutStimulusS = Math.max(0, timeS - prev.lastUpdateTimeS);
+    const sonarGraceS = Math.max(config.lostGraceS, config.sonarLostGraceS ?? 4.8);
+    const hasRecentSonar =
+      prev.lastSonarTimeS !== undefined && timeS - prev.lastSonarTimeS < sonarGraceS;
+    const graceS =
+      prev.stimulusKind === 'sonar' || hasRecentSonar ? sonarGraceS : config.lostGraceS;
     const decay =
-      ageWithoutStimulusS >= config.lostGraceS
+      ageWithoutStimulusS >= graceS
         ? config.confidenceDecayPerS * evalDtS
-        : config.confidenceDecayPerS * 0.25 * evalDtS;
+        : config.confidenceDecayPerS * 0.2 * evalDtS;
     const confidence = Math.max(0, prev.confidence - decay);
     const uncertaintyRadiusM = Math.min(
       config.maxUncertaintyM,
-      prev.uncertaintyRadiusM + config.uncertaintyGrowthPerS * evalDtS,
+      prev.uncertaintyRadiusM +
+        config.uncertaintyGrowthPerS * (ageWithoutStimulusS >= graceS ? 1 : 0.35) * evalDtS,
     );
     const status = classifyContactStatus(
       confidence,
@@ -290,8 +299,13 @@ export function updateContactRegistry(
       prev.hostility,
       false,
       ageWithoutStimulusS,
+      graceS,
       config,
     );
+    const stillHoldingSonarTrack =
+      prev.hasSubmergedTrack &&
+      (prev.stimulusKind === 'sonar' || hasRecentSonar) &&
+      ageWithoutStimulusS < graceS;
     working[i] = Object.freeze({
       ...prev,
       activeStimuli: Object.freeze([]),
@@ -301,9 +315,9 @@ export function updateContactRegistry(
       confidence,
       status,
       hasVisualLock: false,
-      hasSubmergedTrack: false,
+      hasSubmergedTrack: stillHoldingSonarTrack,
       ageS: ageWithoutStimulusS,
-      consecutiveHits: ageWithoutStimulusS >= config.lostGraceS ? 0 : (prev.consecutiveHits ?? 0),
+      consecutiveHits: ageWithoutStimulusS >= graceS ? 0 : (prev.consecutiveHits ?? 0),
       active: false,
     });
   }
@@ -446,9 +460,25 @@ function fuseObservationsIntoContact(
     }
   }
 
+  const sonarGraceS = Math.max(config.lostGraceS, config.sonarLostGraceS ?? 4.8);
+  const hasFreshSonar = stimuliSet.includes('sonar');
+  const retainedSonar =
+    !hasFreshSonar &&
+    !visualLock &&
+    prev.hasSubmergedTrack &&
+    prev.lastSonarTimeS !== undefined &&
+    timeS - prev.lastSonarTimeS < sonarGraceS;
+  if (retainedSonar) {
+    submergedTrack = true;
+    maxCeiling = Math.max(maxCeiling, prev.confidence);
+  }
+
   // Progressive confidence integration: secondary channels reinforce modestly (prevents instant jumps).
-  const consecutiveHits = Math.min(32, (prev.consecutiveHits ?? 0) + 1);
-  const fusedGain = maxGain + 0.18 * secondaryGain;
+  // When passively holding between discrete ASDIC pings, avoid inflating hit count until the next echo.
+  const consecutiveHits = retainedSonar
+    ? (prev.consecutiveHits ?? 1)
+    : Math.min(32, (prev.consecutiveHits ?? 0) + 1);
+  const fusedGain = retainedSonar ? maxGain * 0.25 : maxGain + 0.18 * secondaryGain;
   let confidence = prev.confidence;
   if (confidence < maxCeiling) {
     confidence = Math.min(maxCeiling, confidence + fusedGain);
@@ -459,39 +489,55 @@ function fuseObservationsIntoContact(
   confidence = clamp(confidence, 0, 1);
 
   // Smooth uncertainty convergence toward best current sensor fix (ASDIC tightens modestly on consecutive pings).
-  const isSonarOnly = bestObs.stimulusKind === 'sonar';
-  const consecutiveTighten = isSonarOnly
+  const isSonarPrimary = hasFreshSonar || retainedSonar;
+  const keepTighterSonarFix =
+    retainedSonar && bestObs.uncertaintyRadiusM >= prev.uncertaintyRadiusM;
+  const consecutiveTighten = hasFreshSonar
     ? 1 - Math.min(4, Math.max(0, consecutiveHits - 1)) * 0.04
     : 1;
-  const targetUnc = clamp(
-    bestObs.uncertaintyRadiusM * consecutiveTighten,
-    4,
-    config.maxUncertaintyM,
-  );
+  const targetUnc = keepTighterSonarFix
+    ? Math.min(
+        config.maxUncertaintyM,
+        prev.uncertaintyRadiusM + config.uncertaintyGrowthPerS * 0.25 * evalDtS,
+      )
+    : clamp(bestObs.uncertaintyRadiusM * consecutiveTighten, 4, config.maxUncertaintyM);
   const uncertaintyRadiusM =
-    prev.uncertaintyRadiusM > 0
+    prev.uncertaintyRadiusM > 0 && !keepTighterSonarFix
       ? prev.uncertaintyRadiusM + (targetUnc - prev.uncertaintyRadiusM) * clamp(evalDtS * 1.4, 0, 1)
       : targetUnc;
 
-  const estPos = Object.freeze({
-    x: bestObs.estimatedPositionM.x,
-    z: bestObs.estimatedPositionM.z,
-  });
+  const estPos = keepTighterSonarFix
+    ? prev.lastKnownPositionM
+    : Object.freeze({
+        x: bestObs.estimatedPositionM.x,
+        z: bestObs.estimatedPositionM.z,
+      });
 
   // Update lastKnownPositionM whenever we have a valid active fix.
   const lastKnownPositionM = estPos;
+  const effectiveStimulusKind: StimulusKind = isSonarPrimary ? 'sonar' : bestObs.stimulusKind;
+  const effectiveDepthM = keepTighterSonarFix ? prev.estimatedDepthM : bestObs.estimatedDepthM;
+  const lastSonarTimeS = hasFreshSonar ? timeS : prev.lastSonarTimeS;
 
-  const status = classifyContactStatus(confidence, entityId, hostility, true, 0, config);
+  const status = classifyContactStatus(
+    confidence,
+    entityId,
+    hostility,
+    true,
+    0,
+    config.lostGraceS,
+    config,
+  );
 
   return Object.freeze({
     contactId: prev.contactId,
     entityId,
     entityKind,
-    stimulusKind: bestObs.stimulusKind,
+    stimulusKind: effectiveStimulusKind,
     activeStimuli: Object.freeze(stimuliSet),
     estimatedPositionM: estPos,
     lastKnownPositionM,
-    estimatedDepthM: bestObs.estimatedDepthM,
+    estimatedDepthM: effectiveDepthM,
     uncertaintyRadiusM,
     confidence,
     status,
@@ -500,6 +546,7 @@ function fuseObservationsIntoContact(
     hasSubmergedTrack: submergedTrack,
     firstSeenTimeS: prev.firstSeenTimeS,
     lastUpdateTimeS: timeS,
+    ...(lastSonarTimeS !== undefined ? { lastSonarTimeS } : {}),
     ageS: 0,
     consecutiveHits,
     active: true,

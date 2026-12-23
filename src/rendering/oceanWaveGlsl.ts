@@ -127,24 +127,36 @@ OceanBlastSample oceanBlastDisplacement(vec2 restXZ) {
     float domeEnv = exp(-rn * rn);
     float domeH = nd.x * 0.55 * domeEnv * (1.0 - 0.55 * rn * rn) * dispScale;
 
-    // Expanding circular blast swell ring racing outward across the waves.
+    // Expanding circular dispersive wave train: primary blast swell crest + trailing secondary
+    // concentric ripples strictly bounded inside a localized Gaussian envelope (never alters global ocean).
     float rr = r - nb.z;
-    float ringSpread = 7.5 + nb.z * 0.14;
+    float ringSpread = 7.8 + nb.z * 0.15;
     float ringEnv = exp(-(rr * rr) / (ringSpread * ringSpread)) * nb.w;
     float kRing = 0.42;
-    float ringH = nd.x * 0.42 * ringEnv * cos(rr * kRing) * dispScale;
+    float primaryH = nd.x * 0.42 * ringEnv * cos(rr * kRing) * dispScale;
 
+    // Secondary dispersive trailing ripple behind the main wavefront (shorter wavelength, gentler decay).
+    float rr2 = r - max(2.0, nb.z * 0.72);
+    float ringSpread2 = 6.2 + nb.z * 0.12;
+    float ringEnv2 = exp(-(rr2 * rr2) / (ringSpread2 * ringSpread2)) * nb.w * 0.52;
+    float kRing2 = 0.76;
+    float trailH = nd.x * 0.24 * ringEnv2 * cos(rr2 * kRing2) * dispScale;
+
+    float ringH = primaryH + trailH;
     blast.height += domeH + ringH;
-    blast.crest = max(blast.crest, clamp((abs(domeH) + abs(ringH)) * 0.55, 0.0, 0.65));
+    blast.crest = max(blast.crest, clamp((abs(domeH) + abs(ringH)) * 0.58, 0.0, 0.68));
 
-    // Radial height derivative projected onto X and Z for smooth blast-wave lighting.
+    // Radial height derivative projected onto X and Z for smooth blast-wave lighting & Snell refraction.
     vec2 rDir = d / max(r, 0.25);
     float dDomeDr =
       -nd.x * 0.55 * domeEnv * (2.0 * rn / domeR) * (1.55 - 0.55 * rn * rn) * dispScale;
-    float dRingDr = -nd.x * 0.42 * ringEnv * (
+    float dRingDr1 = -nd.x * 0.42 * ringEnv * (
       kRing * sin(rr * kRing) + (2.0 * rr / (ringSpread * ringSpread)) * cos(rr * kRing)
     ) * dispScale;
-    blast.slope += rDir * (dDomeDr + dRingDr);
+    float dRingDr2 = -nd.x * 0.24 * ringEnv2 * (
+      kRing2 * sin(rr2 * kRing2) + (2.0 * rr2 / (ringSpread2 * ringSpread2)) * cos(rr2 * kRing2)
+    ) * dispScale;
+    blast.slope += rDir * (dDomeDr + dRingDr1 + dRingDr2);
   }
   return blast;
 }

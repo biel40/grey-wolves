@@ -1,12 +1,15 @@
 import { NullEngine } from '@babylonjs/core/Engines/nullEngine';
+import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import { Scene } from '@babylonjs/core/scene';
 import { describe, expect, it } from 'vitest';
+import { GAME_OVER_CINEMATIC_S } from '../../src/app/gameSession.ts';
 import { getLightingConfig } from '../../src/rendering/lighting.ts';
 import { DepthChargeRenderer } from '../../src/rendering/naval/depthChargeRenderer.ts';
 import { NavalEffects } from '../../src/rendering/naval/navalEffects.ts';
 import { Ocean } from '../../src/rendering/ocean.ts';
 import { getQualityProfile } from '../../src/rendering/quality.ts';
 import { PerceptionDebugVisualizer } from '../../src/rendering/ships/perceptionDebugViz.ts';
+import { SubmarineDamageEffects } from '../../src/rendering/uboat/submarineDamageFx.ts';
 import { DEFAULT_SUBMARINE_CONFIG } from '../../src/simulation/config.ts';
 import { createDiveDynamics } from '../../src/simulation/diving.ts';
 import { createPressureState } from '../../src/simulation/pressure.ts';
@@ -144,6 +147,81 @@ describe('Integration — End-to-end ASW pursuit, depth-charge attack & underwat
 
     debugViz.dispose();
     dcRenderer.dispose();
+    naval.dispose();
+    ocean.dispose();
+    scene.dispose();
+    engine.dispose();
+  });
+
+  it('anchors underwater blasts in world space, delays surface column audio, emits submerged leak bubbles and sinks non-instantaneously on depth-charge destruction', () => {
+    const engine = new NullEngine();
+    const scene = new Scene(engine);
+    const quality = getQualityProfile('medium');
+    const lighting = getLightingConfig('day');
+
+    const ocean = new Ocean(scene, quality, lighting);
+    const naval = new NavalEffects(scene, ocean, quality, lighting);
+    const subNode = new TransformNode('subRoot', scene);
+    const subDamageFx = new SubmarineDamageEffects(scene, subNode, quality, lighting);
+
+    // K-gun mortar puff, water-entry splash/ripple, and world-space underwater detonation.
+    naval.spawnKgunPuff(10, 2.5, -10);
+    naval.spawnDepthChargeWaterEntry(40, -15, 0.8, 33);
+    naval.spawnUnderwaterExplosion({ x: 40, depthM: 22, z: -15, scale: 1.0, seed: 303 });
+
+    const cuesAtZero: string[] = [];
+    naval.drainSounds((kind) => cuesAtZero.push(kind));
+    // Initial detonation emits underwater blast sound, NOT premature surface waterDisplacement at t = 0.
+    expect(cuesAtZero).toContain('impactUnderwater');
+    expect(cuesAtZero).not.toContain('waterDisplacement');
+
+    const camPos = ocean.mesh.position.clone();
+    const camFwd = ocean.mesh.position.clone();
+    camFwd.set(0, -0.1, 1);
+
+    const laterCues: Array<{ kind: string; x: number; z: number }> = [];
+    for (let i = 1; i <= 70; i++) {
+      // Move camera dramatically each frame to verify blast stays anchored at (40, -15).
+      camPos.set(-30 + i * 2.5, 14, -90 + i * 1.8);
+      naval.update(i * 0.1, 0.1, camPos, camFwd, 1, false);
+      naval.drainSounds((kind, x, _y, z) => laterCues.push({ kind, x, z }));
+    }
+
+    const eruptionCue = laterCues.find((c) => c.kind === 'waterDisplacement');
+    const fallCue = laterCues.find((c) => c.kind === 'waterFall');
+    expect(eruptionCue).toBeDefined();
+    expect(eruptionCue!.x).toBeCloseTo(40, 1);
+    expect(eruptionCue!.z).toBeCloseTo(-15, 1);
+    expect(fallCue).toBeDefined();
+
+    // Submerged leaking/critical submarine emits rising hull leak bubbles; intact surfaced emits zero.
+    subDamageFx.update(undefined, 4.5, 0.1, 1, 0, false);
+    expect(subDamageFx.activeLeakBubblePoints).toBe(0);
+    subDamageFx.update(undefined, 32, 0.1, 0.2, 0.55, false);
+    expect(subDamageFx.activeLeakBubblePoints).toBeGreaterThanOrEqual(2);
+
+    // Depth-charge lethal damage transitions to imploded sinking wreck with cinematic duration (> 0), not instant vanish.
+    const sim = new Simulation(
+      {
+        ...submergedBoat(35),
+        pressure: createPressureState({ depthM: 35, initialHullIntegrity: 0.12 }),
+      },
+      DEFAULT_SUBMARINE_CONFIG,
+      [],
+    );
+    sim.step(0.1, [
+      { type: 'debugDepthCharge', action: 'detonateNear', triggerDepthM: 35, offsetM: 4 },
+    ]);
+    sim.step(0.1);
+    expect(sim.snapshot.submarine.pressure?.imploded).toBe(true);
+    expect(sim.snapshot.submarine.pressure?.implosion?.cause).toBe('depthCharge');
+    expect(GAME_OVER_CINEMATIC_S).toBeGreaterThan(2);
+    const depthAtCollapse = sim.snapshot.submarine.depthM;
+    for (let i = 0; i < 20; i++) sim.step(0.1);
+    expect(sim.snapshot.submarine.depthM).toBeGreaterThan(depthAtCollapse);
+
+    subDamageFx.dispose();
+    subNode.dispose();
     naval.dispose();
     ocean.dispose();
     scene.dispose();

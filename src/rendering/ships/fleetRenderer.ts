@@ -136,6 +136,11 @@ export class NavalFleetRenderer {
     return this.#views.get(id)?.view ?? null;
   }
 
+  /** Iterates every currently rendered ship view without heap allocations. */
+  forEachView(sink: (view: NavalEntityView) => void): void {
+    for (const rec of this.#views.values()) sink(rec.view);
+  }
+
   setQuality(profile: QualityProfile): void {
     if (this.#disposed) return;
     this.#quality = profile;

@@ -19,6 +19,7 @@ import {
   type NavalContact,
 } from './navalContacts.ts';
 import type { NavalSmokeStimulus, WorldStimuliState } from './navalStimuli.ts';
+import { structureMetricsOf } from './shipStructure.ts';
 import {
   EMPTY_TARGETING_STATE,
   evaluateTargeting,
@@ -418,6 +419,7 @@ function isOperationalSensorShip(ship: NavalShipState): boolean {
     ship.ai !== undefined &&
     ship.damageState !== 'sunk' &&
     ship.damageState !== 'heavilyDamaged' &&
+    ship.operationalState !== 'CRITICAL' &&
     aiState !== 'DISABLED' &&
     aiState !== 'SINKING' &&
     aiState !== 'DESTROYED'
@@ -575,14 +577,17 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
         : 0;
 
     // 1c. Simulated Active Sonar (ASDIC) ping evaluation on submerged submarine.
+    // Strictly ping-gated: fixes & echoes only refresh on discrete ping transmissions, never
+    // reading live player coordinates between pings.
     const sonarCfg = aiCfg.sonar;
     let sonarSignal = 0;
     let sonarActive = false;
     let lastSonarPingS = prev.lastSonarPingS ?? -Infinity;
 
-    const baseSonarIntervalS = inActiveHunt
-      ? sonarCfg.activePingIntervalS
-      : sonarCfg.patrolPingIntervalS;
+    // Once a ping returns an echo, the ASDIC operator tightens sweep cadence even before FSM escalates.
+    const holdingEcho = prev.sonarSignal > config.minSignalFloor;
+    const baseSonarIntervalS =
+      inActiveHunt || holdingEcho ? sonarCfg.activePingIntervalS : sonarCfg.patrolPingIntervalS;
     const pingStepBucket = Math.floor(Math.max(0, lastSonarPingS) / 2);
     const cadenceJitter =
       1 +
@@ -593,17 +598,23 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
       ship.speedMps > sonarCfg.maxQuietSpeedMps
         ? clamp(1 - (ship.speedMps - sonarCfg.maxQuietSpeedMps) / 10, 0.35, 1)
         : 1;
+    // Heavy structural hull/bow flooding degrades the bow-mounted ASDIC dome performance.
+    const structMetrics = structureMetricsOf(ship);
+    const hullSensorFactor = structMetrics
+      ? clamp(0.45 + 0.55 * structMetrics.hullIntegrity, 0.45, 1)
+      : clamp(0.55 + 0.45 * (ship.integrity ?? 1), 0.55, 1);
     const belowThermal = submarine.depthM > sonarCfg.thermalLayerDepthM;
     const thermalFactor = belowThermal ? sonarCfg.thermalLayerAttenuation : 1;
     const quietDeepStealth = belowThermal && Math.abs(submarine.speedMps) <= 1.25;
     const effectiveSonarRangeM =
-      sonarCfg.enabled && (inActiveHunt || !quietDeepStealth)
+      sonarCfg.enabled && (inActiveHunt || holdingEcho || !quietDeepStealth)
         ? sonarCfg.baseRangeM *
           diff.rangeScale *
           env.sonarMult *
           speedFlowFactor *
+          hullSensorFactor *
           thermalFactor *
-          (inActiveHunt ? 1.0 : 0.62)
+          (inActiveHunt || holdingEcho ? 1.0 : 0.62)
         : 0;
 
     // Recent depth-charge detonations churn water with aerated bubbles, masking ASDIC returns.
@@ -628,36 +639,43 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
     const diveSpotPing =
       prev.visualSignal > config.minSignalFloor &&
       submarine.depthM >= sonarCfg.minTargetDepthM &&
-      inActiveHunt;
+      inActiveHunt &&
+      timeS - lastSonarPingS >= 1.2;
     const pingDue =
       sonarCfg.enabled &&
       !surfaceVisualOnly &&
       (diveSpotPing || timeS - lastSonarPingS >= sonarIntervalS);
     let pingHitEcho = 0;
 
-    if (
-      sonarCfg.enabled &&
-      !submarine.pressure?.imploded &&
-      submarine.depthM >= sonarCfg.minTargetDepthM &&
-      effectiveSonarRangeM > sonarCfg.minRangeM
-    ) {
-      const inCone = subRelAbs <= sonarCfg.coneHalfAngleDeg;
-      const inRange = subDistM >= sonarCfg.minRangeM && subDistM <= effectiveSonarRangeM;
-      if (inCone && inRange && (pingDue || prev.sonarSignal > config.minSignalFloor)) {
-        // Aspect factor: beam-on submarine gives a crisper ASDIC echo than bow/stern-on.
-        const subAspectRad =
-          Math.abs(shortestHeadingDeltaDeg(submarine.headingDeg, subBearingDeg)) * DEG_TO_RAD;
-        const aspectFactor = 0.72 + 0.28 * Math.abs(Math.sin(subAspectRad));
-        const rawSonar =
-          Math.pow(1 - subDistM / effectiveSonarRangeM, 1.15) *
-          aspectFactor *
-          (quietDeepStealth ? 0.55 : 1.0);
-        sonarSignal = clamp(rawSonar, 0, 1);
-        sonarActive = sonarSignal > config.minSignalFloor;
-        if (pingDue) {
-          pingHitEcho = sonarSignal * asdicMask;
+    if (pingDue) {
+      if (
+        !submarine.pressure?.imploded &&
+        submarine.depthM >= sonarCfg.minTargetDepthM &&
+        effectiveSonarRangeM > sonarCfg.minRangeM
+      ) {
+        const inCone = subRelAbs <= sonarCfg.coneHalfAngleDeg;
+        const inRange = subDistM >= sonarCfg.minRangeM && subDistM <= effectiveSonarRangeM;
+        if (inCone && inRange) {
+          // Aspect factor: beam-on submarine gives a crisper ASDIC echo than bow/stern-on.
+          const subAspectRad =
+            Math.abs(shortestHeadingDeltaDeg(submarine.headingDeg, subBearingDeg)) * DEG_TO_RAD;
+          const aspectFactor = 0.72 + 0.28 * Math.abs(Math.sin(subAspectRad));
+          const rawSonar =
+            Math.pow(1 - subDistM / effectiveSonarRangeM, 1.15) *
+            aspectFactor *
+            (quietDeepStealth ? 0.55 : 1.0);
+          const maskedSonar = clamp(rawSonar * asdicMask, 0, 1);
+          if (maskedSonar > config.minSignalFloor) {
+            sonarSignal = maskedSonar;
+            pingHitEcho = maskedSonar;
+            sonarActive = true;
+          }
         }
       }
+    } else if (holdingEcho && timeS - lastSonarPingS < sonarIntervalS * 1.15) {
+      // Between discrete pings: gently decay displayed sonar return without peeking at player coords.
+      sonarSignal = prev.sonarSignal * Math.exp(-evalDtS * 0.14);
+      if (sonarSignal <= config.minSignalFloor) sonarSignal = 0;
     }
 
     if (pingDue) {
@@ -781,8 +799,8 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
       });
     }
 
-    if (sonarActive) {
-      const effSonarSignal = sonarSignal * asdicMask;
+    if (sonarActive && pingDue) {
+      const effSonarSignal = pingHitEcho;
       const maskUncMult = 1 + (1 - asdicMask) * 0.85;
       const sonarUnc = clamp(
         (sonarCfg.baseUncertaintyM + (1 - effSonarSignal) * 90) *
@@ -791,15 +809,17 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
         28,
         config.maxUncertaintyM,
       );
+      // Distinct per-ping datum jitter: contact position ONLY refreshes when a ping returns an echo.
+      const pingSalt = Math.floor(timeS * 2) + nextAsdicPingId;
       const sonarPos = synthesizeUncertainPosition(
         subCues.positionM,
         sonarUnc,
         config.seed + 71,
         shipHash,
-        bucket,
+        pingSalt,
       );
       const depthJitter =
-        deterministicUnitOffset((config.seed + 113) ^ shipHash, bucket * 5 + 1) *
+        deterministicUnitOffset((config.seed + 113) ^ shipHash, pingSalt * 5 + 1) *
         sonarCfg.depthEstimateErrorM *
         maskUncMult;
       const prevSubContact = (ship.contacts ?? []).find(
@@ -808,6 +828,9 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
       const consecBonus =
         1 +
         Math.min(4, prevSubContact?.consecutiveHits ?? 0) * (sonarCfg.consecutivePingBoost ?? 0.14);
+      // Discrete ping integration interval: one solid ping builds ~0.26..0.44 confidence,
+      // converging to a full hostile lock over 2-3 consecutive echoes.
+      const pingWindowS = clamp(sonarIntervalS * 0.72, 1.35, 2.8);
       obsBuffer.push({
         correlationKey: TARGET_SUBMARINE_ENTITY_ID,
         identifiedEntityId: TARGET_SUBMARINE_ENTITY_ID,
@@ -820,9 +843,9 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
         confidenceGain:
           config.baseGainPerS *
           diff.gainRateScale *
-          (0.42 + 1.4 * effSonarSignal) *
+          (0.38 + 1.15 * effSonarSignal) *
           consecBonus *
-          evalDtS,
+          pingWindowS,
         confidenceCeiling: clamp(0.45 + effSonarSignal * 0.88, 0.45, 0.96),
         visualLock: false,
         submergedTrack: true,

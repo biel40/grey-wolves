@@ -63,13 +63,13 @@ fallback; defaults in `src/core/input/keyBindings.ts`). Player-facing table: [RE
 
 ## Camera
 
-- External follow camera modes (`orbit` and `chase`, switched with `V`) plus an independent 3D
-  Free Roam observation camera toggled with `C` (restores the previous follow mode on exit).
-- External follow: mouse/touch drag orbits, wheel/pinch zooms.
-- Free Roam: `WASD` camera-relative movement, `Q`/`E` descend/ascend, mouse look (pointer lock
-  with drag fallback), `Shift`/`Ctrl` fast/precision pace, wheel adjusts base speed, unrestricted
-  above and below water with surface/underwater atmosphere switching; submarine helm inputs are
-  isolated while the submarine keeps running.
+- External follow (`V`: `orbit`/`chase`, drag orbits, wheel/pinch zooms) plus independent 3D Free
+  Roam (`C`, restores previous follow mode): `WASD` camera-relative, `Q`/`E` vertical, mouse look
+  (pointer lock / drag), `Shift`/`Ctrl` pace, wheel base speed, above/below water, isolated helm.
+- Camera collision (`src/rendering/cameraCollision/`): swept-sphere + depenetration vs multi-part
+  vessel silhouettes (Type VIIC, destroyer, merchant/tanker/coaster; synced with motion, sinking &
+  splits). Orbit/chase shorten ahead of obstacles and recover smoothly; Free Roam slides without
+  bounce; water never blocks; station views use `none`. `exterior`/`interior` domain-ready (`?camdebug`).
 - Station views (`src/rendering/stationCamera.ts`): bridge watch (eye above the bulwark, binoculars
   7×, surfaced only) and attack periscope (eye rides the mast extension, 1.5× / 6×). Both are trained
   with arrows or drag, zoom with `Tab`/wheel, and keep a level line of sight while the eye rides the

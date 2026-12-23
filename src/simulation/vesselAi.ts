@@ -500,11 +500,12 @@ export const DEFAULT_VESSEL_AI_CONTROLLER: VesselAiController = Object.freeze({
         nextTransitionId: ai.nextTransitionId ?? 1,
       },
       positionM: ctx.positionM,
+      headingDeg: ctx.headingDeg,
       damageState: ctx.damageState,
       integrity: ctx.integrity,
       disabledIntegrityThreshold: dmg.disabledIntegrityThreshold,
       ...(ctx.immobilized ? { immobilized: true } : {}),
-      ...(ctx.withdrawing ? { withdrawing: true } : {}),
+      ...(ctx.withdrawing || ctx.operationalState === 'CRITICAL' ? { withdrawing: true } : {}),
       hasPatrolRoute,
       patrolCompleted,
       searchCompleted,
@@ -554,7 +555,7 @@ export const DEFAULT_VESSEL_AI_CONTROLLER: VesselAiController = Object.freeze({
       prevAswState,
       prevAswStateTimeS: ai.aswStateTimeS ?? 0,
       ...(fsmResult.transition?.reason ? { transitionReason: fsmResult.transition.reason } : {}),
-      withdrawing: Boolean(ctx.withdrawing),
+      withdrawing: Boolean(ctx.withdrawing || opState === 'CRITICAL'),
       distToDatumM: distToEngageDatum,
       submergedRun,
       hasSurfaceLock: Boolean(sel?.hasVisualLock && sel.recommendedWeapon === 'guns'),
@@ -657,14 +658,18 @@ export const DEFAULT_VESSEL_AI_CONTROLLER: VesselAiController = Object.freeze({
           const bearingToDatum = bearingToWaypointDeg(ctx.positionM, datum);
           if (submergedRun) {
             // ASW submerged pursuit:
-            // - TRACKING: close smoothly onto the estimated datum with quiet-enough ASDIC speed.
-            // - ATTACK: lock a steady final attack-run heading once committed inside the drop
-            //   corridor so passing over the datum NEVER triggers a 180° flip or erratic oscillation.
-            if (aswState === 'ATTACK' && dist <= 55) {
-              // Final overpass lock: hold steady run heading straight through the drop zone so
-              // passing over the datum NEVER triggers a 180° flip or erratic oscillation.
+            // - TRACKING: close smoothly onto the estimated datum at ASDIC-friendly speed.
+            // - ATTACK: lock a steady final attack-run heading once aligned inside the drop
+            //   corridor (<= 95 m within 40 deg of bow, or <= 60 m close overpass) and hold
+            //   it straight through the drop zone so passing over the datum NEVER triggers a
+            //   180° flip or erratic rudder oscillation.
+            const relBearingAbs = Math.abs(shortestHeadingDeltaDeg(ctx.headingDeg, bearingToDatum));
+            const shouldLockRun =
+              aswState === 'ATTACK' &&
+              (attackRunHeadingDeg !== null || dist <= 60 || (dist <= 95 && relBearingAbs <= 40));
+            if (shouldLockRun) {
               if (attackRunHeadingDeg === null) {
-                attackRunHeadingDeg = dist > 24 ? bearingToDatum : ctx.headingDeg;
+                attackRunHeadingDeg = dist > 28 ? bearingToDatum : ctx.headingDeg;
               }
               targetHeadingDeg = attackRunHeadingDeg;
               targetSpeedMps = Math.min(engageSpeed, nav.cruiseSpeedMps * 1.4) * damageSpeedScale;
@@ -724,6 +729,25 @@ export const DEFAULT_VESSEL_AI_CONTROLLER: VesselAiController = Object.freeze({
           nav.maxSpeedMps,
           nav.cruiseSpeedMps * fsmCfg.searchSpeedFactor,
         );
+        if (aswState === 'CONTACT_LOST') {
+          // Hold calm listening speed toward/across the frozen last known datum during the
+          // CONTACT_LOST dwell before opening into the expanding REACQUIRE box sweep.
+          const lastDatum =
+            nextFsm.knowledge.lastKnownPositionM ?? nextFsm.knowledge.datumPositionM;
+          if (lastDatum) {
+            const dLast = Math.hypot(lastDatum.x - ctx.positionM.x, lastDatum.z - ctx.positionM.z);
+            if (dLast > 45) {
+              steerTowardPoint(lastDatum, searchSpeed * 0.92);
+            } else {
+              targetHeadingDeg = ctx.headingDeg;
+              targetSpeedMps = searchSpeed * 0.85 * damageSpeedScale;
+            }
+          } else {
+            targetHeadingDeg = ctx.headingDeg;
+            targetSpeedMps = searchSpeed * 0.85 * damageSpeedScale;
+          }
+          break;
+        }
         const activeSearch = nextFsm.search;
         if (activeSearch && activeSearch.waypoints.length > 0) {
           const leg = clamp(
@@ -769,19 +793,27 @@ export const DEFAULT_VESSEL_AI_CONTROLLER: VesselAiController = Object.freeze({
       }
     }
 
-    // Damp small ASDIC fix-jitter heading oscillations during submerged tracking while keeping
-    // deliberate tactical turns responsive (hull yaw inertia lives in `stepVesselNavigation`).
+    // Smoothly damp small uncertain-datum jitter heading oscillations across active ASW pursuit
+    // & search states using a C1 blend (zero discontinuity) while preserving surface orbit curves
+    // and deliberate tactical turns (yaw inertia lives in vesselNavigation).
     if (
       steeringEnabled &&
       dtS > 0 &&
       !fsmResult.transitioned &&
-      submergedRun &&
-      aswState === 'TRACKING'
+      (nextFsm.state === 'INVESTIGATING' ||
+        (nextFsm.state === 'ENGAGING' && submergedRun) ||
+        nextFsm.state === 'REEVALUATING' ||
+        nextFsm.state === 'SEARCHING') &&
+      attackRunHeadingDeg === null
     ) {
       const prevOrder = normalizeHeadingDeg(ai.targetHeadingDeg);
       const delta = shortestHeadingDeltaDeg(prevOrder, targetHeadingDeg);
-      if (Math.abs(delta) <= 22) {
-        targetHeadingDeg = normalizeHeadingDeg(prevOrder + delta * clamp(dtS * 2.5, 0, 1));
+      const absDelta = Math.abs(delta);
+      const smallJitterBlend = 1 - smooth01((absDelta - 16) / 28);
+      if (smallJitterBlend > 0.001) {
+        const dampedGain = clamp(dtS * 2.6, 0, 1);
+        const factor = 1 + (dampedGain - 1) * smallJitterBlend;
+        targetHeadingDeg = normalizeHeadingDeg(prevOrder + delta * factor);
       }
     }
 

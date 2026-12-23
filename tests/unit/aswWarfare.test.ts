@@ -27,10 +27,16 @@ import { EMPTY_WORLD_STIMULI } from '../../src/simulation/navalStimuli.ts';
 import { createPressureState } from '../../src/simulation/pressure.ts';
 import { createGClassDestroyer } from '../../src/simulation/ships.ts';
 import { Simulation } from '../../src/simulation/simulation.ts';
-import { applySubmarineDepthChargeBlast } from '../../src/simulation/submarineDamage.ts';
+import {
+  applySubmarineDepthChargeBlast,
+  applyDirectSubsystemDamage,
+  INTACT_SUBMARINE_DAMAGE,
+} from '../../src/simulation/submarineDamage.ts';
 import type { NavalShipState, SubmarineState } from '../../src/simulation/types.ts';
 import { createPerceptionConfig } from '../../src/simulation/vesselPerception.ts';
 import { formatNavalAiDebugLines } from '../../src/ui/navalAiDebug.ts';
+import { ReportGenerator, type Report } from '../../src/ui/reports.ts';
+import { stationAvailability } from '../../src/ui/stations.ts';
 import { readUiPreferences, UiPreferenceStore } from '../../src/ui/uiPreferences.ts';
 
 function submergedSub(depthM: number, x = 0, z = 0): SubmarineState {
@@ -171,6 +177,98 @@ describe('Phase 1 & 2 — ASDIC active sonar, contact memory & ASW pursuit', () 
     for (let i = 0; i < 120; i++) sim.step(1 / 15);
     expect(['REACQUIRE', 'TRACKING', 'ATTACK']).toContain(sim.snapshot.ships[0]?.ai?.aswState);
   });
+
+  it('keeps ASDIC datum ping-gated without peeking live submarine coordinates between pings', () => {
+    const dd: NavalShipState = createGClassDestroyer({
+      id: 'dd-ping-gate',
+      positionM: { x: 0, z: -260 },
+      headingDeg: 0,
+      speedMps: 6.0,
+      founderS: 20,
+    });
+    const percCfg = createPerceptionConfig({ enabled: true, difficulty: 'standard' });
+    let ships: readonly NavalShipState[] = [dd];
+    let nextPingId = 1;
+    let firstHitStep = -1;
+    let datumAfterFirstPing: { x: number; z: number } | null = null;
+    let datumBetweenPings: { x: number; z: number } | null = null;
+    let trackBetweenPings = false;
+    let silentSub = { ...submergedSub(32, 0, 0), speedMps: 0.4, targetSpeedMps: 0.4 };
+
+    for (let step = 1; step <= 60; step++) {
+      // Once we get our first ASDIC echo, shift the silent submarine laterally by 35 m
+      // between pings to verify the destroyer does NOT track live coordinates until the next ping.
+      if (firstHitStep > 0 && step === firstHitStep + 1) {
+        silentSub = { ...silentSub, positionM: { x: 35, z: 0 } };
+      }
+      const res = stepNavalDetection({
+        ships,
+        submarine: silentSub,
+        torpedoes: [],
+        stimuli: EMPTY_WORLD_STIMULI,
+        timeS: step * 0.25,
+        dtS: 0.25,
+        perceptionConfig: percCfg,
+        aiConfig: DEFAULT_NAVAL_AI_CONFIG,
+        nextAsdicPingId: nextPingId,
+      });
+      ships = res.ships;
+      nextPingId = res.nextAsdicPingId;
+      const contact = ships[0]!.contacts?.find((c) => c.contactId === 'submarine');
+      if (firstHitStep < 0 && res.asdicPings.some((p) => p.hitTarget) && contact) {
+        firstHitStep = step;
+        datumAfterFirstPing = { ...contact.lastKnownPositionM };
+      } else if (
+        firstHitStep > 0 &&
+        step === firstHitStep + 2 &&
+        res.asdicPings.length === 0 &&
+        contact
+      ) {
+        datumBetweenPings = { ...contact.lastKnownPositionM };
+        trackBetweenPings = contact.hasSubmergedTrack;
+        break;
+      }
+    }
+    expect(firstHitStep).toBeGreaterThan(0);
+    expect(datumAfterFirstPing).not.toBeNull();
+    expect(datumBetweenPings).toEqual(datumAfterFirstPing);
+    expect(trackBetweenPings).toBe(true);
+  });
+
+  it('forces a critically propulsion-damaged destroyer to DISENGAGE instead of chasing at full speed', () => {
+    const damagedDd: NavalShipState = {
+      ...createGClassDestroyer({
+        id: 'dd-crippled',
+        positionM: { x: 0, z: -260 },
+        headingDeg: 0,
+        speedMps: 7.0,
+        founderS: 20,
+      }),
+      artilleryDamage: {
+        zoneIntegrity: {
+          waterline: 0.7,
+          machinery: 0.2,
+          deck: 0.8,
+          superstructure: 0.8,
+          bow: 0.9,
+          stern: 0.9,
+        },
+        shellHits: 4,
+        fireIntensity: 0.4,
+        floodingRateMps: 0.02,
+        floodingSide: 0.2,
+        propulsionFactor: 0.22,
+        lastZone: 'machinery',
+      },
+    };
+    const sim = new Simulation(submergedSub(30, 0, 0), DEFAULT_SUBMARINE_CONFIG, [damagedDd], {
+      perception: { enabled: true, difficulty: 'intense' },
+    });
+    for (let i = 0; i < 60; i++) sim.step(0.2);
+    const ship = sim.snapshot.ships[0]!;
+    expect(ship.ai?.aswState).toBe('DISENGAGE');
+    expect(ship.speedMps).toBeLessThan(6.5);
+  });
 });
 
 describe('Phase 3 & 4 — Continuous radial damage, selective faults, deduplication & depth plumes', () => {
@@ -201,13 +299,66 @@ describe('Phase 3 & 4 — Continuous radial damage, selective faults, deduplicat
     expect(d150.physicalImpulse).toBe(0);
     expect(d150.audiovisualIntensity).toBeGreaterThan(0.05);
 
-    // Previously damaged hull exhibits higher shock vulnerability.
+    // Previously damaged hull & worn affected systems exhibit higher shock vulnerability.
     const damaged = evaluateDepthChargeRadialEffects({
       distance3DM: 18,
       hullIntegrity: 0.45,
       accumulatedCombatDamage: 0.4,
     });
+    const wornSystems = evaluateDepthChargeRadialEffects({
+      distance3DM: 18,
+      hullIntegrity: 0.45,
+      accumulatedCombatDamage: 0.4,
+      affectedSystemWear: 0.8,
+    });
     expect(damaged.structuralDamage).toBeGreaterThan(d18.structuralDamage);
+    expect(wornSystems.structuralDamage).toBeGreaterThan(damaged.structuralDamage);
+    expect(wornSystems.componentShock).toBeGreaterThan(damaged.componentShock);
+  });
+
+  it('routes physical blast yaw/sway smoothly through steering inertia and applies flooding stability & periscope lockout', () => {
+    const sim = new Simulation(
+      { ...submergedSub(32, 0, 0), periscopeRaised: true, periscopeExtension: 1 },
+      DEFAULT_SUBMARINE_CONFIG,
+      [],
+    );
+    const headingBefore = sim.snapshot.submarine.headingDeg;
+    // Detonate close to starboard -> physical impulse enters steering yawRate/sway without instant heading jump.
+    sim.step(1 / 15, [
+      { type: 'debugDepthCharge', action: 'detonateNear', triggerDepthM: 32, offsetM: 18 },
+    ]);
+    let detSnap = sim.snapshot;
+    for (let i = 0; i < 6; i++) {
+      detSnap = sim.step(1 / 15);
+      if (detSnap.depthChargeEvents?.some((e) => e.kind === 'detonation')) break;
+    }
+    expect(detSnap.depthChargeEvents?.some((e) => e.kind === 'detonation')).toBe(true);
+    expect(
+      Math.abs(shortestHeadingDeltaDeg(headingBefore, detSnap.submarine.headingDeg)),
+    ).toBeLessThan(0.5);
+    expect(Math.abs(detSnap.submarine.steering?.swayMps ?? 0)).toBeGreaterThan(0.05);
+    expect(Math.abs(detSnap.submarine.dive.rollRateDegPerS)).toBeGreaterThan(0.4);
+
+    // Critical flooding/hull state induces restrained observable list/trim bias while keeping control finite.
+    sim.step(1 / 15, [{ type: 'debugSubmarineDamage', action: 'critical' }]);
+    for (let i = 0; i < 60; i++) sim.step(1 / 15);
+    expect(Math.abs(sim.snapshot.submarine.dive.rollDeg)).toBeGreaterThan(1.5);
+    expect(Math.abs(sim.snapshot.submarine.dive.rollDeg)).toBeLessThan(16);
+    expect(sim.snapshot.submarine.dive.pitchDeg).toBeGreaterThan(1.0);
+
+    // Knocking out periscopes blocks periscope station access and retracts the raised mast automatically.
+    sim.step(1 / 15, [
+      { type: 'debugSubmarineDamage', action: 'subsystem', subsystem: 'periscopes', delta: 0.95 },
+    ]);
+    expect(stationAvailability('periscope', sim.snapshot).available).toBe(false);
+    expect(sim.snapshot.submarine.periscopeRaised).toBe(false);
+    const extBefore = sim.snapshot.submarine.periscopeExtension;
+    for (let i = 0; i < 15; i++) sim.step(1 / 15);
+    expect(sim.snapshot.submarine.periscopeExtension).toBeLessThan(extBefore);
+    expect(
+      applyDirectSubsystemDamage(INTACT_SUBMARINE_DAMAGE, 'periscopes', 0.95, 1).subsystems
+        .periscopes.status,
+    ).toBe('inoperative');
   });
 
   it('applies tiered localized faults without indiscriminately breaking all subsystems on minor blasts', () => {
@@ -375,6 +526,8 @@ describe('Phase 4 & 5 — ASDIC spatial audio, accessibility reduced motion & de
     class FakeFilter extends FakeNode {
       type = '';
       readonly frequency = new FakeParam();
+      readonly Q = new FakeParam();
+      readonly gain = new FakeParam();
     }
     class FakeGain extends FakeNode {
       readonly gain = new FakeParam();
@@ -416,9 +569,13 @@ describe('Phase 4 & 5 — ASDIC spatial audio, accessibility reduced motion & de
     const dest = new FakeNode() as unknown as AudioNode;
     const asdic = new AsdicAudioController(fakeCtx, dest);
 
-    // Slots documented and visible in status.
+    // Slots documented and visible in status; preloadSlots performs zero network requests when null (AC-06).
     expect(ASDIC_AUDIO_SLOTS.pingPrimary).toBeNull();
     expect(asdic.getStatus().every((s) => s.usingMetallicFallback)).toBe(true);
+    const xhrSpy = vi.spyOn(window, 'XMLHttpRequest');
+    asdic.preloadSlots('/');
+    expect(xhrSpy).not.toHaveBeenCalled();
+    xhrSpy.mockRestore();
 
     const ping: AsdicPingEvent = {
       id: 1,
@@ -442,11 +599,30 @@ describe('Phase 4 & 5 — ASDIC spatial audio, accessibility reduced motion & de
     expect(panners.at(-1)!.positionX.value).toBe(296);
     expect(sources.at(-1)!.start).toHaveBeenCalledWith(expect.closeTo(10 + 296 / 1480, 2));
 
+    // Interior perspective adds a resonant pressure-hull peaking filter (~1340 Hz) and supports external reverb tail.
+    const filterCountBeforeInterior = filters.length;
+    const fakeReverbBuf = {
+      length: 1000,
+      sampleRate: 24000,
+      getChannelData: () => new Float32Array(1000),
+    } as unknown as AudioBuffer;
+    asdic.registerBuffer('pingReverbTail', fakeReverbBuf);
+    const srcCountBeforeInterior = sources.length;
+    expect(
+      asdic.playPing({ ...ping, id: 20 }, { x: 0, y: -25, z: 0, perspective: 'interior' }),
+    ).toBe(true);
+    expect(filters.length).toBe(filterCountBeforeInterior + 2);
+    expect(filters.at(-1)!.type).toBe('peaking');
+    expect(filters.at(-1)!.frequency.value).toBeCloseTo(1340, 0);
+    // Primary + external reverb-tail companion source scheduled at +0.12 s.
+    expect(sources.length).toBe(srcCountBeforeInterior + 2);
+    expect(sources.at(-1)!.start).toHaveBeenCalledWith(expect.closeTo(10 + 296 / 1480 + 0.12, 2));
+
     // Above-water perspective: heavily attenuated & muffled compared to underwater.
     expect(
       asdic.playPing({ ...ping, id: 2 }, { x: 0, y: 5, z: 0, perspective: 'aboveWater' }),
     ).toBe(true);
-    expect(gains.at(-1)!.gain.value).toBeLessThan(uwGain * 0.25);
+    expect(gains.at(-2)!.gain.value).toBeLessThan(uwGain * 0.25);
     expect(filters.at(-1)!.frequency.value).toBeLessThan(uwCut);
 
     // Out-of-range ping skipped.
@@ -500,5 +676,14 @@ describe('Phase 4 & 5 — ASDIC spatial audio, accessibility reduced motion & de
     expect(lines).toContain('LastBlast');
     expect(lines).toContain('particles=142');
     expect(lines).toContain('sim=0.48ms');
+
+    // ReportGenerator announces active ASDIC hull-painting pings (throttled after initial prime).
+    const gen = new ReportGenerator(DEFAULT_SUBMARINE_CONFIG);
+    const reports: Report[] = [];
+    const sim2 = new Simulation(TRAINING_SCENARIO.initialSubmarine, DEFAULT_SUBMARINE_CONFIG, [dd]);
+    gen.observe(sim2.snapshot, (r) => reports.push(r));
+    sim2.step(0.5, [{ type: 'debugAsdicPing', shipId: 'dd-dbg', hitTarget: true }]);
+    gen.observe(sim2.snapshot, (r) => reports.push(r));
+    expect(reports.some((r) => r.category === 'alert' && r.message.includes('ASDIC'))).toBe(true);
   });
 });

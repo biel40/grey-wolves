@@ -41,6 +41,7 @@ uniform vec4 uRayParams;  // (timeS, sunRayIntensity, turbidity, sunIntensity)
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform vec3 uWaterTint;
+uniform float uBlastDistortion;
 
 // Exact analytical wave height derived from DEFAULT_WAVE_COMPONENTS so the meniscus tracks
 // the actual displaced ocean mesh.
@@ -81,6 +82,18 @@ void main(void) {
   if (meniscusBand > 0.001) {
     float ripple = sin(vUV.x * 28.0 + t * 2.4) * 0.0022;
     sampleUV = clamp(vUV + vec2(ripple * meniscusBand, -meniscusBand * 0.006), vec2(0.001), vec2(0.999));
+  }
+  // Restrained localized underwater pressure-wave shimmer on nearby depth-charge detonations.
+  if (uBlastDistortion > 0.004 && signedH < 0.0) {
+    vec2 fromCenter = vUV - vec2(0.5);
+    float rad = length(fromCenter);
+    float ringWave = sin(rad * 26.0 - t * 22.0) * exp(-rad * 2.4);
+    vec2 radialDir = fromCenter / max(rad, 0.001);
+    sampleUV = clamp(
+      sampleUV + radialDir * (ringWave * 0.0045 * uBlastDistortion),
+      vec2(0.001),
+      vec2(0.999)
+    );
   }
 
   vec3 col = texture2D(textureSampler, sampleUV).rgb;
@@ -179,6 +192,7 @@ export class UnderwaterAtmospherePass implements Disposable {
   #sunRayIntensity = 0;
   #turbidity = 1;
   #sunIntensity = 1;
+  #blastDistortion = 0;
   #disposed = false;
 
   constructor(isHeadless: boolean) {
@@ -211,8 +225,10 @@ export class UnderwaterAtmospherePass implements Disposable {
     cameraDepthM: number,
     timeS: number,
     suppressForPeriscope = false,
+    blastDistortion = 0,
   ): void {
     if (this.#disposed || this.#isHeadless || !camera) return;
+    this.#blastDistortion = Math.min(1, Math.max(0, blastDistortion));
 
     if (suppressForPeriscope && cameraDepthM < 0) {
       this.#shouldRun = false;
@@ -282,6 +298,7 @@ export class UnderwaterAtmospherePass implements Disposable {
           'uSunDir',
           'uSunColor',
           'uWaterTint',
+          'uBlastDistortion',
         ],
         null,
         1.0,
@@ -300,6 +317,7 @@ export class UnderwaterAtmospherePass implements Disposable {
         effect.setVector3('uSunDir', this.#sunDir);
         effect.setColor3('uSunColor', this.#sunColor);
         effect.setColor3('uWaterTint', this.#waterTint);
+        effect.setFloat('uBlastDistortion', this.#blastDistortion);
       });
       this.#postProcess = pp;
       this.#attached = true;

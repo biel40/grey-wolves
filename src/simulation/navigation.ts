@@ -491,6 +491,22 @@ export function stepSubmarine(
     ? config.pressureHull.implodedSinkAccelMps2
     : prevPressure.flooding * config.pressureHull.floodingSinkAccelMps2;
 
+  // Progressive loss of hydrostatic stability under severe flooding or critical hull integrity
+  // (zero when dry/intact so baseline trim and depth holding remain unchanged).
+  let damageListDeg = 0;
+  let damageTrimDeg = 0;
+  let stabilityDampingScale = 1;
+  if (!imploded && (prevPressure.flooding > 0.12 || prevPressure.hullIntegrity < 0.45)) {
+    const floodExcess = clamp((prevPressure.flooding - 0.12) / 0.88, 0, 1);
+    const hullExcess = clamp((0.45 - prevPressure.hullIntegrity) / 0.45, 0, 1);
+    const instability = clamp(floodExcess * 0.72 + hullExcess * 0.45, 0, 1);
+    const lastScar = combatDamage?.scars[combatDamage.scars.length - 1];
+    const listSign = lastScar && Math.abs(lastScar.localX) > 0.1 ? Math.sign(lastScar.localX) : 1;
+    damageListDeg = listSign * instability * 9.5;
+    damageTrimDeg = instability * 6.5;
+    stabilityDampingScale = 1 - instability * 0.35;
+  }
+
   const vertical = stepDive(
     state.dive,
     state.depthM,
@@ -504,13 +520,26 @@ export function stepSubmarine(
       controlAuthority: prevPressure.controlAuthority * divingControlScale,
       ballastRateScale,
       extraSinkAccelMps2,
+      damageListDeg,
+      damageTrimDeg,
+      stabilityDampingScale,
       imploded,
     },
   );
-  const periscopeRateScale = submarinePeriscopeRateScale(combatDamage);
+  const periscopeOperational = isPeriscopeOperational(combatDamage);
+  const effectivePeriscopeRaised = periscopeOperational ? state.periscopeRaised : false;
+  const periscopeRateScale = periscopeOperational
+    ? submarinePeriscopeRateScale(combatDamage)
+    : 0.55;
   const periscopeExtension = imploded
     ? state.periscopeExtension
-    : stepPeriscope(state, config, dtS * periscopeRateScale);
+    : stepPeriscope(
+        effectivePeriscopeRaised === state.periscopeRaised
+          ? state
+          : { ...state, periscopeRaised: effectivePeriscopeRaised },
+        config,
+        dtS * periscopeRateScale,
+      );
 
   // Surge along the heading plus sway to starboard (+X at heading 0).
   const headingRad = headingDeg * DEG_TO_RAD;
@@ -600,7 +629,7 @@ export function stepSubmarine(
       ? 0
       : targetSpeedFor(surge.propulsion, seabed.dive.phase, config),
     targetDepthM: state.targetDepthM,
-    periscopeRaised: state.periscopeRaised,
+    periscopeRaised: effectivePeriscopeRaised,
     periscopeExtension,
     torpedoDoorState: torpedo.torpedoDoorState,
     torpedoDoorProgress: torpedo.torpedoDoorProgress,

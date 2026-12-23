@@ -956,21 +956,21 @@ export const IMPACT_PERFORMANCE_CONFIG = Object.freeze({
   maxSurfaceImpacts: 6,
   /** Maximum concurrent shell water-column impacts in the pool. */
   maxWaterColumns: 8,
-  /** Maximum concurrent underwater explosion sequences in the pool. */
-  maxUnderwaterExplosions: 4,
+  /** Maximum concurrent underwater explosion sequences in the pool (covers full 4-6 charge stick). */
+  maxUnderwaterExplosions: 6,
   /** Pooled 3D rotating metal fragment shards (drawn in 1 thin-instanced draw call). */
   maxMetalFragments: 64,
-  /** Pooled underwater shockwave distortion shells. */
-  maxShockShells: 4,
+  /** Pooled underwater shockwave distortion & gas-expansion shells. */
+  maxShockShells: 6,
   /** Particle pool capacities for the dedicated impact spark/fire/smoke/underwater layers. */
   capacities: Object.freeze({
     sparks: 320,
     blastFire: 220,
     blastSmoke: 320,
-    waterDroplets: 480,
-    underwaterBubbles: 360,
-    underwaterTurbulence: 220,
-    underwaterSediment: 220,
+    waterDroplets: 560,
+    underwaterBubbles: 480,
+    underwaterTurbulence: 300,
+    underwaterSediment: 260,
   }),
   /** Global maximum simultaneous voices across all impact audio categories. */
   maxImpactAudioVoices: 14,

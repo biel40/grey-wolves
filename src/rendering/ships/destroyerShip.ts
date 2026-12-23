@@ -26,6 +26,10 @@ import { HullSinkingView, type HullBodyPose } from '../naval/hullSinkingDynamics
 import type { HullMotionState } from '../../simulation/hullSinkingDynamics.ts';
 import { NAVAL_FX_CONFIG, visualDestructionTierOf } from '../naval/navalFxConfig.ts';
 import { recoilOffsetM } from '../naval/artilleryFxConfig.ts';
+import type {
+  DestroyerCollisionTarget,
+  VesselCameraCollisionTarget,
+} from '../cameraCollision/targetTypes.ts';
 import type { LightingConfig } from '../lighting.ts';
 import type { NavalEffects, ShipEffectsEmitter } from '../naval/navalEffects.ts';
 import type { ShipClassProfile, SinkingVariant } from '../naval/shipProfiles.ts';
@@ -401,6 +405,7 @@ export class DestroyerShip implements NavalEntityView {
   readonly #breaches: ImpactBreachSlot[] = [];
   /** Hull bodies under the root: [whole ship / aft half, fore half after a girder failure]. */
   readonly #bodies: readonly [TransformNode, TransformNode];
+  readonly #collisionTarget: DestroyerCollisionTarget;
   /** Section-driven sinking & breakup (null for classes without a structural layout). */
   readonly #dynamics: HullSinkingView | null;
   /** Split LOD roots once broken: index lod * 2 + half (0 aft, 1 fore). */
@@ -512,6 +517,13 @@ export class DestroyerShip implements NavalEntityView {
     foreBody.parent = root;
     foreBody.setEnabled(false);
     this.#bodies = [aftBody, foreBody];
+    this.#collisionTarget = {
+      kind: 'destroyer',
+      aftBody,
+      foreBody,
+      broken: false,
+      breakZ: 0,
+    };
 
     this.#buildLods(meshName);
     for (const gun of this.#guns) {
@@ -569,6 +581,13 @@ export class DestroyerShip implements NavalEntityView {
 
   get presentation(): SinkingController {
     return this.#controller;
+  }
+
+  getCameraCollisionTarget(): VesselCameraCollisionTarget {
+    const dyn = this.#dynamics;
+    this.#collisionTarget.broken = Boolean(dyn?.broken && dyn.fore.active);
+    this.#collisionTarget.breakZ = dyn?.broken ? dyn.breakZ : 0;
+    return this.#collisionTarget;
   }
 
   applyLighting(lighting: LightingConfig): void {

@@ -19,6 +19,10 @@ import {
 } from '../../simulation/structuralDamage.ts';
 import type { NavalShipState, ShipDamageState } from '../../simulation/types.ts';
 import { getVesselClassConfig } from '../../simulation/vesselClasses.ts';
+import type {
+  MerchantCollisionTarget,
+  VesselCameraCollisionTarget,
+} from '../cameraCollision/targetTypes.ts';
 import type { LightingConfig } from '../lighting.ts';
 import {
   BreakupController,
@@ -176,6 +180,8 @@ export interface NavalEntityView {
   resetPresentation(): void;
   /** Dev inspection: markers at the funnel smoke emitters (views without funnels ignore it). */
   setDebugMarkers?(visible: boolean): void;
+  /** Live transform nodes exposed for allocation-free camera collision volume sync. */
+  getCameraCollisionTarget?(): VesselCameraCollisionTarget;
   dispose(): void;
 }
 
@@ -469,7 +475,9 @@ export class MerchantShip implements NavalEntityView {
   readonly #maxSpeedMps: number;
   readonly #partNodes = new Map<MerchantPartId, TransformNode>();
   readonly #basePivots = new Map<MerchantPartId, readonly [number, number, number]>();
+  readonly #worldPivots = new Map<MerchantPartId, readonly [number, number, number]>();
   readonly #baseParents = new Map<MerchantPartId, TransformNode>();
+  readonly #collisionTarget: MerchantCollisionTarget;
   readonly #detachedParts: DetachedPartRuntime[] = [];
   readonly #navLightMats: StandardMaterial[] = [];
   readonly #navLightMeshes: Mesh[] = [];
@@ -570,6 +578,14 @@ export class MerchantShip implements NavalEntityView {
     root.isPickable = false;
     root.rotationQuaternion = null;
     this.root = root;
+    this.#collisionTarget = {
+      kind: 'merchant',
+      variant: state.variant,
+      root,
+      distant: false,
+      getPartNode: (id) => this.#partNodes.get(id),
+      getPartWorldPivot: (id) => this.#worldPivots.get(id),
+    };
 
     const aftBody = new TransformNode(`${meshName}_aftBody`, scene);
     const foreBody = new TransformNode(`${meshName}_foreBody`, scene);
@@ -647,6 +663,11 @@ export class MerchantShip implements NavalEntityView {
   /** Read-only view of the presentation state (diagnostics, dev sandbox, tests). */
   get presentation(): SinkingController {
     return this.#controller;
+  }
+
+  getCameraCollisionTarget(): VesselCameraCollisionTarget {
+    this.#collisionTarget.distant = this.#far;
+    return this.#collisionTarget;
   }
 
   /** Read-only view of structural breakup state (diagnostics, tests). */
@@ -1389,6 +1410,7 @@ export class MerchantShip implements NavalEntityView {
       node.rotationQuaternion = null;
       this.#partNodes.set(part.id, node);
       this.#basePivots.set(part.id, part.pivot);
+      this.#worldPivots.set(part.id, part.worldPivot);
     }
 
     // Pass 2: link hierarchy, set pivots & populate meshes per material slot.

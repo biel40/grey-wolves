@@ -3,8 +3,10 @@ import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture';
 import { Texture } from '@babylonjs/core/Materials/Textures/texture';
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color';
 import { Matrix, Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector';
-import { CreateCylinder } from '@babylonjs/core/Meshes/Builders/cylinderBuilder';
-import type { Mesh } from '@babylonjs/core/Meshes/mesh';
+import { Mesh } from '@babylonjs/core/Meshes/mesh';
+import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
+// oxlint-disable-next-line import/no-unassigned-import
+import '@babylonjs/core/Meshes/thinInstanceMesh';
 import type { Particle } from '@babylonjs/core/Particles/particle';
 import { ParticleSystem } from '@babylonjs/core/Particles/particleSystem';
 // oxlint-disable-next-line import/no-unassigned-import
@@ -20,6 +22,7 @@ import {
 } from '../../simulation/waves.ts';
 import type { LightingConfig } from '../lighting.ts';
 import type { QualityProfile } from '../quality.ts';
+import { attachUnderwaterOptics, type OceanOpticsUniforms } from '../underwaterOpticsPlugin.ts';
 import { bubbleAtlas, type TextureData } from './navalTextures.ts';
 
 const MAX_RENDERED_CHARGES = 32;
@@ -27,6 +30,7 @@ const PARTICLE_STEP_S = 1 / 60;
 const BUBBLE_CAPACITY = 260;
 
 let cachedBubbleTex: TextureData | null = null;
+let cachedDrumGeo: VertexData | null = null;
 
 /**
  * Pooled, lazily initialized, allocation-free 3D renderer for active WWII Mk VII cylindrical
@@ -34,6 +38,7 @@ let cachedBubbleTex: TextureData | null = null;
  */
 export class DepthChargeRenderer implements Disposable {
   readonly #scene: Scene;
+  readonly #optics: OceanOpticsUniforms | undefined;
   readonly #matrices = new Float32Array(MAX_RENDERED_CHARGES * 16);
   readonly #bubbleTint = [new Color4(), new Color4(), new Color4()];
   readonly #waves: readonly WaveComponent[];
@@ -55,6 +60,7 @@ export class DepthChargeRenderer implements Disposable {
   #bubbleCarry = 0;
   #activeCount = 0;
   #quality = 1;
+  #lodDistanceScale = 1;
   #particlesRunning = false;
   #disposed = false;
 
@@ -63,10 +69,13 @@ export class DepthChargeRenderer implements Disposable {
     profile: QualityProfile,
     lighting: LightingConfig,
     waves: readonly WaveComponent[] = DEFAULT_WAVE_COMPONENTS,
+    optics?: OceanOpticsUniforms,
   ) {
     this.#scene = scene;
+    this.#optics = optics;
     this.#waves = waves;
     this.#quality = clamp(profile.navalFxScale, 0.25, 1.5);
+    this.#lodDistanceScale = profile.lodDistanceScale;
     this.#lighting = lighting;
     this.applyLighting(lighting);
   }
@@ -83,6 +92,7 @@ export class DepthChargeRenderer implements Disposable {
 
   setQuality(profile: QualityProfile): void {
     this.#quality = clamp(profile.navalFxScale, 0.25, 1.5);
+    this.#lodDistanceScale = profile.lodDistanceScale;
   }
 
   applyLighting(lighting: LightingConfig): void {
@@ -104,6 +114,7 @@ export class DepthChargeRenderer implements Disposable {
     timeS: number,
     simDtS: number,
     depthLightScalar = 1,
+    cameraPos?: Vector3,
   ): void {
     if (this.#disposed) return;
 
@@ -164,21 +175,27 @@ export class DepthChargeRenderer implements Disposable {
       rendered++;
 
       if (c.state === 'SUBMERGED' || c.state === 'ACTIVE') {
-        this.#trailX[trailCount] = x;
-        this.#trailY[trailCount] = y + 0.25;
-        this.#trailZ[trailCount] = z;
-        trailCount++;
-        // Fresh water entry entrains a brief extra pocket of air bubbles right after splashdown.
-        if (
-          c.waterEntryAtS !== undefined &&
-          timeS - c.waterEntryAtS >= 0 &&
-          timeS - c.waterEntryAtS < 1.1 &&
-          trailCount < MAX_RENDERED_CHARGES
-        ) {
+        const bubbleCullDistM = 340 * this.#lodDistanceScale;
+        const withinBubbleLod =
+          !cameraPos ||
+          Math.hypot(x - cameraPos.x, y - cameraPos.y, z - cameraPos.z) <= bubbleCullDistM;
+        if (withinBubbleLod && trailCount < MAX_RENDERED_CHARGES) {
           this.#trailX[trailCount] = x;
-          this.#trailY[trailCount] = y + 0.55;
+          this.#trailY[trailCount] = y + 0.25;
           this.#trailZ[trailCount] = z;
           trailCount++;
+          // Fresh water entry entrains a brief extra pocket of air bubbles right after splashdown.
+          if (
+            c.waterEntryAtS !== undefined &&
+            timeS - c.waterEntryAtS >= 0 &&
+            timeS - c.waterEntryAtS < 1.35 &&
+            trailCount < MAX_RENDERED_CHARGES
+          ) {
+            this.#trailX[trailCount] = x;
+            this.#trailY[trailCount] = y + 0.55;
+            this.#trailZ[trailCount] = z;
+            trailCount++;
+          }
         }
       }
     }
@@ -229,18 +246,18 @@ export class DepthChargeRenderer implements Disposable {
     const scene = this.#scene;
 
     const mat = new PBRMaterial('depthChargeDrumMat', scene);
-    mat.albedoColor = new Color3(0.24, 0.27, 0.29);
-    mat.metallic = 0.72;
-    mat.roughness = 0.56;
+    mat.albedoColor = new Color3(0.21, 0.24, 0.25);
+    mat.metallic = 0.74;
+    mat.roughness = 0.54;
     mat.maxSimultaneousLights = 2;
+    attachUnderwaterOptics(mat, this.#optics);
     this.#drumMat = mat;
 
-    // WWII Royal Navy Mk VII cylindrical depth-charge drum (~0.72 m length, ~0.46 m diameter).
-    const drum = CreateCylinder(
-      'depthChargeDrums',
-      { diameter: 0.46, height: 0.72, tessellation: 10 },
-      scene,
-    );
+    // Sculpted WWII Royal Navy Mk VII cylindrical depth-charge drum (~0.72 m length, ~0.46 m dia)
+    // with rolled end chimes, ballast ring & hydrostatic pistol cap (single thin-instanced draw call).
+    cachedDrumGeo ??= buildMk7DepthChargeGeometry();
+    const drum = new Mesh('depthChargeDrums', scene);
+    cachedDrumGeo.applyToMesh(drum, false);
     drum.material = mat;
     drum.isPickable = false;
     drum.alwaysSelectAsActiveMesh = true;
@@ -339,4 +356,61 @@ export class DepthChargeRenderer implements Disposable {
       (Math.random() - 0.5) * 0.35,
     );
   };
+}
+
+/**
+ * Sculpted WWII Royal Navy Mk VII cylindrical depth charge drum (~0.72 m × 0.46 m dia):
+ * rolled steel end chimes, weighted ballast band and hydrostatic pistol end-cap in one lathe.
+ */
+function buildMk7DepthChargeGeometry(): VertexData {
+  const segs = 14;
+  // Profile: [y, radius] from bottom end-cap to top hydrostatic pistol cap.
+  const profile: ReadonlyArray<readonly [number, number]> = [
+    [-0.37, 0.001],
+    [-0.37, 0.21],
+    [-0.355, 0.242], // bottom rolled chime flange
+    [-0.325, 0.242],
+    [-0.31, 0.228],
+    [-0.08, 0.228],
+    [-0.065, 0.246], // central cast-iron ballast ring
+    [0.065, 0.246],
+    [0.08, 0.228],
+    [0.31, 0.228],
+    [0.325, 0.242], // top rolled chime flange
+    [0.355, 0.242],
+    [0.365, 0.21],
+    [0.37, 0.085], // hydrostatic pistol boss
+    [0.405, 0.075],
+    [0.41, 0.001],
+  ];
+  const rings = profile.length;
+  const row = segs + 1;
+  const positions = new Float32Array(rings * row * 3);
+  const indices: number[] = [];
+  let p = 0;
+  for (let r = 0; r < rings; r++) {
+    const [y, rad] = profile[r]!;
+    for (let s = 0; s <= segs; s++) {
+      const a = (s / segs) * Math.PI * 2;
+      positions[p++] = Math.cos(a) * rad;
+      positions[p++] = y;
+      positions[p++] = Math.sin(a) * rad;
+    }
+  }
+  for (let r = 0; r < rings - 1; r++) {
+    for (let s = 0; s < segs; s++) {
+      const a = r * row + s;
+      const b = a + 1;
+      const c = a + row;
+      const d = c + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+  const normals = new Float32Array(positions.length);
+  VertexData.ComputeNormals(positions, indices, normals);
+  const vd = new VertexData();
+  vd.positions = positions;
+  vd.normals = normals;
+  vd.indices = new Uint16Array(indices);
+  return vd;
 }

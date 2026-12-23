@@ -283,6 +283,8 @@ export interface NavalContactConfig {
   readonly forgetThreshold: number;
   /** Grace seconds without active stimulus before a contact becomes `lost`. */
   readonly lostGraceS: number;
+  /** Extended grace seconds for discrete active ASDIC sonar contacts between ping sweeps. */
+  readonly sonarLostGraceS?: number;
   /** Maximum age of an unrefreshed contact before forced purge, s. */
   readonly maxMemoryS: number;
   /** Base confidence decay rate per second when no active stimulus refreshes the contact. */
@@ -303,6 +305,7 @@ export const DEFAULT_NAVAL_CONTACT_CONFIG: NavalContactConfig = Object.freeze({
   lostThreshold: 0.32,
   forgetThreshold: 0.05,
   lostGraceS: 3.2,
+  sonarLostGraceS: 4.8,
   maxMemoryS: 140,
   confidenceDecayPerS: 0.055,
   uncertaintyGrowthPerS: 9.0,
@@ -343,6 +346,24 @@ export const DEFAULT_TARGETING_CONFIG: TargetingSystemConfig = Object.freeze({
   maxGunTargetDepthM: 6.5,
   maxDepthChargeEngageRangeM: 950,
 });
+
+export interface SubmarineBlastResponseConfig {
+  /** Roll angular velocity impulse at full physical shock, deg/s. */
+  readonly rollRateGainDegPerS: number;
+  readonly maxRollRateKickDegPerS: number;
+  /** Pitch angular velocity impulse at full physical shock, deg/s. */
+  readonly pitchRateGainDegPerS: number;
+  readonly maxPitchRateKickDegPerS: number;
+  /** Vertical heave velocity kick at full physical shock, m/s. */
+  readonly verticalSpeedGainMps: number;
+  readonly maxVerticalKickMps: number;
+  /** Smooth yaw angular velocity impulse fed into steering inertia (never instant snaps), deg/s. */
+  readonly yawRateGainDegPerS: number;
+  readonly maxYawRateKickDegPerS: number;
+  /** Lateral hydrodynamic sway impulse fed into steering inertia, m/s. */
+  readonly swayGainMps: number;
+  readonly maxSwayKickMps: number;
+}
 
 export interface DepthChargeConfig {
   /** Horizontal distance from stern chute to estimated target datum to drop a stick, m. */
@@ -390,6 +411,10 @@ export interface DepthChargeConfig {
   readonly damagedHullVulnerabilityFactor: number;
   /** Extra vulnerability factor from accumulated combat shock fatigue (0..0.5). */
   readonly accumulatedDamageVulnerabilityFactor: number;
+  /** Extra vulnerability factor from already-damaged submarine subsystems (0..0.4). */
+  readonly affectedSystemVulnerabilityFactor?: number;
+  /** Configurable physical hydrodynamic impulse gains applied to the submarine by close blasts. */
+  readonly blastResponse?: SubmarineBlastResponseConfig;
   /** Charges released per attack-run pattern (stick). */
   readonly patternCount: number;
   /** Seconds between consecutive charges within a single drop stick. */
@@ -428,6 +453,19 @@ export const DEFAULT_DEPTH_CHARGE_CONFIG: DepthChargeConfig = Object.freeze({
   audibleRadiusM: 240,
   damagedHullVulnerabilityFactor: 0.35,
   accumulatedDamageVulnerabilityFactor: 0.22,
+  affectedSystemVulnerabilityFactor: 0.18,
+  blastResponse: Object.freeze({
+    rollRateGainDegPerS: 5.2,
+    maxRollRateKickDegPerS: 9.5,
+    pitchRateGainDegPerS: 3.4,
+    maxPitchRateKickDegPerS: 6.0,
+    verticalSpeedGainMps: 0.42,
+    maxVerticalKickMps: 0.75,
+    yawRateGainDegPerS: 2.8,
+    maxYawRateKickDegPerS: 4.8,
+    swayGainMps: 0.65,
+    maxSwayKickMps: 1.15,
+  }),
   patternCount: 4,
   dropIntervalS: 1.35,
   salvoCooldownS: 26,

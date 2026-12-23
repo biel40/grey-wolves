@@ -905,11 +905,18 @@ export function stepShips(
     // Sunk vessels stop executing AI, formation steering, avoidance and surface navigation.
     if (!isSunk && ship.ai !== undefined) {
       const metrics = structureMetricsOf(ship);
-      const cls = damagedClassConfig(getVesselClassConfig(ship.shipClass), metrics);
+      const artProp = ship.artilleryDamage?.propulsionFactor ?? 1;
+      const cls = damagedClassConfig(getVesselClassConfig(ship.shipClass), metrics, artProp);
       const integrity =
         ship.integrity !== undefined
           ? ship.integrity
           : clamp(1 - ship.hitCount / ship.maxHits, 0, 1);
+      const crippledPursuit =
+        Boolean(metrics?.withdrawing) ||
+        (metrics !== null && (metrics.propulsion < 0.35 || metrics.steering < 0.28)) ||
+        artProp < 0.38 ||
+        metrics?.operationalState === 'CRITICAL' ||
+        ship.operationalState === 'CRITICAL';
       const events = eventsByShipId?.get(ship.id);
       const guidance = formation?.get(ship.id);
       const aiStep = stepVesselAi(
@@ -920,7 +927,7 @@ export function stepShips(
           damageState: ship.damageState,
           integrity,
           ...(metrics?.immobilized ? { immobilized: true } : {}),
-          ...(metrics?.withdrawing ? { withdrawing: true } : {}),
+          ...(crippledPursuit ? { withdrawing: true } : {}),
           ...(metrics?.operationalState
             ? { operationalState: metrics.operationalState }
             : ship.operationalState

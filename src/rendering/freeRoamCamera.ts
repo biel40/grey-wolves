@@ -297,6 +297,25 @@ export class FreeRoamCameraController implements Disposable {
     return this.#state.baseSpeedMps;
   }
 
+  /** Read-only view of the current Free Roam position, velocity and orientation state. */
+  get motionState(): Readonly<FreeRoamMotionState> {
+    return this.#state;
+  }
+
+  /**
+   * Commits a collision-resolved world position and slid velocity back into the Free Roam
+   * kinematics state and camera transform (allocation-free).
+   */
+  applyResolvedPose(x: number, y: number, z: number, vx: number, vy: number, vz: number): void {
+    this.#state.x = x;
+    this.#state.y = y;
+    this.#state.z = z;
+    this.#state.vx = vx;
+    this.#state.vy = vy;
+    this.#state.vz = vz;
+    this.#syncCamera();
+  }
+
   /**
    * Enters Free Roam seamlessly from the current external camera pose. `lockPointer` = false
    * keeps the cursor free (e.g. when entered from an on-screen dev control).

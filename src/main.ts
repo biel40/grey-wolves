@@ -58,7 +58,10 @@ function start(): () => void {
     : params.get('debug') === 'vectors'
       ? 'vectors'
       : 'panel';
-  // Dev builds: `?navalfx`, `?depthtest`, `?oceantest`, `?destroyer`, `?convoy` and `?encounter` show dev panels (compiled out of production).
+  // Dev builds: `?navalfx`, `?depthtest`, `?oceantest`, `?destroyer`, `?convoy`, `?encounter`,
+  // `?camdebug` / `?debug=camera` show dev tools (compiled out of production).
+  const cameraCollisionDebug =
+    import.meta.env.DEV && (params.has('camdebug') || params.get('debug') === 'camera');
   const navalSandbox = import.meta.env.DEV && params.has('navalfx');
   const depthTestPanel = import.meta.env.DEV && params.has('depthtest');
   const oceanTestPanel = import.meta.env.DEV && params.has('oceantest');
@@ -78,6 +81,7 @@ function start(): () => void {
     !encounterDebug &&
     !navalAiDebug &&
     !impactTestPanel &&
+    !cameraCollisionDebug &&
     !params.has('skipmenu');
   const storedGraphics = readGraphicsPreferences(safeLocalStorage());
   const qualityParam = params.get('quality') ?? '';
@@ -125,6 +129,7 @@ function start(): () => void {
       encounterDebug,
       navalAiDebug,
       impactTestPanel,
+      cameraCollisionDebug,
       mainMenu,
       reducedMotion: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false,
       webGLVersion: renderEngine.webGLVersion,

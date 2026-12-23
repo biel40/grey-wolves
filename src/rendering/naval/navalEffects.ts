@@ -153,7 +153,7 @@ const K_BURST = 5;
 const K_FUNNEL = 6;
 const MAX_BURSTS = 12;
 
-export type StructuralBurstKind = 'crack' | 'snap' | 'boilerSteam';
+export type StructuralBurstKind = 'crack' | 'snap' | 'boilerSteam' | 'plumeMist' | 'kgunPuff';
 
 interface StructuralBurst {
   active: boolean;
@@ -640,11 +640,11 @@ export class NavalEffects implements Disposable {
     this.#fade(this.#debris, this.#debrisTint, [0, 0.9, 1], [1, 1, 0]);
     this.#debris.startPositionFunction = this.#spawnDebris;
 
-    // Thin-instanced volumetric elements shared across torpedo blasts, shell columns & shallow boils.
+    // Thin-instanced volumetric elements shared across torpedo blasts, shell columns & depth charges.
     const plumeCapacity =
       cfg.maxExplosions * 11 +
       IMPACT_PERFORMANCE_CONFIG.maxWaterColumns * 7 +
-      IMPACT_PERFORMANCE_CONFIG.maxUnderwaterExplosions * 2;
+      IMPACT_PERFORMANCE_CONFIG.maxUnderwaterExplosions * 11;
     this.#plumes = new WaterPlumes(scene, plumeCapacity, lighting);
     this.#impacts = new ImpactEffects(
       scene,
@@ -688,6 +688,25 @@ export class NavalEffects implements Disposable {
             );
             this.#flash.intensity = intensity;
           }
+        },
+        emitMist: (x, y, z, count, scale) => {
+          if (!this.#layers.mist || count <= 0) return;
+          const slot = this.#bursts.find((b) => !b.active);
+          if (!slot) return;
+          slot.active = true;
+          slot.x = x;
+          slot.y = y;
+          slot.z = z;
+          slot.kind = 'plumeMist';
+          // Negative intensity marks this slot as emitted-this-frame so it clears cleanly next frame.
+          slot.intensity = -clamp(scale, 0.3, 1.5);
+          const idx = this.#bursts.indexOf(slot);
+          if (idx >= 0) {
+            this.#queue(this.#mist).push(K_BURST, idx, Math.min(24, count));
+          }
+        },
+        emitAudioCue: (kind, x, y, z, intensity) => {
+          this.#cue(kind, x, y, z, intensity);
         },
       },
       { flame, smoke: blastSmoke, spray, bubble },
@@ -1040,7 +1059,8 @@ export class NavalEffects implements Disposable {
 
   /**
    * Spawns an independent underwater explosion (depth charge / submerged detonation):
-   * Fresnel pressure-wave distortion shell, bubble clouds, cavitation turbulence & sediment.
+   * Fresnel pressure-wave distortion shell, 3D volumetric gas globe, bubble clouds,
+   * cavitation turbulence, sediment & delayed depth-dependent surface column + mist + audio.
    */
   spawnUnderwaterExplosion(options: UnderwaterExplosionOptions, emitAudio = true): void {
     if (this.#disposed) return;
@@ -1050,11 +1070,9 @@ export class NavalEffects implements Disposable {
     const seaY = sampleWaveHeight(options.x, options.z, this.#timeS, this.#waves);
     const worldY = seaY - Math.max(3, options.depthM);
     if (emitAudio) {
+      // Immediate submerged hydro-shock boom; surface eruption & water-fall audio fire cleanly
+      // after `surfaceDelayS` when the column actually breaches and collapses.
       this.#cue('impactUnderwater', options.x, worldY, options.z, scale);
-      if (options.depthM < 68) {
-        const surfGain = clamp((1 - (options.depthM - 12) / 56) * scale * 0.92, 0.2, 1.15);
-        this.#cue('waterDisplacement', options.x, seaY, options.z, surfGain);
-      }
     }
     const dist = this.#distanceTo(options.x, worldY, options.z);
     const shock = (profile.cameraShake * scale) / (1 + Math.pow(dist / 95, 1.45));
@@ -1062,6 +1080,37 @@ export class NavalEffects implements Disposable {
       this.#pendingShock = Math.min(1.6, this.#pendingShock + shock);
       this.#pendingShockProfile = 'underwater';
     }
+  }
+
+  /**
+   * Spawns a crisp localized ocean water-entry disturbance (splash + compact expanding foam ring)
+   * when a depth charge hits the sea surface before sinking.
+   */
+  spawnDepthChargeWaterEntry(x: number, z: number, size: number, seed: number): void {
+    if (this.#disposed) return;
+    const clampedSize = clamp(size, 0.35, 1.4);
+    this.#scheduleSplash(x, z, 0, clampedSize);
+    if (this.#layers.ocean) {
+      const foamSlot = this.#claimFoam('explosion');
+      const f = this.#foam[foamSlot];
+      if (f) {
+        f.x = x;
+        f.z = z;
+        f.cosH = 1;
+        f.sinH = 0;
+        f.aspect = 1;
+        f.turbulence = 0.55;
+        f.seed = seed;
+        f.ageS = 0;
+        f.scale = clamp(0.14 + clampedSize * 0.1, 0.14, 0.28);
+      }
+    }
+  }
+
+  /** Spawns a crisp mortar cordite puff when a destroyer K-gun thrower fires a depth charge. */
+  spawnKgunPuff(x: number, y: number, z: number): void {
+    if (this.#disposed) return;
+    this.spawnStructuralBurst(x, y, z, 'kgunPuff', 0.85);
   }
 
   /** Last camera shake profile associated with `consumeShockImpulse()`. */
@@ -1394,6 +1443,15 @@ export class NavalEffects implements Disposable {
         this.#opticMagnification,
       );
       const q = this.#quality * lod * intensity;
+      if (b.kind === 'plumeMist') {
+        // Queued directly via `emitMist` callback during `#impacts.update`; clear next frame.
+        continue;
+      }
+      if (b.kind === 'kgunPuff') {
+        if (this.#layers.smoke) this.#queue(this.#funnelSmoke).push(K_BURST, i, Math.max(3, 9 * q));
+        if (this.#layers.mist) this.#queue(this.#mist).push(K_BURST, i, Math.max(2, 6 * q));
+        continue;
+      }
       if (b.kind === 'boilerSteam') {
         if (this.#layers.mist) this.#queue(this.#mist).push(K_BURST, i, Math.max(4, 34 * q));
         if (this.#layers.bubbles) this.#queue(this.#bubbles).push(K_BURST, i, Math.max(6, 55 * q));
@@ -2078,20 +2136,39 @@ export class NavalEffects implements Disposable {
         return;
       }
       const isSteam = b.kind === 'boilerSteam';
-      const spread = isSteam ? 4.5 : 6.0;
+      const isKgun = b.kind === 'kgunPuff';
+      const isPlumeMist = b.kind === 'plumeMist';
+      const mag = Math.abs(b.intensity || 1);
+      const spread = isKgun ? 1.4 : isPlumeMist ? 6.5 * mag : isSteam ? 4.5 : 6.0;
       out.set(
         b.x + (Math.random() - 0.5) * spread,
         Math.max(
           sampleWaveHeight(b.x, b.z, this.#timeS, this.#waves) + 0.6,
-          b.y + Math.random() * 2,
+          b.y + (Math.random() - 0.35) * (isPlumeMist ? 5.5 * mag : 2.0),
         ),
         b.z + (Math.random() - 0.5) * spread,
       );
       p.direction.set(
-        cfg.windXMps * 0.5 + (Math.random() - 0.5) * 3.5,
-        isSteam ? 5.5 + Math.random() * 6.5 : 2.2 + Math.random() * 4.0,
-        cfg.windZMps * 0.5 + (Math.random() - 0.5) * 3.5,
+        cfg.windXMps * (isPlumeMist ? 0.72 : 0.5) + (Math.random() - 0.5) * (isKgun ? 2.6 : 3.8),
+        isKgun
+          ? 2.2 + Math.random() * 2.4
+          : isPlumeMist
+            ? 0.4 + Math.random() * 2.4
+            : isSteam
+              ? 5.5 + Math.random() * 6.5
+              : 2.2 + Math.random() * 4.0,
+        cfg.windZMps * (isPlumeMist ? 0.72 : 0.5) + (Math.random() - 0.5) * (isKgun ? 2.6 : 3.8),
       );
+      if (isKgun) {
+        p.lifeTime = 1.6 + Math.random() * 1.4;
+        this.#scaleParticle(this.#mist, 0.24 + Math.random() * 0.18);
+        return;
+      }
+      if (isPlumeMist) {
+        p.lifeTime = 3.2 + Math.random() * 3.4;
+        this.#scaleParticle(this.#mist, (0.45 + Math.random() * 0.42) * Math.sqrt(mag));
+        return;
+      }
       p.lifeTime = isSteam ? 4.5 + Math.random() * 4.5 : 3 + Math.random() * 3;
       this.#scaleParticle(
         this.#mist,

@@ -99,9 +99,15 @@ void main(void) {
   float g = uGravity;
   float v0 = sqrt(2.0 * g * apex);
 
-  // Irregular asymmetric crown & fluted ridges so no two impacts or angles look symmetrical.
+  // Irregular multi-lobe radial asymmetry + fluted spires so no two plumes look cylindrical or identical.
+  float azim = atan(dir.y, dir.x);
+  float lobeShape =
+    1.0 +
+    sin(azim * 2.0 + seed * 1.73) * 0.16 +
+    cos(azim * 3.0 - seed * 2.41) * 0.13 +
+    sin(azim * 5.0 + seed * 0.89 + v * 2.2) * 0.08;
   float flute = plumeNoise(vec3(dir * 2.6 + seed * 1.9, v * 2.8 + seed * 0.7));
-  float launch = mix(0.72, 1.26, flute);
+  float launch = mix(0.70, 1.30, flute) * mix(1.0, clamp(lobeShape, 0.72, 1.32), 0.45 * v);
   float ringPow = mix(0.68, 0.82, isJet);
   float ringSpeed = v0 * (0.14 + 0.86 * pow(v, ringPow)) * (1.0 - isCurtain * 0.1) * mix(1.0, launch, v);
   float t = max(age - v * mix(0.08, 0.14, isCurtain), 0.0);
@@ -140,6 +146,7 @@ void main(void) {
 
   float r = mix(rCore, rDome, isDome);
   r = mix(r, rJet, isJet);
+  r *= mix(lobeShape, 0.92 + 0.16 * lobeShape, max(isDome, isVapor));
   r *= 1.0 + isCurtain * (0.18 + 0.26 * v + 0.16 * falling);
   r = mix(r, rVapor, isVapor);
 
@@ -224,13 +231,16 @@ void main(void) {
   float isCurtain = step(2.5, shell) * (1.0 - step(3.5, shell));
   float isVapor = step(3.5, shell);
 
-  // Vertical gravity-streaked density noise + finite-difference gradient normal so cauliflower
-  // lumps and cascading water curtains carve sharp volumetric contrast from every camera angle.
-  float streakY = mix(0.32, 0.14, vFalling);
-  vec3 sampleP = vec3(vWorldPos.x * 0.34 + seed, vWorldPos.y * streakY - age * 0.78, vWorldPos.z * 0.34);
+  // Vertical gravity-streaked density noise + mid-air water-mass fragmentation during collapse:
+  // early ascent reads as heavy opaque seawater; apex & falling stages tear into gravity-stretched
+  // water filaments and ragged falling sheets (never uniform white smoke).
+  float streakY = mix(0.34, 0.10, vFalling);
+  float fallShift = age * mix(0.78, -0.52, vFalling);
+  vec3 sampleP = vec3(vWorldPos.x * 0.34 + seed, vWorldPos.y * streakY - fallShift, vWorldPos.z * 0.34);
   float n1 = plumeNoise(sampleP);
-  float n2 = plumeNoise(vec3(vWorldPos.x * 0.94, vWorldPos.y * (streakY * 2.4) - age * 1.45, vWorldPos.z * 0.94 + seed));
-  float density = n1 * 0.56 + n2 * 0.44;
+  float n2 = plumeNoise(vec3(vWorldPos.x * 0.96, vWorldPos.y * (streakY * 2.5) - fallShift * 1.6, vWorldPos.z * 0.96 + seed));
+  float filament = plumeNoise(vec3(vWorldPos.x * 1.95 + seed * 0.5, vWorldPos.y * 0.12 + age * 1.35, vWorldPos.z * 1.95 - seed));
+  float density = mix(n1 * 0.56 + n2 * 0.44, n1 * 0.40 + n2 * 0.32 + filament * 0.28, vFalling * 0.85);
 
   // Lightweight 3-tap normal perturbation in fragment space (gives dramatic 3D cauliflower depth).
   float eps = 0.24;
@@ -248,9 +258,9 @@ void main(void) {
   float edge = smoothstep(edgeMin, edgeMax, facing);
 
   float baseErosion = clamp((age - mix(2.7, 1.0, softShell)) * mix(0.072, 0.12, softShell), 0.0, 0.78);
-  float heightErosion = vHeightFrac * mix(0.08, 0.20, isCurtain) + vFalling * 0.16;
-  float erosion = clamp(baseErosion + heightErosion + isJet * 0.04 + isVapor * 0.12, 0.0, 0.86);
-  float breakup = smoothstep(erosion - 0.08, erosion + 0.24, density + (1.0 - softShell) * 0.28);
+  float heightErosion = vHeightFrac * mix(0.08, 0.20, isCurtain) + vFalling * mix(0.24, 0.30, isCurtain);
+  float erosion = clamp(baseErosion + heightErosion + isJet * 0.05 + isVapor * 0.12, 0.0, 0.88);
+  float breakup = smoothstep(erosion - 0.06, erosion + 0.22, density + (1.0 - softShell) * (0.28 - 0.12 * vFalling));
 
   float shellOpacity = isVapor > 0.5
     ? 0.52

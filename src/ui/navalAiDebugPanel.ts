@@ -250,6 +250,10 @@ export class NavalAiDebugPanel implements Disposable {
       action: 'flooding',
       delta: 0.25,
     });
+    addCombatBtn('Sub Critical', 'combat-sub-critical', {
+      type: 'debugSubmarineDamage',
+      action: 'critical',
+    });
     addCombatBtn('Spawn Escort', 'combat-spawn-escort', {
       type: 'debugSpawnEscort',
     });

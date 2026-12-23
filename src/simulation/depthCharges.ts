@@ -206,6 +206,8 @@ export function evaluateDepthChargeRadialEffects(
     readonly intensity?: number;
     readonly hullIntegrity?: number;
     readonly accumulatedCombatDamage?: number;
+    /** Average wear in [0, 1] of pressure-sensitive/affected submarine systems. */
+    readonly affectedSystemWear?: number;
   },
   config: DepthChargeConfig = DEFAULT_DEPTH_CHARGE_CONFIG,
 ): DepthChargeRadialEvaluation {
@@ -214,11 +216,13 @@ export function evaluateDepthChargeRadialEffects(
   const scaleR = Math.pow(intensity, 0.35);
   const hullIntegrity = clamp(input.hullIntegrity ?? 1, 0, 1);
   const accum = clamp(input.accumulatedCombatDamage ?? 0, 0, 1);
+  const sysWear = clamp(input.affectedSystemWear ?? 0, 0, 1);
 
   const vulnerability =
     1 +
     (1 - hullIntegrity) * (config.damagedHullVulnerabilityFactor ?? 0.35) +
-    accum * (config.accumulatedDamageVulnerabilityFactor ?? 0.22);
+    accum * (config.accumulatedDamageVulnerabilityFactor ?? 0.22) +
+    sysWear * (config.affectedSystemVulnerabilityFactor ?? 0.18);
 
   const structOuter = (config.structuralRadiusM ?? config.blastRadiusM) * scaleR;
   const structHalf = (config.structuralHalfRadiusM ?? 16) * scaleR;
@@ -241,7 +245,8 @@ export function evaluateDepthChargeRadialEffects(
   const compHalf = (config.componentHalfRadiusM ?? 24) * scaleR;
   const componentShock = clamp(
     smoothRadialFalloff(dist, compHalf, compOuter, config.componentFalloffExponent ?? 1.75) *
-      Math.pow(intensity, 0.75),
+      Math.pow(intensity, 0.75) *
+      (1 + sysWear * 0.14),
     0,
     1,
   );
@@ -502,12 +507,25 @@ export function stepDepthCharges(
         distanceToSubM = Math.hypot(dx, dz, dy);
 
         const currentHull = clamp((submarine.pressure?.hullIntegrity ?? 1) - submarineDamage, 0, 1);
+        const subs = submarineCombatDamage?.subsystems;
+        const affectedSystemWear = subs
+          ? clamp(
+              (1 -
+                subs.watertightness.health +
+                (1 - subs.electricalSystems.health) +
+                (1 - subs.pressureHull.health)) /
+                3,
+              0,
+              1,
+            )
+          : 0;
         const radial = evaluateDepthChargeRadialEffects(
           {
             distance3DM: distanceToSubM,
             intensity,
             hullIntegrity: currentHull,
             accumulatedCombatDamage: submarineCombatDamage?.totalCombatDamage ?? 0,
+            affectedSystemWear,
           },
           config,
         );

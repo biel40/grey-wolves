@@ -38,6 +38,7 @@ const ASDIC_CONE_COLOR = new Color3(0.45, 0.85, 1.0);
 const DC_CHARGE_COLOR = new Color3(1.0, 0.78, 0.25);
 const DC_STRUCTURAL_RING_COLOR = new Color3(1.0, 0.28, 0.22);
 const DC_COMPONENT_RING_COLOR = new Color3(1.0, 0.68, 0.18);
+const DC_PHYSICAL_RING_COLOR = new Color3(0.35, 0.72, 1.0);
 
 interface VesselVizRig {
   readonly visualRing: LinesMesh;
@@ -54,6 +55,7 @@ interface VesselVizRig {
 interface BlastZoneRig {
   readonly structuralRing: LinesMesh;
   readonly componentRing: LinesMesh;
+  readonly physicalRing: LinesMesh;
   readonly originCross: LinesMesh;
 }
 
@@ -84,6 +86,7 @@ export class PerceptionDebugVisualizer implements Disposable {
       this.#blastRigs.push({
         structuralRing: createUnitCircle(`dcViz_struct_${i}`, scene, DC_STRUCTURAL_RING_COLOR),
         componentRing: createUnitCircle(`dcViz_comp_${i}`, scene, DC_COMPONENT_RING_COLOR),
+        physicalRing: createUnitCircle(`dcViz_phys_${i}`, scene, DC_PHYSICAL_RING_COLOR),
         originCross: createUnitCross(`dcViz_origin_${i}`, scene),
       });
     }
@@ -302,6 +305,7 @@ export class PerceptionDebugVisualizer implements Disposable {
         const scaleR = Math.pow(ev.intensity ?? 1, 0.35);
         const structR = DEFAULT_DEPTH_CHARGE_CONFIG.structuralRadiusM * scaleR;
         const compR = DEFAULT_DEPTH_CHARGE_CONFIG.componentRadiusM * scaleR;
+        const physR = DEFAULT_DEPTH_CHARGE_CONFIG.physicalRadiusM * scaleR;
         const y = -ev.depthM;
         b.structuralRing.setEnabled(true);
         b.structuralRing.position.set(ev.positionM.x, y, ev.positionM.z);
@@ -309,6 +313,9 @@ export class PerceptionDebugVisualizer implements Disposable {
         b.componentRing.setEnabled(true);
         b.componentRing.position.set(ev.positionM.x, y, ev.positionM.z);
         b.componentRing.scaling.set(compR, 1, compR);
+        b.physicalRing.setEnabled(true);
+        b.physicalRing.position.set(ev.positionM.x, y, ev.positionM.z);
+        b.physicalRing.scaling.set(physR, 1, physR);
         b.originCross.setEnabled(true);
         b.originCross.color = DC_STRUCTURAL_RING_COLOR;
         b.originCross.position.set(ev.positionM.x, y, ev.positionM.z);
@@ -319,6 +326,7 @@ export class PerceptionDebugVisualizer implements Disposable {
       const b = this.#blastRigs[i]!;
       b.structuralRing.setEnabled(false);
       b.componentRing.setEnabled(false);
+      b.physicalRing.setEnabled(false);
       b.originCross.setEnabled(false);
     }
   }
@@ -331,6 +339,7 @@ export class PerceptionDebugVisualizer implements Disposable {
       const b = this.#blastRigs[i]!;
       b.structuralRing.setEnabled(false);
       b.componentRing.setEnabled(false);
+      b.physicalRing.setEnabled(false);
       b.originCross.setEnabled(false);
     }
   }
@@ -344,6 +353,7 @@ export class PerceptionDebugVisualizer implements Disposable {
     for (const b of this.#blastRigs) {
       b.structuralRing.dispose();
       b.componentRing.dispose();
+      b.physicalRing.dispose();
       b.originCross.dispose();
     }
     for (const rig of this.#rigs.values()) disposeRig(rig);

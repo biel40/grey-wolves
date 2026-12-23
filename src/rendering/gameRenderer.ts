@@ -23,6 +23,13 @@ import {
 import { DEFAULT_BATHYMETRY_CONFIG, type BathymetryConfig } from '../simulation/bathymetry.ts';
 import { SUBMARINE_TARGET_ID, type ArtilleryEvent } from '../simulation/navalArtillery.ts';
 import type { SimulationSnapshot, TorpedoDoorState } from '../simulation/types.ts';
+import { CameraCollisionSolver } from './cameraCollision/solver.ts';
+import {
+  DEFAULT_CAMERA_COLLISION_CONFIG,
+  type CameraCollisionConfig,
+  type CameraCollisionDiagnostics,
+} from './cameraCollision/types.ts';
+import { VesselColliderSync } from './cameraCollision/vesselSync.ts';
 import { CameraRig, type CameraMode } from './cameraRig.ts';
 import {
   CameraWetnessController,
@@ -89,6 +96,7 @@ export interface GameRendererOptions {
   readonly torpedoTubeConfig?: Partial<TorpedoTubeAnimConfig>;
   readonly torpedoLaunchFxConfig?: TorpedoLaunchFxConfig;
   readonly cameraWetnessConfig?: CameraWetnessConfig;
+  readonly cameraCollisionConfig?: CameraCollisionConfig;
 }
 
 /** Synchronized spatial audio event emitted by an individual torpedo tube's state machine. */
@@ -156,7 +164,10 @@ export class GameRenderer implements Disposable {
   readonly #fleet: NavalFleetRenderer;
   readonly #torpedoes: TorpedoRenderer;
   readonly #tubes: TorpedoTubeController;
+  readonly #cameraCollision: CameraCollisionSolver;
+  readonly #colliderSync: VesselColliderSync;
   readonly #cameraRig: CameraRig;
+  #cameraCollisionDebugHook: ((solver: CameraCollisionSolver) => void) | null = null;
   readonly #periscopeOptics: PeriscopeOpticsPass;
   readonly #pose = createPose();
   readonly #listener: ListenerPose = { x: 0, y: 0, z: 0, forwardX: 0, forwardY: 0, forwardZ: 1 };
@@ -186,6 +197,9 @@ export class GameRenderer implements Disposable {
   #impactShockLevel = 0;
   /** Temporary underwater turbidity/visibility kick in [0, 1] after a nearby underwater blast. */
   #uwBlastTurbidity = 0;
+  /** Brief restrained underwater pressure-wave distortion pulse in [0, 1] (accessibility-scaled). */
+  #uwBlastDistortion = 0;
+  #cameraMotionScale = 1;
   #sandbox: NavalSandbox | null = null;
   #quality: GraphicsQuality;
   #lighting: LightingPreset;
@@ -245,7 +259,13 @@ export class GameRenderer implements Disposable {
     this.#implosionFx = new ImplosionEffects(scene, profile, lighting);
     this.#naval = new NavalEffects(scene, this.#ocean, profile, lighting);
     this.#artillery = new ArtilleryEffects(scene, this.#naval, profile, lighting);
-    this.#depthCharges = new DepthChargeRenderer(scene, profile, lighting, DEFAULT_WAVE_COMPONENTS);
+    this.#depthCharges = new DepthChargeRenderer(
+      scene,
+      profile,
+      lighting,
+      DEFAULT_WAVE_COMPONENTS,
+      this.#ocean.optics,
+    );
     this.#fleet = new NavalFleetRenderer(
       scene,
       profile,
@@ -263,14 +283,34 @@ export class GameRenderer implements Disposable {
       this.#ocean.optics,
     );
     this.#tubes = new TorpedoTubeController(options.torpedoTubeConfig);
+    this.#cameraCollision = new CameraCollisionSolver(
+      options.cameraCollisionConfig ?? DEFAULT_CAMERA_COLLISION_CONFIG,
+    );
+    this.#colliderSync = new VesselColliderSync(this.#cameraCollision);
     this.#cameraRig = new CameraRig(scene, this.#submarine.mesh, {
       attachControls: options.attachCameraControls,
       uboat: this.#submarine,
+      collisionSolver: this.#cameraCollision,
     });
     this.#periscopeOptics = new PeriscopeOpticsPass(this.#cameraRig.station.camera, {
       quality: this.#quality,
     });
     this.#environment = new Environment(scene, this.#cameraRig.camera.maxZ * 0.8, lighting);
+  }
+
+  /** Centralized camera collision solver (domain control, tests, dev visualizer). */
+  get cameraCollision(): CameraCollisionSolver {
+    return this.#cameraCollision;
+  }
+
+  /** Latest per-frame camera collision diagnostics. */
+  get cameraCollisionDiagnostics(): Readonly<CameraCollisionDiagnostics> {
+    return this.#cameraCollision.diagnostics;
+  }
+
+  /** Dev-only hook called right after camera collision resolution each frame. */
+  setCameraCollisionDebugHook(hook: ((solver: CameraCollisionSolver) => void) | null): void {
+    this.#cameraCollisionDebugHook = hook;
   }
 
   /** Switches to an external cinematic orbit framing around the submarine (e.g. implosion). */
@@ -374,7 +414,8 @@ export class GameRenderer implements Disposable {
 
   /** Sets accessibility camera motion multiplier in [0, 1] (scales blast shake & stress vibration). */
   setCameraMotionScale(scale: number): void {
-    this.#cameraRig.setMotionScale(scale);
+    this.#cameraMotionScale = Math.min(1, Math.max(0, Number.isFinite(scale) ? scale : 1));
+    this.#cameraRig.setMotionScale(this.#cameraMotionScale);
   }
 
   /** Current decaying hull/concussion shock level in [0, 1] for HUD instrument vibration. */
@@ -946,12 +987,19 @@ export class GameRenderer implements Disposable {
     this.#implosionFx.update(pose.x, -pose.depthM + 2.4, pose.z, simDt);
     const hullInt = pressure?.hullIntegrity ?? 1;
     const preCollapseDeform =
-      !pressure?.imploded && hullInt < 0.28 ? ((0.28 - hullInt) / 0.28) * 0.16 : 0;
+      !pressure?.imploded && hullInt < 0.35 ? ((0.35 - hullInt) / 0.35) * 0.18 : 0;
     this.#submarine.setImplosionDeformation(
       Math.max(this.#implosionFx.collapseDeformation, preCollapseDeform),
     );
     this.#submarine.update(pose, timeS, simDt, this.#cameraRig.activePosition, this.#tubes.tubes);
-    this.#submarineDamageFx.update(current.submarine.damage, pose.depthM, simDt);
+    this.#submarineDamageFx.update(
+      current.submarine.damage,
+      pose.depthM,
+      simDt,
+      hullInt,
+      pressure?.flooding ?? 0,
+      Boolean(pressure?.imploded),
+    );
     this.#submarine.applyDeckGun(
       current.submarine.deckGun,
       timeS,
@@ -972,7 +1020,8 @@ export class GameRenderer implements Disposable {
         : 0;
     this.#cameraRig.setStressVibration(stressVib);
 
-    // 3. Update active camera (Free Roam or Orbit/Chase) before ocean/underwater checks.
+    // 3. Compute desired camera motion, update fleet transforms for the current frame,
+    //    sync all vessel camera colliders, and resolve camera collisions before atmosphere/render.
     this.#periscopeOptics.setActive(this.#cameraRig.mode === 'periscope');
     this.#cameraRig.update(
       pose.headingRad,
@@ -981,6 +1030,17 @@ export class GameRenderer implements Disposable {
       current.paused,
       pose.periscopeExtension,
     );
+    this.#fleet.update(
+      current.ships,
+      timeS,
+      simDt,
+      previous.ships,
+      alpha,
+      this.#cameraRig.activePosition,
+    );
+    this.#colliderSync.sync(this.#submarine, this.#fleet);
+    this.#cameraRig.resolveCollisions(current.paused ? 0 : frameDtS);
+    this.#cameraCollisionDebugHook?.(this.#cameraCollision);
     const camPos = this.#cameraRig.activePosition;
 
     // 4. Transition surface <-> underwater atmosphere using dynamic local wave height at camera.
@@ -998,6 +1058,10 @@ export class GameRenderer implements Disposable {
     if (this.#uwBlastTurbidity > 0 && simDt > 0) {
       this.#uwBlastTurbidity *= Math.exp(-simDt * 0.42);
       if (this.#uwBlastTurbidity < 0.005) this.#uwBlastTurbidity = 0;
+    }
+    if (this.#uwBlastDistortion > 0 && simDt > 0) {
+      this.#uwBlastDistortion *= Math.exp(-simDt * 4.5);
+      if (this.#uwBlastDistortion < 0.005) this.#uwBlastDistortion = 0;
     }
     const extraFog =
       Math.min(
@@ -1027,6 +1091,7 @@ export class GameRenderer implements Disposable {
       cameraDepthM,
       timeS,
       this.#cameraRig.mode === 'periscope',
+      this.#uwBlastDistortion * this.#cameraMotionScale,
     );
     const camMode = this.#cameraRig.mode;
     const camKey = camMode === 'orbit' || camMode === 'chase' ? 'external' : camMode;
@@ -1055,8 +1120,7 @@ export class GameRenderer implements Disposable {
       opticsCfg.particleDensity,
     );
 
-    // 6. Update naval surface entities, active torpedoes, underwater launch FX and impact VFX.
-    this.#fleet.update(current.ships, timeS, simDt, previous.ships, alpha, camPos);
+    // 6. Update naval artillery, active torpedoes, underwater launch FX and impact VFX.
     this.#fleet.updateArtillery(current.artillery, timeS);
     this.#artillery.update(
       current.artilleryEvents,
@@ -1131,9 +1195,11 @@ export class GameRenderer implements Disposable {
       timeS,
       simDt,
       depthLight.scalar,
+      camPos,
     );
 
-    // Depth-charge water entries and underwater detonations drive splashes, blast VFX, turbidity and hull shock.
+    // Depth-charge launches, water entries and underwater detonations drive K-gun puffs,
+    // water-entry ripples, volumetric blast VFX, turbidity, distortion and hull shock.
     const dcEvents = current.depthChargeEvents;
     if (dcEvents && dcEvents.length > 0) {
       if (!this.#primedDepthCharges) {
@@ -1145,11 +1211,26 @@ export class GameRenderer implements Disposable {
           const ev = dcEvents[i];
           if (!ev || ev.id <= this.#lastDepthChargeEventId) continue;
           this.#lastDepthChargeEventId = ev.id;
-          if (ev.kind === 'waterEntry') {
-            this.#naval.spawnSplash(
+          if (ev.kind === 'drop') {
+            if (ev.launchMode === 'throwerPort' || ev.launchMode === 'throwerStarboard') {
+              const seaY = sampleWaveHeight(
+                ev.positionM.x,
+                ev.positionM.z,
+                timeS,
+                DEFAULT_WAVE_COMPONENTS,
+              );
+              this.#naval.spawnKgunPuff(
+                ev.positionM.x,
+                seaY + Math.max(1.2, -ev.depthM),
+                ev.positionM.z,
+              );
+            }
+          } else if (ev.kind === 'waterEntry') {
+            this.#naval.spawnDepthChargeWaterEntry(
               ev.positionM.x,
               ev.positionM.z,
-              ev.launchMode === 'sternRail' ? 0.55 : 0.78,
+              ev.launchMode === 'sternRail' ? 0.58 : 0.82,
+              ev.chargeId * 73 + 11,
             );
           } else if (ev.kind === 'detonation') {
             const scale = Math.min(2.0, Math.max(0.45, (ev.intensity ?? 1) * 0.98));
@@ -1167,6 +1248,10 @@ export class GameRenderer implements Disposable {
             if (camDist < 130 && blend.water > 0.15) {
               const turbAdd = Math.pow(1 - camDist / 130, 1.35) * blend.water * Math.sqrt(scale);
               this.#uwBlastTurbidity = Math.min(1, Math.max(this.#uwBlastTurbidity, turbAdd));
+              this.#uwBlastDistortion = Math.min(
+                1,
+                Math.max(this.#uwBlastDistortion, turbAdd * 0.9),
+              );
             }
             const dx = ev.positionM.x - pose.x;
             const dz = ev.positionM.z - pose.z;
@@ -1234,7 +1319,7 @@ export class GameRenderer implements Disposable {
     listener.forwardZ = this.#forward.z;
 
     this.#engine.beginFrame();
-    this.scene.render();
+    this.scene.render(false);
     this.#engine.endFrame();
     this.#updateSubmarineProjection(pose.depthM);
   }
@@ -1293,6 +1378,8 @@ export class GameRenderer implements Disposable {
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
+    this.#cameraCollisionDebugHook = null;
+    this.#colliderSync.dispose();
     this.#implosionFx.dispose();
     this.#cameraWetnessPass.dispose();
     this.#underwaterPass.dispose();

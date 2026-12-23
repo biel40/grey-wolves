@@ -3,6 +3,7 @@ import type { StationAction } from '../core/input/actions.ts';
 import { t } from '../i18n/index.ts';
 import { evaluateMountOperability } from '../simulation/artilleryMount.ts';
 import type { SubmarineConfig } from '../simulation/config.ts';
+import { isPeriscopeOperational } from '../simulation/submarineDamage.ts';
 import type { SimulationSnapshot } from '../simulation/types.ts';
 
 /**
@@ -103,6 +104,12 @@ const BRIDGE_CLOSED: StationAvailability = Object.freeze({
     return t('station.bridgeClosed');
   },
 });
+const PERISCOPE_DAMAGED: StationAvailability = Object.freeze({
+  available: false,
+  get reason(): string {
+    return t('station.periscopeDamaged');
+  },
+});
 const DECK_GUN_SUBMERGED: StationAvailability = Object.freeze({
   available: false,
   get reason(): string {
@@ -128,6 +135,9 @@ export function stationAvailability(
   snapshot: SimulationSnapshot,
 ): StationAvailability {
   if (station === 'bridge' && snapshot.diveState !== 'surfaced') return BRIDGE_CLOSED;
+  if (station === 'periscope' && !isPeriscopeOperational(snapshot.submarine.damage)) {
+    return PERISCOPE_DAMAGED;
+  }
   if (station === 'deckGun') {
     const sub = snapshot.submarine;
     const isSurfaced =

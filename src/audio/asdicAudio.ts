@@ -22,15 +22,19 @@ export interface AsdicListenerState {
 
 interface ActiveAsdicVoice {
   readonly source: AudioBufferSourceNode;
+  readonly tailSource?: AudioBufferSourceNode;
   readonly filter: BiquadFilterNode;
+  readonly hullResonance?: BiquadFilterNode;
   readonly gain: GainNode;
+  readonly tailGain?: GainNode;
   readonly panner: PannerNode;
   readonly stop: () => void;
 }
 
 const FALLBACK_SAMPLE_RATE = 24_000;
-const FALLBACK_DURATION_S = 1.65;
+const FALLBACK_DURATION_S = 1.85;
 const TRANSDUCER_DEPTH_Y = -3.6;
+const ALL_ASDIC_SLOTS: readonly AsdicAudioSlot[] = ['pingPrimary', 'pingReturn', 'pingReverbTail'];
 
 /**
  * Dedicated spatial audio controller for WWII destroyer active ASDIC sonar emissions.
@@ -45,6 +49,7 @@ export class AsdicAudioController {
   readonly #context: AudioContext;
   readonly #bus: GainNode;
   readonly #externalBuffers = new Map<AsdicAudioSlot, AudioBuffer>();
+  readonly #loads = new Map<AsdicAudioSlot, XMLHttpRequest>();
   readonly #voices = new Set<ActiveAsdicVoice>();
   #fallbackPingBuffer: AudioBuffer | null = null;
   #fallbackReturnBuffer: AudioBuffer | null = null;
@@ -70,10 +75,56 @@ export class AsdicAudioController {
     this.#externalBuffers.set(slot, buffer);
   }
 
+  /**
+   * Preloads any non-null licensed recordings configured in `ASDIC_AUDIO_SLOTS`.
+   * Performs zero network requests when slots remain `null` (AC-06 safe).
+   */
+  preloadSlots(
+    baseUrl: string,
+    slots: Readonly<Record<AsdicAudioSlot, string | null>> = ASDIC_AUDIO_SLOTS,
+  ): void {
+    if (this.#disposed || typeof XMLHttpRequest === 'undefined') return;
+    for (let i = 0; i < ALL_ASDIC_SLOTS.length; i++) {
+      const slot = ALL_ASDIC_SLOTS[i]!;
+      const relPath = slots[slot];
+      if (!relPath || this.#externalBuffers.has(slot) || this.#loads.has(slot)) continue;
+      const request = new XMLHttpRequest();
+      this.#loads.set(slot, request);
+      request.open('GET', `${baseUrl}assets/audio/${relPath}`);
+      request.responseType = 'arraybuffer';
+      request.timeout = 15_000;
+      const done = (): void => {
+        if (this.#loads.get(slot) === request) this.#loads.delete(slot);
+      };
+      request.addEventListener(
+        'load',
+        () => {
+          done();
+          if (
+            this.#disposed ||
+            request.status !== 200 ||
+            !(request.response instanceof ArrayBuffer)
+          )
+            return;
+          void this.#context.decodeAudioData(request.response).then(
+            (decoded) => {
+              if (!this.#disposed) this.#externalBuffers.set(slot, decoded);
+            },
+            () => {},
+          );
+        },
+        { once: true },
+      );
+      for (const ev of ['error', 'abort', 'timeout']) {
+        request.addEventListener(ev, done, { once: true });
+      }
+      request.send();
+    }
+  }
+
   /** Reports whether each ASDIC slot is using a loaded external recording or metallic fallback. */
   getStatus(): readonly AsdicAudioSlotStatus[] {
-    const slots: readonly AsdicAudioSlot[] = ['pingPrimary', 'pingReturn', 'pingReverbTail'];
-    return slots.map((slot) => {
+    return ALL_ASDIC_SLOTS.map((slot) => {
       const path = ASDIC_AUDIO_SLOTS[slot];
       const loaded = this.#externalBuffers.has(slot);
       return {
@@ -161,6 +212,16 @@ export class AsdicAudioController {
     filter.type = 'lowpass';
     filter.frequency.value = cutoffHz;
 
+    // Inside the steel pressure hull, active ASDIC pings excite a haunted metallic bulkhead resonance.
+    let hullResonance: BiquadFilterNode | undefined;
+    if (listener.perspective === 'interior') {
+      hullResonance = this.#context.createBiquadFilter();
+      hullResonance.type = 'peaking';
+      hullResonance.frequency.value = 1340;
+      hullResonance.Q.value = 3.2;
+      hullResonance.gain.value = 4.5;
+    }
+
     const gain = this.#context.createGain();
     gain.gain.value = finalGain;
 
@@ -175,20 +236,43 @@ export class AsdicAudioController {
     panner.positionZ.value = ping.positionM.z;
 
     source.connect(filter);
-    filter.connect(gain);
+    if (hullResonance) {
+      filter.connect(hullResonance);
+      hullResonance.connect(gain);
+    } else {
+      filter.connect(gain);
+    }
     gain.connect(panner);
     panner.connect(this.#bus);
+
+    // Optional licensed underwater reverb-tail layer when externally loaded in `pingReverbTail`.
+    const reverbBuffer = this.#externalBuffers.get('pingReverbTail');
+    let tailSource: AudioBufferSourceNode | undefined;
+    let tailGain: GainNode | undefined;
+    if (reverbBuffer) {
+      tailSource = this.#context.createBufferSource();
+      tailSource.buffer = reverbBuffer;
+      tailSource.playbackRate.value = pitch * 0.992;
+      tailGain = this.#context.createGain();
+      tailGain.gain.value = finalGain * 0.42;
+      tailSource.connect(tailGain);
+      tailGain.connect(filter);
+    }
 
     let cleaned = false;
     const cleanup = (): void => {
       if (cleaned) return;
       cleaned = true;
       source.removeEventListener('ended', cleanup);
+      tailSource?.removeEventListener('ended', cleanup);
       this.#voices.delete(voice);
       try {
         source.disconnect();
+        tailSource?.disconnect();
         filter.disconnect();
+        hullResonance?.disconnect();
         gain.disconnect();
+        tailGain?.disconnect();
         panner.disconnect();
       } catch {
         // Node may already be disconnected on context teardown.
@@ -197,8 +281,11 @@ export class AsdicAudioController {
 
     const voice: ActiveAsdicVoice = {
       source,
+      ...(tailSource ? { tailSource } : {}),
       filter,
+      ...(hullResonance ? { hullResonance } : {}),
       gain,
+      ...(tailGain ? { tailGain } : {}),
       panner,
       stop: () => {
         try {
@@ -206,12 +293,23 @@ export class AsdicAudioController {
         } catch {
           // Already stopped.
         }
+        try {
+          tailSource?.stop();
+        } catch {
+          // Already stopped.
+        }
         cleanup();
       },
     };
     this.#voices.add(voice);
-    source.addEventListener('ended', cleanup);
+    // Keep nodes alive until the longer layer finishes.
+    if (tailSource) {
+      tailSource.addEventListener('ended', cleanup);
+    } else {
+      source.addEventListener('ended', cleanup);
+    }
     source.start(startAt);
+    tailSource?.start(startAt + 0.12);
     return true;
   }
 
@@ -223,6 +321,8 @@ export class AsdicAudioController {
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
+    for (const req of this.#loads.values()) req.abort();
+    this.#loads.clear();
     this.stopAll();
     this.#externalBuffers.clear();
     this.#fallbackPingBuffer = null;
@@ -266,10 +366,11 @@ function bakeMetallicAsdicBuffer(context: AudioContext, withHullEcho: boolean): 
   // Multi-tap moderate underwater reverberation taps: [delayS, gain, pitchDrift]
   const taps: ReadonlyArray<readonly [number, number, number]> = [
     [0, 1.0, 1.0],
-    [0.17, 0.34, 0.996],
-    [0.37, 0.21, 0.991],
-    [0.64, 0.13, 0.987],
-    [0.98, 0.075, 0.982],
+    [0.16, 0.36, 0.996],
+    [0.36, 0.22, 0.991],
+    [0.62, 0.14, 0.986],
+    [0.95, 0.085, 0.981],
+    [1.26, 0.045, 0.977],
   ];
 
   // Fundamental WWII ASDIC metallic quartz tone (~1315 Hz) + inharmonic steel casing partials.
@@ -283,27 +384,27 @@ function bakeMetallicAsdicBuffer(context: AudioContext, withHullEcho: boolean): 
     for (let k = 0; k < taps.length; k++) {
       const tap = taps[k]!;
       const lt = t - tap[0];
-      if (lt < 0 || lt > 0.58) continue;
-      // Crisp quartz-transducer onset (~6 ms) with exponential metallic ring decay.
-      const env = Math.min(1, lt / 0.0065) * Math.exp(-lt * (k === 0 ? 7.8 : 6.2));
-      // Very subtle downward water-dispersion chirp (-14 Hz over pulse).
-      const freq = (f0 - 14 * Math.min(1, lt * 3.2)) * tap[2];
+      if (lt < 0 || lt > 0.62) continue;
+      // Crisp quartz-transducer onset (~6.5 ms) with exponential metallic ring decay.
+      const env = Math.min(1, lt / 0.0065) * Math.exp(-lt * (k === 0 ? 7.4 : 5.8));
+      // Subtle downward water-dispersion chirp (-16 Hz) + slight ocean shimmer.
+      const freq = (f0 - 16 * Math.min(1, lt * 3.0) + Math.sin(lt * 21) * 1.8) * tap[2];
       const phase = twoPi * freq * lt;
       const body =
-        Math.sin(phase) * 0.72 +
-        Math.sin(phase * 2.018 + 0.4) * 0.18 +
-        Math.sin(phase * 3.11 + 1.1) * 0.065 +
-        Math.sin(phase * 0.502) * 0.035;
+        Math.sin(phase) * 0.7 +
+        Math.sin(phase * 2.018 + 0.4) * 0.19 +
+        Math.sin(phase * 3.11 + 1.1) * 0.07 +
+        Math.sin(phase * 0.502) * 0.04;
       sample += body * env * tap[1];
     }
 
     // When the active beam bounces off the player's steel pressure hull, add a recognizable
     // higher-pitched metallic "ring-back" harmonic slightly after the main wave front.
-    if (withHullEcho && t >= 0.045 && t < 0.72) {
-      const et = t - 0.045;
-      const eEnv = Math.min(1, et / 0.012) * Math.exp(-et * 7.2);
+    if (withHullEcho && t >= 0.042 && t < 0.82) {
+      const et = t - 0.042;
+      const eEnv = Math.min(1, et / 0.012) * Math.exp(-et * 6.8);
       const hullRing =
-        Math.sin(twoPi * 1585 * et) * 0.24 + Math.sin(twoPi * 2640 * et + 0.7) * 0.11;
+        Math.sin(twoPi * 1585 * et) * 0.26 + Math.sin(twoPi * 2640 * et + 0.7) * 0.12;
       sample += hullRing * eEnv;
     }
 

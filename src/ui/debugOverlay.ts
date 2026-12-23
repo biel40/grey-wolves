@@ -14,6 +14,21 @@ export interface DebugStats {
   readonly navalExplosions: number;
 }
 
+export interface DebugCameraCollisionInfo {
+  readonly policy: string;
+  readonly domain: string;
+  readonly collided: boolean;
+  readonly hitVesselId: string | null;
+  readonly desiredX: number;
+  readonly desiredY: number;
+  readonly desiredZ: number;
+  readonly resolvedX: number;
+  readonly resolvedY: number;
+  readonly resolvedZ: number;
+  readonly activeVesselCount: number;
+  readonly activeShapeCount: number;
+}
+
 export interface DebugEnvironment {
   readonly webGLVersion: number;
   readonly gpu: string;
@@ -75,6 +90,7 @@ export class DebugOverlay implements Disposable {
     getStats: () => DebugStats,
     droppedSteps: number,
     snapshot?: SimulationSnapshot,
+    cameraCollision?: DebugCameraCollisionInfo,
   ): void {
     if (this.element.hidden) return;
     this.#frames++;
@@ -85,6 +101,12 @@ export class DebugOverlay implements Disposable {
 
     const stats = getStats();
     const avgMs = this.#frames > 0 ? (this.#frameTimeSumS / this.#frames) * 1000 : 0;
+    const camLines = cameraCollision
+      ? [
+          `cam coll   ${cameraCollision.policy}/${cameraCollision.domain} ${cameraCollision.collided ? `HIT(${cameraCollision.hitVesselId ?? '?'})` : 'clear'} [${cameraCollision.activeVesselCount}v/${cameraCollision.activeShapeCount}s]`,
+          `cam pos    des(${cameraCollision.desiredX.toFixed(1)},${cameraCollision.desiredY.toFixed(1)},${cameraCollision.desiredZ.toFixed(1)}) -> safe(${cameraCollision.resolvedX.toFixed(1)},${cameraCollision.resolvedY.toFixed(1)},${cameraCollision.resolvedZ.toFixed(1)})`,
+        ]
+      : [];
     setText(
       this.element,
       [
@@ -97,6 +119,7 @@ export class DebugOverlay implements Disposable {
         `dropped    ${droppedSteps} ticks`,
         `WebGL      ${this.#environment.webGLVersion}`,
         `GPU        ${this.#environment.gpu}`,
+        ...camLines,
         ...(snapshot ? navigationDebugLines(snapshot) : []),
       ].join('\n'),
     );

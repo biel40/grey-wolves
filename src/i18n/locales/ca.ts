@@ -262,6 +262,7 @@ export const ca: Messages = {
   'station.external.mark': 'EXT',
   'station.external.tooltip': 'Càmera exterior lliure d’observació',
   'station.bridgeClosed': 'Pont desallotjat: el submarí no és en superfície',
+  'station.periscopeDamaged': 'Periscopi inoperatiu per avaria',
 
   // --- Camera modes ---
   'camera.orbit': 'Exterior · òrbita',
@@ -577,6 +578,8 @@ export const ca: Messages = {
   'report.clearSeabed': 'Separats del fons.',
   'report.underFire': 'Fogonades al destructor! Ens estan disparant!',
   'report.depthCharges': 'Càrregues de profunditat a l’aigua!',
+  'report.asdicPing': 'Sonar actiu ASDIC escombrant el buc!',
+  'report.periscopeDisabled': 'Periscopi inutilitzat: òptica fora de servei.',
   'report.shellHit': 'Impacte de projectil al buc! Integritat {integrity} %.',
   'report.shellNearMiss': 'Projectil caient molt a prop. Estan corregint el tir!',
   'report.engineOrder': '{order} — {knots} kn, a les ordres.',

@@ -161,6 +161,3 @@ registered:
 | `asdic.pingPrimary`    | `public/assets/audio/sfx/asdic/asdic-ping-primary.mp3` | Real WWII ASDIC/sonar metallic transducer ping + underwater reverberation     | Pending (metallic buffer fallback active in `asdicAudio.ts`) |
 | `asdic.pingReturn`     | `public/assets/audio/sfx/asdic/asdic-ping-return.mp3`  | ASDIC active ping with subtle metallic pressure-hull return ring              | Pending (metallic buffer fallback active in `asdicAudio.ts`) |
 | `asdic.pingReverbTail` | `public/assets/audio/sfx/asdic/asdic-reverb-tail.mp3`  | Deep Atlantic underwater sonar reverberation decay tail                       | Pending (baked into fallback buffer in `asdicAudio.ts`)      |
-| `asdic.pingPrimary`    | `public/assets/audio/sfx/asdic/asdic-ping-primary.mp3` | Real WWII ASDIC/sonar metallic transducer ping + underwater reverberation     | Pending (metallic buffer fallback active in `asdicAudio.ts`) |
-| `asdic.pingReturn`     | `public/assets/audio/sfx/asdic/asdic-ping-return.mp3`  | ASDIC active ping with subtle metallic pressure-hull return ring              | Pending (metallic buffer fallback active in `asdicAudio.ts`) |
-| `asdic.pingReverbTail` | `public/assets/audio/sfx/asdic/asdic-reverb-tail.mp3`  | Deep Atlantic underwater sonar reverberation decay tail                       | Pending (baked into fallback buffer in `asdicAudio.ts`)      |

@@ -104,10 +104,12 @@ export class ReportGenerator {
   readonly #reportedShipStage = new Map<string, { generation: number; rank: number }>();
   #lastArtilleryEventId = 0;
   #lastDepthChargeEventId = 0;
+  #lastAsdicPingId = 0;
   #lastTorpedoEventId = 0;
   #lastTorpedoRejectS = new Map<string, number>();
   #lastEnemyFireS = Number.NEGATIVE_INFINITY;
   #lastDepthChargeReportS = Number.NEGATIVE_INFINITY;
+  #lastAsdicPingReportS = Number.NEGATIVE_INFINITY;
   #lastNearMissS = Number.NEGATIVE_INFINITY;
   #lastDeckGunHitS = Number.NEGATIVE_INFINITY;
   #reportedDeckGunEmpty = false;
@@ -142,6 +144,9 @@ export class ReportGenerator {
       }
       for (const ev of snapshot.depthChargeEvents ?? []) {
         this.#lastDepthChargeEventId = Math.max(this.#lastDepthChargeEventId, ev.id);
+      }
+      for (const ping of snapshot.asdicPings ?? []) {
+        this.#lastAsdicPingId = Math.max(this.#lastAsdicPingId, ping.id);
       }
       for (const ev of snapshot.torpedoEvents ?? []) {
         this.#lastTorpedoEventId = Math.max(this.#lastTorpedoEventId, ev.id);
@@ -517,6 +522,20 @@ export class ReportGenerator {
           timeS: t,
           source: tr('source.chief'),
           message: tr('report.depthCharges'),
+          category: 'alert',
+        });
+      }
+    }
+
+    for (const ping of snapshot.asdicPings ?? []) {
+      if (ping.id <= this.#lastAsdicPingId) continue;
+      this.#lastAsdicPingId = ping.id;
+      if (ping.hitTarget && t - this.#lastAsdicPingReportS >= 38) {
+        this.#lastAsdicPingReportS = t;
+        sink({
+          timeS: t,
+          source: tr('source.soundRoom'),
+          message: tr('report.asdicPing'),
           category: 'alert',
         });
       }

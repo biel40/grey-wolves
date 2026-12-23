@@ -112,6 +112,14 @@ export interface ImpactHostCallbacks {
     g: number,
     b: number,
   ) => void;
+  readonly emitMist?: (x: number, y: number, z: number, count: number, scale: number) => void;
+  readonly emitAudioCue?: (
+    kind: 'waterDisplacement' | 'waterFall',
+    x: number,
+    y: number,
+    z: number,
+    intensity: number,
+  ) => void;
 }
 
 interface SurfaceImpactSlot {
@@ -176,6 +184,7 @@ interface UnderwaterExplosionSlot {
   sedimentDone: number;
   dropletsDone: number;
   curtainDone: number;
+  mistDone: number;
   surfaceDelayS: number;
   columnApexM: number;
   columnRadiusM: number;
@@ -186,12 +195,14 @@ interface UnderwaterExplosionSlot {
   curtainScale: number;
   oceanFoamScale: number;
   dropletScale: number;
+  mistScale: number;
   secondarySplashCount: number;
   underwaterGasScale: number;
   shockShellRadiusM: number;
   coreLeanX: number;
   coreLeanZ: number;
   surfaceTriggered: boolean;
+  fallAudioTriggered: boolean;
   suppressSurfaceDome: boolean;
 }
 
@@ -236,6 +247,7 @@ const GRAVITY = 9.81;
 const PARTICLE_STEP_S = 1 / 60;
 const BURST_SLOTS = 32;
 const SHOCK_SHADER = 'greyWolvesUnderwaterShock';
+const GAS_SHADER = 'greyWolvesUnderwaterGas';
 
 let cachedSparkTex: TextureData | null = null;
 let cachedBurstGeo: VertexData | null = null;
@@ -256,7 +268,8 @@ uniform mat4 world;
 uniform mat4 viewProjection;
 varying vec3 vWorldPos;
 varying vec3 vWorldNormal;
-varying float vAlpha;
+varying vec3 vLocalDir;
+varying vec4 vShock;
 void main(void) {
 #ifdef INSTANCES
   mat4 finalWorld = world * mat4(world0, world1, world2, world3);
@@ -266,7 +279,8 @@ void main(void) {
   vec4 wp = finalWorld * vec4(position, 1.0);
   vWorldPos = wp.xyz;
   vWorldNormal = normalize(mat3(finalWorld) * normal);
-  vAlpha = shockA.x;
+  vLocalDir = normalize(position);
+  vShock = shockA;
   gl_Position = viewProjection * wp;
 }
 `;
@@ -278,24 +292,174 @@ uniform vec3 uTint;
 uniform float uTime;
 varying vec3 vWorldPos;
 varying vec3 vWorldNormal;
-varying float vAlpha;
+varying vec3 vLocalDir;
+varying vec4 vShock;
 void main(void) {
-  if (vAlpha <= 0.004) discard;
-  vec3 V = normalize(uCameraPos - vWorldPos);
+  float alpha = vShock.x;
+  float progress = vShock.y;
+  float seed = vShock.z;
+  if (alpha <= 0.004) discard;
+  vec3 toCam = uCameraPos - vWorldPos;
+  float dist = length(toCam);
+  vec3 V = toCam / max(dist, 0.001);
   vec3 N = normalize(vWorldNormal);
-  float fresnel = pow(1.0 - abs(dot(N, V)), 2.4);
-  float shimmer = 0.72 + 0.28 * sin(vWorldPos.y * 2.1 + uTime * 18.0 + vWorldPos.x * 1.4);
-  float a = clamp((fresnel * 0.92 + 0.08) * vAlpha * shimmer, 0.0, 0.78);
+  float ndotv = abs(dot(N, V));
+  // Sharp acoustic leading wavefront rim + trailing refractive pressure bands.
+  float leadRim = pow(1.0 - ndotv, 2.8);
+  float waveBands = 0.55 + 0.45 * sin(ndotv * 18.0 - progress * 22.0 + seed);
+  float causticShimmer = 0.72 + 0.28 * sin(
+    vLocalDir.y * 14.0 + vLocalDir.x * 11.0 + uTime * 16.0 + seed * 3.1
+  );
+  float atten = clamp(exp(-dist * 0.014), 0.15, 1.0);
+  float a = clamp((leadRim * 0.88 + 0.12 * waveBands) * alpha * causticShimmer * atten, 0.0, 0.78);
   if (a <= 0.004) discard;
-  vec3 col = mix(uTint, vec3(0.84, 0.96, 1.0), fresnel * 0.65);
+  vec3 col = mix(uTint, vec3(0.84, 0.96, 1.0), clamp(leadRim * 0.72 + (1.0 - progress) * 0.22, 0.0, 1.0));
   gl_FragColor = vec4(col, a);
 }
 `;
 
+/**
+ * Procedural 3D underwater pressurized gas-expansion & cavitation globe shader.
+ * Anchored strictly at detonation world origin: expands rapidly with a brief cool hydro-flash
+ * (no persistent orange fireballs), then boils into aerated turbulent gas lobes that fracture
+ * and dissolve cleanly into North Atlantic underwater fog.
+ */
+const GAS_VERTEX = /* glsl */ `
+precision highp float;
+attribute vec3 position;
+attribute vec3 normal;
+attribute vec4 gasA; // (progress 0..1, flash 0..1, alpha 0..1, seed)
+#ifdef INSTANCES
+attribute vec4 world0;
+attribute vec4 world1;
+attribute vec4 world2;
+attribute vec4 world3;
+#endif
+uniform mat4 world;
+uniform mat4 viewProjection;
+uniform float uTime;
+varying vec3 vWorldPos;
+varying vec3 vWorldNormal;
+varying vec3 vDir;
+varying float vLump;
+varying vec4 vGas;
+
+float gasHash(vec3 p) {
+  p = fract(p * 0.3183099 + 0.1);
+  p *= 17.0;
+  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+float gasNoise(vec3 x) {
+  vec3 i = floor(x);
+  vec3 f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(gasHash(i), gasHash(i + vec3(1.0, 0.0, 0.0)), f.x),
+        mix(gasHash(i + vec3(0.0, 1.0, 0.0)), gasHash(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
+    mix(mix(gasHash(i + vec3(0.0, 0.0, 1.0)), gasHash(i + vec3(1.0, 0.0, 1.0)), f.x),
+        mix(gasHash(i + vec3(0.0, 1.0, 1.0)), gasHash(i + vec3(1.0, 1.0, 1.0)), f.x), f.y),
+    f.z);
+}
+
+void main(void) {
+#ifdef INSTANCES
+  mat4 finalWorld = world * mat4(world0, world1, world2, world3);
+#else
+  mat4 finalWorld = world;
+#endif
+  float prog = gasA.x;
+  float seed = gasA.w;
+  vec3 dir = normalize(position);
+  float n1 = gasNoise(dir * 2.8 + vec3(seed, -uTime * 1.4, seed * 0.7));
+  float n2 = gasNoise(dir * 6.2 - vec3(seed * 1.3, uTime * 2.1, seed * 0.4));
+  float lobe = 0.72 + 0.38 * n1 + 0.18 * n2;
+  // Slight upward buoyancy elongation as the gas bubble matures.
+  vec3 displaced = position * lobe;
+  displaced.y += prog * 0.36 * (0.4 + 0.6 * n1);
+  vec4 wp = finalWorld * vec4(displaced, 1.0);
+  vWorldPos = wp.xyz;
+  vWorldNormal = normalize(mat3(finalWorld) * normalize(normal + dir * (n2 - 0.5) * 0.65));
+  vDir = dir;
+  vLump = clamp(n1 * 0.65 + n2 * 0.35, 0.0, 1.0);
+  vGas = gasA;
+  gl_Position = viewProjection * wp;
+}
+`;
+
+const GAS_FRAGMENT = /* glsl */ `
+precision highp float;
+uniform vec3 uCameraPos;
+uniform vec3 uUnderwaterFog;
+uniform vec3 uGasTint;
+uniform float uTime;
+varying vec3 vWorldPos;
+varying vec3 vWorldNormal;
+varying vec3 vDir;
+varying float vLump;
+varying vec4 vGas;
+
+float gasHashF(vec3 p) {
+  p = fract(p * 0.3183099 + 0.1);
+  p *= 17.0;
+  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+float gasNoiseF(vec3 x) {
+  vec3 i = floor(x);
+  vec3 f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(gasHashF(i), gasHashF(i + vec3(1.0, 0.0, 0.0)), f.x),
+        mix(gasHashF(i + vec3(0.0, 1.0, 0.0)), gasHashF(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
+    mix(mix(gasHashF(i + vec3(0.0, 0.0, 1.0)), gasHashF(i + vec3(1.0, 0.0, 1.0)), f.x),
+        mix(gasHashF(i + vec3(0.0, 1.0, 1.0)), gasHashF(i + vec3(1.0, 1.0, 1.0)), f.x), f.y),
+    f.z);
+}
+
+void main(void) {
+  float prog = vGas.x;
+  float flash = vGas.y;
+  float baseAlpha = vGas.z;
+  float seed = vGas.w;
+  if (baseAlpha <= 0.004) discard;
+  vec3 toCam = uCameraPos - vWorldPos;
+  float dist = length(toCam);
+  vec3 V = toCam / max(dist, 0.001);
+  vec3 N = normalize(vWorldNormal);
+  float facing = abs(dot(N, V));
+
+  // Turbulent cavitation breakup: dense expanding gas core early, fracturing into aerated foam pockets.
+  float turb = gasNoiseF(vWorldPos * 0.42 + vec3(seed, -uTime * 1.15, seed * 0.6));
+  float fine = gasNoiseF(vWorldPos * 1.15 - vec3(seed * 0.7, uTime * 1.9, seed));
+  float density = turb * 0.62 + fine * 0.38;
+  float erosion = clamp(prog * 0.74 - 0.06, 0.0, 0.84);
+  float breakup = smoothstep(erosion - 0.12, erosion + 0.28, density + 0.18 * vLump);
+  float softRim = smoothstep(0.04, 0.46, facing);
+  float alpha = clamp(baseAlpha * softRim * breakup * 0.88, 0.0, 0.86);
+  if (alpha <= 0.004) discard;
+
+  // Aerated dark-teal to pale sea-foam cavitation volume + brief cool hydro-luminescent core flash.
+  float topShade = clamp(N.y * 0.45 + 0.55, 0.2, 1.0);
+  vec3 aerated = mix(uUnderwaterFog * 1.4, uGasTint, clamp(0.32 + 0.58 * density, 0.0, 1.0)) * topShade;
+  vec3 coreFlash = mix(vec3(0.68, 0.94, 0.98), vec3(0.96, 0.94, 0.82), flash) * flash * (0.45 + 0.55 * facing);
+  vec3 col = aerated + coreFlash * 1.35;
+
+  // Smooth underwater Beer-Lambert distance extinction into North Atlantic water volume.
+  float uwAtten = clamp(exp(-dist * 0.024), 0.0, 1.0);
+  col = mix(uUnderwaterFog, col, uwAtten);
+  alpha *= mix(0.22, 1.0, uwAtten);
+  gl_FragColor = vec4(col, alpha);
+}
+`;
+
 function registerShockShader(): void {
-  if (Effect.ShadersStore[`${SHOCK_SHADER}VertexShader`]) return;
-  Effect.ShadersStore[`${SHOCK_SHADER}VertexShader`] = SHOCK_VERTEX;
-  Effect.ShadersStore[`${SHOCK_SHADER}FragmentShader`] = SHOCK_FRAGMENT;
+  if (!Effect.ShadersStore[`${SHOCK_SHADER}VertexShader`]) {
+    Effect.ShadersStore[`${SHOCK_SHADER}VertexShader`] = SHOCK_VERTEX;
+    Effect.ShadersStore[`${SHOCK_SHADER}FragmentShader`] = SHOCK_FRAGMENT;
+  }
+  if (!Effect.ShadersStore[`${GAS_SHADER}VertexShader`]) {
+    Effect.ShadersStore[`${GAS_SHADER}VertexShader`] = GAS_VERTEX;
+    Effect.ShadersStore[`${GAS_SHADER}FragmentShader`] = GAS_FRAGMENT;
+  }
 }
 
 class BurstQueue {
@@ -419,6 +583,10 @@ export class ImpactEffects implements Disposable {
   readonly #shockMat: ShaderMaterial;
   readonly #shockMatrices: Float32Array;
   readonly #shockParams: Float32Array;
+  readonly #gasMesh: Mesh;
+  readonly #gasMat: ShaderMaterial;
+  readonly #gasMatrices: Float32Array;
+  readonly #gasParams: Float32Array;
   readonly #tmpScale = new Vector3();
   readonly #tmpPos = new Vector3();
   readonly #tmpQuat = new Quaternion();
@@ -428,12 +596,15 @@ export class ImpactEffects implements Disposable {
   readonly #uwCloudTint = [new Color4(), new Color4(), new Color4()];
   readonly #uwBubbleTint = [new Color4(), new Color4(), new Color4()];
   readonly #shockTint = new Color3(0.42, 0.78, 0.85);
+  readonly #gasTint = new Color3(0.56, 0.76, 0.8);
+  readonly #uwFogTint = new Color3(0.05, 0.13, 0.15);
   #serial = 0;
   #fragmentCursor = 0;
   #dropletSplashCounter = 0;
   #fragmentsDirty = false;
   #flashDirty = false;
   #shockDirty = false;
+  #gasDirty = false;
   #activeSurfaceCount = 0;
   #activeWaterCount = 0;
   #activeUnderwaterCount = 0;
@@ -729,7 +900,7 @@ export class ImpactEffects implements Disposable {
     shockMat.setColor3('uTint', this.#shockTint);
     this.#shockMat = shockMat;
 
-    const shockMesh = CreateIcoSphere('impactUwShockShells', { radius: 1, subdivisions: 1 }, scene);
+    const shockMesh = CreateIcoSphere('impactUwShockShells', { radius: 1, subdivisions: 3 }, scene);
     shockMesh.material = shockMat;
     shockMesh.isPickable = false;
     shockMesh.alwaysSelectAsActiveMesh = true;
@@ -744,6 +915,39 @@ export class ImpactEffects implements Disposable {
     shockMesh.thinInstanceRegisterAttribute('shockA', 4);
     shockMesh.thinInstanceSetBuffer('shockA', this.#shockParams, 4, false);
     shockMesh.thinInstanceCount = 1;
+
+    // Pooled thin-instanced 3D volumetric underwater gas-expansion & cavitation globe (1 draw call).
+    const gasMat = new ShaderMaterial(
+      'impactUwGasMat',
+      scene,
+      { vertex: GAS_SHADER, fragment: GAS_SHADER },
+      {
+        attributes: ['position', 'normal', 'gasA'],
+        uniforms: ['world', 'viewProjection', 'uCameraPos', 'uUnderwaterFog', 'uGasTint', 'uTime'],
+        needAlphaBlending: true,
+      },
+    );
+    gasMat.backFaceCulling = false;
+    gasMat.disableDepthWrite = true;
+    gasMat.setColor3('uGasTint', this.#gasTint);
+    gasMat.setColor3('uUnderwaterFog', this.#uwFogTint);
+    this.#gasMat = gasMat;
+
+    const gasMesh = CreateIcoSphere('impactUwGasGlobes', { radius: 1, subdivisions: 3 }, scene);
+    gasMesh.material = gasMat;
+    gasMesh.isPickable = false;
+    gasMesh.alwaysSelectAsActiveMesh = true;
+    gasMesh.doNotSyncBoundingInfo = true;
+    gasMesh.renderingGroupId = 1;
+    gasMesh.setEnabled(false);
+    this.#gasMesh = gasMesh;
+
+    this.#gasMatrices = new Float32Array(maxUw * 16);
+    this.#gasParams = new Float32Array(maxUw * 4);
+    gasMesh.thinInstanceSetBuffer('matrix', this.#gasMatrices, 16, false);
+    gasMesh.thinInstanceRegisterAttribute('gasA', 4);
+    gasMesh.thinInstanceSetBuffer('gasA', this.#gasParams, 4, false);
+    gasMesh.thinInstanceCount = 1;
 
     for (let i = 0; i < maxUw; i++) {
       this.#underwaterSlots.push({
@@ -763,6 +967,7 @@ export class ImpactEffects implements Disposable {
         sedimentDone: 0,
         dropletsDone: 0,
         curtainDone: 0,
+        mistDone: 0,
         surfaceDelayS: 0.4,
         columnApexM: 0,
         columnRadiusM: 0,
@@ -773,12 +978,14 @@ export class ImpactEffects implements Disposable {
         curtainScale: 0,
         oceanFoamScale: 0,
         dropletScale: 0,
+        mistScale: 0,
         secondarySplashCount: 0,
         underwaterGasScale: 1,
         shockShellRadiusM: 18.5,
         coreLeanX: 0,
         coreLeanZ: 0,
         surfaceTriggered: false,
+        fallAudioTriggered: false,
         suppressSurfaceDome: false,
       });
     }
@@ -865,6 +1072,14 @@ export class ImpactEffects implements Disposable {
       clamp(0.78 + uw.b * 1.5, 0, 1),
     );
     this.#shockMat.setColor3('uTint', this.#shockTint);
+    this.#uwFogTint.copyFrom(uw);
+    this.#gasTint.set(
+      clamp(0.36 + uw.r * 1.65, 0, 1),
+      clamp(0.54 + uw.g * 1.65, 0, 1),
+      clamp(0.58 + uw.b * 1.6, 0, 1),
+    );
+    this.#gasMat.setColor3('uUnderwaterFog', this.#uwFogTint);
+    this.#gasMat.setColor3('uGasTint', this.#gasTint);
   }
 
   /** Spawns a multi-phase direct shell/explosion impact on a hull, deck, or superstructure. */
@@ -1063,8 +1278,16 @@ export class ImpactEffects implements Disposable {
     slot.bubblesDone = 0;
     slot.turbulenceDone = 0;
     slot.sedimentDone = 0;
+    slot.dropletsDone = 0;
+    slot.curtainDone = 0;
+    slot.mistDone = 0;
+    slot.underwaterGasScale = clamp(sc * 0.95, 0.55, 1.85);
+    slot.shockShellRadiusM = 16 * Math.sqrt(sc);
     slot.suppressSurfaceDome = true;
+    slot.surfaceTriggered = true;
+    slot.fallAudioTriggered = true;
     this.#shockDirty = true;
+    this.#gasDirty = true;
   }
 
   /** Spawns a 3D volumetric shell water column with droplets, collapse curtain, and ocean ripples. */
@@ -1171,6 +1394,7 @@ export class ImpactEffects implements Disposable {
     slot.sedimentDone = 0;
     slot.dropletsDone = 0;
     slot.curtainDone = 0;
+    slot.mistDone = 0;
     slot.surfaceDelayS = dcProfile.surfaceDelayS;
     slot.columnApexM = dcProfile.columnApexM;
     slot.columnRadiusM = dcProfile.columnRadiusM;
@@ -1181,14 +1405,17 @@ export class ImpactEffects implements Disposable {
     slot.curtainScale = dcProfile.curtainScale;
     slot.oceanFoamScale = dcProfile.oceanFoamScale;
     slot.dropletScale = dcProfile.dropletScale;
+    slot.mistScale = dcProfile.mistScale;
     slot.secondarySplashCount = dcProfile.secondarySplashCount;
     slot.underwaterGasScale = dcProfile.underwaterGasScale;
     slot.shockShellRadiusM = dcProfile.shockShellRadiusM;
     slot.coreLeanX = dcProfile.coreLeanX;
     slot.coreLeanZ = dcProfile.coreLeanZ;
     slot.surfaceTriggered = false;
+    slot.fallAudioTriggered = false;
     slot.suppressSurfaceDome = false;
     this.#shockDirty = true;
+    this.#gasDirty = true;
 
     // Brief localized cool cyan-white underwater pressure flash (zero persistent fireball).
     this.#lightX = options.x;
@@ -1199,6 +1426,11 @@ export class ImpactEffects implements Disposable {
     this.#lightLifeS = profile.flashDurationS;
     this.#lightPeak = dcProfile.underwaterFlashIntensity;
     this.#lightUnderwater = true;
+    // Shallow/medium blasts send a brief localized glow onto the ocean surface & Snell underside.
+    if (depthM < 56) {
+      const surfaceGlow = clamp((1 - (depthM - 10) / 46) * 0.62 * scale, 0.08, 0.72);
+      this.#host.setOceanFlash(options.x, worldY, options.z, surfaceGlow);
+    }
   }
 
   /** Clears all live impact effects immediately (dev reset). */
@@ -1213,6 +1445,8 @@ export class ImpactEffects implements Disposable {
     this.#flashMesh.setEnabled(false);
     this.#shockDirty = false;
     this.#shockMesh.setEnabled(false);
+    this.#gasDirty = false;
+    this.#gasMesh.setEnabled(false);
     for (const f of this.#fragments) f.active = false;
     this.#fragmentsDirty = false;
     this.#fragmentMesh.setEnabled(false);
@@ -1248,6 +1482,7 @@ export class ImpactEffects implements Disposable {
       !this.#fragmentsDirty &&
       !this.#flashDirty &&
       !this.#shockDirty &&
+      !this.#gasDirty &&
       !this.#particlesRunning &&
       !Number.isFinite(this.#lightAgeS)
     ) {
@@ -1268,7 +1503,7 @@ export class ImpactEffects implements Disposable {
       this.#updateSurfaceImpacts(running ? simDtS : 0);
     }
     if (this.#activeWaterCount > 0) this.#updateWaterColumns(running ? simDtS : 0);
-    if (this.#activeUnderwaterCount > 0 || this.#shockDirty) {
+    if (this.#activeUnderwaterCount > 0 || this.#shockDirty || this.#gasDirty) {
       this.#updateUnderwaterExplosions(running ? simDtS : 0, cameraPos);
     }
     if (this.#fragmentsDirty) this.#updateMetalFragments(running ? simDtS : 0);
@@ -1293,6 +1528,8 @@ export class ImpactEffects implements Disposable {
     this.#flashMesh.dispose();
     this.#shockMesh.dispose();
     this.#shockMat.dispose();
+    this.#gasMesh.dispose();
+    this.#gasMat.dispose();
     this.#flashMat.dispose();
     this.#fragmentMesh.dispose();
     this.#fragmentMat.dispose();
@@ -1636,6 +1873,7 @@ export class ImpactEffects implements Disposable {
   #updateUnderwaterExplosions(dtS: number, cameraPos: Vector3): void {
     const profile = IMPACT_PROFILES['underwater-explosion'];
     let anyShock = false;
+    let anyGas = false;
     for (let i = 0; i < this.#underwaterSlots.length; i++) {
       const u = this.#underwaterSlots[i]!;
       if (!u.active) continue;
@@ -1644,6 +1882,7 @@ export class ImpactEffects implements Disposable {
         u.active = false;
         this.#activeUnderwaterCount = Math.max(0, this.#activeUnderwaterCount - 1);
         this.#shockDirty = true;
+        this.#gasDirty = true;
         continue;
       }
 
@@ -1663,21 +1902,40 @@ export class ImpactEffects implements Disposable {
         this.#shockDirty = true;
       }
 
+      // 1b. Expanding 3D procedural underwater gas-expansion & cavitation globe (no fireball).
+      const gasDur = 3.8 * Math.sqrt(u.underwaterGasScale);
+      if (u.ageS < gasDur) {
+        anyGas = true;
+        this.#gasDirty = true;
+      }
+
       // 2. Depth-dependent delayed surface eruption: circular ocean heave/foam + multi-layer
       //    organic water column (dense core, churning base boil dome, irregular branching lateral
-      //    jets, collapsing outer water curtain, shock-vapor skirt, ballistic droplets & splashes).
+      //    jets, collapsing outer water curtain, shock-vapor skirt, droplets, mist & splashes).
       const surfAge = u.ageS - u.surfaceDelayS;
       if (!u.suppressSurfaceDome && surfAge >= 0) {
+        const seaY = sampleWaveHeight(u.x, u.z, this.#timeS, this.#waves);
+        const gWater = GRAVITY * NAVAL_FX_CONFIG.waterGravityScale;
+        const surfColFallS =
+          u.columnApexM > 2.5 ? 2 * Math.sqrt((2 * u.columnApexM) / gWater) : 2.2;
         if (!u.surfaceTriggered) {
           u.surfaceTriggered = true;
           if (u.oceanFoamScale > 0.02) {
             this.#host.claimOceanFoam(u.x, u.z, u.oceanFoamScale, u.seed);
           }
-          const gWater = GRAVITY * NAVAL_FX_CONFIG.waterGravityScale;
+          // Synchronized delayed surface water-eruption roar right as the plume breaks the waves.
+          if (u.columnApexM > 2.5 || u.domeApexM > 2.5) {
+            const surfIntensity = clamp(
+              (u.columnApexM > 2.5 ? 0.45 + u.columnApexM / 42 : 0.35 + u.domeApexM / 22) *
+                Math.sqrt(s),
+              0.24,
+              1.25,
+            );
+            this.#host.emitAudioCue?.('waterDisplacement', u.x, seaY + 2, u.z, surfIntensity);
+          }
           // Schedule staggered gravity-fall secondary splashes around the collapsing column base.
           if (u.secondarySplashCount > 0 && q > 0.22) {
-            const baseFallS =
-              u.columnApexM > 2.5 ? 2 * Math.sqrt((2 * u.columnApexM) / gWater) * 0.72 : 1.15;
+            const baseFallS = u.columnApexM > 2.5 ? surfColFallS * 0.72 : 1.15;
             const ringR = Math.max(4.5, u.domeRadiusM * 1.15);
             for (let k = 0; k < u.secondarySplashCount; k++) {
               const ang =
@@ -1692,12 +1950,13 @@ export class ImpactEffects implements Disposable {
             }
           }
         }
+        // Synchronized heavy water-fall curtain roar as the raised column collapses back onto the sea.
+        if (!u.fallAudioTriggered && u.columnApexM > 6 && surfAge >= surfColFallS * 0.34) {
+          u.fallAudioTriggered = true;
+          const fallIntensity = clamp((0.35 + u.columnApexM / 44) * Math.sqrt(s), 0.25, 1.15);
+          this.#host.emitAudioCue?.('waterFall', u.x, seaY + 4, u.z, fallIntensity);
+        }
 
-        const seaY = sampleWaveHeight(u.x, u.z, this.#timeS, this.#waves);
-        const surfColFallS =
-          u.columnApexM > 2.5
-            ? 2 * Math.sqrt((2 * u.columnApexM) / (GRAVITY * NAVAL_FX_CONFIG.waterGravityScale))
-            : 2.2;
         const surfMaxLifeS = surfColFallS + 2.2;
 
         if (surfAge < surfMaxLifeS) {
@@ -1849,6 +2108,23 @@ export class ImpactEffects implements Disposable {
                 1,
               );
             }
+
+            // 2g. Wind-drifted sea-spray mist & pulverization halo shedding off the collapsing plume.
+            if (u.mistScale > 0.08 && this.#host.emitMist) {
+              const mistT = clamp((surfAge - 0.14) / Math.max(1.2, surfColFallS * 0.95), 0, 1);
+              const targetMist = Math.floor(42 * u.mistScale * q * mistT);
+              const addMist = targetMist - u.mistDone;
+              if (addMist > 0) {
+                u.mistDone += addMist;
+                this.#host.emitMist(
+                  u.x,
+                  seaY + Math.max(2.5, u.columnApexM * 0.32),
+                  u.z,
+                  addMist,
+                  clamp(u.mistScale, 0.45, 1.35),
+                );
+              }
+            }
           }
         }
       }
@@ -1932,6 +2208,10 @@ export class ImpactEffects implements Disposable {
       this.#syncShockShells(cameraPos);
       this.#shockDirty = anyShock;
     }
+    if (this.#gasDirty) {
+      this.#syncGasGlobes(cameraPos);
+      this.#gasDirty = anyGas;
+    }
   }
 
   #syncShockShells(cameraPos: Vector3): void {
@@ -1956,6 +2236,9 @@ export class ImpactEffects implements Disposable {
       this.#shockMatrices[o + 14] = u.z;
       const a = count * 4;
       this.#shockParams[a] = alpha;
+      this.#shockParams[a + 1] = t;
+      this.#shockParams[a + 2] = u.seed;
+      this.#shockParams[a + 3] = 0;
       count++;
     }
     if (count === 0) {
@@ -1968,6 +2251,48 @@ export class ImpactEffects implements Disposable {
     this.#shockMesh.thinInstanceBufferUpdated('shockA');
     this.#shockMat.setVector3('uCameraPos', cameraPos);
     this.#shockMat.setFloat('uTime', this.#timeS);
+  }
+
+  #syncGasGlobes(cameraPos: Vector3): void {
+    let count = 0;
+    for (let i = 0; i < this.#underwaterSlots.length; i++) {
+      const u = this.#underwaterSlots[i]!;
+      if (!u.active) continue;
+      const gasDur = 3.8 * Math.sqrt(u.underwaterGasScale);
+      if (u.ageS >= gasDur) continue;
+      const t = u.ageS / gasDur;
+      // Rapid initial pressurized expansion (0..0.45 s) followed by slow buoyant drift & dissolution.
+      const expand = 1 - Math.exp(-u.ageS * 4.2);
+      const baseR = (1.2 + 6.4 * expand + 2.8 * t) * Math.sqrt(u.underwaterGasScale);
+      // Brief localized hydro-luminescent core flash (<= 0.18 s, zero persistent fireball).
+      const flash = u.ageS < 0.2 ? Math.pow(1 - u.ageS / 0.2, 2.2) : 0;
+      const alpha = clamp(u.ageS / 0.04, 0, 1) * Math.pow(1 - t, 1.35);
+      const o = count * 16;
+      this.#gasMatrices.fill(0, o, o + 16);
+      this.#gasMatrices[o] = baseR;
+      this.#gasMatrices[o + 5] = baseR * (0.94 + 0.28 * t);
+      this.#gasMatrices[o + 10] = baseR;
+      this.#gasMatrices[o + 15] = 1;
+      this.#gasMatrices[o + 12] = u.x;
+      this.#gasMatrices[o + 13] = u.y + t * 2.2 * Math.sqrt(u.underwaterGasScale);
+      this.#gasMatrices[o + 14] = u.z;
+      const a = count * 4;
+      this.#gasParams[a] = t;
+      this.#gasParams[a + 1] = flash;
+      this.#gasParams[a + 2] = alpha;
+      this.#gasParams[a + 3] = u.seed;
+      count++;
+    }
+    if (count === 0) {
+      this.#gasMesh.setEnabled(false);
+      return;
+    }
+    this.#gasMesh.setEnabled(true);
+    this.#gasMesh.thinInstanceCount = count;
+    this.#gasMesh.thinInstanceBufferUpdated('matrix');
+    this.#gasMesh.thinInstanceBufferUpdated('gasA');
+    this.#gasMat.setVector3('uCameraPos', cameraPos);
+    this.#gasMat.setFloat('uTime', this.#timeS);
   }
 
   #spawnMetalFragments(
@@ -2080,7 +2405,7 @@ export class ImpactEffects implements Disposable {
     if (this.#lightAgeS >= this.#lightLifeS * 2.5) {
       this.#lightAgeS = Number.POSITIVE_INFINITY;
       this.#host.setDynamicLight(0, 0, 0, 0, this.#lightRangeM, 1, 0.72, 0.36);
-      if (!this.#lightUnderwater) this.#host.setOceanFlash(0, 0, 0, 0);
+      this.#host.setOceanFlash(0, 0, 0, 0);
       return;
     }
     const u = clamp(this.#lightAgeS / Math.max(0.05, this.#lightLifeS), 0, 3);
@@ -2097,6 +2422,7 @@ export class ImpactEffects implements Disposable {
         0.9,
         0.96,
       );
+      if (env < 0.05) this.#host.setOceanFlash(0, 0, 0, 0);
     } else {
       this.#host.setDynamicLight(
         this.#lightX,
@@ -2357,6 +2683,7 @@ export class ImpactEffects implements Disposable {
       [this.#fragmentMat, this.#fragmentMesh],
       [this.#flashMat, this.#flashMesh],
       [this.#shockMat, this.#shockMesh],
+      [this.#gasMat, this.#gasMesh],
     ] as const) {
       try {
         mat.forceCompilation(mesh, undefined, { useInstances: true });

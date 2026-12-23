@@ -1,4 +1,4 @@
-import { clamp } from './math.ts';
+import { DEG_TO_RAD, clamp } from './math.ts';
 import type { ShipDamageState, Vec2 } from './types.ts';
 import {
   applyIntelEventToKnowledge,
@@ -179,6 +179,8 @@ export interface VesselFsmStepInput {
   readonly convoyAlert?: boolean;
   readonly current: VesselFsmStateSnapshot;
   readonly positionM: Vec2;
+  /** Current ship compass heading (deg) to orient search sweeps smoothly without 180-deg snaps. */
+  readonly headingDeg?: number;
   readonly damageState: ShipDamageState;
   readonly integrity: number;
   readonly disabledIntegrityThreshold: number;
@@ -210,22 +212,30 @@ export interface VesselFsmStepOutput {
   readonly selectNearestPatrolWaypoint: boolean;
 }
 
-/** Builds a deterministic expanding square/spiral search sweep centered on `centerM`. */
+/**
+ * Builds a deterministic expanding square/spiral search sweep centered on `centerM`.
+ * When `initialHeadingDeg` is provided, rotates the box axes to match the ship's approach
+ * heading so entering `SEARCHING` / `REACQUIRE` never forces an abrupt 180-degree reversal.
+ */
 export function buildSearchPattern(
   centerM: Vec2,
   legLengthM: number,
   maxLegs: number,
+  initialHeadingDeg = 0,
 ): VesselSearchPattern {
   const count = Math.max(1, Math.round(maxLegs));
   const step = Math.max(40, legLengthM);
-  const waypoints: Vec2[] = [];
-  // Deterministic 4-direction expanding spiral (N -> E -> S -> W -> N -> E ...)
+  const rad = initialHeadingDeg * DEG_TO_RAD;
+  const sinH = Math.sin(rad);
+  const cosH = Math.cos(rad);
+  // 4-direction expanding spiral in ship-aligned frame: forward -> starboard -> aft -> port.
   const dirs: ReadonlyArray<readonly [number, number]> = [
-    [0, 1],
-    [1, 0],
-    [0, -1],
-    [-1, 0],
+    [sinH, cosH],
+    [cosH, -sinH],
+    [-sinH, -cosH],
+    [-cosH, sinH],
   ];
+  const waypoints: Vec2[] = [];
   let cx = centerM.x;
   let cz = centerM.z;
   for (let i = 0; i < count; i++) {
@@ -642,7 +652,12 @@ export function stepVesselFsm(input: VesselFsmStepInput): VesselFsmStepOutput {
     let search: VesselSearchPattern | undefined;
     if (targetState === 'SEARCHING') {
       const center = knowledge.lastKnownPositionM ?? knowledge.datumPositionM ?? input.positionM;
-      search = buildSearchPattern(center, config.searchLegLengthM, config.searchMaxLegs);
+      search = buildSearchPattern(
+        center,
+        config.searchLegLengthM,
+        config.searchMaxLegs,
+        input.headingDeg ?? 0,
+      );
     }
     if (
       targetState === 'RETURNING_TO_PATROL' ||
@@ -727,6 +742,7 @@ export function stepVesselFsm(input: VesselFsmStepInput): VesselFsmStepOutput {
         knowledge.datumPositionM,
         config.searchLegLengthM,
         config.searchMaxLegs,
+        input.headingDeg ?? 0,
       );
     }
   }
