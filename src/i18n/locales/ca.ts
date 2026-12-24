@@ -113,7 +113,7 @@ export const ca: Messages = {
   'mission.happy.title': 'Happy Times',
   'mission.happy.location': 'Atlàntic Nord · Banc de Rockall',
   'mission.happy.briefing':
-    'El BdU informa d’un comboi britànic, l’HX 114, que navega cap al nord a l’est-sud-est de la nostra posició: quatre mercants lleugers, quatre vaixells de càrrega i dos petroliers amb un destructor d’escorta. La seva situació és marcada a la carta. Es pon el sol: avança’t al comboi i ataca a l’empara de la nit. S’esperen reforços.',
+    'El BdU informa d’un comboi britànic, l’HX 114, que navega cap al nord a l’est-sud-est de la nostra posició: quatre mercants lleugers, quatre vaixells de càrrega i dos petroliers escortats per dos destructors britànics. La seva situació és marcada a la carta. Es pon el sol: avança’t al comboi i ataca a l’empara de la nit. S’esperen reforços.',
   'mission.standard': 'Dificultat mitjana',
   'mission.number': 'Missió {number}',
   'mission.conditions': 'Tipus VII-C · En superfície · Mar moderada · Capvespre',

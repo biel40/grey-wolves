@@ -107,7 +107,7 @@ export const en: Messages = {
   'mission.happy.title': 'Happy Times',
   'mission.happy.location': 'North Atlantic · Rockall Bank',
   'mission.happy.briefing':
-    'BdU reports British convoy HX 114 steaming north, east-south-east of our position: four small merchants, four freighters and two tankers screened by one destroyer. Its position is marked on the chart. The sun is setting: get ahead of the convoy and attack under cover of darkness. Expect additional escorts.',
+    'BdU reports British convoy HX 114 steaming north, east-south-east of our position: four small merchants, four freighters and two tankers screened by two British destroyers. Its position is marked on the chart. The sun is setting: get ahead of the convoy and attack under cover of darkness. Expect additional escorts.',
   'mission.standard': 'Standard difficulty',
   'mission.number': 'Mission {number}',
   'mission.conditions': 'Type VII-C · Surfaced · Moderate sea · Dusk',

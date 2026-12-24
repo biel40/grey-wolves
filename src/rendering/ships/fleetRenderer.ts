@@ -15,6 +15,7 @@ import {
 import { hashSeed, type SinkingPhase } from '../naval/sinkingController.ts';
 import type { Ocean } from '../ocean.ts';
 import type { QualityProfile } from '../quality.ts';
+import { getDestroyerArchetype, isDestroyerArchetype } from './destroyerArchetypes.ts';
 import { DestroyerMaterialSet, DestroyerShip } from './destroyerShip.ts';
 import {
   MerchantMaterialSet,
@@ -83,7 +84,7 @@ export class NavalFleetRenderer {
     founderS: 60,
     founderingS: 0,
   };
-  #destroyerMaterials: DestroyerMaterialSet | null = null;
+  readonly #destroyerMaterials = new Map<ShipClass, DestroyerMaterialSet>();
   #quality: QualityProfile;
   #lighting: LightingConfig;
   #preview: NavalPreviewSettings | null = null;
@@ -145,7 +146,7 @@ export class NavalFleetRenderer {
     if (this.#disposed) return;
     this.#quality = profile;
     this.#merchantMaterials.setQuality(profile);
-    this.#destroyerMaterials?.setQuality(profile);
+    for (const mat of this.#destroyerMaterials.values()) mat.setQuality(profile);
     this.#debris.setQuality(profile);
     for (const rec of this.#views.values()) rec.view.setQuality(profile);
   }
@@ -438,24 +439,29 @@ export class NavalFleetRenderer {
     this.#prevById.clear();
     this.#debris.dispose();
     this.#merchantMaterials.dispose();
-    this.#destroyerMaterials?.dispose();
-    this.#destroyerMaterials = null;
+    for (const mat of this.#destroyerMaterials.values()) mat.dispose();
+    this.#destroyerMaterials.clear();
   }
 
   #createView(ship: NavalShipState): NavalEntityView {
     const profile = profileForShipClass(ship.shipClass);
-    if (ship.shipClass === 'gClassDestroyer') {
-      this.#destroyerMaterials ??= new DestroyerMaterialSet(
-        this.#scene,
-        this.#quality,
-        this.#isHeadless,
-        this.#ocean,
-      );
+    if (isDestroyerArchetype(ship.shipClass)) {
+      let mats = this.#destroyerMaterials.get(ship.shipClass);
+      if (!mats) {
+        mats = new DestroyerMaterialSet(
+          this.#scene,
+          this.#quality,
+          this.#isHeadless,
+          this.#ocean,
+          getDestroyerArchetype(ship.shipClass),
+        );
+        this.#destroyerMaterials.set(ship.shipClass, mats);
+      }
       const meshName = this.#views.size === 0 ? 'destroyerShip' : `destroyerShip_${ship.id}`;
       return new DestroyerShip(
         this.#scene,
         ship,
-        this.#destroyerMaterials,
+        mats,
         this.#quality,
         this.#lighting,
         this.#naval,

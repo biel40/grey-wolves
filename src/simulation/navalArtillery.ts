@@ -326,23 +326,30 @@ function bearingDeg(from: Vec2, to: Vec2): number {
   return Math.atan2(to.x - from.x, to.z - from.z) * RAD_TO_DEG;
 }
 
-/** World muzzle position of a mount for a given training offset and elevation. */
+/** World muzzle position of a mount for a given training offset, elevation and twin barrel index. */
 export function muzzlePosition(
   ship: NavalShipState,
   layout: ArtilleryLayout,
   mount: GunMountLayout,
   trainOffsetDeg: number,
   elevationDeg: number,
+  barrelIndex = 0,
 ): ShellPoint & { readonly bearingDeg: number } {
   const base = localToWorld(ship, mount.localX, mount.localZ);
   const worldBearing = ship.headingDeg + mount.facingDeg + trainOffsetDeg;
   const b = worldBearing * DEG_TO_RAD;
   const e = elevationDeg * DEG_TO_RAD;
-  const horizontal = layout.barrelLengthM * Math.cos(e);
+  const barrelLen = mount.barrelLengthM ?? layout.barrelLengthM;
+  const horizontal = barrelLen * Math.cos(e);
+  const barrels = mount.barrels ?? 1;
+  const lateralOffsetM =
+    barrels > 1 && mount.barrelSpacingM
+      ? (barrelIndex % barrels === 0 ? -0.5 : 0.5) * mount.barrelSpacingM
+      : 0;
   return {
-    x: base.x + Math.sin(b) * horizontal,
-    y: mount.baseHeightM + layout.trunnionHeightM + layout.barrelLengthM * Math.sin(e),
-    z: base.z + Math.cos(b) * horizontal,
+    x: base.x + Math.sin(b) * horizontal + Math.cos(b) * lateralOffsetM,
+    y: mount.baseHeightM + layout.trunnionHeightM + barrelLen * Math.sin(e),
+    z: base.z + Math.cos(b) * horizontal - Math.sin(b) * lateralOffsetM,
     bearingDeg: worldBearing,
   };
 }
@@ -577,9 +584,13 @@ function spawnBallisticEnemyShell(
   shipHash: number,
   shotIndex: number,
   exact = false,
+  caliberMm?: number,
+  shellPower?: number,
 ): void {
   const cfg = ctx.config;
   if (ctx.shells.length >= cfg.maxShells) return;
+  const effCaliber = caliberMm ?? cfg.caliberMm;
+  const effPower = shellPower ?? cfg.shellPower;
 
   const shipRad = ship.headingDeg * DEG_TO_RAD;
   const shipVx = Math.sin(shipRad) * ship.speedMps;
@@ -618,14 +629,14 @@ function spawnBallisticEnemyShell(
       id: shellId,
       ownerId: ship.id,
       mountId,
-      caliberMm: cfg.caliberMm,
+      caliberMm: effCaliber,
       positionM: muzzle,
       direction,
       muzzleVelocityMps: cfg.muzzleVelocityMps,
       platformVx: shipVx,
       platformVz: shipVz,
       dragCoeffPerM: cfg.dragCoeffPerM,
-      shellPower: cfg.shellPower,
+      shellPower: effPower,
       firedAtS: ctx.timeS,
       maxFlightS: cfg.maxFlightS,
     },
@@ -659,7 +670,7 @@ function spawnBallisticEnemyShell(
       heightM: muzzle.y,
       bearingDeg: finalAzim * RAD_TO_DEG,
       elevationDeg: finalElev * RAD_TO_DEG,
-      caliberMm: cfg.caliberMm,
+      caliberMm: effCaliber,
     }),
   );
 }
@@ -892,7 +903,14 @@ function stepBattery(
       if (forcedHere && aimAt) {
         trainOffsetDeg = desiredOffset;
         elevationDeg = desiredElevation;
-        const muzzle = muzzlePosition(ship, layout, mLayout, trainOffsetDeg, elevationDeg);
+        const muzzle = muzzlePosition(
+          ship,
+          layout,
+          mLayout,
+          trainOffsetDeg,
+          elevationDeg,
+          prev.shotsFired,
+        );
         const shotIndex = prev.shotsFired * 16 + i;
         const shotAcc =
           accuracy ??
@@ -919,15 +937,19 @@ function stepBattery(
           shipHash,
           shotIndex,
           Boolean(forced.exact),
+          mLayout.caliberMm,
+          mLayout.shellPower,
         );
         shotsFired++;
         shotsFiredThisTick++;
         lastFiredAtS = ctx.timeS;
-        cooldownS = cfg.reloadS;
+        const reloadScale = (layout.reloadScale ?? 1) * (mLayout.reloadScale ?? 1);
+        cooldownS = cfg.reloadS * reloadScale;
         status = 'RELOADING';
         firedOrReady = true;
       } else {
-        trainOffsetDeg = moveToward(trainOffsetDeg, desiredOffset, cfg.trainRateDegPerS * dtS);
+        const trainRate = cfg.trainRateDegPerS * (layout.trainRateScale ?? 1);
+        trainOffsetDeg = moveToward(trainOffsetDeg, desiredOffset, trainRate * dtS);
         elevationDeg = moveToward(elevationDeg, desiredElevation, cfg.elevationRateDegPerS * dtS);
         const laid =
           bearsOnTarget &&
@@ -935,7 +957,14 @@ function stepBattery(
           Math.abs(elevationDeg - desiredElevation) <= cfg.aimToleranceDeg;
         if (laid) laidCount++;
         if (engaged && laid && mayFire && cooldownS <= 0 && aimAt && accuracy) {
-          const muzzle = muzzlePosition(ship, layout, mLayout, trainOffsetDeg, elevationDeg);
+          const muzzle = muzzlePosition(
+            ship,
+            layout,
+            mLayout,
+            trainOffsetDeg,
+            elevationDeg,
+            prev.shotsFired,
+          );
           const shotIndex = prev.shotsFired * 16 + i;
           spawnBallisticEnemyShell(
             ctx,
@@ -948,12 +977,17 @@ function stepBattery(
             shipHash,
             shotIndex,
             false,
+            mLayout.caliberMm,
+            mLayout.shellPower,
           );
           salvo++;
           shotsFired++;
           shotsFiredThisTick++;
           lastFiredAtS = ctx.timeS;
-          cooldownS = cfg.reloadS + rand(cfg.seed, shipHash, shotIndex + 7919) * cfg.reloadJitterS;
+          const reloadScale = (layout.reloadScale ?? 1) * (mLayout.reloadScale ?? 1);
+          cooldownS =
+            (cfg.reloadS + rand(cfg.seed, shipHash, shotIndex + 7919) * cfg.reloadJitterS) *
+            reloadScale;
           status = 'RELOADING';
           firedOrReady = true;
         } else if (!engaged || !bearsOnTarget) {

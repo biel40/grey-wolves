@@ -472,29 +472,64 @@ export function planNavalGroups(
       alertDatumM = broadcastDatum;
       lastBroadcastS = timeS;
 
-      // Pick up to `respondersPerAlert` nearest available escorts (excluding the reporting vessel).
-      const candidates: Array<{ readonly ship: NavalShipState; readonly dist: number }> = [];
+      // Pick available escorts while keeping `minScreenEscorts` on convoy screen when merchants remain.
+      const minScreen = config.minScreenEscorts ?? 0;
+      let totalOperationalEscorts = 0;
+      let alreadyDetachedEscorts = 0;
+      const onScreenCandidates: Array<{ readonly ship: NavalShipState; readonly dist: number }> =
+        [];
+      const detachedCandidates: Array<{ readonly ship: NavalShipState; readonly dist: number }> =
+        [];
       for (let i = 0; i < mobileMembers.length; i++) {
         const entry = mobileMembers[i]!;
-        if (entry.mem.role !== 'escort' || entry.ship.id === triggerShipId) continue;
-        const est = entry.ship.ai?.state;
+        if (entry.mem.role !== 'escort') continue;
+        totalOperationalEscorts++;
+        const est = entry.ship.ai?.state ?? 'PATROL';
+        const onStation = est === 'IDLE' || est === 'PATROL' || est === 'RETURNING_TO_PATROL';
+        if (!onStation || entry.ship.id === triggerShipId) alreadyDetachedEscorts++;
+        if (entry.ship.id === triggerShipId) continue;
         if (est === 'ENGAGING' || entry.ship.targeting?.selectedTarget) continue;
         const dist = Math.hypot(
           broadcastDatum.x - entry.ship.positionM.x,
           broadcastDatum.z - entry.ship.positionM.z,
         );
-        candidates.push({ ship: entry.ship, dist });
+        if (onStation) onScreenCandidates.push({ ship: entry.ship, dist });
+        else detachedCandidates.push({ ship: entry.ship, dist });
       }
-      candidates.sort((a, b) => a.dist - b.dist || (a.ship.id < b.ship.id ? -1 : 1));
+      const sortByDist = (
+        a: { readonly ship: NavalShipState; readonly dist: number },
+        b: { readonly ship: NavalShipState; readonly dist: number },
+      ) => a.dist - b.dist || (a.ship.id < b.ship.id ? -1 : 1);
+      onScreenCandidates.sort(sortByDist);
+      detachedCandidates.sort(sortByDist);
 
-      const responderCount = Math.min(config.respondersPerAlert, candidates.length);
+      const reserveActive = mobileMerchants.length > 0 && totalOperationalEscorts > minScreen;
+      const maxNewFromScreen = reserveActive
+        ? Math.max(
+            0,
+            Math.min(
+              config.respondersPerAlert,
+              totalOperationalEscorts - minScreen - alreadyDetachedEscorts,
+            ),
+          )
+        : config.respondersPerAlert;
+
+      const selectedResponders: NavalShipState[] = [];
+      for (let r = 0; r < Math.min(maxNewFromScreen, onScreenCandidates.length); r++) {
+        selectedResponders.push(onScreenCandidates[r]!.ship);
+      }
+      // Refresh an already-detached investigator when the screen reserve keeps other escorts on station.
+      if (selectedResponders.length === 0 && detachedCandidates.length > 0) {
+        selectedResponders.push(detachedCandidates[0]!.ship);
+      }
+
       const jitter = deterministicShareJitter(group.id, nextEventId, config.reportErrorM);
       const sharedPos: Vec2 = Object.freeze({
         x: broadcastDatum.x + jitter.x,
         z: broadcastDatum.z + jitter.z,
       });
-      for (let r = 0; r < responderCount; r++) {
-        const escort = candidates[r]!.ship;
+      for (let r = 0; r < selectedResponders.length; r++) {
+        const escort = selectedResponders[r]!;
         let list = intel.get(escort.id);
         if (!list) {
           list = [];

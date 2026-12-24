@@ -172,7 +172,7 @@ function worldToVesselLocal(
 
 /** Approximate superstructure height above hull freeboard by ship class, m. */
 function superstructureHeightM(ship: NavalShipState): number {
-  return ship.shipClass === 'gClassDestroyer' ? 9.5 : 11.5;
+  return ship.hull.superstructureHeightM ?? (ship.role === 'merchant' ? 11.5 : 9.5);
 }
 
 /** Checks swept segment `(A -> B)` against a surface ship's 3D hull + superstructure. */

@@ -173,6 +173,48 @@ export const DESTROYER_EXTERIOR_COLLIDERS: readonly DestroyerColliderEntry[] = O
 ]);
 
 // ---------------------------------------------------------------------------
+// Royal Navy Tribal-Class Destroyer (114.9 m LOA, 11.13 m beam, -3.96 m draught, 1941 HMS Cossack F03)
+// Fitted to `tribalGeometry.ts` and split-ready across girder fractures.
+// ---------------------------------------------------------------------------
+
+export const TRIBAL_EXTERIOR_COLLIDERS: readonly DestroyerColliderEntry[] = Object.freeze([
+  // Tapered hull envelope (6 longitudinal sections matching 114.9 m x 11.13 m hull).
+  destObb('tribal_sternHull', -4.0, 4.0, -3.35, 2.68, -57.45, -39.5, true),
+  destObb('tribal_aftWaistHull', -5.25, 5.25, -3.95, 2.75, -39.5, -16.0, true),
+  destObb('tribal_midshipsHull', -5.565, 5.565, -3.98, 2.9, -16.0, 16.5, true),
+  destObb('tribal_forecastleHull', -5.0, 5.0, -3.92, 5.35, 16.5, 40.0, true),
+  destObb('tribal_bowTaperHull', -2.95, 2.95, -3.35, 5.95, 40.0, 53.0, true),
+  destObb('tribal_bowTipHull', -1.15, 1.15, -1.35, 6.18, 53.0, 57.45, true),
+  // Superstructure, bridge, twin barbettes, differentiated funnels, pom-pom, searchlight & masts.
+  destObb('tribal_bTurretBarbette', -2.8, 2.8, 4.75, 7.25, 29.4, 36.3, false),
+  destObb('tribal_lowerBridge', -3.25, 3.25, 4.6, 7.42, 16.5, 29.6, false),
+  destObb('tribal_upperBridge', -2.9, 2.9, 7.3, 9.6, 19.5, 29.3, false),
+  destObb('tribal_bridgeWings', -4.25, 4.25, 9.2, 10.9, 20.0, 27.7, false),
+  destObb('tribal_directorTower', -1.35, 1.35, 10.6, 13.55, 21.4, 24.2, false),
+  destObb('tribal_foreBoilerCasing', -2.25, 2.25, 2.6, 4.55, 4.8, 16.5, false),
+  // Massive No. 1 raked funnel: z=9.4, y=4.3..15.8 (height=11.5), mid z = 9.4 - sin(0.095)*5.75 = 8.85.
+  destObb('tribal_foreFunnel', -1.42, 1.42, 4.3, 15.8, 6.35, 11.35, false, 0.095),
+  destObb('tribal_pomPomHouse', -1.95, 1.95, 2.55, 5.65, -1.6, 4.8, false),
+  destObb('tribal_aftBoilerCasing', -1.85, 1.85, 2.5, 3.98, -10.5, -1.6, false),
+  // Slimmer, shorter No. 2 raked funnel: z=-6.2, y=3.75..13.5 (height=9.75), mid z = -6.2 - sin(0.095)*4.88 = -6.66.
+  destObb('tribal_aftFunnel', -0.96, 0.96, 3.75, 13.5, -8.15, -5.18, false, 0.095),
+  destObb('tribal_searchlightTower', -2.35, 2.35, 2.5, 7.3, -24.5, -19.9, false),
+  destObb('tribal_aftDeckhouse', -2.6, 2.6, 2.45, 5.3, -37.3, -27.3, false),
+  Object.freeze({
+    spec: capsule('tribal_foremast', 0, 7.2, 17.4, 0, 23.8, 15.8, 0.5),
+    zMin: 15.8,
+    zMax: 17.4,
+    splittable: false,
+  }),
+  Object.freeze({
+    spec: capsule('tribal_aftMainmast', 0, 5.1, -27.5, 0, 15.4, -28.45, 0.35),
+    zMin: -28.45,
+    zMax: -27.5,
+    splittable: false,
+  }),
+]);
+
+// ---------------------------------------------------------------------------
 // WWII Merchant Cargo Ship / Tanker / Coaster (118.0 m LOA, 16.8 m beam)
 // Each entry is bound to a modular MerchantShip part (`bow`, `midships`, `stern`,
 // `funnel`, `foremast`, `mainmast`) in ship coordinates; converted to part-local space

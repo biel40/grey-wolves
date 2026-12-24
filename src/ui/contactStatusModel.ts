@@ -2,6 +2,7 @@ import { clamp, normalizeHeadingDeg, RAD_TO_DEG } from '../simulation/math.ts';
 import { shipSurvivalStateOf, structureMetricsOf } from '../simulation/shipStructure.ts';
 import type { ShipSurvivalState } from '../simulation/structuralDamage.ts';
 import type { NavalShipState, SubmarineState } from '../simulation/types.ts';
+import { getVesselClassConfig } from '../simulation/vesselClasses.ts';
 import type { StationId } from './stations.ts';
 
 /** Reused camera eye and look direction (world space, metres & unit vector). */
@@ -97,7 +98,7 @@ export function buildContactStatus(
   return {
     shipId: ship.id,
     name: ship.name,
-    role: ship.role ?? (ship.shipClass === 'gClassDestroyer' ? 'destroyer' : 'merchant'),
+    role: ship.role ?? getVesselClassConfig(ship.shipClass).role,
     survivalState,
     bearingDeg,
     rangeM,

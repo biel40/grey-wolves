@@ -1,8 +1,8 @@
 import { DEFAULT_BATHYMETRY_CONFIG } from '../simulation/bathymetry.ts';
 import { DEFAULT_SUBMARINE_CONFIG } from '../simulation/config.ts';
 import { createDiveDynamics } from '../simulation/diving.ts';
-import { createGClassDestroyer } from '../simulation/ships.ts';
-import type { NavalShipState } from '../simulation/types.ts';
+import { createGClassDestroyer, createTribalClassDestroyer } from '../simulation/ships.ts';
+import type { NavalShipState, ShipClass } from '../simulation/types.ts';
 import type { VesselAiState, VesselWaypoint } from '../simulation/vesselAi.ts';
 import type { PerceptionDifficultyId } from '../simulation/vesselPerception.ts';
 import type { Scenario } from './trainingScenario.ts';
@@ -92,6 +92,9 @@ export function isDestroyerRoutePresetId(value: string): value is DestroyerRoute
 
 export interface DestroyerSandboxOptions {
   readonly preset?: DestroyerRoutePresetId;
+  readonly shipClass?: Extract<ShipClass, 'gClassDestroyer' | 'tribalClassDestroyer'>;
+  /** When true, spawns both G-class (HMS Griffin) and Tribal-class (HMS Cossack) side by side. */
+  readonly compareBothClasses?: boolean;
   readonly waypoints?: readonly VesselWaypoint[];
   readonly loop?: boolean;
   readonly startSpeedMps?: number;
@@ -100,11 +103,23 @@ export interface DestroyerSandboxOptions {
   readonly difficulty?: PerceptionDifficultyId;
 }
 
-/** Creates a fresh sandbox G-class destroyer entity (used on initial spawn and in-place respawn). */
+/** Creates a fresh sandbox destroyer entity (G-class by default, or Tribal-class when selected). */
 export function createSandboxDestroyer(options: DestroyerSandboxOptions = {}): NavalShipState {
   const preset = DESTROYER_ROUTE_PRESETS[options.preset ?? 'patrolBox'];
   const waypoints = options.waypoints ?? preset.waypoints;
   const loop = options.loop ?? preset.loop;
+  if (options.shipClass === 'tribalClassDestroyer') {
+    return createTribalClassDestroyer({
+      id: 'tribal-1',
+      name: 'HMS Cossack (F03)',
+      positionM: preset.startPositionM,
+      headingDeg: options.startHeadingDeg ?? preset.startHeadingDeg,
+      speedMps: options.startSpeedMps ?? preset.startSpeedMps,
+      waypoints,
+      loopPatrol: loop,
+      initialAiState: waypoints.length > 0 ? 'PATROL' : preset.initialAiState,
+    });
+  }
   return createGClassDestroyer({
     id: 'destroyer-1',
     name: 'HMS Griffin (H31)',
@@ -119,17 +134,50 @@ export function createSandboxDestroyer(options: DestroyerSandboxOptions = {}): N
 
 /**
  * Development-only enemy naval sandbox (`?destroyer` / `?enemysandbox`):
- * Player Type VIIC submarine, one Royal Navy G-class destroyer (HMS Griffin H31),
+ * Player Type VIIC submarine, one Royal Navy destroyer (G-class or Tribal-class, or both side by side),
  * configurable patrol waypoints, free-roam camera support and live debug controls.
  */
 export function createDestroyerSandboxScenario(options: DestroyerSandboxOptions = {}): Scenario {
   const cfg = DEFAULT_SUBMARINE_CONFIG;
   const presetId = options.preset ?? 'patrolBox';
   const preset = DESTROYER_ROUTE_PRESETS[presetId];
+  const initialShips: NavalShipState[] = options.compareBothClasses
+    ? [
+        createTribalClassDestroyer({
+          id: 'tribal-1',
+          name: 'HMS Cossack (F03)',
+          positionM: { x: 185, z: -20 },
+          headingDeg: 0,
+          speedMps: options.startSpeedMps ?? 0,
+          waypoints: [],
+          loopPatrol: false,
+          initialAiState: 'IDLE',
+        }),
+        createGClassDestroyer({
+          id: 'destroyer-1',
+          name: 'HMS Griffin (H31)',
+          positionM: { x: 255, z: -20 },
+          headingDeg: 0,
+          speedMps: options.startSpeedMps ?? 0,
+          waypoints: [],
+          loopPatrol: false,
+          initialAiState: 'IDLE',
+        }),
+      ]
+    : [createSandboxDestroyer(options)];
+  const label = options.compareBothClasses
+    ? 'HMS Cossack (F03) & HMS Griffin (H31)'
+    : options.shipClass === 'tribalClassDestroyer'
+      ? 'HMS Cossack (F03)'
+      : 'HMS Griffin (H31)';
   return {
     id: 'dev-destroyer-sandbox',
-    title: 'Enemy Naval Sandbox — G-Class Destroyer (Dev)',
-    summary: `HMS Griffin (H31) · Route: ${preset.label} · Free Roam (C) & torpedoes active.`,
+    title: options.compareBothClasses
+      ? 'Enemy Naval Sandbox — G-Class vs Tribal-Class (Dev)'
+      : options.shipClass === 'tribalClassDestroyer'
+        ? 'Enemy Naval Sandbox — Tribal-Class Destroyer (Dev)'
+        : 'Enemy Naval Sandbox — G-Class Destroyer (Dev)',
+    summary: `${label} · Route: ${preset.label} · Free Roam (C) & torpedoes active.`,
     initialSubmarine: {
       positionM: { x: 0, z: 0 },
       headingDeg: 90,
@@ -147,7 +195,7 @@ export function createDestroyerSandboxScenario(options: DestroyerSandboxOptions 
       torpedoCooldownS: 0,
       dive: createDiveDynamics(cfg.dive.surfacedDraughtM, cfg.dive),
     },
-    initialShips: [createSandboxDestroyer(options)],
+    initialShips,
     bathymetry: DEFAULT_BATHYMETRY_CONFIG,
     perception: {
       enabled: options.perceptionEnabled ?? true,

@@ -115,7 +115,7 @@ export const es = {
   'mission.happy.title': 'Happy Times',
   'mission.happy.location': 'Atlántico Norte · Banco de Rockall',
   'mission.happy.briefing':
-    'El BdU informa de un convoy británico, el HX 114, que navega hacia el norte al estesudeste de nuestra posición: cuatro mercantes ligeros, cuatro cargueros y dos petroleros con un destructor de escolta. Su situación está marcada en la carta. Cae el sol: adelántate al convoy y ataca al amparo de la noche. Se esperan refuerzos.',
+    'El BdU informa de un convoy británico, el HX 114, que navega hacia el norte al estesudeste de nuestra posición: cuatro mercantes ligeros, cuatro cargueros y dos petroleros escoltados por dos destructores británicos. Su situación está marcada en la carta. Cae el sol: adelántate al convoy y ataca al amparo de la noche. Se esperan refuerzos.',
   'mission.standard': 'Dificultad media',
   'mission.number': 'Misión {number}',
   'mission.conditions': 'Tipo VII-C · En superficie · Mar moderada · Anochecer',

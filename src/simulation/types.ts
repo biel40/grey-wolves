@@ -161,7 +161,7 @@ export interface DiveDynamics {
 }
 
 /** Reusable ship archetypes for merchant traffic and hostile naval warships. */
-export type ShipClass = 'merchantCargo' | 'gClassDestroyer';
+export type ShipClass = 'merchantCargo' | 'gClassDestroyer' | 'tribalClassDestroyer';
 
 /**
  * Gameplay damage states for surface vessels. A mortally damaged ship founders; sectional
@@ -179,6 +179,8 @@ export interface ShipCollisionHull {
   readonly draughtM: number;
   /** Freeboard above waterline, metres. */
   readonly freeboardM: number;
+  /** Superstructure height above hull freeboard for shell ballistics/LOS, metres. */
+  readonly superstructureHeightM?: number;
 }
 
 /** Reusable naval vessel entity state (static today, ready for moving traffic). */

@@ -482,7 +482,11 @@ export interface ShipDamageConfig {
 }
 
 export const DEFAULT_SHIP_DAMAGE_CONFIG: ShipDamageConfig = Object.freeze({
-  founderS: Object.freeze({ merchantCargo: 130, gClassDestroyer: 68 }),
+  founderS: Object.freeze({
+    merchantCargo: 130,
+    gClassDestroyer: 68,
+    tribalClassDestroyer: 78,
+  }),
   extraHitFounderCut: 0.3,
   wreckRetentionS: 90,
 });
@@ -1098,6 +1102,8 @@ export interface NavalGroupConfig {
   readonly speedVariation: number;
   /** Number of escorts sent to investigate an alert datum. */
   readonly respondersPerAlert: number;
+  /** Minimum operational escorts retained on convoy screen when merchants remain (0 = no reserve). */
+  readonly minScreenEscorts?: number;
   /** Confidence of the shared report escorts receive. */
   readonly sharedIntelConfidence: number;
   /** Speed factor applied to a damaged member's top speed. */
@@ -1139,6 +1145,7 @@ export const DEFAULT_NAVAL_GROUP_CONFIG: NavalGroupConfig = Object.freeze({
   scatterM: 100,
   speedVariation: 0.14,
   respondersPerAlert: 2,
+  minScreenEscorts: 1,
   sharedIntelConfidence: 0.7,
   damagedSpeedFactor: 0.72,
   maxEventLog: 32,
@@ -1204,6 +1211,13 @@ export const HAPPY_TIMES_CONFIG = {
         shipClass: 'gClassDestroyer',
         role: 'escort',
         slot: { rightM: 840, forwardM: 1050 },
+      },
+      {
+        id: 'cossack',
+        name: 'HMS Cossack',
+        shipClass: 'tribalClassDestroyer',
+        role: 'escort',
+        slot: { rightM: -880, forwardM: -980 },
       },
     ],
   },

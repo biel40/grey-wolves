@@ -672,13 +672,17 @@ export function stepDepthCharges(
 
     const deployOneCharge = (stickIndex: number, stickCount: number): void => {
       const launchMode = launchModeForStickIndex(stickIndex, stickCount);
+      const throwerLat = layout.throwerLateralM ?? ship.hull.halfBeamM * 0.85;
       const lateralM =
         launchMode === 'throwerStarboard'
-          ? ship.hull.halfBeamM * 0.85
+          ? throwerLat
           : launchMode === 'throwerPort'
-            ? -ship.hull.halfBeamM * 0.85
+            ? -throwerLat
             : 0;
-      const localZ = launchMode === 'sternRail' ? layout.chuteLocalZ : layout.chuteLocalZ + 8;
+      const localZ =
+        launchMode === 'sternRail'
+          ? layout.chuteLocalZ
+          : (layout.throwerLocalZ ?? layout.chuteLocalZ + 8);
       const dropPos = sternChuteWorld(ship, localZ, lateralM);
       const depthOffset = (stickIndex - (stickCount - 1) * 0.5) * config.depthSpreadM;
       const triggerDepthM = clamp(
@@ -749,8 +753,27 @@ export function stepDepthCharges(
         sel.aimPositionM.x - chutePos.x,
         sel.aimPositionM.z - chutePos.z,
       );
+      // Avoid artificial attack duplication: yield if a friendly escort just dropped on this datum.
+      const anotherDroppingNearby = synced.some((other) => {
+        if (other.shipId === ship.id) return false;
+        const activeStick =
+          other.patternRemaining > 0 ||
+          (other.lastDropAtS !== null && timeS - other.lastDropAtS < 6.0);
+        if (!activeStick) return false;
+        const otherShip = ships.find((s) => s.id === other.shipId);
+        if (!otherShip) return false;
+        return (
+          Math.hypot(
+            otherShip.positionM.x - sel.aimPositionM.x,
+            otherShip.positionM.z - sel.aimPositionM.z,
+          ) <=
+          config.dropRangeM * 1.8
+        );
+      });
       if (distToDatum > config.dropRangeM) {
         fireBlockReason = 'depthChargeOutOfDropRange';
+      } else if (anotherDroppingNearby) {
+        fireBlockReason = 'depthChargeCooldown';
       } else if (remainingCharges.length < config.maxActiveCharges) {
         // Initiate a new stick over the estimated submerged datum!
         const stickCount = Math.min(config.patternCount, ammoRemaining);

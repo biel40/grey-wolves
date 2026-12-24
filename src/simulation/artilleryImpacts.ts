@@ -236,7 +236,8 @@ export function resolveShipShellImpact(
 
   const baseDamage =
     ship.role === 'merchant' ? config.baseMerchantDamage : config.baseWarshipDamage;
-  const integrityLoss = baseDamage * config.zoneDamageMult[zone] * power;
+  const integrityLoss =
+    baseDamage * config.zoneDamageMult[zone] * power * (cls.damage.shellDamageScale ?? 1);
   const prevIntegrity =
     ship.integrity !== undefined ? ship.integrity : clamp(1 - ship.hitCount / ship.maxHits, 0, 1);
   const integrity = clamp(prevIntegrity - integrityLoss, 0, 1);

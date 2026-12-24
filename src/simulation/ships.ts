@@ -40,6 +40,7 @@ import {
   G_CLASS_DESTROYER_HULL,
   getVesselClassConfig,
   MERCHANT_CARGO_HULL,
+  TRIBAL_CLASS_DESTROYER_HULL,
   type VesselFaction,
 } from './vesselClasses.ts';
 import {
@@ -54,7 +55,7 @@ import {
 } from './vesselFsm.ts';
 import { stepVesselNavigation } from './vesselNavigation.ts';
 
-export { G_CLASS_DESTROYER_HULL, MERCHANT_CARGO_HULL };
+export { G_CLASS_DESTROYER_HULL, MERCHANT_CARGO_HULL, TRIBAL_CLASS_DESTROYER_HULL };
 
 export interface MerchantShipInit {
   readonly id?: string;
@@ -263,6 +264,27 @@ export function createGClassDestroyer(init: DestroyerInit): NavalShipState {
     id: init.id ?? 'destroyer-1',
     name: init.name ?? 'HMS Griffin (H31)',
     shipClass: 'gClassDestroyer',
+    positionM: init.positionM,
+    headingDeg: init.headingDeg ?? 0,
+    ...(init.speedMps !== undefined ? { speedMps: init.speedMps } : {}),
+    ...(init.maxHits !== undefined ? { maxHits: init.maxHits } : {}),
+    ...(init.founderS !== undefined ? { founderS: init.founderS } : {}),
+    ...(init.initialIntegrity !== undefined ? { initialIntegrity: init.initialIntegrity } : {}),
+    ...(init.initialAiState !== undefined ? { initialAiState: init.initialAiState } : {}),
+    ...(init.waypoints !== undefined ? { waypoints: init.waypoints } : {}),
+    ...(init.loopPatrol !== undefined ? { loopPatrol: init.loopPatrol } : {}),
+    ...(init.spawnGeneration !== undefined ? { spawnGeneration: init.spawnGeneration } : {}),
+    ...(init.fsmOverrides !== undefined ? { fsmOverrides: init.fsmOverrides } : {}),
+    autonomous: true,
+  });
+}
+
+/** Creates a Royal Navy Tribal-class destroyer entity (1941 config, e.g. HMS Cossack F03). */
+export function createTribalClassDestroyer(init: DestroyerInit): NavalShipState {
+  return createNavalVessel({
+    id: init.id ?? 'tribal-1',
+    name: init.name ?? 'HMS Cossack (F03)',
+    shipClass: 'tribalClassDestroyer',
     positionM: init.positionM,
     headingDeg: init.headingDeg ?? 0,
     ...(init.speedMps !== undefined ? { speedMps: init.speedMps } : {}),

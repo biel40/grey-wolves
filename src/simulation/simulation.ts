@@ -52,6 +52,7 @@ import {
   applyShipDebugPatch,
   applyShipHit,
   createGClassDestroyer,
+  createTribalClassDestroyer,
   removeExpiredWrecks,
   sanitizeShip,
   stepShips,
@@ -751,14 +752,18 @@ export class Simulation {
           });
         }
       } else if (command.type === 'debugSpawnEscort') {
-        const escortIndex = ships.filter((s) => s.shipClass === 'gClassDestroyer').length + 1;
+        const escortIndex = ships.filter((s) => s.role === 'destroyer').length + 1;
         const rad = submarine.headingDeg * DEG_TO_RAD;
         const spawnX = submarine.positionM.x + Math.cos(rad) * 650 - Math.sin(rad) * 320;
         const spawnZ = submarine.positionM.z - Math.sin(rad) * 650 - Math.cos(rad) * 320;
+        const factory = escortIndex % 2 === 0 ? createTribalClassDestroyer : createGClassDestroyer;
         const escort = sanitizeShip(
-          createGClassDestroyer({
+          factory({
             id: `destroyer-dev-${escortIndex}`,
-            name: `HMS Garland H37 #${escortIndex}`,
+            name:
+              escortIndex % 2 === 0
+                ? `HMS Cossack F03 #${escortIndex}`
+                : `HMS Garland H37 #${escortIndex}`,
             positionM: { x: spawnX, z: spawnZ },
             headingDeg: (submarine.headingDeg + 270) % 360,
             speedMps: 8,

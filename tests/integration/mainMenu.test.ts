@@ -64,7 +64,7 @@ describe('GameApp title screen (NullEngine)', () => {
     click('[data-action="deploy"]');
     vi.advanceTimersByTime(TITLE_TIMING.departS * 1000);
     scheduler.frames(4, FRAME_MS);
-    expect(app!.session!.snapshot.ships).toHaveLength(13);
+    expect(app!.session!.snapshot.ships).toHaveLength(14);
     expect(document.querySelectorAll('.mission-watch')).toHaveLength(1);
     const original = app!.session!;
     expect(original.lighting).toBe('sunset');
@@ -81,7 +81,7 @@ describe('GameApp title screen (NullEngine)', () => {
     expect(document.querySelector('.mission-report[open]')).not.toBeNull();
     click('[data-mission="retry"]');
     expect(original.scene.isDisposed).toBe(true);
-    expect(app!.session!.snapshot.ships).toHaveLength(13);
+    expect(app!.session!.snapshot.ships).toHaveLength(14);
     expect(document.querySelectorAll('.mission-watch')).toHaveLength(1);
     for (const ship of app!.session!.snapshot.ships)
       app!.session!.issue({ type: 'debugRemoveVessel', shipId: ship.id });

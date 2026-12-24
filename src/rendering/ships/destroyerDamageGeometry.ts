@@ -1,8 +1,17 @@
 import { clamp } from '../../simulation/math.ts';
 import type { HullBreachSite } from '../../simulation/structuralDamage.ts';
 import type { MeshData } from '../uboat/meshBuilder.ts';
-import { DESTROYER_SECTION_PROFILE, type DestroyerLodData } from './destroyerGeometry.ts';
-import { cutMeshOpening, mergeMeshData, type MeshOpening } from './hullFracture.ts';
+import {
+  DESTROYER_DIMENSIONS,
+  DESTROYER_SECTION_PROFILE,
+  type DestroyerLodData,
+} from './destroyerGeometry.ts';
+import {
+  cutMeshOpening,
+  mergeMeshData,
+  type HullSectionProfile,
+  type MeshOpening,
+} from './hullFracture.ts';
 
 const DAMAGE_GEOMETRY = Object.freeze({
   deckDamageThreshold: 0.52,
@@ -40,6 +49,8 @@ export interface DestroyerGeometryDamage {
 export function damageDestroyerLod(
   intact: DestroyerLodData,
   damage: readonly DestroyerGeometryDamage[],
+  sectionProfile: HullSectionProfile = DESTROYER_SECTION_PROFILE,
+  halfLengthM: number = DESTROYER_DIMENSIONS.halfLengthM,
 ): DestroyerLodData {
   const torn: MeshData[] = [];
   const meshes = [];
@@ -49,8 +60,8 @@ export function damageDestroyerLod(
       if (!data) break;
       const { site, severity } = wound;
       const { localX, localY, localZ, kind } = site;
-      const deck = DESTROYER_SECTION_PROFILE.deckY(localZ);
-      const keel = DESTROYER_SECTION_PROFILE.keelY(localZ);
+      const deck = sectionProfile.deckY(localZ);
+      const keel = sectionProfile.keelY(localZ);
       if (mesh.material === 'hull' && (kind === 'torpedo' || localY <= deck)) {
         const underKeel = localY < keel && Math.abs(localX) < 1;
         const rise =
@@ -61,13 +72,14 @@ export function damageDestroyerLod(
           underKeel ? -1 : localX >= 0 ? 1 : -1,
           underKeel ? localX : clamp(localY + rise, keel + 0.65, deck - 0.5),
           kind === 'torpedo' ? DAMAGE_GEOMETRY.torpedoOpeningM : DAMAGE_GEOMETRY.shellOpeningM,
+          halfLengthM,
         );
         const result = cutMeshOpening(data, opening);
         data = result.shell;
         if (result.torn) torn.push(result.torn);
       } else if (mesh.material === 'deck' && kind === 'torpedo') {
         // Torpedo blast tears & collapses the deck edge above the breach (smaller at severity 1).
-        const width = DESTROYER_SECTION_PROFILE.halfWidth(localZ, deck - 0.05);
+        const width = sectionProfile.halfWidth(localZ, deck - 0.05);
         const deckScale = severity === 1 ? 0.68 : 1;
         const deckRadii: readonly [number, number] = [
           DAMAGE_GEOMETRY.deckOpeningM[0] * deckScale,
@@ -79,6 +91,7 @@ export function damageDestroyerLod(
           1,
           clamp(localX * 0.62, -width * 0.56, width * 0.56),
           deckRadii,
+          halfLengthM,
         );
         const result = cutMeshOpening(data, opening);
         data = result.shell;
@@ -100,11 +113,12 @@ function openingFor(
   side: 1 | -1,
   transverseM: number,
   radii: readonly [number, number],
+  halfLengthM: number,
 ): MeshOpening {
   const power = clamp(Math.sqrt(site.power), 0.55, 1.4);
   const extent = power * (severity === 3 ? DAMAGE_GEOMETRY.severeDamageScale : 1);
   // Keep breach longitudinal span strictly inside the hull ends (bow/stern transom).
-  const maxLongitudinalM = Math.max(1.2, 48.5 - Math.abs(site.localZ));
+  const maxLongitudinalM = Math.max(1.2, halfLengthM - 0.75 - Math.abs(site.localZ));
   return {
     axis,
     side,

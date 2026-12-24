@@ -684,9 +684,10 @@ export const DEFAULT_VESSEL_AI_CONTROLLER: VesselAiController = Object.freeze({
                 ? fsmCfg.encounterStandoffM * 1.35
                 : fsmCfg.encounterStandoffM;
             // Smooth continuous blend from direct closure to broadside orbit (no 85 deg snap).
+            const orbitSign = fsmCfg.preferredOrbitSign ?? 1;
             const orbitBlend = smooth01((standoffM * 1.65 - dist) / Math.max(80, standoffM * 0.65));
             const radialBias = clamp((standoffM - dist) / Math.max(60, standoffM), -0.45, 0.45);
-            const orbitOffsetDeg = (85 + radialBias * 38) * orbitBlend;
+            const orbitOffsetDeg = orbitSign * (85 + radialBias * 38) * orbitBlend;
             targetHeadingDeg = normalizeHeadingDeg(bearingToDatum + orbitOffsetDeg);
             const speedBlend = 1 - 0.15 * orbitBlend;
             targetSpeedMps = engageSpeed * speedBlend * damageSpeedScale;

@@ -12,6 +12,7 @@ export const SHIP_PROFILE_IDS = [
   'patrolBoat',
   'corvette',
   'destroyer',
+  'tribalDestroyer',
   'cruiser',
   'battleship',
 ] as const;
@@ -254,6 +255,36 @@ export const SHIP_CLASS_PROFILES: Readonly<Record<ShipProfileId, ShipClassProfil
       foam: 0.9,
       bubbleRate: 60,
     }),
+    tribalDestroyer: Object.freeze<ShipClassProfile>({
+      id: 'tribalDestroyer',
+      label: 'Tribal-class destroyer',
+      hull: { lengthM: 114.9, beamM: 11.13, draughtM: 3.96, airDraftM: 23.8, deckM: 3.5 },
+      sinking: {
+        unstableS: [7, 14],
+        durationS: [48, 86],
+        variantWeights: WEIGHTS(0.4, 0.35, 0.08, 0.17),
+        curveExponent: 1.4,
+        plungeAt: 0.64,
+        maxPitchDeg: [22, 38],
+        maxRollDeg: [11, 19],
+        capsizeRollDeg: [120, 160],
+        restDepthM: 40,
+      },
+      inertia: {
+        attitudeOmega: 0.78,
+        heaveOmega: 0.96,
+        damping: 0.58,
+        impulseScale: 1.42,
+        shudderAmpM: 0.2,
+        shudderFreqHz: 5.8,
+        shudderTauS: 0.68,
+        coastS: 46,
+      },
+      explosion: { scale: 1.32, debris: 46, woodRatio: 0.14 },
+      smoke: { rate: 3.1, oily: true, sizeM: 6.0, fireRate: 10, fireSizeM: 3.0 },
+      foam: 0.9,
+      bubbleRate: 66,
+    }),
     cruiser: Object.freeze<ShipClassProfile>({
       id: 'cruiser',
       label: 'Cruiser',
@@ -320,6 +351,7 @@ export const SHIP_CLASS_PROFILES: Readonly<Record<ShipProfileId, ShipClassProfil
 const CLASS_PROFILES: Readonly<Record<ShipClass, ShipProfileId>> = Object.freeze({
   merchantCargo: 'merchantFreighter',
   gClassDestroyer: 'destroyer',
+  tribalClassDestroyer: 'tribalDestroyer',
 });
 
 /** Presentation profile for a gameplay ship class. */

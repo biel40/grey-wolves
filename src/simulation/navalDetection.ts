@@ -27,6 +27,7 @@ import {
   type VesselTargetingState,
 } from './targetingSystem.ts';
 import type { NavalShipState, SubmarineState, TorpedoState, Vec2 } from './types.ts';
+import { getVesselClassConfig } from './vesselClasses.ts';
 import type { VesselIntelEvent } from './vesselEvents.ts';
 import {
   EMPTY_VESSEL_PERCEPTION,
@@ -204,7 +205,11 @@ export function testVisualLineOfSight(
   const distM = Math.sqrt(distSq);
 
   // Height-based horizon reach (tall smoke columns are visible much farther than a periscope).
-  const eyeHeightM = Math.max(4, observer.hull.freeboardM + v.observerEyeHeightM * 0.75);
+  const sensorEyeM = getVesselClassConfig(observer.shipClass).sensors?.observerEyeHeightM;
+  const eyeHeightM = Math.max(
+    4,
+    sensorEyeM ?? observer.hull.freeboardM + v.observerEyeHeightM * 0.75,
+  );
   const horizonM = v.horizonScaleM * (Math.sqrt(eyeHeightM) + Math.sqrt(targetHeightM));
   if (distM > horizonM) {
     return { clear: false, blockedBy: 'horizon' };
@@ -516,6 +521,11 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
     const evalDtS = isFirstEval ? dtS : Math.min(1, Math.max(dtS, timeS - lastEval));
     const shipHash = hashId(ship.id);
     const observerFaction = ship.faction ?? 'royalNavy';
+    const classSensors = getVesselClassConfig(ship.shipClass).sensors;
+    const visualClassScale = classSensors?.visualRangeScale ?? 1;
+    const acousticClassScale = classSensors?.acousticRangeScale ?? 1;
+    const asdicClassScale = classSensors?.asdicRangeScale ?? 1;
+    const asdicConeDeg = classSensors?.asdicConeHalfAngleDeg ?? aiCfg.sonar.coneHalfAngleDeg;
 
     const bucket = Math.floor(timeS / Math.max(0.5, config.estimateRefreshS));
     obsBuffer.length = 0;
@@ -543,7 +553,12 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
     const baseVisRange = Math.max(config.baseVisualRangeM, aiCfg.visual.baseHullRangeM);
     const effectiveVisualRangeM =
       subVis.exposureFactor > 0
-        ? baseVisRange * diff.rangeScale * env.visibility * env.fogRangeScale * subVis.rangeScale
+        ? baseVisRange *
+          visualClassScale *
+          diff.rangeScale *
+          env.visibility *
+          env.fogRangeScale *
+          subVis.rangeScale
         : 0;
     const visualSignal =
       los.clear && effectiveVisualRangeM > 1 && subDistM < effectiveVisualRangeM
@@ -560,6 +575,7 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
     const escortSelfNoise = 1 - 0.34 * clamp(ship.speedMps / 16, 0, 1);
     const effectiveAcousticRangeM =
       config.baseAcousticRangeM *
+      acousticClassScale *
       diff.rangeScale *
       escortSelfNoise *
       env.acousticMult *
@@ -609,6 +625,7 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
     const effectiveSonarRangeM =
       sonarCfg.enabled && (inActiveHunt || holdingEcho || !quietDeepStealth)
         ? sonarCfg.baseRangeM *
+          asdicClassScale *
           diff.rangeScale *
           env.sonarMult *
           speedFlowFactor *
@@ -653,7 +670,7 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
         submarine.depthM >= sonarCfg.minTargetDepthM &&
         effectiveSonarRangeM > sonarCfg.minRangeM
       ) {
-        const inCone = subRelAbs <= sonarCfg.coneHalfAngleDeg;
+        const inCone = subRelAbs <= asdicConeDeg;
         const inRange = subDistM >= sonarCfg.minRangeM && subDistM <= effectiveSonarRangeM;
         if (inCone && inRange) {
           // Aspect factor: beam-on submarine gives a crisper ASDIC echo than bow/stern-on.

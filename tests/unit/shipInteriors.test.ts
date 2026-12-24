@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DESTROYER_INTERIOR_SPEC } from '../../src/rendering/ships/destroyerGeometry.ts';
+import { TRIBAL_INTERIOR_SPEC } from '../../src/rendering/ships/tribalGeometry.ts';
 import {
   MERCHANT_BREAK_Z,
   MERCHANT_INTERIOR_SPEC,
@@ -30,7 +31,7 @@ function outsideShare(spec: ShipInteriorSpec, data: MeshData): number {
 }
 
 describe('ship interiors', () => {
-  for (const spec of [MERCHANT_INTERIOR_SPEC, DESTROYER_INTERIOR_SPEC]) {
+  for (const spec of [MERCHANT_INTERIOR_SPEC, DESTROYER_INTERIOR_SPEC, TRIBAL_INTERIOR_SPEC]) {
     it(`${spec.id}: builds closed, non-empty compartments inside the hull`, () => {
       const interior = buildShipInterior(spec);
       expect(interior).toHaveLength(spec.compartments.length);

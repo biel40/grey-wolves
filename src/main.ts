@@ -158,9 +158,20 @@ function start(): () => void {
       app.loadScenario(createConvoySandboxScenario());
     });
   } else if (import.meta.env.DEV && destroyerSandbox) {
+    const classParam = params.get('class');
+    const presetParam = params.get('preset');
     void import('./gameplay/destroyerSandboxScenario.ts').then(
-      ({ createDestroyerSandboxScenario }) => {
-        app.loadScenario(createDestroyerSandboxScenario());
+      ({ createDestroyerSandboxScenario, isDestroyerRoutePresetId }) => {
+        app.loadScenario(
+          createDestroyerSandboxScenario({
+            ...(classParam === 'tribal' ? { shipClass: 'tribalClassDestroyer' as const } : {}),
+            ...(classParam === 'both' ? { compareBothClasses: true } : {}),
+            ...(presetParam && isDestroyerRoutePresetId(presetParam)
+              ? { preset: presetParam }
+              : {}),
+            ...(classParam === 'both' ? { perceptionEnabled: false } : {}),
+          }),
+        );
       },
     );
   }

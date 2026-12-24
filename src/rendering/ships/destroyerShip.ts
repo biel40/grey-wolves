@@ -44,20 +44,12 @@ import type { Ocean } from '../ocean.ts';
 import type { QualityProfile } from '../quality.ts';
 import { attachUnderwaterOptics } from '../underwaterOpticsPlugin.ts';
 import type { MeshData } from '../uboat/meshBuilder.ts';
-import { SurfaceWake, type SurfaceWakeConfig, type WakePose } from '../wake.ts';
+import { SurfaceWake, type WakePose } from '../wake.ts';
 import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight, type WaveComponent } from '../waves.ts';
+import { getDestroyerArchetype, type DestroyerVisualArchetype } from './destroyerArchetypes.ts';
 import {
-  DESTROYER_DIMENSIONS,
-  DESTROYER_FRACTURE_AMPLITUDE_M,
-  DESTROYER_FUNNELS,
-  DESTROYER_INTERIOR_SPEC,
   DESTROYER_MATERIAL_SLOTS,
-  buildDestroyerBreakup,
-  buildDestroyerModel,
-  destroyerDeckY,
   destroyerFunnelMouth,
-  destroyerHalfWidth,
-  splitDestroyerLod,
   type DestroyerLodData,
   type DestroyerMaterialSlot,
 } from './destroyerGeometry.ts';
@@ -68,7 +60,6 @@ import {
   type GeometryDamageSeverity,
 } from './destroyerDamageGeometry.ts';
 import { buildBreachEmberCluster } from './hullFracture.ts';
-import { getDestroyerTextures } from './destroyerTextures.ts';
 import type { NavalEntityView, PreviewDamage } from './merchantShip.ts';
 import type { MerchantTextureLayer } from './merchantTextures.ts';
 import { ScorchWaterline } from './scorchWaterline.ts';
@@ -80,9 +71,6 @@ import {
 } from './shipInteriorView.ts';
 import { buildShipInterior, exposedCompartments, type InteriorOpening } from './shipInteriors.ts';
 
-/** Wave sampling arms across the sleek 98.5 m x 10.1 m fleet destroyer hull. */
-const BUOYANCY_HALF_LENGTH_M = 36;
-const BUOYANCY_HALF_BEAM_M = 4.6;
 const MAX_WAVE_PITCH_RAD = 0.055;
 const MAX_WAVE_ROLL_RAD = 0.11;
 const FRAGMENT_WAVE_BLEND_S = 2;
@@ -92,7 +80,6 @@ const MAX_RUDDER_RAD = 0.56;
 const BORE_AXIS = new Vector3(0, 0, 1);
 const EMBER_DURATION_S = 18;
 const DEBRIS_LOD_SCALE = [1, 0.65, 0.35] as const;
-const SCAR_Z_LIMIT_M = DESTROYER_DIMENSIONS.halfLengthM - 0.75;
 
 const PREVIEW_DAMAGE: Readonly<Record<ShipDamageState, readonly [number, number]>> = {
   intact: [0, 0],
@@ -101,42 +88,29 @@ const PREVIEW_DAMAGE: Readonly<Record<ShipDamageState, readonly [number, number]
   sunk: [13.5, 2.1],
 };
 
-function destroyerWakeConfig(id: string): SurfaceWakeConfig {
-  return Object.freeze({
-    namePrefix: `dd_${id}`,
-    sternWakeOffsetM: -48.0,
-    wakeNodeSpacingM: 5.2,
-    bowStartZ: 48.8,
-    bowEndZ: 12.0,
-    bowHalfBeamM: 4.85,
-    bowBandWidthM: 3.4,
-    sternStartHalfW: 2.9,
-    sternEndHalfW: 11.5,
-    wakeSpreadMps: 0.8,
-    minSpeedMps: 0.35,
-    fullEffectSpeedMps: 12.5,
-    wakeDecayPerS: 0.055,
-    washFullRpm: 0,
-    washShare: 0,
-  });
-}
-
-/** Shared GPU PBR materials for Royal Navy G-class destroyers in one Babylon Scene. */
+/** Shared GPU PBR materials for one destroyer archetype in one Babylon Scene. */
 export class DestroyerMaterialSet {
   readonly bySlot: Readonly<Record<DestroyerMaterialSlot, PBRMaterial>>;
   readonly scorchMaterial: StandardMaterial;
   readonly emberMaterial: StandardMaterial;
-  /** Exposed compartments, machinery and passages (shared by every destroyer). */
+  /** Exposed compartments, machinery and passages (shared by every ship of this class). */
   readonly interiorMaterial: PBRMaterial;
   readonly #textures: RawTexture[] = [];
   #disposed = false;
 
-  constructor(scene: Scene, profile: QualityProfile, isHeadless: boolean, ocean: Ocean) {
+  constructor(
+    scene: Scene,
+    profile: QualityProfile,
+    isHeadless: boolean,
+    ocean: Ocean,
+    archetype: DestroyerVisualArchetype = getDestroyerArchetype('gClassDestroyer'),
+  ) {
     const texSize = isHeadless ? 64 : profile.id === 'low' ? 512 : 1024;
-    const bundle = getDestroyerTextures(texSize);
+    const bundle = archetype.getTextures(texSize);
+    const pfx = archetype.materialPrefix;
 
     const hullDetailTex = this.#makeTex(
-      'destroyerHullDetailMap',
+      `${pfx}HullDetailMap`,
       bundle.detail.data,
       bundle.detail.size,
       scene,
@@ -148,7 +122,7 @@ export class DestroyerMaterialSet {
     hullDetailTex.vScale = 5;
 
     const panelDetailTex = this.#makeTex(
-      'destroyerPanelDetailMap',
+      `${pfx}PanelDetailMap`,
       bundle.detail.data,
       bundle.detail.size,
       scene,
@@ -159,29 +133,23 @@ export class DestroyerMaterialSet {
     panelDetailTex.uScale = 5;
     panelDetailTex.vScale = 5;
 
-    const hull = this.#createSlotMaterial('destroyerHullMat', scene, bundle.hull, false, profile);
+    const hull = this.#createSlotMaterial(`${pfx}HullMat`, scene, bundle.hull, false, profile);
     const superstructure = this.#createSlotMaterial(
-      'destroyerSuperMat',
+      `${pfx}SuperMat`,
       scene,
       bundle.superstructure,
       true,
       profile,
     );
-    const deck = this.#createSlotMaterial('destroyerDeckMat', scene, bundle.deck, true, profile);
+    const deck = this.#createSlotMaterial(`${pfx}DeckMat`, scene, bundle.deck, true, profile);
     const palette = this.#createSlotMaterial(
-      'destroyerPaletteMat',
+      `${pfx}PaletteMat`,
       scene,
       bundle.palette,
       false,
       profile,
     );
-    const damage = this.#createSlotMaterial(
-      'destroyerDamageMat',
-      scene,
-      bundle.damage,
-      true,
-      profile,
-    );
+    const damage = this.#createSlotMaterial(`${pfx}DamageMat`, scene, bundle.damage, true, profile);
     damage.environmentIntensity = 0.55;
 
     this.#attachDetail(hull, hullDetailTex, 0.22, 0.32, 0.22);
@@ -200,7 +168,7 @@ export class DestroyerMaterialSet {
     }
 
     const scorchTex = this.#makeTex(
-      'destroyerScorchTex',
+      `${pfx}ScorchTex`,
       bundle.scorch.data,
       bundle.scorch.size,
       scene,
@@ -210,7 +178,7 @@ export class DestroyerMaterialSet {
     );
     scorchTex.hasAlpha = true;
 
-    const scorch = new StandardMaterial('destroyerScorchMat', scene);
+    const scorch = new StandardMaterial(`${pfx}ScorchMat`, scene);
     scorch.diffuseTexture = scorchTex;
     scorch.useAlphaFromDiffuseTexture = true;
     scorch.diffuseColor = Color3.White();
@@ -223,7 +191,7 @@ export class DestroyerMaterialSet {
     attachUnderwaterOptics(scorch, ocean.optics);
     this.scorchMaterial = scorch;
 
-    const ember = new StandardMaterial('destroyerEmberMat', scene);
+    const ember = new StandardMaterial(`${pfx}EmberMat`, scene);
     ember.disableLighting = true;
     ember.diffuseColor = Color3.Black();
     ember.specularColor = Color3.Black();
@@ -231,7 +199,7 @@ export class DestroyerMaterialSet {
     attachUnderwaterOptics(ember, ocean.optics);
     this.emberMaterial = ember;
     this.interiorMaterial = createInteriorMaterial(
-      'destroyerInteriorMat',
+      `${pfx}InteriorMat`,
       scene,
       panelDetailTex,
       ocean.optics,
@@ -364,26 +332,28 @@ interface ImpactBreachSlot {
   sectionIndex: number;
 }
 
-/** Trainable gun mount nodes: training (yaw) -> elevation (pitch) -> recoil slide -> muzzle. */
+/** Trainable gun mount nodes: training (yaw) -> elevation (pitch) -> per-barrel recoil & muzzle. */
 interface GunNodes {
   readonly id: string;
   readonly facingRad: number;
   readonly train: TransformNode;
   readonly elevation: TransformNode;
-  readonly recoil: TransformNode;
-  readonly muzzle: TransformNode;
+  readonly recoils: readonly TransformNode[];
+  readonly muzzles: readonly TransformNode[];
+  lastBarrel: number;
 }
 
 /**
- * Rendered Royal Navy G-class fleet destroyer (HMS Griffin H31 archetype).
+ * Data-driven rendered fleet destroyer (supports G-class, Tribal-class and future warship archetypes).
  * Combines 3 distance-switched LODs, spinning twin propellers, steering rudder,
  * dynamic wave-conforming bow foam & stern wake, shared ocean wave buoyancy,
- * outward turn heel, jagged torpedo breaches and full `SinkingController` integration.
+ * outward turn heel, jagged torpedo breaches and full `SinkingController` / `HullSinkingView` integration.
  */
 export class DestroyerShip implements NavalEntityView {
   readonly id: string;
   readonly root: Mesh;
   readonly #scene: Scene;
+  readonly #archetype: DestroyerVisualArchetype;
   readonly #materials: DestroyerMaterialSet;
   readonly #naval: NavalEffects | null;
   readonly #debris: ShipDebrisPool | null;
@@ -482,6 +452,8 @@ export class DestroyerShip implements NavalEntityView {
   ) {
     this.id = state.id;
     this.#scene = scene;
+    const archetype = getDestroyerArchetype(state.shipClass);
+    this.#archetype = archetype;
     this.#materials = materials;
     this.#quality = quality;
     this.#naval = naval;
@@ -494,16 +466,16 @@ export class DestroyerShip implements NavalEntityView {
     this.#maxSpeedMps = cls.navigation.maxSpeedMps;
     this.#dynamics = cls.structure ? new HullSinkingView(cls.structure) : null;
     this.#emitter = naval ? naval.createShipEmitter(profile) : null;
-    const mouths = DESTROYER_FUNNELS.map((f) => {
+    const mouths = archetype.funnels.map((f) => {
       const m = destroyerFunnelMouth(f);
       return [m[0], m[1] + 0.25, m[2]] as const;
     });
-    this.#emitter?.setFunnels(mouths, Math.min(...DESTROYER_FUNNELS.map((f) => f.rx)) * 0.8);
+    this.#emitter?.setFunnels(mouths, Math.min(...archetype.funnels.map((f) => f.rx)) * 0.8);
     for (const m of mouths) {
       this.#funnelZ.push(m[2]);
       this.#funnelSection.push(cls.structure ? sectionIndexAt(cls.structure, m[2]) : -1);
     }
-    this.#wake = new SurfaceWake(scene, quality, lighting, waves, destroyerWakeConfig(state.id));
+    this.#wake = new SurfaceWake(scene, quality, lighting, waves, archetype.wakeConfig(state.id));
 
     const root = new Mesh(meshName, scene);
     root.isPickable = false;
@@ -521,6 +493,7 @@ export class DestroyerShip implements NavalEntityView {
       kind: 'destroyer',
       aftBody,
       foreBody,
+      colliders: archetype.colliders,
       broken: false,
       breakZ: 0,
     };
@@ -541,7 +514,7 @@ export class DestroyerShip implements NavalEntityView {
     this.#interior = new ShipInteriorView(
       scene,
       meshName,
-      buildShipInterior(DESTROYER_INTERIOR_SPEC),
+      buildShipInterior(archetype.interiorSpec),
       materials.interiorMaterial,
       this.#interiorPlacement,
     );
@@ -613,14 +586,18 @@ export class DestroyerShip implements NavalEntityView {
     const pwr = clamp(power, 0.25, 1.5);
     const slot = this.#breaches[this.#scarCount % MAX_IMPACT_SCARS];
     this.#scarCount++;
-    const clampedZ = clamp(localZ, -SCAR_Z_LIMIT_M, SCAR_Z_LIMIT_M);
+    const halfLen = this.#archetype.dimensions.halfLengthM;
+    const scarZLimit = halfLen - 0.75;
+    const tangentLimit = halfLen - 2.25;
+    const halfWidth = this.#archetype.sectionProfile.halfWidth;
+    const clampedZ = clamp(localZ, -scarZLimit, scarZLimit);
     const side: 1 | -1 = localX >= 0 ? 1 : -1;
 
     if (slot) {
       const scarY = clamp(-depthM * 0.35 + 0.55, -1.8, 1.9);
-      const hullW = destroyerHalfWidth(clampedZ, scarY);
-      const wFore = destroyerHalfWidth(clamp(clampedZ + 1.5, -47, 47), scarY);
-      const wAft = destroyerHalfWidth(clamp(clampedZ - 1.5, -47, 47), scarY);
+      const hullW = halfWidth(clampedZ, scarY);
+      const wFore = halfWidth(clamp(clampedZ + 1.5, -tangentLimit, tangentLimit), scarY);
+      const wAft = halfWidth(clamp(clampedZ - 1.5, -tangentLimit, tangentLimit), scarY);
       const tangentYaw = Math.atan2(wFore - wAft, 3.0) * side;
 
       slot.root.parent = this.#bodyAt(clampedZ);
@@ -646,7 +623,7 @@ export class DestroyerShip implements NavalEntityView {
       const comps = this.#dynamics.layout.sections[sIdx]?.components ?? [];
       const ab = this.#afterBlast;
       ab.inS = 0.7 + 0.5 * pwr;
-      ab.x = side * destroyerHalfWidth(clampedZ, 1.2);
+      ab.x = side * halfWidth(clampedZ, 1.2);
       ab.y = 1.4;
       ab.z = clampedZ;
       ab.steam = comps.some((c) => c.chain === 'steam' || c.chain === 'drive');
@@ -655,7 +632,7 @@ export class DestroyerShip implements NavalEntityView {
     if (this.#debris) {
       const m = this.#bodyAt(clampedZ).getWorldMatrix();
       Vector3.TransformCoordinatesFromFloatsToRef(
-        side * destroyerHalfWidth(clampedZ, 1.8),
+        side * halfWidth(clampedZ, 1.8),
         2.0,
         clampedZ,
         m,
@@ -693,7 +670,8 @@ export class DestroyerShip implements NavalEntityView {
   ): void {
     if (this.#disposed) return;
     const pwr = clamp(power, 0.25, 2.0);
-    const clampedZ = clamp(localZ, -SCAR_Z_LIMIT_M, SCAR_Z_LIMIT_M);
+    const scarZLimit = this.#archetype.dimensions.halfLengthM - 0.75;
+    const clampedZ = clamp(localZ, -scarZLimit, scarZLimit);
     const side: 1 | -1 = localX >= 0 ? 1 : -1;
 
     if (
@@ -701,7 +679,8 @@ export class DestroyerShip implements NavalEntityView {
       (fireIgnited || zone === 'machinery' || zone === 'superstructure' || zone === 'deck')
     ) {
       const smokeY = Math.max(this.#profile.hull.deckM + 0.4, localY + 0.5);
-      this.#emitter?.addDamagePoint(clamp(localX, -4.6, 4.6), smokeY, clampedZ);
+      const beamCap = this.#archetype.dimensions.halfBeamM * 0.9;
+      this.#emitter?.addDamagePoint(clamp(localX, -beamCap, beamCap), smokeY, clampedZ);
     }
     this.#controller.applyImpact(localX, clampedZ, pwr * 0.22);
     if (this.#debris) {
@@ -831,40 +810,22 @@ export class DestroyerShip implements NavalEntityView {
     const x = this.#anchorX;
     const z = this.#anchorZ;
 
-    // 4-point ocean wave buoyancy tailored to a sleek 98.5 m x 10.1 m destroyer.
-    const hBow = sampleWaveHeight(
-      x + sinH * BUOYANCY_HALF_LENGTH_M,
-      z + cosH * BUOYANCY_HALF_LENGTH_M,
-      timeS,
-      this.#waves,
-    );
-    const hStern = sampleWaveHeight(
-      x - sinH * BUOYANCY_HALF_LENGTH_M,
-      z - cosH * BUOYANCY_HALF_LENGTH_M,
-      timeS,
-      this.#waves,
-    );
-    const hStbd = sampleWaveHeight(
-      x + cosH * BUOYANCY_HALF_BEAM_M,
-      z - sinH * BUOYANCY_HALF_BEAM_M,
-      timeS,
-      this.#waves,
-    );
-    const hPort = sampleWaveHeight(
-      x - cosH * BUOYANCY_HALF_BEAM_M,
-      z + sinH * BUOYANCY_HALF_BEAM_M,
-      timeS,
-      this.#waves,
-    );
+    // 4-point ocean wave buoyancy tailored to this destroyer archetype's hull dimensions.
+    const buoyHalfL = this.#archetype.buoyancyHalfLengthM;
+    const buoyHalfB = this.#archetype.buoyancyHalfBeamM;
+    const hBow = sampleWaveHeight(x + sinH * buoyHalfL, z + cosH * buoyHalfL, timeS, this.#waves);
+    const hStern = sampleWaveHeight(x - sinH * buoyHalfL, z - cosH * buoyHalfL, timeS, this.#waves);
+    const hStbd = sampleWaveHeight(x + cosH * buoyHalfB, z - sinH * buoyHalfB, timeS, this.#waves);
+    const hPort = sampleWaveHeight(x - cosH * buoyHalfB, z + sinH * buoyHalfB, timeS, this.#waves);
 
     const targetHeave = (hBow + hStern + hStbd + hPort) * 0.24;
     const targetPitch = clamp(
-      Math.atan2(hStern - hBow, BUOYANCY_HALF_LENGTH_M * 2) * 0.85,
+      Math.atan2(hStern - hBow, buoyHalfL * 2) * 0.85,
       -MAX_WAVE_PITCH_RAD,
       MAX_WAVE_PITCH_RAD,
     );
     const targetRoll = clamp(
-      Math.atan2(hStbd - hPort, BUOYANCY_HALF_BEAM_M * 2) * 0.82,
+      Math.atan2(hStbd - hPort, buoyHalfB * 2) * 0.82,
       -MAX_WAVE_ROLL_RAD,
       MAX_WAVE_ROLL_RAD,
     );
@@ -1013,6 +974,7 @@ export class DestroyerShip implements NavalEntityView {
       let train = 0;
       let elevation = 0;
       let recoil = 0;
+      let activeBarrel = 0;
       const mounts = battery?.mounts;
       if (mounts) {
         for (let j = 0; j < mounts.length; j++) {
@@ -1020,10 +982,12 @@ export class DestroyerShip implements NavalEntityView {
           if (m.id !== gun.id) continue;
           train = m.trainOffsetDeg;
           elevation = m.elevationDeg;
+          if (m.shotsFired > 0) activeBarrel = (m.shotsFired - 1) % gun.recoils.length;
           if (m.lastFiredAtS !== null) recoil = recoilOffsetM(timeS - m.lastFiredAtS);
           break;
         }
       }
+      gun.lastBarrel = activeBarrel;
       // A mount wrecked by structural damage is left slewed and drooping on its ring.
       const comp = this.#gunComponents[i];
       const st = this.#structure;
@@ -1041,7 +1005,9 @@ export class DestroyerShip implements NavalEntityView {
       gun.train.rotation.y = gun.facingRad + train * DEG_TO_RAD;
       // Babylon's +X rotation dips +Z: negate so positive elevation raises the bore.
       gun.elevation.rotation.x = -elevation * DEG_TO_RAD;
-      gun.recoil.position.z = -recoil;
+      for (let bi = 0; bi < gun.recoils.length; bi++) {
+        gun.recoils[bi]!.position.z = bi === activeBarrel ? -recoil : 0;
+      }
     }
   }
 
@@ -1051,10 +1017,11 @@ export class DestroyerShip implements NavalEntityView {
     for (let i = 0; i < this.#guns.length; i++) {
       const gun = this.#guns[i]!;
       if (gun.id !== mountId) continue;
+      const bIdx = gun.lastBarrel % gun.muzzles.length;
       gun.train.computeWorldMatrix(true);
       gun.elevation.computeWorldMatrix(true);
-      gun.recoil.computeWorldMatrix(true);
-      const world = gun.muzzle.computeWorldMatrix(true);
+      gun.recoils[bIdx]!.computeWorldMatrix(true);
+      const world = gun.muzzles[bIdx]!.computeWorldMatrix(true);
       world.getTranslationToRef(outPos);
       gun.elevation.getDirectionToRef(BORE_AXIS, outDir);
       outDir.normalize();
@@ -1083,7 +1050,7 @@ export class DestroyerShip implements NavalEntityView {
 
   #buildLods(meshName: string): void {
     const body = this.#bodies[0];
-    const model = buildDestroyerModel();
+    const model = this.#archetype.buildModel();
     for (let i = 0; i < model.lods.length; i++) {
       const lodData = model.lods[i]!;
       const lodNode = new TransformNode(`${meshName}_lod${i}`, this.#scene);
@@ -1108,7 +1075,7 @@ export class DestroyerShip implements NavalEntityView {
       this.#animatedNodes.set(part.id, node);
     }
 
-    // Trainable 4.7-inch mounts: visible at every LOD (pedestals stay in the LOD meshes).
+    // Trainable main-battery mounts (single or twin turrets): visible at every LOD.
     for (const gun of model.gunMounts) {
       const name = `${meshName}_gun${gun.id}`;
       const train = new TransformNode(name, this.#scene);
@@ -1121,24 +1088,44 @@ export class DestroyerShip implements NavalEntityView {
       applyMeshData(shield, gun.shield);
       shield.material = this.#materials.bySlot.superstructure;
       shield.parent = train;
+      shield.isPickable = false;
+      shield.receiveShadows = false;
+
       const elevation = new TransformNode(`${name}_elevation`, this.#scene);
       elevation.rotationQuaternion = null;
       elevation.parent = train;
       elevation.position.set(gun.trunnion[0], gun.trunnion[1], gun.trunnion[2]);
-      const recoil = new TransformNode(`${name}_recoil`, this.#scene);
-      recoil.parent = elevation;
-      const barrel = new Mesh(`${name}_barrel`, this.#scene);
-      applyMeshData(barrel, gun.barrel);
-      barrel.material = this.#materials.bySlot.palette;
-      barrel.parent = recoil;
-      const muzzle = new TransformNode(`${name}_muzzle`, this.#scene);
-      muzzle.parent = recoil;
-      muzzle.position.set(0, 0, gun.muzzleZ);
-      for (const mesh of [shield, barrel]) {
-        mesh.isPickable = false;
-        mesh.receiveShadows = false;
+
+      const offsets = gun.barrelOffsetsX ?? [0];
+      const recoils: TransformNode[] = [];
+      const muzzles: TransformNode[] = [];
+      for (let bi = 0; bi < offsets.length; bi++) {
+        const bx = offsets[bi] ?? 0;
+        const suffix = offsets.length > 1 ? `_${bi}` : '';
+        const recoil = new TransformNode(`${name}_recoil${suffix}`, this.#scene);
+        recoil.parent = elevation;
+        recoil.position.set(bx, 0, 0);
+        const barrel = new Mesh(`${name}_barrel${suffix}`, this.#scene);
+        applyMeshData(barrel, gun.barrel);
+        barrel.material = this.#materials.bySlot.palette;
+        barrel.parent = recoil;
+        barrel.isPickable = false;
+        barrel.receiveShadows = false;
+        const muzzle = new TransformNode(`${name}_muzzle${suffix}`, this.#scene);
+        muzzle.parent = recoil;
+        muzzle.position.set(0, 0, gun.muzzleZ);
+        recoils.push(recoil);
+        muzzles.push(muzzle);
       }
-      this.#guns.push({ id: gun.id, facingRad, train, elevation, recoil, muzzle });
+      this.#guns.push({
+        id: gun.id,
+        facingRad,
+        train,
+        elevation,
+        recoils,
+        muzzles,
+        lastBarrel: 0,
+      });
     }
   }
 
@@ -1158,18 +1145,13 @@ export class DestroyerShip implements NavalEntityView {
   }
 
   #buildNavLights(): void {
-    const specs: ReadonlyArray<{ name: string; x: number; y: number; z: number }> = [
-      { name: `${this.id}_navStbd`, x: 3.88, y: 9.85, z: 22.8 },
-      { name: `${this.id}_navPort`, x: -3.88, y: 9.85, z: 22.8 },
-      { name: `${this.id}_navMast`, x: 0, y: 18.85, z: 15.52 },
-      { name: `${this.id}_navStern`, x: 0, y: 3.1, z: -48.6 },
-    ];
-    for (const spec of specs) {
-      const mat = new StandardMaterial(`${spec.name}_mat`, this.#scene);
+    for (const spec of this.#archetype.navLights) {
+      const name = `${this.id}_${spec.suffix}`;
+      const mat = new StandardMaterial(`${name}_mat`, this.#scene);
       mat.disableLighting = true;
       mat.diffuseColor = Color3.Black();
       mat.specularColor = Color3.Black();
-      const lamp = CreateBox(spec.name, { size: 0.32 }, this.#scene);
+      const lamp = CreateBox(name, { size: 0.32 }, this.#scene);
       lamp.parent = this.#bodies[0];
       lamp.position.set(spec.x, spec.y, spec.z);
       lamp.material = mat;
@@ -1180,7 +1162,7 @@ export class DestroyerShip implements NavalEntityView {
   }
 
   #buildBreaches(): void {
-    const model = buildDestroyerModel();
+    const model = this.#archetype.buildModel();
     for (let i = 0; i < MAX_IMPACT_SCARS; i++) {
       const slotRoot = new TransformNode(`${this.id}_breach_${i}`, this.#scene);
       slotRoot.rotationQuaternion = null;
@@ -1269,16 +1251,18 @@ export class DestroyerShip implements NavalEntityView {
       if (sites && severity) for (const site of sites) wounds.push({ site, severity });
     }
     this.#syncInteriorExposure(wounds, joint >= 0 ? breakZ : null);
-    const model = buildDestroyerModel();
+    const arch = this.#archetype;
+    const model = arch.buildModel();
     const split = this.#splitRoots.length > 0;
-    const baseSplit = split ? buildDestroyerBreakup(breakZ, joint + 1) : null;
+    const baseSplit = split ? arch.buildBreakup(breakZ, joint + 1) : null;
     for (let lod = 0; lod < model.lods.length; lod++) {
       const intact = model.lods[lod]!;
-      const damaged = wounds.length > 0 ? damageDestroyerLod(intact, wounds) : null;
+      const damaged =
+        wounds.length > 0
+          ? damageDestroyerLod(intact, wounds, arch.sectionProfile, arch.dimensions.halfLengthM)
+          : null;
       if (baseSplit) {
-        const halves = damaged
-          ? splitDestroyerLod(damaged, breakZ, joint + 1)
-          : baseSplit.lods[lod]!;
+        const halves = damaged ? arch.splitLod(damaged, breakZ, joint + 1) : baseSplit.lods[lod]!;
         this.#syncLodMeshes(this.#splitRoots[lod * 2]!, halves.aft);
         this.#syncLodMeshes(this.#splitRoots[lod * 2 + 1]!, halves.fore);
       }
@@ -1373,8 +1357,9 @@ export class DestroyerShip implements NavalEntityView {
    */
   #splitHull(dyn: HullSinkingView): void {
     if (this.#splitRoots.length > 0) return;
+    const arch = this.#archetype;
     const breakZ = dyn.breakZ;
-    const model = buildDestroyerBreakup(breakZ, dyn.brokenJoint + 1);
+    const model = arch.buildBreakup(breakZ, dyn.brokenJoint + 1);
     const mats = this.#materials.bySlot;
     for (let lod = 0; lod < model.lods.length; lod++) {
       const halves = model.lods[lod]!;
@@ -1402,18 +1387,14 @@ export class DestroyerShip implements NavalEntityView {
     // Compartments are cut with the hull; the open fracture shows them.
     this.#interior.splitAt(
       breakZ,
-      DESTROYER_FRACTURE_AMPLITUDE_M,
+      arch.fractureAmplitudeM,
       dyn.brokenJoint + 1,
       { parent: this.#bodies[0], origin: [0, 0, 0] },
       { parent: fore, origin: [0, 0, 0] },
     );
-    this.#interiorOpenings.push({ zM: breakZ, radiusM: DESTROYER_FRACTURE_AMPLITUDE_M + 1 });
+    this.#interiorOpenings.push({ zM: breakZ, radiusM: arch.fractureAmplitudeM + 1 });
     this.#interior.setExposed(
-      exposedCompartments(
-        DESTROYER_INTERIOR_SPEC.compartments,
-        this.#interiorOpenings,
-        this.#exposure,
-      ),
+      exposedCompartments(arch.interiorSpec.compartments, this.#interiorOpenings, this.#exposure),
     );
     this.#setActiveLod(Math.max(0, this.#activeLod));
 
@@ -1427,7 +1408,7 @@ export class DestroyerShip implements NavalEntityView {
     if (this.#naval) {
       this.#naval.spawnStructuralBurst(wx, wy, wz, 'snap', 1.8);
       this.#naval.spawnStructuralBurst(wx, wy + 1, wz, 'crack', 1.4);
-      if (breakZ > -17.5 && breakZ < 15) {
+      if (breakZ > arch.machineryBreakZRange[0] && breakZ < arch.machineryBreakZRange[1]) {
         this.#naval.spawnStructuralBurst(wx, wy, wz, 'boilerSteam', 1.6);
       }
       if (wy > -this.#profile.hull.draughtM) this.#naval.spawnSplash(wx, wz, 2.2);
@@ -1470,10 +1451,10 @@ export class DestroyerShip implements NavalEntityView {
       list.push({ zM: site.localZ, radiusM: site.kind === 'torpedo' ? 4.2 : 0.8 });
     }
     if (breakZ !== null && this.#splitRoots.length > 0) {
-      list.push({ zM: breakZ, radiusM: DESTROYER_FRACTURE_AMPLITUDE_M + 1 });
+      list.push({ zM: breakZ, radiusM: this.#archetype.fractureAmplitudeM + 1 });
     }
     this.#interior.setExposed(
-      exposedCompartments(DESTROYER_INTERIOR_SPEC.compartments, list, this.#exposure),
+      exposedCompartments(this.#archetype.interiorSpec.compartments, list, this.#exposure),
     );
   }
 
@@ -1556,15 +1537,16 @@ export class DestroyerShip implements NavalEntityView {
       );
       const cx = worldX + sinH * middle;
       const cz = worldZ + cosH * middle;
+      const buoyHalfB = this.#archetype.buoyancyHalfBeamM;
       const stbd = sampleWaveHeight(
-        cx + cosH * BUOYANCY_HALF_BEAM_M,
-        cz - sinH * BUOYANCY_HALF_BEAM_M,
+        cx + cosH * buoyHalfB,
+        cz - sinH * buoyHalfB,
         timeS,
         this.#waves,
       );
       const port = sampleWaveHeight(
-        cx - cosH * BUOYANCY_HALF_BEAM_M,
-        cz + sinH * BUOYANCY_HALF_BEAM_M,
+        cx - cosH * buoyHalfB,
+        cz + sinH * buoyHalfB,
         timeS,
         this.#waves,
       );
@@ -1575,7 +1557,7 @@ export class DestroyerShip implements NavalEntityView {
         MAX_WAVE_PITCH_RAD,
       );
       const localRoll = clamp(
-        Math.atan2(stbd - port, 2 * BUOYANCY_HALF_BEAM_M) * 0.82,
+        Math.atan2(stbd - port, 2 * buoyHalfB) * 0.82,
         -MAX_WAVE_ROLL_RAD,
         MAX_WAVE_ROLL_RAD,
       );
@@ -1610,6 +1592,8 @@ export class DestroyerShip implements NavalEntityView {
     timeS: number,
   ): void {
     const sections = dyn.layout.sections;
+    const halfWidth = this.#archetype.sectionProfile.halfWidth;
+    const deckY = this.#archetype.sectionProfile.deckY;
     e.beginPoints();
     let maxFire = 0;
     let maxLevel = 0;
@@ -1632,8 +1616,7 @@ export class DestroyerShip implements NavalEntityView {
       ) {
         const bodyNode = this.#bodyAt(primarySite.localZ);
         const sideSign = primarySite.localX >= 0 ? 1 : -1;
-        const rimX =
-          sideSign * destroyerHalfWidth(primarySite.localZ, Math.max(-1.2, primarySite.localY));
+        const rimX = sideSign * halfWidth(primarySite.localZ, Math.max(-1.2, primarySite.localY));
         Vector3.TransformCoordinatesFromFloatsToRef(
           rimX,
           primarySite.localY,
@@ -1665,8 +1648,8 @@ export class DestroyerShip implements NavalEntityView {
         const siteSide = primarySite.localX >= 0 ? 1 : -1;
         const siteBody: 0 | 1 = dyn.isForeAt(primarySite.localZ) ? 1 : 0;
         e.addDamagePoint(
-          siteSide * Math.max(1.0, destroyerHalfWidth(primarySite.localZ, 1.2) - 0.95),
-          clamp(primarySite.localY + 0.65, 0.35, destroyerDeckY(primarySite.localZ) + 0.3),
+          siteSide * Math.max(1.0, halfWidth(primarySite.localZ, 1.2) - 0.95),
+          clamp(primarySite.localY + 0.65, 0.35, deckY(primarySite.localZ) + 0.3),
           primarySite.localZ,
           level,
           siteBody,
@@ -1674,21 +1657,15 @@ export class DestroyerShip implements NavalEntityView {
         // Strong fires also vent a secondary column through the collapsed deck edge above.
         if (sec.fire > 0.35) {
           e.addDamagePoint(
-            siteSide * Math.max(0.6, destroyerHalfWidth(primarySite.localZ, 2.2) * 0.45),
-            destroyerDeckY(primarySite.localZ) + 0.55,
+            siteSide * Math.max(0.6, halfWidth(primarySite.localZ, 2.2) * 0.45),
+            deckY(primarySite.localZ) + 0.55,
             primarySite.localZ + (i % 2 === 0 ? 1.4 : -1.4),
             clamp(sec.fire * 0.9, 0.25, 1),
             siteBody,
           );
         }
       } else {
-        e.addDamagePoint(
-          clamp(sec.floodSide, -1, 1) * 1.6,
-          destroyerDeckY(zMid) + 0.7,
-          zMid,
-          level,
-          body,
-        );
+        e.addDamagePoint(clamp(sec.floodSide, -1, 1) * 1.6, deckY(zMid) + 0.7, zMid, level, body);
       }
       if (sec.fire > maxFire) maxFire = sec.fire;
       if (level > maxLevel) maxLevel = level;

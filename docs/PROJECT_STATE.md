@@ -32,25 +32,22 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   ([naval damage](NAVAL_DAMAGE.md#presentation)), progressive structural breakup
   (hull fracture in two, collapsing funnel/masts, blown hatches, floating lifeboats and 3D flotsam)
   and procedural sinking presentation.
-- Enemy naval AI, perception & Royal Navy G-class destroyer (`HMS Griffin H31`): data-driven vessel
-  class registry (`vesselClasses.ts`), autonomous waypoint navigation (`vesselNavigation.ts`),
-  modular 6-state deterministic FSM (`IDLE`, `PATROL`, `SUSPICIOUS`, `INVESTIGATING`, `ENGAGING`,
-  `SEARCHING`, `RETURNING_TO_PATROL`, plus `DISABLED`, `SINKING`, `DESTROYED` in
-  `vesselFsm.ts`/`vesselAi.ts`), `NavalDetectionSystem` (`navalDetection.ts`) with staggered
-  evaluation, 3D visual LOS/submersion/weather/fog checks, logical smoke/explosion/damaged-vessel
-  stimuli (`navalStimuli.ts`, independent of particles/graphics quality), abstract acoustics and
-  active ASDIC sonar, per-ship Contact Registry (`navalContacts.ts`), decoupled `TargetingSystem`
-  (`targetingSystem.ts`) with faction hostility checks, centralized config (`navalAiConfig.ts`),
-  4.7-inch gunfire integration (surface-only) and stern depth-charge ASW runs (`depthCharges.ts`),
-  3-LOD procedural G-class hull, and dev-only inspectors (`?aidebug`, `?destroyer`, `?encounter`).
+- Enemy naval AI, perception & Royal Navy destroyers (G-class `HMS Griffin H31` & 1941 Tribal-class
+  `HMS Cossack F03`): extensible vessel class registry (`vesselClasses.ts`, `destroyerArchetypes.ts`),
+  autonomous waypoint navigation (`vesselNavigation.ts`), modular deterministic FSM (`vesselFsm.ts`/
+  `vesselAi.ts`), `NavalDetectionSystem` (`navalDetection.ts`) with per-class sensor config, 3D visual
+  LOS/submersion/weather/fog checks, logical smoke/explosion/damaged-vessel stimuli
+  (`navalStimuli.ts`), acoustics and active ASDIC sonar, per-ship Contact Registry
+  (`navalContacts.ts`), `TargetingSystem` (`targetingSystem.ts`), single/twin 4.7-inch & 4-inch HA/LA
+  batteries, stern depth-charge ASW runs (`depthCharges.ts`), 3-LOD procedural G-class & Tribal-class
+  hulls, and dev-only inspectors (`?aidebug`, `?destroyer`, `?destroyer&class=both`, `?encounter`).
   See [naval AI](NAVAL_AI.md).
 - Sectional structural damage, 5-state survival (`OPERATIONAL` → `DAMAGED` → `CRITICAL` →
-  `DOOMED` → `SUNK`) and progressive compartment flooding for both the G-class destroyer and the
-  WWII merchant freighter (`MERCHANT_CARGO_STRUCTURE`), with persistent breaches, failed fittings,
-  propulsion/weapon loss, irreversible sinking guarantees, fractures, contextual HUD contact
-  status (`Hundimiento irreversible` when doomed) and deduplicated crew comms confirmations. The
-  physics runs on fixed ticks regardless of camera view and wrecks remain visible through seabed
-  settling. See [naval damage](NAVAL_DAMAGE.md).
+  `DOOMED` → `SUNK`) and progressive compartment flooding for G-class, Tribal-class and merchant
+  freighters (`vesselClasses.ts`), with persistent breaches, failed fittings, propulsion/weapon loss,
+  irreversible sinking guarantees, fractures, contextual HUD contact status (`Hundimiento irreversible`
+  when doomed) and deduplicated crew comms confirmations. Physics runs on fixed ticks regardless of
+  camera view and wrecks remain visible through seabed settling. See [naval damage](NAVAL_DAMAGE.md).
 - Modular convoy & escort system (`navalGroups.ts`, `formationSteering.ts`): configurable
   data-driven naval groups (`spawnNavalGroup`), moving formation station-keeping through turns,
   pairwise CPA collision avoidance, persistent vessel damage with damaged-ship convoy speed pacing,
@@ -135,8 +132,10 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   "Legionnaire", Scott Buckley, CC BY 4.0) with 2D fallback, navigation (Begin patrol, Missions,
   Options, Credits), blackout into patrol with full menu-scene disposal, return from pause or Game
   Over; "Age of Wonder" in Credits. See [title screen](GAME_SYSTEMS.md#title-screen).
-- Single mission **Happy Times** (Rockall, 1941): convoy HX 114 + escort and called-in patrols,
-  25,000 GRT quota then westward withdrawal, far start with BdU contact reports on the chart, sunset→night light, debrief and best result. See [missions](MISSIONS.md).
+- Single mission **Happy Times** (Rockall, 1941): convoy HX 114 screened by two destroyers
+  (`HMS Griffin` G-class & `HMS Cossack` Tribal-class) plus called-in patrols, 25,000 GRT quota then
+  westward withdrawal, far start with BdU contact reports on the chart, sunset→night light, debrief
+  and best result. See [missions](MISSIONS.md).
 - Recorded submarine machinery, ballast, environment and pressure effects with persistent volume
   controls and mute. See [audio](GAME_SYSTEMS.md#audio).
 - Adaptive patrol soundtrack (17 Scott Buckley tracks, CC BY 4.0) chosen by situation: calm
@@ -167,9 +166,9 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
 - Submarine surface wave buoyancy (`seaMotion` in `src/simulation/waves.ts`) is shared between
   simulation and rendering for deck gun aiming and ocean impacts. Merchant wave buoyancy is
   visual. The destroyer also simulates sectional buoyancy.
-- Only the merchant freighter and Royal Navy G-class destroyer models exist; the remaining five ship
-  profiles are presentation-only (sandbox). The G-class destroyer visual silhouette and ocean wake
-  still need the owner's inspection in a visible browser (`?destroyer`).
+- Merchant freighter, Royal Navy G-class and 1941 Tribal-class destroyer models exist; the remaining
+  ship profiles are presentation-only (sandbox). Destroyer silhouettes, ocean wakes and Happy Times
+  two-escort pacing still need the owner's inspection in a visible browser (`?destroyer&class=both`).
 - Destroyer damage: the requested H/I-class model redesign (new silhouette, details, wear
   materials) is not done; the model is still the G-class hull with open funnel mouths. The stern
   fracture was checked from both Free Roam presets in WebGL. Full-speed visual and performance

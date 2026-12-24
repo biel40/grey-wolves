@@ -56,12 +56,28 @@ export interface VesselNavigationConfig {
   readonly helmBias?: number;
 }
 
+/** Configurable sensor & lookout capabilities per vessel class (pure TypeScript). */
+export interface VesselSensorConfig {
+  /** Multiplier on visual spotting range (reflects bridge height, optical directors, surface radar). */
+  readonly visualRangeScale: number;
+  /** Bridge lookout eye height above waterline for horizon/LOS calculations, m. */
+  readonly observerEyeHeightM: number;
+  /** Multiplier on active ASDIC sonar range (1 = standard escort dome). */
+  readonly asdicRangeScale: number;
+  /** Forward active ASDIC sweep half-angle from bow, deg. */
+  readonly asdicConeHalfAngleDeg?: number;
+  /** Multiplier on passive hydrophone listening range. */
+  readonly acousticRangeScale: number;
+}
+
 /** Configurable structural integrity and foundering thresholds per vessel class. */
 export interface VesselDamageClassConfig {
   /** Nominal torpedo hits required to sink the vessel at full warhead charge. */
   readonly maxHits: number;
   /** Normalized integrity damage caused by one full-charge torpedo hit in (0, 1]. */
   readonly torpedoHitDamage: number;
+  /** Multiplier on incoming gunfire shell damage (lower = heavier scantlings / displacement). */
+  readonly shellDamageScale?: number;
   /** Integrity at or below which propulsion & steering fail (`DISABLED` state). */
   readonly disabledIntegrityThreshold: number;
   /** Seconds a mortally damaged vessel stays afloat before becoming `sunk`. */
@@ -86,6 +102,18 @@ export interface GunMountLayout {
   readonly facingDeg: number;
   /** Half-width of the training arc either side of `facingDeg` (superstructure blind arcs), deg. */
   readonly arcHalfDeg: number;
+  /** Number of parallel barrels in the mount (1 = single shield, 2 = twin turret). */
+  readonly barrels?: 1 | 2;
+  /** Center-to-center barrel spacing for twin turrets, m. */
+  readonly barrelSpacingM?: number;
+  /** Per-mount caliber override in mm (e.g. 120 for 4.7-in, 102 for 4-in HA/LA). */
+  readonly caliberMm?: number;
+  /** Per-mount relative shell power override (1.0 = standard 4.7-in HE). */
+  readonly shellPower?: number;
+  /** Per-mount reload multiplier (< 1 = faster dual-barrel / quick-firing cadence). */
+  readonly reloadScale?: number;
+  /** Per-mount barrel length override from trunnion to muzzle, m. */
+  readonly barrelLengthM?: number;
 }
 
 /** Physical gun layout of a class (shared by simulation muzzle positions and rendering). */
@@ -93,14 +121,22 @@ export interface ArtilleryLayout {
   readonly mounts: readonly GunMountLayout[];
   /** Trunnion (barrel pivot) height above the mount deck, m. */
   readonly trunnionHeightM: number;
-  /** Barrel length from trunnion to muzzle, m. */
+  /** Default barrel length from trunnion to muzzle, m. */
   readonly barrelLengthM: number;
+  /** Optional class-level reload multiplier. */
+  readonly reloadScale?: number;
+  /** Optional class-level mount training rate multiplier. */
+  readonly trainRateScale?: number;
 }
 
 /** Stern depth-charge rack layout for anti-submarine escorts. */
 export interface DepthChargeLayout {
   /** Stern chute position along hull Z (negative = aft), m. */
   readonly chuteLocalZ: number;
+  /** Side K-gun thrower longitudinal position along hull Z, m (defaults to `chuteLocalZ + 8`). */
+  readonly throwerLocalZ?: number;
+  /** Side K-gun thrower lateral offset from centerline, m (defaults to `halfBeamM * 0.85`). */
+  readonly throwerLateralM?: number;
   /** Total depth charges carried by the escort. */
   readonly maxAmmo: number;
 }
@@ -108,6 +144,8 @@ export interface DepthChargeLayout {
 /** Complete data-driven definition for a surface naval vessel archetype. */
 export interface VesselClassConfig {
   readonly id: ShipClass;
+  /** Canonical kebab-case class identifier (e.g. `'g-class'`, `'tribal-class'`). */
+  readonly classCode: string;
   readonly displayName: string;
   readonly defaultName: string;
   readonly faction: VesselFaction;
@@ -120,6 +158,8 @@ export interface VesselClassConfig {
   readonly damage: VesselDamageClassConfig;
   /** Configurable FSM transition thresholds, dwell hysteresis, cooldowns & search geometry. */
   readonly fsm: VesselFsmConfig;
+  /** Sensor & lookout characteristics (visual optics, bridge height, hydrophone, ASDIC). */
+  readonly sensors?: VesselSensorConfig;
   /** Deck guns, when the class carries any (`navalArtillery.ts`). */
   readonly artillery?: ArtilleryLayout;
   /** Stern depth-charge chutes, when the class is an ASW escort (`depthCharges.ts`). */
@@ -176,7 +216,210 @@ export const G_CLASS_DESTROYER_ARTILLERY: ArtilleryLayout = Object.freeze({
 
 export const G_CLASS_DESTROYER_DEPTH_CHARGES: DepthChargeLayout = Object.freeze({
   chuteLocalZ: -46.5,
+  throwerLocalZ: -43.2,
+  throwerLateralM: 3.1,
   maxAmmo: 24,
+});
+
+export const G_CLASS_DESTROYER_SENSORS: VesselSensorConfig = Object.freeze({
+  visualRangeScale: 1.0,
+  observerEyeHeightM: 14.5,
+  asdicRangeScale: 1.0,
+  asdicConeHalfAngleDeg: 78,
+  acousticRangeScale: 1.0,
+});
+
+/**
+ * Tribal-class 1941 main armament (HMS Cossack F03 refit):
+ * - A, B (superfiring) and Y: Twin QF 4.7-inch (120 mm) Mk XII on CP Mk XIX mountings.
+ * - X (superfiring aft, 1940-41 AA refit): Twin QF 4-inch (102 mm) Mk XVI HA/LA mounting.
+ */
+export const TRIBAL_CLASS_DESTROYER_ARTILLERY: ArtilleryLayout = Object.freeze({
+  trunnionHeightM: 1.32,
+  barrelLengthM: 5.38,
+  reloadScale: 0.92,
+  trainRateScale: 0.94,
+  mounts: Object.freeze([
+    Object.freeze({
+      id: 'A',
+      localX: 0,
+      localZ: 42.2,
+      baseHeightM: 5.45,
+      facingDeg: 0,
+      arcHalfDeg: 145,
+      barrels: 2,
+      barrelSpacingM: 0.72,
+      caliberMm: 120,
+      shellPower: 1.05,
+      reloadScale: 0.95,
+      barrelLengthM: 5.38,
+    }),
+    Object.freeze({
+      id: 'B',
+      localX: 0,
+      localZ: 32.6,
+      baseHeightM: 7.15,
+      facingDeg: 0,
+      arcHalfDeg: 150,
+      barrels: 2,
+      barrelSpacingM: 0.72,
+      caliberMm: 120,
+      shellPower: 1.05,
+      reloadScale: 0.95,
+      barrelLengthM: 5.38,
+    }),
+    Object.freeze({
+      id: 'X',
+      localX: 0,
+      localZ: -32.4,
+      baseHeightM: 5.25,
+      facingDeg: 180,
+      arcHalfDeg: 150,
+      barrels: 2,
+      barrelSpacingM: 0.56,
+      caliberMm: 102,
+      shellPower: 0.82,
+      reloadScale: 0.82,
+      barrelLengthM: 4.55,
+    }),
+    Object.freeze({
+      id: 'Y',
+      localX: 0,
+      localZ: -44.2,
+      baseHeightM: 2.55,
+      facingDeg: 180,
+      arcHalfDeg: 145,
+      barrels: 2,
+      barrelSpacingM: 0.72,
+      caliberMm: 120,
+      shellPower: 1.05,
+      reloadScale: 0.95,
+      barrelLengthM: 5.38,
+    }),
+  ]),
+});
+
+export const TRIBAL_CLASS_DESTROYER_DEPTH_CHARGES: DepthChargeLayout = Object.freeze({
+  chuteLocalZ: -54.2,
+  throwerLocalZ: -49.0,
+  throwerLateralM: 3.35,
+  maxAmmo: 30,
+});
+
+export const TRIBAL_CLASS_DESTROYER_SENSORS: VesselSensorConfig = Object.freeze({
+  visualRangeScale: 1.05,
+  observerEyeHeightM: 15.8,
+  asdicRangeScale: 1.04,
+  asdicConeHalfAngleDeg: 80,
+  acousticRangeScale: 1.0,
+});
+
+/**
+ * Tribal-class fleet destroyer watertight subdivision (114.9 m LOA, stern -> bow):
+ * steering flat & ASW quarterdeck (Y turret), aft magazines & X HA/LA shelter deck,
+ * geared turbine engine room & No. 3 boiler room under the slim aft funnel,
+ * No. 1-2 main boiler rooms under the massive fore funnel, forward bridge & B magazine,
+ * forepeak & A magazine. Larger scantlings than G-class (+8-10% structural strength).
+ */
+export const TRIBAL_CLASS_DESTROYER_STRUCTURE: HullStructureLayout = Object.freeze({
+  sections: Object.freeze([
+    Object.freeze({
+      id: 'stern',
+      zMinM: -57.45,
+      zMaxM: -41.5,
+      buoyancyShare: 0.09,
+      strength: 1.02,
+      components: Object.freeze([
+        Object.freeze({ id: 'steeringGear', role: 'steering', weight: 1 } as const),
+        Object.freeze({ id: 'shafts', role: 'propulsion', weight: 0.4, chain: 'drive' } as const),
+        Object.freeze({ id: 'depthChargeRacks', role: 'asw', weight: 1 } as const),
+        Object.freeze({ id: 'gunY', role: 'gunnery', weight: 0.25 } as const),
+      ]),
+    }),
+    Object.freeze({
+      id: 'aft',
+      zMinM: -41.5,
+      zMaxM: -20.0,
+      buoyancyShare: 0.2,
+      strength: 1.08,
+      components: Object.freeze([
+        Object.freeze({ id: 'gunX', role: 'gunnery', weight: 0.25 } as const),
+        Object.freeze({ id: 'torpedoTubesAft', role: 'torpedo', weight: 1.0 } as const),
+      ]),
+    }),
+    Object.freeze({
+      id: 'engineRoom',
+      zMinM: -20.0,
+      zMaxM: -1.5,
+      buoyancyShare: 0.24,
+      strength: 1.04,
+      components: Object.freeze([
+        Object.freeze({
+          id: 'turbines',
+          role: 'propulsion',
+          weight: 0.6,
+          chain: 'drive',
+          fuel: true,
+        } as const),
+        Object.freeze({
+          id: 'boilerRoom3',
+          role: 'propulsion',
+          weight: 0.33,
+          chain: 'steam',
+          fuel: true,
+        } as const),
+      ]),
+    }),
+    Object.freeze({
+      id: 'boilerRooms',
+      zMinM: -1.5,
+      zMaxM: 16.5,
+      buoyancyShare: 0.24,
+      strength: 1.04,
+      components: Object.freeze([
+        Object.freeze({
+          id: 'boilerRooms12',
+          role: 'propulsion',
+          weight: 0.67,
+          chain: 'steam',
+          fuel: true,
+        } as const),
+      ]),
+    }),
+    Object.freeze({
+      id: 'forward',
+      zMinM: 16.5,
+      zMaxM: 36.5,
+      buoyancyShare: 0.16,
+      strength: 1.12,
+      components: Object.freeze([
+        Object.freeze({ id: 'bridge', role: 'command', weight: 1 } as const),
+        Object.freeze({ id: 'gunB', role: 'gunnery', weight: 0.25 } as const),
+      ]),
+    }),
+    Object.freeze({
+      id: 'bow',
+      zMinM: 36.5,
+      zMaxM: 57.45,
+      buoyancyShare: 0.07,
+      strength: 1.18,
+      components: Object.freeze([
+        Object.freeze({ id: 'gunA', role: 'gunnery', weight: 0.25 } as const),
+      ]),
+    }),
+  ]),
+  jointStrength: Object.freeze([1.22, 1.08, 0.98, 1.08, 1.22]),
+  topside: Object.freeze([
+    Object.freeze({ z: -26.5, y: 15.4 }),
+    Object.freeze({ z: -7.1, y: 13.5 }),
+    Object.freeze({ z: 8.15, y: 15.8 }),
+    Object.freeze({ z: 16.0, y: 23.8 }),
+    Object.freeze({ z: 24.5, y: 13.4 }),
+  ]),
+  floodCapacityScale: 1.68,
+  reserveBuoyancy: 0.63,
+  draughtM: 3.96,
+  halfLengthM: 57.45,
 });
 
 /**
@@ -293,6 +536,7 @@ export const MERCHANT_CARGO_HULL: ShipCollisionHull = Object.freeze({
   halfLengthM: 59.0,
   draughtM: 7.2,
   freeboardM: 4.8,
+  superstructureHeightM: 11.5,
 });
 
 /**
@@ -394,11 +638,31 @@ export const G_CLASS_DESTROYER_HULL: ShipCollisionHull = Object.freeze({
   halfLengthM: 49.25,
   draughtM: 3.8,
   freeboardM: 3.6,
+  superstructureHeightM: 9.5,
+});
+
+/**
+ * Historical Royal Navy Tribal-class fleet destroyer hull envelope (1936 design, 1941 HMS Cossack F03):
+ * 114.9 m LOA (377 ft), 11.13 m beam (36 ft 6 in), 3.96 m deep draught (13 ft).
+ */
+export const TRIBAL_CLASS_DESTROYER_HULL: ShipCollisionHull = Object.freeze({
+  halfBeamM: 5.565,
+  halfLengthM: 57.45,
+  draughtM: 3.96,
+  freeboardM: 3.9,
+  superstructureHeightM: 10.6,
+});
+
+export const TRIBAL_CLASS_DESTROYER_FSM: VesselFsmConfig = Object.freeze<VesselFsmConfig>({
+  ...DEFAULT_VESSEL_FSM_CONFIG,
+  encounterStandoffM: 490,
+  preferredOrbitSign: -1,
 });
 
 export const VESSEL_CLASS_REGISTRY: Readonly<Record<ShipClass, VesselClassConfig>> = Object.freeze({
   merchantCargo: Object.freeze<VesselClassConfig>({
     id: 'merchantCargo',
+    classCode: 'merchant-cargo',
     displayName: 'Merchant Cargo Freighter',
     defaultName: 'SS Northwood',
     faction: 'alliedMerchant',
@@ -447,6 +711,7 @@ export const VESSEL_CLASS_REGISTRY: Readonly<Record<ShipClass, VesselClassConfig
   }),
   gClassDestroyer: Object.freeze<VesselClassConfig>({
     id: 'gClassDestroyer',
+    classCode: 'g-class',
     displayName: 'Royal Navy G-Class Destroyer',
     defaultName: 'HMS Griffin (H31)',
     faction: 'royalNavy',
@@ -477,6 +742,7 @@ export const VESSEL_CLASS_REGISTRY: Readonly<Record<ShipClass, VesselClassConfig
     damage: Object.freeze({
       maxHits: 2,
       torpedoHitDamage: 0.68, // 1st full hit drops to ~32% -> DISABLED; 2nd -> 0% SINKING
+      shellDamageScale: 1.0,
       disabledIntegrityThreshold: 0.35,
       founderS: 68,
       extraHitFounderCut: 0.35,
@@ -484,9 +750,56 @@ export const VESSEL_CLASS_REGISTRY: Readonly<Record<ShipClass, VesselClassConfig
       maxDamageSinkM: 2.4,
     }),
     fsm: DEFAULT_VESSEL_FSM_CONFIG,
+    sensors: G_CLASS_DESTROYER_SENSORS,
     artillery: G_CLASS_DESTROYER_ARTILLERY,
     depthCharges: G_CLASS_DESTROYER_DEPTH_CHARGES,
     structure: G_CLASS_DESTROYER_STRUCTURE,
+  }),
+  tribalClassDestroyer: Object.freeze<VesselClassConfig>({
+    id: 'tribalClassDestroyer',
+    classCode: 'tribal-class',
+    displayName: 'Royal Navy Tribal-Class Destroyer',
+    defaultName: 'HMS Cossack (F03)',
+    faction: 'royalNavy',
+    affiliation: 'hostile',
+    role: 'destroyer',
+    tonnageGrt: 1870,
+    hull: TRIBAL_CLASS_DESTROYER_HULL,
+    navigation: Object.freeze({
+      maxSpeedMps: 18.65, // 36.25 kn historical full speed (44,000 shp)
+      cruiseSpeedMps: 7.72, // 15 kn patrol cruise
+      accelerationMps2: 0.39,
+      decelerationMps2: 0.54,
+      maxTurnRateDegPerS: 4.7, // slightly wider turning circle than smaller G-class
+      fullRudderSpeedMps: 6.4,
+      minTurnFactor: 0.12,
+      headingGainPerS: 0.54,
+      minTurnRateDegPerS: 0.2,
+      waypointArrivalRadiusM: 52,
+      turnSlowdownThresholdDeg: 40,
+      turnSpeedFactor: 0.76,
+      heelPerTurnRateDeg: 1.35,
+      maxHeelDeg: 7.0,
+      steeringResponseS: 1.3,
+      yawInertiaS: 1.55,
+      yawDampingS: 0.92,
+      turnDragFactor: 0.13,
+    }),
+    damage: Object.freeze({
+      maxHits: 2,
+      torpedoHitDamage: 0.62, // heavier ~1,870 t hull resists slightly more than G-class
+      shellDamageScale: 0.88,
+      disabledIntegrityThreshold: 0.32,
+      founderS: 78,
+      extraHitFounderCut: 0.32,
+      maxDamageListDeg: 17,
+      maxDamageSinkM: 2.6,
+    }),
+    fsm: TRIBAL_CLASS_DESTROYER_FSM,
+    sensors: TRIBAL_CLASS_DESTROYER_SENSORS,
+    artillery: TRIBAL_CLASS_DESTROYER_ARTILLERY,
+    depthCharges: TRIBAL_CLASS_DESTROYER_DEPTH_CHARGES,
+    structure: TRIBAL_CLASS_DESTROYER_STRUCTURE,
   }),
 });
 

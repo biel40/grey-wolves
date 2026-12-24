@@ -192,9 +192,16 @@ describe('MusicDirector', () => {
     expect(director.update(snap({ ship: escort }), 0.1)).toBe('surfaceCalm');
   });
 
-  it('keeps the destroyer theme for live destroyers only', () => {
+  it('keeps the destroyer theme for live destroyers only (both G-class and Tribal-class)', () => {
     const merchant = { x: 0, z: 2000, ai: 'ENGAGING' as const };
     expect(started().update(snap({ ship: merchant }), 0.1)).toBe('surfaceCalm');
+    const tribal = {
+      x: 0,
+      z: 2000,
+      shipClass: 'tribalClassDestroyer' as const,
+      ai: 'ENGAGING' as const,
+    };
+    expect(started({ ship: tribal }).update(snap({ ship: tribal }), 0.1)).toBe('destroyerCombat');
     const wreck = { ...merchant, shipClass: 'gClassDestroyer' as const, damage: 'sunk' as const };
     expect(started({ ship: wreck }).update(snap({ ship: wreck }), 0.1)).toBe('surfaceCalm');
   });

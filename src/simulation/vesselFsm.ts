@@ -75,6 +75,8 @@ export interface VesselFsmConfig {
   readonly searchMaxLegs: number;
   /** Distance from surface datum at which `ENGAGING` shifts from direct closure to broadside orbit, m. */
   readonly encounterStandoffM: number;
+  /** Preferred broadside orbit direction (+1 clockwise / starboard, -1 counter-clockwise / port). */
+  readonly preferredOrbitSign?: 1 | -1;
   /** Distance to the patrol resumption waypoint that completes `RETURNING_TO_PATROL`, m. */
   readonly returnArrivalRadiusM: number;
   /** A withdrawing (badly damaged) ship steers away from threat intel at most this old, s. */

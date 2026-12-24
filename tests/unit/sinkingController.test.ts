@@ -59,8 +59,8 @@ function sinkFully(variant: SinkingVariant, seed = 7, dt = 1 / 60): SinkingContr
 }
 
 describe('ship class presentation profiles', () => {
-  it('defines seven valid, distinct profiles and maps the gameplay merchant class', () => {
-    expect(SHIP_PROFILE_IDS).toHaveLength(7);
+  it('defines eight valid, distinct profiles and maps every gameplay ship class', () => {
+    expect(SHIP_PROFILE_IDS).toHaveLength(8);
     for (const id of SHIP_PROFILE_IDS) {
       const p = SHIP_CLASS_PROFILES[id];
       expect(p.id).toBe(id);
@@ -79,6 +79,8 @@ describe('ship class presentation profiles', () => {
       expect(Object.values(p.sinking.variantWeights).some((w) => w > 0)).toBe(true);
     }
     expect(profileForShipClass('merchantCargo')).toBe(merchant);
+    expect(profileForShipClass('gClassDestroyer')).toBe(SHIP_CLASS_PROFILES.destroyer);
+    expect(profileForShipClass('tribalClassDestroyer')).toBe(SHIP_CLASS_PROFILES.tribalDestroyer);
     // Identity: small craft go down far faster and react harder than capital ships.
     const patrol = SHIP_CLASS_PROFILES.patrolBoat;
     const battleship = SHIP_CLASS_PROFILES.battleship;

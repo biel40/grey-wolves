@@ -5,12 +5,15 @@
 
 import type { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import type { MerchantPartId } from '../ships/merchantGeometry.ts';
+import type { DestroyerColliderEntry } from './vesselShapes.ts';
 
 /** Read-only transform snapshot exposed by a `DestroyerShip` view for camera collision sync. */
 export interface DestroyerCollisionTarget {
   readonly kind: 'destroyer';
   readonly aftBody: TransformNode;
   readonly foreBody: TransformNode;
+  /** Class-specific exterior collider layout (defaults to G-class when omitted). */
+  readonly colliders?: readonly DestroyerColliderEntry[];
   broken: boolean;
   breakZ: number;
 }

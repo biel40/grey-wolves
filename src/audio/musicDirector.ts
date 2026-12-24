@@ -1,5 +1,6 @@
 import type { DiveState, NavalShipState, SimulationSnapshot } from '../simulation/types.ts';
 import type { VesselAiState } from '../simulation/vesselAi.ts';
+import { getVesselClassConfig } from '../simulation/vesselClasses.ts';
 import { MUSIC_DIRECTOR, MUSIC_MOODS, type MusicMood } from './audioConfig.ts';
 
 type Stinger = keyof typeof MUSIC_DIRECTOR.holdS;
@@ -92,7 +93,8 @@ export class MusicDirector {
     const subVz = Math.cos(sub.headingDeg * DEG) * sub.speedMps;
     for (const ship of snapshot.ships) {
       if (!isLive(ship)) continue;
-      if (ship.shipClass === 'gClassDestroyer' && ship.ai && COMBAT_STATES.has(ship.ai.state)) {
+      const role = ship.role ?? getVesselClassConfig(ship.shipClass).role;
+      if (role !== 'merchant' && ship.ai && COMBAT_STATES.has(ship.ai.state)) {
         this.#lastActiveS.destroyerCombat = now;
       }
       const dx = ship.positionM.x - sub.positionM.x;

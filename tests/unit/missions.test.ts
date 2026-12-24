@@ -33,7 +33,31 @@ describe('single missions', () => {
     expect(merchants.map((s) => s.tonnageGrt).sort()).toEqual([
       3000, 3000, 3000, 3000, 6000, 6000, 6000, 6000, 9000, 9000,
     ]);
-    expect(initial.groups![0]!.members).toHaveLength(11);
+    expect(initial.groups![0]!.members).toHaveLength(12);
+    const convoyEscorts = initial.ships.filter(
+      (s) => s.groupId === initial.groups![0]!.id && s.role === 'destroyer',
+    );
+    expect(convoyEscorts.map((s) => s.shipClass).sort()).toEqual([
+      'gClassDestroyer',
+      'tribalClassDestroyer',
+    ]);
+    const [escortA, escortB] = convoyEscorts;
+    expect(
+      Math.hypot(
+        escortA!.positionM.x - escortB!.positionM.x,
+        escortA!.positionM.z - escortB!.positionM.z,
+      ),
+    ).toBeGreaterThan(1500);
+    for (const escort of convoyEscorts) {
+      for (const merchant of merchants) {
+        expect(
+          Math.hypot(
+            escort.positionM.x - merchant.positionM.x,
+            escort.positionM.z - merchant.positionM.z,
+          ),
+        ).toBeGreaterThan(450);
+      }
+    }
     expect(initial.ships.filter((s) => !s.groupId && s.positionM.x > 4000)).toHaveLength(2);
     expect(initial.submarine.torpedoSystem).toMatchObject({ loadedCount: 4, reserveAmmo: 8 });
     for (let i = 0; i < 60; i++) sim.step(1 / 30, []);
@@ -81,7 +105,7 @@ describe('single missions', () => {
     run.update(first, []);
     run.update(first, []);
     expect(run.grt).toBe(merchants[0]!.tonnageGrt);
-    expect(run.escorts).toBe(3);
+    expect(run.escorts).toBe(4);
     const ship = merchants[0]!;
     run.update(
       {

@@ -1,8 +1,9 @@
 # Naval structural damage, sinking and breakup
 
-Both the G-class destroyer and the WWII merchant freighter (`SS Northwood`) use six watertight
-compartments from stern to bow (`G_CLASS_DESTROYER_STRUCTURE` and `MERCHANT_CARGO_STRUCTURE` in
-`src/simulation/vesselClasses.ts`). Vessel classes opt in through a `structure` layout. Balance
+The G-class destroyer, the 1941 Tribal-class destroyer and the WWII merchant freighter
+(`SS Northwood`) all use six watertight compartments from stern to bow
+(`G_CLASS_DESTROYER_STRUCTURE`, `TRIBAL_CLASS_DESTROYER_STRUCTURE` and `MERCHANT_CARGO_STRUCTURE`
+in `src/simulation/vesselClasses.ts`). Vessel classes opt in through a `structure` layout. Balance
 lives in `DEFAULT_STRUCTURAL_DAMAGE_CONFIG` and `HULL_DYNAMICS_TUNING` in
 [`src/simulation/config.ts`](../src/simulation/config.ts).
 

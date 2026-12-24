@@ -35,6 +35,7 @@ import {
   MERCHANT_EXTERIOR_COLLIDERS,
   UBOAT_EXTERIOR_COLLIDERS,
   UBOAT_INTERIOR_ACCESS_POINTS,
+  type DestroyerColliderEntry,
 } from './vesselShapes.ts';
 
 export type { VesselCameraCollisionTarget };
@@ -42,6 +43,7 @@ export type { VesselCameraCollisionTarget };
 interface SyncedDestroyerSlot {
   readonly kind: 'destroyer';
   readonly group: VesselColliderGroup;
+  readonly colliders: readonly DestroyerColliderEntry[];
   /** Pairs of [aftShape, foreShape] for splittable entries, or [singleShape, null]. */
   readonly pairs: readonly (readonly [WorldColliderShape, WorldColliderShape | null])[];
   /** Reusable mutable local OBB spec for split-at-breakZ clipping (zero per-frame allocs). */
@@ -229,10 +231,11 @@ export class VesselColliderSync {
     const target = view.getCameraCollisionTarget?.();
 
     if (target?.kind === 'destroyer') {
+      const colliders = target.colliders ?? DESTROYER_EXTERIOR_COLLIDERS;
       const shapes: WorldColliderShape[] = [];
       const pairs: [WorldColliderShape, WorldColliderShape | null][] = [];
-      for (let i = 0; i < DESTROYER_EXTERIOR_COLLIDERS.length; i++) {
-        const entry = DESTROYER_EXTERIOR_COLLIDERS[i]!;
+      for (let i = 0; i < colliders.length; i++) {
+        const entry = colliders[i]!;
         const aftShape = createWorldShape(entry.spec);
         shapes.push(aftShape);
         if (entry.splittable) {
@@ -252,13 +255,14 @@ export class VesselColliderSync {
         boundCenterX: 0,
         boundCenterY: 0,
         boundCenterZ: 0,
-        boundRadiusM: 55,
+        boundRadiusM: Math.max(55, view.profile.hull.lengthM * 0.56),
         shapes,
         accessPoints: [],
       };
       return {
         kind: 'destroyer',
         group,
+        colliders,
         pairs,
         tmpObb: { kind: 'obb', label: '', cx: 0, cy: 0, cz: 0, hx: 1, hy: 1, hz: 1, rakeRad: 0 },
       };
@@ -349,9 +353,10 @@ export class VesselColliderSync {
       const foreM = broken ? target.foreBody.getWorldMatrix().m : aftM;
       const breakZ = target.breakZ;
       const tmp = slot.tmpObb;
+      const colliders = slot.colliders;
 
-      for (let i = 0; i < DESTROYER_EXTERIOR_COLLIDERS.length; i++) {
-        const entry = DESTROYER_EXTERIOR_COLLIDERS[i]!;
+      for (let i = 0; i < colliders.length; i++) {
+        const entry = colliders[i]!;
         const pair = slot.pairs[i]!;
         const primary = pair[0];
         const secondary = pair[1];

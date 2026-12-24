@@ -1,6 +1,7 @@
 import { DisposableBag, type Disposable } from '../core/lifecycle.ts';
 import { createConvoySandboxScenario } from '../gameplay/convoySandboxScenario.ts';
 import {
+  createDestroyerSandboxScenario,
   createSandboxDestroyer,
   DESTROYER_ROUTE_PRESETS,
   DESTROYER_ROUTE_PRESET_IDS,
@@ -243,10 +244,10 @@ export class DestroyerSandboxPanel implements Disposable {
       panel.append(scenRow);
 
       const convoyRow = document.createElement('div');
-      convoyRow.style.cssText = 'display:grid;grid-template-columns:1fr;gap:0.26rem;';
+      convoyRow.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:0.26rem;';
       addBtn(
         convoyRow,
-        'Load Convoy Sandbox (3M + 2DD)',
+        'Convoy (3M + 2DD)',
         () => {
           const diff: PerceptionDifficultyId = isPerceptionDifficultyId(
             this.#difficultySelect.value,
@@ -256,6 +257,16 @@ export class DestroyerSandboxPanel implements Disposable {
           loadScenario(createConvoySandboxScenario({ difficulty: diff }));
         },
         'load-convoy-scenario',
+      );
+      addBtn(
+        convoyRow,
+        'Tribal (F03) + G (H31)',
+        () => {
+          loadScenario(
+            createDestroyerSandboxScenario({ compareBothClasses: true, perceptionEnabled: false }),
+          );
+        },
+        'load-compare-destroyers',
       );
       panel.append(convoyRow);
     }

@@ -38,7 +38,24 @@ import {
  * (`propellerStbd`, `propellerPort`, `rudder`) and hull-fitted breach/scorch geometry.
  */
 
-export const DESTROYER_DIMENSIONS = Object.freeze({
+/** Dimension table shared across destroyer archetypes (`gClassDestroyer`, `tribalClassDestroyer`, etc.). */
+export interface DestroyerDimensions {
+  readonly lengthOverallM: number;
+  readonly halfLengthM: number;
+  readonly beamM: number;
+  readonly halfBeamM: number;
+  readonly draughtM: number;
+  readonly forecastleBreakZ: number;
+  readonly forecastleFreeboardM: number;
+  readonly waistFreeboardM: number;
+  readonly bridgeTopY: number;
+  readonly foreFunnelTopY: number;
+  readonly aftFunnelTopY: number;
+  readonly foremastTopY: number;
+  readonly mainmastTopY: number;
+}
+
+export const DESTROYER_DIMENSIONS: DestroyerDimensions = Object.freeze({
   lengthOverallM: 98.5,
   halfLengthM: 49.25,
   beamM: 10.1,
@@ -128,6 +145,8 @@ export interface DestroyerGunPart {
   readonly trunnion: readonly [number, number, number];
   /** Muzzle distance from the trunnion along the bore, m. */
   readonly muzzleZ: number;
+  /** Lateral X offsets for twin-barrel turrets in the elevation frame (omitted = single barrel at X=0). */
+  readonly barrelOffsetsX?: readonly number[];
 }
 
 export interface DestroyerModelData {
