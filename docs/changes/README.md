@@ -93,3 +93,4 @@ Template:
 - [2026-12-23 ASW, ASDIC, underwater explosions, localized damage & stability overhaul](2026-12-23-asw-asdic-depth-charges-refinement.md)
 - [2026-12-23 Camera Collision System](2026-12-23-camera-collision-system.md)
 - [2026-12-24 British Tribal-class destroyer (HMS Cossack F03, 1941)](2026-12-24-tribal-class-destroyer.md)
+- [2026-12-24 Shorter Happy Times approach](2026-12-24-happy-times-approach.md)

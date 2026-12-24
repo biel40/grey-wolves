@@ -119,8 +119,9 @@ describe('Happy Times playthrough (simulation only)', () => {
       expect(run.result).toMatchObject({ outcome: 'success' });
       expect(run.result!.grt).toBeGreaterThanOrEqual(mission.objectives.merchantGrt);
       expect(run.result!.hits).toBeGreaterThan(0);
-      // The approach alone takes a real part of the evening, as in a Silent Hunter interception.
-      expect(approachS).toBeGreaterThan(600);
+      // Allow 45–90 seconds at 8x to manoeuvre before diving for the attack.
+      expect(approachS / 8).toBeGreaterThan(45);
+      expect(approachS / 8).toBeLessThan(90);
     },
   );
 

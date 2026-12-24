@@ -134,7 +134,7 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   Over; "Age of Wonder" in Credits. See [title screen](GAME_SYSTEMS.md#title-screen).
 - Single mission **Happy Times** (Rockall, 1941): convoy HX 114 screened by two destroyers
   (`HMS Griffin` G-class & `HMS Cossack` Tribal-class) plus called-in patrols, 25,000 GRT quota then
-  westward withdrawal, far start with BdU contact reports on the chart, sunset→night light, debrief
+  westward withdrawal, shorter approach with BdU contact reports on the chart, sunset→night light, debrief
   and best result. See [missions](MISSIONS.md).
 - Recorded submarine machinery, ballast, environment and pressure effects with persistent volume
   controls and mute. See [audio](GAME_SYSTEMS.md#audio).

@@ -1156,12 +1156,12 @@ export const DEFAULT_NAVAL_GROUP_CONFIG: NavalGroupConfig = Object.freeze({
 
 /**
  * Provisional Rockall patrol layout and pacing, in world metres and simulated seconds.
- * The boat starts ~12 km north-west of the convoy, ahead of its track, and closes on BdU contact
+ * The boat starts north-west of the convoy, ahead of its track, and closes on BdU contact
  * reports. A negative first keyframe opens the mission part-way through the dusk blend.
  */
 export const HAPPY_TIMES_CONFIG = {
   durationMin: [30, 50],
-  start: { positionM: { x: -9000, z: 6000 }, headingDeg: 110 },
+  start: { positionM: { x: -4800, z: 3300 }, headingDeg: 110 },
   sightingRangeM: 3000,
   contactReports: { intervalS: 600, gridM: 500 },
   objectives: { merchantGrt: 25000, withdrawWestM: 2100 },

@@ -24,7 +24,7 @@ live in config (`HAPPY_TIMES_CONFIG` in `src/simulation/config.ts`); this page n
 
 ## Happy Times (Rockall, 16 March 1941)
 
-- The Type VIIC starts surfaced about 12 km (6.6 nm) north-west of convoy HX 114 (ten merchants,
+- The Type VIIC starts surfaced about 7.2 km (3.9 nm) north-west of convoy HX 114 (ten merchants,
   54,000 GRT, three columns, northbound, screened by two British destroyers: G-class `HMS Griffin`
   on the starboard bow and 1941 Tribal-class `HMS Cossack` on the port quarter), out of sight and
   ahead of its track (`start`). Quota: 25,000 GRT, then withdraw west (270°).

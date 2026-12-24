@@ -63,13 +63,16 @@ describe('single missions', () => {
     for (let i = 0; i < 60; i++) sim.step(1 / 30, []);
     expect(sim.snapshot.ships[0]!.positionM.z).toBeGreaterThan(merchants[0]!.positionM.z);
   });
-  it('starts the boat far out of sight, ahead of the convoy and west of its track', () => {
+  it('starts outside sighting range with a short approach from the north-west', () => {
     const sub = initial.submarine.positionM;
     for (const ship of initial.ships)
       expect(Math.hypot(ship.positionM.x - sub.x, ship.positionM.z - sub.z)).toBeGreaterThan(
-        10_000,
+        mission.sightingRangeM,
       );
     const group = initial.groups![0]!;
+    const rangeM = Math.hypot(group.referenceM.x - sub.x, group.referenceM.z - sub.z);
+    expect(rangeM).toBeGreaterThan(6000);
+    expect(rangeM).toBeLessThan(8000);
     expect(sub.x).toBeLessThan(group.referenceM.x);
     expect(sub.z).toBeGreaterThan(group.referenceM.z);
     expect(initial.submarine.headingDeg).toBe(mission.initialSubmarine.targetHeadingDeg);
