@@ -218,8 +218,11 @@ export class ImpactAudioController {
 
     if (navalDistanceGain(distance, cfg.refDistanceM) * level < 0.003) return false;
 
-    // Hull-conducted vibrations & interior resonance transmit instantaneously inside the boat.
-    const conductDirect = Boolean(cfg.hullConducted) && perspective === 'interior' && distance < 95;
+    // Hull-conducted vibrations & close underwater shockwaves transmit rapidly through steel plating.
+    const conductDirect =
+      perspective === 'interior' &&
+      ((Boolean(cfg.hullConducted) && distance < 105) ||
+        (Boolean(options.underwaterSource) && distance < 95));
     const effectiveWaterBlend = options.underwaterSource ? Math.max(0.85, waterBlend) : waterBlend;
     const arrivalS = conductDirect ? 0 : navalArrivalDelayS(distance, effectiveWaterBlend);
     const startDelayS = arrivalS + Math.max(0, options.delayS ?? 0);
@@ -257,13 +260,27 @@ export class ImpactAudioController {
     let tail: AudioNode = filter;
     // Gentle sub-bass emphasis for deep underwater blasts & hull resonance without distortion.
     if (
-      (options.underwaterSource || category === 'structural-resonance') &&
+      (options.underwaterSource ||
+        category === 'structural-resonance' ||
+        category === 'interior-hull-reverb') &&
       typeof context.createBiquadFilter === 'function'
     ) {
       const lowShelf = context.createBiquadFilter();
       lowShelf.type = 'lowshelf';
-      lowShelf.frequency.value = options.underwaterSource ? 150 : 190;
-      if (lowShelf.gain) lowShelf.gain.value = options.underwaterSource ? 4.5 : 3.0;
+      lowShelf.frequency.value =
+        options.underwaterSource && perspective === 'interior'
+          ? 130
+          : options.underwaterSource
+            ? 145
+            : 190;
+      if (lowShelf.gain) {
+        lowShelf.gain.value =
+          options.underwaterSource && perspective === 'interior'
+            ? 5.5
+            : options.underwaterSource
+              ? 4.5
+              : 3.0;
+      }
       tail.connect(lowShelf);
       nodes.push(lowShelf);
       tail = lowShelf;

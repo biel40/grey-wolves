@@ -34,7 +34,7 @@ import {
   navalLodScale,
   resolveDepthChargeExplosionProfile,
 } from './navalFxConfig.ts';
-import { sparkTexture, type TextureData } from './navalTextures.ts';
+import { sparkTexture, underwaterGasAtlas, type TextureData } from './navalTextures.ts';
 import {
   PLUME_SHELL_CORE,
   PLUME_SHELL_CURTAIN,
@@ -180,6 +180,8 @@ interface UnderwaterExplosionSlot {
   lifeS: number;
   lod: number;
   bubblesDone: number;
+  secondaryBubblesDone: number;
+  microBubblesDone: number;
   turbulenceDone: number;
   sedimentDone: number;
   dropletsDone: number;
@@ -250,6 +252,7 @@ const SHOCK_SHADER = 'greyWolvesUnderwaterShock';
 const GAS_SHADER = 'greyWolvesUnderwaterGas';
 
 let cachedSparkTex: TextureData | null = null;
+let cachedUwGasTex: TextureData | null = null;
 let cachedBurstGeo: VertexData | null = null;
 let cachedShardGeo: VertexData | null = null;
 
@@ -304,31 +307,39 @@ void main(void) {
   vec3 V = toCam / max(dist, 0.001);
   vec3 N = normalize(vWorldNormal);
   float ndotv = abs(dot(N, V));
-  // Sharp acoustic leading wavefront rim + trailing refractive pressure bands.
-  float leadRim = pow(1.0 - ndotv, 2.8);
-  float waveBands = 0.55 + 0.45 * sin(ndotv * 18.0 - progress * 22.0 + seed);
+  // Sharp acoustic leading compression wavefront rim + secondary rarefaction cavitation band.
+  float leadRim = pow(max(0.0, 1.0 - ndotv), 3.1);
+  float rimD = (ndotv - 0.32) * 7.5;
+  float innerRim = exp(-rimD * rimD) * (1.0 - progress) * 0.52;
+  float waveBands = 0.55 + 0.45 * sin(ndotv * 20.0 - progress * 24.0 + seed);
   float causticShimmer = 0.72 + 0.28 * sin(
-    vLocalDir.y * 14.0 + vLocalDir.x * 11.0 + uTime * 16.0 + seed * 3.1
+    vLocalDir.y * 16.0 + vLocalDir.x * 13.0 + uTime * 18.0 + seed * 3.1
   );
   float atten = clamp(exp(-dist * 0.014), 0.15, 1.0);
-  float a = clamp((leadRim * 0.88 + 0.12 * waveBands) * alpha * causticShimmer * atten, 0.0, 0.78);
+  float a = clamp(
+    (leadRim * 0.84 + innerRim + 0.12 * waveBands) * alpha * causticShimmer * atten,
+    0.0,
+    0.78
+  );
   if (a <= 0.004) discard;
-  vec3 col = mix(uTint, vec3(0.84, 0.96, 1.0), clamp(leadRim * 0.72 + (1.0 - progress) * 0.22, 0.0, 1.0));
+  vec3 col = mix(uTint, vec3(0.84, 0.97, 1.0), clamp(leadRim * 0.72 + (1.0 - progress) * 0.24, 0.0, 1.0));
   gl_FragColor = vec4(col, a);
 }
 `;
 
 /**
- * Procedural 3D underwater pressurized gas-expansion & cavitation globe shader.
- * Anchored strictly at detonation world origin: expands rapidly with a brief cool hydro-flash
- * (no persistent orange fireballs), then boils into aerated turbulent gas lobes that fracture
- * and dissolve cleanly into North Atlantic underwater fog.
+ * Procedural 3D underwater pressurized gas-bubble cloud shader.
+ * Anchored strictly at detonation world origin: expands violently with hydrostatic bubble
+ * pulsation, 3-octave cauliflower-like turbulent folds, budding buoyant upper crown plume,
+ * cyan-turquoise subsurface scattering, shadowed oceanic crevices, and a soft luminous
+ * radial cavitation halo (zero persistent fireballs, zero terrestrial black/grey smoke).
  */
 const GAS_VERTEX = /* glsl */ `
 precision highp float;
 attribute vec3 position;
 attribute vec3 normal;
 attribute vec4 gasA; // (progress 0..1, flash 0..1, alpha 0..1, seed)
+attribute vec4 gasB; // (pulsation, buoyancyStretch, depthLight, scale)
 #ifdef INSTANCES
 attribute vec4 world0;
 attribute vec4 world1;
@@ -342,7 +353,10 @@ varying vec3 vWorldPos;
 varying vec3 vWorldNormal;
 varying vec3 vDir;
 varying float vLump;
+varying float vCrevice;
+varying float vCrown;
 varying vec4 vGas;
+varying vec4 vGasB;
 
 float gasHash(vec3 p) {
   p = fract(p * 0.3183099 + 0.1);
@@ -369,19 +383,38 @@ void main(void) {
 #endif
   float prog = gasA.x;
   float seed = gasA.w;
+  float pulsation = gasB.x;
+  float buoyStretch = gasB.y;
   vec3 dir = normalize(position);
-  float n1 = gasNoise(dir * 2.8 + vec3(seed, -uTime * 1.4, seed * 0.7));
-  float n2 = gasNoise(dir * 6.2 - vec3(seed * 1.3, uTime * 2.1, seed * 0.4));
-  float lobe = 0.72 + 0.38 * n1 + 0.18 * n2;
-  // Slight upward buoyancy elongation as the gas bubble matures.
-  vec3 displaced = position * lobe;
-  displaced.y += prog * 0.36 * (0.4 + 0.6 * n1);
+
+  // 3-octave cauliflower turbulence: broad lobes + billowing ridges + frothy cellular detail.
+  float tFlow = uTime * 1.15;
+  float n1 = gasNoise(dir * 2.5 + vec3(seed, -tFlow * 0.9, seed * 0.7));
+  float n2 = gasNoise(dir * 5.4 - vec3(seed * 1.3, tFlow * 1.55, seed * 0.4));
+  float n3 = gasNoise(dir * 10.8 + vec3(seed * 0.5, -tFlow * 2.3, seed * 1.1));
+  // Billowing cauliflower puffs (inverted ridged noise makes plump lobes with crisp crevices).
+  float ridge1 = 1.0 - abs(n1 * 2.0 - 1.0);
+  float ridge2 = 1.0 - abs(n2 * 2.0 - 1.0);
+  float billow = ridge1 * 0.52 + ridge2 * 0.3 + n3 * 0.18;
+  float dispAmp = 0.66 + 0.44 * billow + 0.16 * n1;
+
+  // Budding upper crown lobe that rises upward toward the sea surface as buoyancy builds.
+  float crownMask = smoothstep(0.28, 0.94, dir.y);
+  float crownCap = crownMask * (0.16 + 0.48 * buoyStretch) * (0.55 + 0.45 * n1);
+
+  vec3 displaced = position * (dispAmp * pulsation);
+  displaced.y += crownCap + prog * 0.34 * (0.35 + 0.65 * n1);
+
   vec4 wp = finalWorld * vec4(displaced, 1.0);
   vWorldPos = wp.xyz;
-  vWorldNormal = normalize(mat3(finalWorld) * normalize(normal + dir * (n2 - 0.5) * 0.65));
+  vec3 pertN = normalize(normal + dir * ((n2 - 0.5) * 0.75 + (n3 - 0.5) * 0.42));
+  vWorldNormal = normalize(mat3(finalWorld) * pertN);
   vDir = dir;
-  vLump = clamp(n1 * 0.65 + n2 * 0.35, 0.0, 1.0);
+  vLump = clamp(billow, 0.0, 1.0);
+  vCrevice = clamp(1.0 - ridge1 * 0.65 - ridge2 * 0.35, 0.0, 1.0);
+  vCrown = crownMask;
   vGas = gasA;
+  vGasB = gasB;
   gl_Position = viewProjection * wp;
 }
 `;
@@ -396,7 +429,10 @@ varying vec3 vWorldPos;
 varying vec3 vWorldNormal;
 varying vec3 vDir;
 varying float vLump;
+varying float vCrevice;
+varying float vCrown;
 varying vec4 vGas;
+varying vec4 vGasB;
 
 float gasHashF(vec3 p) {
   p = fract(p * 0.3183099 + 0.1);
@@ -420,6 +456,7 @@ void main(void) {
   float flash = vGas.y;
   float baseAlpha = vGas.z;
   float seed = vGas.w;
+  float depthLight = vGasB.z;
   if (baseAlpha <= 0.004) discard;
   vec3 toCam = uCameraPos - vWorldPos;
   float dist = length(toCam);
@@ -427,26 +464,41 @@ void main(void) {
   vec3 N = normalize(vWorldNormal);
   float facing = abs(dot(N, V));
 
-  // Turbulent cavitation breakup: dense expanding gas core early, fracturing into aerated foam pockets.
-  float turb = gasNoiseF(vWorldPos * 0.42 + vec3(seed, -uTime * 1.15, seed * 0.6));
-  float fine = gasNoiseF(vWorldPos * 1.15 - vec3(seed * 0.7, uTime * 1.9, seed));
-  float density = turb * 0.62 + fine * 0.38;
-  float erosion = clamp(prog * 0.74 - 0.06, 0.0, 0.84);
-  float breakup = smoothstep(erosion - 0.12, erosion + 0.28, density + 0.18 * vLump);
-  float softRim = smoothstep(0.04, 0.46, facing);
-  float alpha = clamp(baseAlpha * softRim * breakup * 0.88, 0.0, 0.86);
+  // Fine frothy cavitation micro-bubble texture & progressive dissipation breakup.
+  float turb = gasNoiseF(vWorldPos * 0.52 + vec3(seed, -uTime * 1.1, seed * 0.6));
+  float fine = gasNoiseF(vWorldPos * 1.55 - vec3(seed * 0.7, uTime * 2.05, seed));
+  float froth = turb * 0.56 + fine * 0.44;
+  float erosion = clamp(prog * 0.78 - 0.08, 0.0, 0.86);
+  float breakup = smoothstep(erosion - 0.14, erosion + 0.26, froth + 0.24 * vLump);
+
+  // Soft luminous cavitation mist halo hugging the silhouette rim + solid frothy cloud body.
+  float bodyEdge = smoothstep(0.05, 0.44, facing);
+  float mistHalo = pow(max(0.0, 1.0 - facing), 2.35) * smoothstep(0.02, 0.22, facing) * (1.0 - prog * 0.68);
+  float alpha = clamp(baseAlpha * (bodyEdge * breakup * 0.92 + mistHalo * 0.42), 0.0, 0.92);
   if (alpha <= 0.004) discard;
 
-  // Aerated dark-teal to pale sea-foam cavitation volume + brief cool hydro-luminescent core flash.
-  float topShade = clamp(N.y * 0.45 + 0.55, 0.2, 1.0);
-  vec3 aerated = mix(uUnderwaterFog * 1.4, uGasTint, clamp(0.32 + 0.58 * density, 0.0, 1.0)) * topShade;
-  vec3 coreFlash = mix(vec3(0.68, 0.94, 0.98), vec3(0.96, 0.94, 0.82), flash) * flash * (0.45 + 0.55 * facing);
-  vec3 col = aerated + coreFlash * 1.35;
+  // Underwater subsurface-scattered palette:
+  // deep ocean teal crevices -> vivid cyan-turquoise interior -> bright frosted aqua-white sunlit billows.
+  float lightScale = clamp(0.28 + 0.78 * depthLight, 0.22, 1.15);
+  float topLight = clamp(N.y * 0.52 + 0.56 + vCrown * 0.18, 0.18, 1.0);
+  vec3 creviceCol = mix(uUnderwaterFog * 0.85, vec3(0.02, 0.28, 0.35), 0.55) * lightScale;
+  vec3 cyanCore = mix(uGasTint * 0.72, vec3(0.08, 0.64, 0.72), 0.58) * lightScale;
+  vec3 brightFoam = mix(uGasTint * 1.25, vec3(0.84, 0.96, 0.98), 0.65) * lightScale;
+
+  // Interior folds glow turquoise-cyan while sunlit outer billow ridges read bright frothy aqua-white.
+  float foamHighlight = clamp(vLump * 0.58 + froth * 0.38 + topLight * 0.34 - vCrevice * 0.48, 0.0, 1.0);
+  vec3 cloudCol = mix(creviceCol, cyanCore, smoothstep(0.12, 0.62, 1.0 - vCrevice * 0.75));
+  cloudCol = mix(cloudCol, brightFoam, smoothstep(0.46, 0.92, foamHighlight));
+  // Subtle luminous cavitation halo tint around grazing silhouette.
+  cloudCol = mix(cloudCol, brightFoam * 1.08, clamp(mistHalo * 0.65, 0.0, 0.55));
+  // Brief cool hydro-luminescent core detonation flash (<= 0.16 s, zero orange fireball).
+  vec3 coreFlash = vec3(0.72, 0.96, 1.0) * flash * (0.48 + 0.52 * facing);
+  vec3 col = cloudCol + coreFlash * 1.25;
 
   // Smooth underwater Beer-Lambert distance extinction into North Atlantic water volume.
-  float uwAtten = clamp(exp(-dist * 0.024), 0.0, 1.0);
+  float uwAtten = clamp(exp(-dist * 0.022), 0.0, 1.0);
   col = mix(uUnderwaterFog, col, uwAtten);
-  alpha *= mix(0.22, 1.0, uwAtten);
+  alpha *= mix(0.24, 1.0, uwAtten);
   gl_FragColor = vec4(col, alpha);
 }
 `;
@@ -563,12 +615,14 @@ export class ImpactEffects implements Disposable {
   readonly #waterDroplets: ParticleSystem;
   readonly #uwBubbles: ParticleSystem;
   readonly #uwCloud: ParticleSystem;
+  readonly #uwSediment: ParticleSystem;
   readonly #sparkQueue = new BurstQueue();
   readonly #fireQueue = new BurstQueue();
   readonly #smokeQueue = new BurstQueue();
   readonly #dropletQueue = new BurstQueue();
   readonly #bubbleQueue = new BurstQueue();
   readonly #uwCloudQueue = new BurstQueue();
+  readonly #uwSedimentQueue = new BurstQueue();
   readonly #surfaceSlots: SurfaceImpactSlot[] = [];
   readonly #waterSlots: WaterColumnSlot[] = [];
   readonly #underwaterSlots: UnderwaterExplosionSlot[] = [];
@@ -587,17 +641,30 @@ export class ImpactEffects implements Disposable {
   readonly #gasMat: ShaderMaterial;
   readonly #gasMatrices: Float32Array;
   readonly #gasParams: Float32Array;
+  readonly #gasParamsB: Float32Array;
   readonly #tmpScale = new Vector3();
   readonly #tmpPos = new Vector3();
   readonly #tmpQuat = new Quaternion();
   readonly #tmpMat = new Matrix();
   readonly #smokeTint = [new Color4(), new Color4(), new Color4(), new Color4()];
   readonly #dropletTint = [new Color4(), new Color4(), new Color4()];
-  readonly #uwCloudTint = [new Color4(), new Color4(), new Color4()];
+  readonly #uwCloudTint = [new Color4(), new Color4(), new Color4(), new Color4()];
+  readonly #uwSedimentTint = [new Color4(), new Color4(), new Color4()];
   readonly #uwBubbleTint = [new Color4(), new Color4(), new Color4()];
   readonly #shockTint = new Color3(0.42, 0.78, 0.85);
   readonly #gasTint = new Color3(0.56, 0.76, 0.8);
   readonly #uwFogTint = new Color3(0.05, 0.13, 0.15);
+  #uwAmbientLight = 0.85;
+  #hullWashActive = false;
+  #hullWashAgeS = 0;
+  #hullWashIntensity = 0;
+  #hullWashX = 0;
+  #hullWashY = 0;
+  #hullWashZ = 0;
+  #hullWashSinH = 0;
+  #hullWashCosH = 1;
+  #hullWashBubblesDone = 0;
+  #hullWashFrothDone = 0;
   #serial = 0;
   #fragmentCursor = 0;
   #dropletSplashCounter = 0;
@@ -642,7 +709,9 @@ export class ImpactEffects implements Disposable {
 
     const caps = IMPACT_PERFORMANCE_CONFIG.capacities;
     cachedSparkTex ??= sparkTexture(64);
+    cachedUwGasTex ??= underwaterGasAtlas(128, 4909);
     const sparkTex = this.#createTexture('impactSparkTex', cachedSparkTex);
+    const uwGasTex = this.#createTexture('impactUwGasAtlas', cachedUwGasTex);
     const fireTex = sharedTextures.flame;
     const smokeTex = sharedTextures.smoke;
     const sprayTex = sharedTextures.spray;
@@ -711,7 +780,7 @@ export class ImpactEffects implements Disposable {
     this.#fade(this.#waterDroplets, this.#dropletTint, [0, 0.72, 1], [0.92, 0.68, 0]);
     this.#waterDroplets.startPositionFunction = this.#spawnWaterDroplet;
 
-    // 5. Dedicated underwater explosion bubbles, cavitation turbulence & suspended sediment.
+    // 5. Dedicated underwater explosion multi-size bubbles, frothy gas cloud & suspended particulates.
     this.#uwBubbles = this.#createSystem(
       'impactUwBubbles',
       caps.underwaterBubbles,
@@ -719,30 +788,55 @@ export class ImpactEffects implements Disposable {
       32,
       false,
     );
-    this.#uwBubbles.gravity.set(0, 1.4, 0);
-    this.#uwBubbles.addSizeGradient(0, 0.25, 0.85);
-    this.#uwBubbles.addSizeGradient(1, 0.65, 1.65);
-    this.#fade(this.#uwBubbles, this.#uwBubbleTint, [0, 0.15, 1], [0, 0.82, 0.25]);
+    this.#uwBubbles.gravity.set(0, 1.55, 0);
+    this.#uwBubbles.addDragGradient(0, 0.25);
+    this.#uwBubbles.addDragGradient(0.4, 0.45);
+    this.#uwBubbles.addDragGradient(1, 0.2);
+    this.#uwBubbles.addSizeGradient(0, 0.22, 0.75);
+    this.#uwBubbles.addSizeGradient(0.4, 0.48, 1.25);
+    this.#uwBubbles.addSizeGradient(1, 0.65, 1.55);
+    this.#fade(this.#uwBubbles, this.#uwBubbleTint, [0, 0.12, 1], [0, 0.86, 0.18]);
     this.#uwBubbles.startPositionFunction = this.#spawnUwBubble;
 
+    // Frothy aerated cyan-white underwater gas-cloud billows (NOT dark terrestrial smoke).
     this.#uwCloud = this.#createSystem(
       'impactUwCloud',
-      caps.underwaterTurbulence + caps.underwaterSediment,
-      smokeTex,
+      caps.underwaterTurbulence,
+      uwGasTex,
+      128,
+      false,
+    );
+    this.#uwCloud.gravity.set(0, 0.52, 0);
+    this.#uwCloud.minAngularSpeed = -0.65;
+    this.#uwCloud.maxAngularSpeed = 0.65;
+    this.#uwCloud.addDragGradient(0, 0.22);
+    this.#uwCloud.addDragGradient(0.45, 0.56);
+    this.#uwCloud.addDragGradient(1, 0.78);
+    this.#uwCloud.addSizeGradient(0, 1.1, 1.9);
+    this.#uwCloud.addSizeGradient(0.28, 3.0, 4.6);
+    this.#uwCloud.addSizeGradient(1, 5.4, 8.2);
+    this.#fade(this.#uwCloud, this.#uwCloudTint, [0, 0.1, 0.52, 1], [0, 0.64, 0.36, 0]);
+    this.#uwCloud.startPositionFunction = this.#spawnUwCloud;
+
+    // Suspended oceanic micro-particulates & stirred turbulence grit lingering in the blast wake.
+    this.#uwSediment = this.#createSystem(
+      'impactUwSediment',
+      caps.underwaterSediment,
+      sprayTex,
       64,
       false,
     );
-    this.#uwCloud.gravity.set(0, 0.18, 0);
-    this.#uwCloud.minAngularSpeed = -0.8;
-    this.#uwCloud.maxAngularSpeed = 0.8;
-    this.#uwCloud.addDragGradient(0, 0.16);
-    this.#uwCloud.addDragGradient(0.42, 0.44);
-    this.#uwCloud.addDragGradient(1, 0.68);
-    this.#uwCloud.addSizeGradient(0, 0.8, 1.5);
-    this.#uwCloud.addSizeGradient(0.35, 2.6, 4.2);
-    this.#uwCloud.addSizeGradient(1, 4.8, 7.2);
-    this.#fade(this.#uwCloud, this.#uwCloudTint, [0, 0.18, 1], [0, 0.56, 0]);
-    this.#uwCloud.startPositionFunction = this.#spawnUwCloud;
+    this.#uwSediment.gravity.set(0, -0.06, 0);
+    this.#uwSediment.minAngularSpeed = -0.45;
+    this.#uwSediment.maxAngularSpeed = 0.45;
+    this.#uwSediment.addDragGradient(0, 0.28);
+    this.#uwSediment.addDragGradient(0.5, 0.62);
+    this.#uwSediment.addDragGradient(1, 0.82);
+    this.#uwSediment.addSizeGradient(0, 0.25, 0.55);
+    this.#uwSediment.addSizeGradient(0.45, 0.5, 0.95);
+    this.#uwSediment.addSizeGradient(1, 0.75, 1.25);
+    this.#fade(this.#uwSediment, this.#uwSedimentTint, [0, 0.16, 1], [0, 0.42, 0]);
+    this.#uwSediment.startPositionFunction = this.#spawnUwSediment;
 
     // Optional Phase 2 external texture hooks (zero requests when registry arrays are empty).
     this.#textureLoader.tryLoadExternal('metal-sparks', (t) => {
@@ -922,7 +1016,7 @@ export class ImpactEffects implements Disposable {
       scene,
       { vertex: GAS_SHADER, fragment: GAS_SHADER },
       {
-        attributes: ['position', 'normal', 'gasA'],
+        attributes: ['position', 'normal', 'gasA', 'gasB'],
         uniforms: ['world', 'viewProjection', 'uCameraPos', 'uUnderwaterFog', 'uGasTint', 'uTime'],
         needAlphaBlending: true,
       },
@@ -933,7 +1027,7 @@ export class ImpactEffects implements Disposable {
     gasMat.setColor3('uUnderwaterFog', this.#uwFogTint);
     this.#gasMat = gasMat;
 
-    const gasMesh = CreateIcoSphere('impactUwGasGlobes', { radius: 1, subdivisions: 3 }, scene);
+    const gasMesh = CreateIcoSphere('impactUwGasGlobes', { radius: 1, subdivisions: 4 }, scene);
     gasMesh.material = gasMat;
     gasMesh.isPickable = false;
     gasMesh.alwaysSelectAsActiveMesh = true;
@@ -944,9 +1038,12 @@ export class ImpactEffects implements Disposable {
 
     this.#gasMatrices = new Float32Array(maxUw * 16);
     this.#gasParams = new Float32Array(maxUw * 4);
+    this.#gasParamsB = new Float32Array(maxUw * 4);
     gasMesh.thinInstanceSetBuffer('matrix', this.#gasMatrices, 16, false);
     gasMesh.thinInstanceRegisterAttribute('gasA', 4);
     gasMesh.thinInstanceSetBuffer('gasA', this.#gasParams, 4, false);
+    gasMesh.thinInstanceRegisterAttribute('gasB', 4);
+    gasMesh.thinInstanceSetBuffer('gasB', this.#gasParamsB, 4, false);
     gasMesh.thinInstanceCount = 1;
 
     for (let i = 0; i < maxUw; i++) {
@@ -963,6 +1060,8 @@ export class ImpactEffects implements Disposable {
         lifeS: 6,
         lod: 1,
         bubblesDone: 0,
+        secondaryBubblesDone: 0,
+        microBubblesDone: 0,
         turbulenceDone: 0,
         sedimentDone: 0,
         dropletsDone: 0,
@@ -1050,33 +1149,65 @@ export class ImpactEffects implements Disposable {
       [0.36 * dark, 0.36 * dark, 0.36 * dark],
     ]);
     const uw = lighting.underwaterFog;
+    const ambient =
+      lighting.id === 'night'
+        ? 0.42
+        : lighting.id === 'sunset'
+          ? 0.72
+          : lighting.id === 'overcast'
+            ? 0.84
+            : 1.0;
+    this.#uwAmbientLight = ambient;
     for (const c of this.#uwBubbleTint) {
       c.set(
-        clamp(0.58 + uw.r * 1.4, 0, 1),
-        clamp(0.68 + uw.g * 1.4, 0, 1),
-        clamp(0.74 + uw.b * 1.4, 0, 1),
+        clamp(0.68 * ambient + uw.r * 1.4, 0.25, 1),
+        clamp(0.84 * ambient + uw.g * 1.4, 0.35, 1),
+        clamp(0.9 * ambient + uw.b * 1.4, 0.4, 1),
         c.a,
       );
     }
-    for (const c of this.#uwCloudTint) {
+    // Frothy aerated cyan-white underwater gas billows transitioning into translucent deep-sea teal.
+    setTints(this.#uwCloudTint, [
+      [
+        clamp(0.62 * ambient + uw.r * 1.2, 0.16, 0.96),
+        clamp(0.86 * ambient + uw.g * 1.3, 0.28, 0.98),
+        clamp(0.9 * ambient + uw.b * 1.3, 0.32, 0.99),
+      ],
+      [
+        clamp(0.32 * ambient + uw.r * 1.2, 0.1, 0.85),
+        clamp(0.68 * ambient + uw.g * 1.35, 0.22, 0.92),
+        clamp(0.74 * ambient + uw.b * 1.35, 0.25, 0.94),
+      ],
+      [
+        clamp(0.14 * ambient + uw.r * 1.1, 0.05, 0.65),
+        clamp(0.42 * ambient + uw.g * 1.2, 0.14, 0.72),
+        clamp(0.48 * ambient + uw.b * 1.2, 0.16, 0.76),
+      ],
+      [
+        clamp(0.08 * ambient + uw.r, 0.03, 0.5),
+        clamp(0.24 * ambient + uw.g, 0.08, 0.55),
+        clamp(0.28 * ambient + uw.b, 0.1, 0.58),
+      ],
+    ]);
+    for (const c of this.#uwSedimentTint) {
       c.set(
-        clamp(0.18 + uw.r * 0.9, 0, 1),
-        clamp(0.26 + uw.g * 1.0, 0, 1),
-        clamp(0.28 + uw.b * 1.05, 0, 1),
+        clamp(0.12 * ambient + uw.r * 0.85, 0.03, 0.42),
+        clamp(0.22 * ambient + uw.g * 0.95, 0.06, 0.5),
+        clamp(0.24 * ambient + uw.b * 0.95, 0.08, 0.54),
         c.a,
       );
     }
     this.#shockTint.set(
-      clamp(0.35 + uw.r * 1.5, 0, 1),
-      clamp(0.68 + uw.g * 1.5, 0, 1),
-      clamp(0.78 + uw.b * 1.5, 0, 1),
+      clamp(0.38 * ambient + uw.r * 1.5, 0.15, 1),
+      clamp(0.74 * ambient + uw.g * 1.5, 0.3, 1),
+      clamp(0.84 * ambient + uw.b * 1.5, 0.35, 1),
     );
     this.#shockMat.setColor3('uTint', this.#shockTint);
     this.#uwFogTint.copyFrom(uw);
     this.#gasTint.set(
-      clamp(0.36 + uw.r * 1.65, 0, 1),
-      clamp(0.54 + uw.g * 1.65, 0, 1),
-      clamp(0.58 + uw.b * 1.6, 0, 1),
+      clamp(0.44 * ambient + uw.r * 1.55, 0.14, 0.95),
+      clamp(0.76 * ambient + uw.g * 1.55, 0.28, 0.98),
+      clamp(0.82 * ambient + uw.b * 1.55, 0.32, 0.99),
     );
     this.#gasMat.setColor3('uUnderwaterFog', this.#uwFogTint);
     this.#gasMat.setColor3('uGasTint', this.#gasTint);
@@ -1276,6 +1407,8 @@ export class ImpactEffects implements Disposable {
       this.#opticMagnification,
     );
     slot.bubblesDone = 0;
+    slot.secondaryBubblesDone = 0;
+    slot.microBubblesDone = 0;
     slot.turbulenceDone = 0;
     slot.sedimentDone = 0;
     slot.dropletsDone = 0;
@@ -1288,6 +1421,33 @@ export class ImpactEffects implements Disposable {
     slot.fallAudioTriggered = true;
     this.#shockDirty = true;
     this.#gasDirty = true;
+  }
+
+  /**
+   * Emits world-space cavitation bubbles and turbulent wash around the player submarine's hull
+   * when a nearby underwater detonation delivers a physical shockwave. Particles stay anchored
+   * in world space as the boat moves away.
+   */
+  spawnHullBlastTurbulence(
+    x: number,
+    y: number,
+    z: number,
+    headingRad: number,
+    intensity: number,
+  ): void {
+    if (this.#disposed) return;
+    const p = clamp(intensity, 0, 1.4);
+    if (p <= 0.05) return;
+    this.#hullWashActive = true;
+    this.#hullWashAgeS = 0;
+    this.#hullWashIntensity = Math.max(this.#hullWashIntensity * 0.4, p);
+    this.#hullWashX = x;
+    this.#hullWashY = y;
+    this.#hullWashZ = z;
+    this.#hullWashSinH = Math.sin(headingRad);
+    this.#hullWashCosH = Math.cos(headingRad);
+    this.#hullWashBubblesDone = 0;
+    this.#hullWashFrothDone = 0;
   }
 
   /** Spawns a 3D volumetric shell water column with droplets, collapse curtain, and ocean ripples. */
@@ -1387,9 +1547,11 @@ export class ImpactEffects implements Disposable {
         : dcProfile.domeApexM > 1
           ? 4.2
           : 0;
-    slot.lifeS = Math.max(6.8 * Math.sqrt(scale), dcProfile.surfaceDelayS + colFallS);
+    slot.lifeS = Math.max(8.8 * Math.sqrt(scale), dcProfile.surfaceDelayS + colFallS);
     slot.lod = navalLodScale(this.#dist(options.x, worldY, options.z), this.#lodDistanceScale);
     slot.bubblesDone = 0;
+    slot.secondaryBubblesDone = 0;
+    slot.microBubblesDone = 0;
     slot.turbulenceDone = 0;
     slot.sedimentDone = 0;
     slot.dropletsDone = 0;
@@ -1447,6 +1609,7 @@ export class ImpactEffects implements Disposable {
     this.#shockMesh.setEnabled(false);
     this.#gasDirty = false;
     this.#gasMesh.setEnabled(false);
+    this.#hullWashActive = false;
     for (const f of this.#fragments) f.active = false;
     this.#fragmentsDirty = false;
     this.#fragmentMesh.setEnabled(false);
@@ -1479,6 +1642,7 @@ export class ImpactEffects implements Disposable {
       this.#activeSurfaceCount === 0 &&
       this.#activeWaterCount === 0 &&
       this.#activeUnderwaterCount === 0 &&
+      !this.#hullWashActive &&
       !this.#fragmentsDirty &&
       !this.#flashDirty &&
       !this.#shockDirty &&
@@ -1498,6 +1662,7 @@ export class ImpactEffects implements Disposable {
     this.#dropletQueue.clear();
     this.#bubbleQueue.clear();
     this.#uwCloudQueue.clear();
+    this.#uwSedimentQueue.clear();
 
     if (this.#activeSurfaceCount > 0 || this.#flashDirty) {
       this.#updateSurfaceImpacts(running ? simDtS : 0);
@@ -1506,6 +1671,7 @@ export class ImpactEffects implements Disposable {
     if (this.#activeUnderwaterCount > 0 || this.#shockDirty || this.#gasDirty) {
       this.#updateUnderwaterExplosions(running ? simDtS : 0, cameraPos);
     }
+    if (this.#hullWashActive) this.#updateHullBlastWash(running ? simDtS : 0);
     if (this.#fragmentsDirty) this.#updateMetalFragments(running ? simDtS : 0);
     if (Number.isFinite(this.#lightAgeS)) this.#updateDynamicLight(running ? simDtS : 0);
 
@@ -1516,6 +1682,7 @@ export class ImpactEffects implements Disposable {
     if (this.#driveSystem(this.#waterDroplets, this.#dropletQueue.total, step)) anyRunning = true;
     if (this.#driveSystem(this.#uwBubbles, this.#bubbleQueue.total, step)) anyRunning = true;
     if (this.#driveSystem(this.#uwCloud, this.#uwCloudQueue.total, step)) anyRunning = true;
+    if (this.#driveSystem(this.#uwSediment, this.#uwSedimentQueue.total, step)) anyRunning = true;
     this.#particlesRunning = anyRunning;
   }
 
@@ -1902,8 +2069,8 @@ export class ImpactEffects implements Disposable {
         this.#shockDirty = true;
       }
 
-      // 1b. Expanding 3D procedural underwater gas-expansion & cavitation globe (no fireball).
-      const gasDur = 3.8 * Math.sqrt(u.underwaterGasScale);
+      // 1b. Expanding 3D procedural cauliflower underwater gas-bubble dome with hydrostatic pulsation.
+      const gasDur = 5.2 * Math.sqrt(u.underwaterGasScale);
       if (u.ageS < gasDur) {
         anyGas = true;
         this.#gasDirty = true;
@@ -2132,10 +2299,11 @@ export class ImpactEffects implements Disposable {
       if (dtS <= 0) continue;
 
       const gasScale = u.underwaterGasScale;
-      // 3. Dense expanding underwater gas-bubble clouds (initial rapid expansion + buoyant varied rise).
-      const bubbleT = clamp(u.ageS / 1.55, 0, 1);
+      const sqrtGas = Math.sqrt(gasScale);
+      // 3a. Initial explosive multi-size radial gas-bubble burst (0..1.45 s).
+      const bubbleT = clamp(u.ageS / 1.45, 0, 1);
       const targetBubbles = Math.floor(
-        profile.bubbleCount * gasScale * q * (1 - (1 - bubbleT) ** 2.4),
+        profile.bubbleCount * 0.58 * gasScale * q * (1 - (1 - bubbleT) ** 2.6),
       );
       const addBubbles = targetBubbles - u.bubblesDone;
       if (addBubbles > 0) {
@@ -2147,47 +2315,101 @@ export class ImpactEffects implements Disposable {
           0,
           1,
           0,
-          gasScale * 1.28,
-          1.4,
-          7.2 * Math.sqrt(gasScale),
+          gasScale * 1.25,
           2.2,
+          9.4 * sqrtGas,
+          2.4,
           6.8,
           addBubbles,
+          0,
         );
       }
 
-      // 4. Volumetric gas-cloud & cavitation turbulence expanding rapidly from exact world origin.
-      const turbT = clamp(u.ageS / 0.7, 0, 1);
+      // 3b. Secondary rising bubble column streaming upward from the cloud crown toward surface (0.35..7.6 s).
+      if (u.ageS >= 0.35) {
+        const colT = clamp((u.ageS - 0.35) / (6.8 * sqrtGas), 0, 1);
+        const targetSec = Math.floor(profile.bubbleCount * 0.62 * gasScale * q * colT);
+        const addSec = targetSec - u.secondaryBubblesDone;
+        if (addSec > 0) {
+          u.secondaryBubblesDone += addSec;
+          const crownY = u.y + (2.6 + colT * 4.5) * sqrtGas;
+          this.#bubbleQueue.push(
+            u.x,
+            crownY,
+            u.z,
+            0,
+            1,
+            0,
+            gasScale,
+            0.5,
+            2.4 * sqrtGas,
+            3.2,
+            8.2,
+            addSec,
+            1,
+          );
+        }
+      }
+
+      // 3c. Fine shimmering micro-bubble fizz lingering in the blast wake (0.8..7.2 s).
+      if (u.ageS >= 0.8) {
+        const microT = clamp((u.ageS - 0.8) / (6.2 * sqrtGas), 0, 1);
+        const targetMicro = Math.floor(profile.bubbleCount * 0.36 * gasScale * q * microT);
+        const addMicro = targetMicro - u.microBubblesDone;
+        if (addMicro > 0) {
+          u.microBubblesDone += addMicro;
+          this.#bubbleQueue.push(
+            u.x,
+            u.y + 1.2 * sqrtGas,
+            u.z,
+            0,
+            1,
+            0,
+            gasScale,
+            0.35,
+            1.8,
+            3.8,
+            8.8,
+            addMicro,
+            2,
+          );
+        }
+      }
+
+      // 4. Frothy billowing cyan-white cauliflower gas lobes + upward crown plume (0..3.6 s).
+      const turbT = clamp(u.ageS / (3.4 * sqrtGas), 0, 1);
       const targetTurb = Math.floor(
-        profile.turbulenceCount * gasScale * q * (1 - (1 - turbT) ** 2.0),
+        profile.turbulenceCount * 1.2 * gasScale * q * (1 - (1 - turbT) ** 1.9),
       );
       const addTurb = targetTurb - u.turbulenceDone;
       if (addTurb > 0) {
         u.turbulenceDone += addTurb;
+        // Early emission billows radially around the gas dome; later emission feeds the rising top plume.
+        const plumeKind = u.ageS > 0.65 ? 1 : 0;
         this.#uwCloudQueue.push(
           u.x,
-          u.y,
+          u.y + (plumeKind === 1 ? (2.2 + turbT * 3.8) * sqrtGas : 0),
           u.z,
           0,
           1,
           0,
           gasScale,
-          2.4,
-          9.2 * Math.sqrt(gasScale),
-          1.5,
-          4.6,
+          plumeKind === 1 ? 1.2 : 3.4,
+          (plumeKind === 1 ? 4.4 : 10.2) * sqrtGas,
+          2.2,
+          5.8,
           addTurb,
-          0,
+          plumeKind,
         );
       }
 
-      // 5. Suspended water particulates & stirred debris/sediment lingering in the blast volume.
-      const sedT = clamp(u.ageS / 0.9, 0, 1);
+      // 5. Suspended oceanic particulates & stirred micro-sediment lingering in the turbulent wake.
+      const sedT = clamp(u.ageS / 1.4, 0, 1);
       const targetSed = Math.floor(profile.sedimentCount * gasScale * q * sedT);
       const addSed = targetSed - u.sedimentDone;
       if (addSed > 0) {
         u.sedimentDone += addSed;
-        this.#uwCloudQueue.push(
+        this.#uwSedimentQueue.push(
           u.x,
           u.y,
           u.z,
@@ -2195,12 +2417,12 @@ export class ImpactEffects implements Disposable {
           1,
           0,
           gasScale,
-          1.2,
-          5.8 * Math.sqrt(gasScale),
-          2.8,
-          6.6,
+          1.4,
+          6.4 * sqrtGas,
+          3.4,
+          7.8,
           addSed,
-          1,
+          0,
         );
       }
     }
@@ -2211,6 +2433,61 @@ export class ImpactEffects implements Disposable {
     if (this.#gasDirty) {
       this.#syncGasGlobes(cameraPos);
       this.#gasDirty = anyGas;
+    }
+  }
+
+  #updateHullBlastWash(dtS: number): void {
+    if (!this.#hullWashActive) return;
+    if (dtS > 0) this.#hullWashAgeS += dtS;
+    const dur = 1.15;
+    if (this.#hullWashAgeS >= dur) {
+      this.#hullWashActive = false;
+      this.#hullWashIntensity = 0;
+      return;
+    }
+    if (dtS <= 0) return;
+    const q = this.#quality;
+    const p = this.#hullWashIntensity;
+    const u = clamp(this.#hullWashAgeS / dur, 0, 1);
+    const targetB = Math.floor(68 * p * q * (1 - (1 - u) ** 2.2));
+    const addB = targetB - this.#hullWashBubblesDone;
+    if (addB > 0) {
+      this.#hullWashBubblesDone += addB;
+      this.#bubbleQueue.push(
+        this.#hullWashX,
+        this.#hullWashY,
+        this.#hullWashZ,
+        this.#hullWashSinH,
+        0,
+        this.#hullWashCosH,
+        clamp(0.75 + p * 0.5, 0.6, 1.4),
+        1.2,
+        4.2,
+        2.0,
+        5.2,
+        addB,
+        3,
+      );
+    }
+    const targetF = Math.floor(18 * p * q * (1 - (1 - u) ** 2.0));
+    const addF = targetF - this.#hullWashFrothDone;
+    if (addF > 0) {
+      this.#hullWashFrothDone += addF;
+      this.#uwCloudQueue.push(
+        this.#hullWashX,
+        this.#hullWashY,
+        this.#hullWashZ,
+        this.#hullWashSinH,
+        0,
+        this.#hullWashCosH,
+        clamp(0.55 + p * 0.35, 0.45, 1.1),
+        0.8,
+        2.8,
+        1.4,
+        3.2,
+        addF,
+        2,
+      );
     }
   }
 
@@ -2258,29 +2535,41 @@ export class ImpactEffects implements Disposable {
     for (let i = 0; i < this.#underwaterSlots.length; i++) {
       const u = this.#underwaterSlots[i]!;
       if (!u.active) continue;
-      const gasDur = 3.8 * Math.sqrt(u.underwaterGasScale);
+      const sqrtGas = Math.sqrt(u.underwaterGasScale);
+      const gasDur = 5.2 * sqrtGas;
       if (u.ageS >= gasDur) continue;
       const t = u.ageS / gasDur;
-      // Rapid initial pressurized expansion (0..0.45 s) followed by slow buoyant drift & dissolution.
-      const expand = 1 - Math.exp(-u.ageS * 4.2);
-      const baseR = (1.2 + 6.4 * expand + 2.8 * t) * Math.sqrt(u.underwaterGasScale);
-      // Brief localized hydro-luminescent core flash (<= 0.18 s, zero persistent fireball).
-      const flash = u.ageS < 0.2 ? Math.pow(1 - u.ageS / 0.2, 2.2) : 0;
-      const alpha = clamp(u.ageS / 0.04, 0, 1) * Math.pow(1 - t, 1.35);
+      // Violent initial pressurized expansion (0..0.32 s), damped hydrostatic bubble pulsation
+      // (compress/rebound cycles under ambient sea pressure), then buoyant drift & dissipation.
+      const expand = 1 - Math.exp(-u.ageS * 5.2);
+      const pulseWave =
+        u.ageS > 0.12 ? Math.sin((u.ageS - 0.12) * 7.6) * Math.exp(-u.ageS * 1.15) : 0;
+      const pulsation = 1 + 0.14 * pulseWave;
+      const vertPulse = 1 - 0.09 * pulseWave;
+      const baseR = (1.35 + 6.9 * expand + 2.6 * t) * sqrtGas;
+      const buoyStretch = clamp((u.ageS - 0.25) / (gasDur * 0.75), 0, 1);
+      // Brief localized cool hydro-luminescent core flash (<= 0.16 s, zero persistent fireball).
+      const flash = u.ageS < 0.16 ? Math.pow(1 - u.ageS / 0.16, 2.4) : 0;
+      const alpha = clamp(u.ageS / 0.035, 0, 1) * Math.pow(1 - t, 1.28);
+      const depthLight = clamp(this.#uwAmbientLight * Math.exp(-u.depthM / 68), 0.14, 1.05);
       const o = count * 16;
       this.#gasMatrices.fill(0, o, o + 16);
       this.#gasMatrices[o] = baseR;
-      this.#gasMatrices[o + 5] = baseR * (0.94 + 0.28 * t);
+      this.#gasMatrices[o + 5] = baseR * (0.95 + 0.28 * buoyStretch) * vertPulse;
       this.#gasMatrices[o + 10] = baseR;
       this.#gasMatrices[o + 15] = 1;
       this.#gasMatrices[o + 12] = u.x;
-      this.#gasMatrices[o + 13] = u.y + t * 2.2 * Math.sqrt(u.underwaterGasScale);
+      this.#gasMatrices[o + 13] = u.y + (t * 3.1 + buoyStretch * 1.4) * sqrtGas;
       this.#gasMatrices[o + 14] = u.z;
       const a = count * 4;
       this.#gasParams[a] = t;
       this.#gasParams[a + 1] = flash;
       this.#gasParams[a + 2] = alpha;
       this.#gasParams[a + 3] = u.seed;
+      this.#gasParamsB[a] = pulsation;
+      this.#gasParamsB[a + 1] = buoyStretch;
+      this.#gasParamsB[a + 2] = depthLight;
+      this.#gasParamsB[a + 3] = u.underwaterGasScale;
       count++;
     }
     if (count === 0) {
@@ -2291,6 +2580,7 @@ export class ImpactEffects implements Disposable {
     this.#gasMesh.thinInstanceCount = count;
     this.#gasMesh.thinInstanceBufferUpdated('matrix');
     this.#gasMesh.thinInstanceBufferUpdated('gasA');
+    this.#gasMesh.thinInstanceBufferUpdated('gasB');
     this.#gasMat.setVector3('uCameraPos', cameraPos);
     this.#gasMat.setFloat('uTime', this.#timeS);
   }
@@ -2561,22 +2851,87 @@ export class ImpactEffects implements Disposable {
     const e = this.#bubbleQueue.take();
     if (!e) return kill(p, out);
     const a = Math.random() * Math.PI * 2;
-    const elev = (Math.random() - 0.5) * Math.PI;
-    const rad = Math.random() * 3.2 * e.scale;
-    const ce = Math.cos(elev);
-    out.set(e.x + Math.cos(a) * ce * rad, e.y + Math.sin(elev) * rad, e.z + Math.sin(a) * ce * rad);
-    const seaY = sampleWaveHeight(out.x, out.z, this.#timeS, this.#waves);
-    const depth = seaY - out.y;
-    if (depth <= 0.25) return kill(p, out);
-    const spd = e.speedMin + Math.random() * (e.speedMax - e.speedMin);
-    const rise = 1.1 + Math.random() * 2.4;
-    p.direction.set(
-      Math.cos(a) * ce * spd * 0.5,
-      rise + Math.sin(elev) * spd * 0.25,
-      Math.sin(a) * ce * spd * 0.5,
-    );
-    p.lifeTime = Math.min(e.lifeMax, depth / Math.max(0.8, rise));
-    const sc = (0.35 + Math.random() * 1.3) * Math.sqrt(e.scale);
+    const sqrtS = Math.sqrt(e.scale);
+    let rise = 1.6;
+    let sc = 0.6;
+
+    if (e.kind === 3) {
+      // Hull-hugging blast cavitation bubbles distributed along the submarine length in world space.
+      const along = (Math.random() - 0.5) * 48;
+      const side = (Math.random() - 0.5) * 7.5;
+      const vert = (Math.random() - 0.5) * 4.2;
+      out.set(e.x + e.nx * along + e.nz * side, e.y + vert, e.z + e.nz * along - e.nx * side);
+      const seaY = sampleWaveHeight(out.x, out.z, this.#timeS, this.#waves);
+      const depth = seaY - out.y;
+      if (depth <= 0.25) return kill(p, out);
+      rise = 1.3 + Math.random() * 2.4;
+      p.direction.set(
+        (Math.random() - 0.5) * 2.6,
+        rise + (Math.random() - 0.3) * 1.4,
+        (Math.random() - 0.5) * 2.6,
+      );
+      p.lifeTime = Math.min(e.lifeMax, depth / Math.max(0.8, rise));
+      sc = (0.18 + Math.pow(Math.random(), 1.6) * 0.95) * sqrtS;
+    } else if (e.kind === 1) {
+      // Secondary rising bubble plume streaming upward from the cloud crown toward the sea surface.
+      const rad = Math.sqrt(Math.random()) * 3.4 * sqrtS;
+      out.set(
+        e.x + Math.cos(a) * rad,
+        e.y + (Math.random() - 0.25) * 2.4 * sqrtS,
+        e.z + Math.sin(a) * rad,
+      );
+      const seaY = sampleWaveHeight(out.x, out.z, this.#timeS, this.#waves);
+      const depth = seaY - out.y;
+      if (depth <= 0.25) return kill(p, out);
+      rise = 2.4 + Math.random() * 3.8;
+      const wobble = 0.6 + Math.random() * 1.4;
+      p.direction.set(Math.cos(a) * wobble, rise, Math.sin(a) * wobble);
+      p.lifeTime = Math.min(e.lifeMax, depth / Math.max(1.0, rise));
+      // Mix of frothy medium bubbles & macro buoyant gas pockets.
+      sc = (0.28 + Math.pow(Math.random(), 1.35) * 1.45) * sqrtS;
+    } else if (e.kind === 2) {
+      // Fine shimmering micro-bubble veil lingering across the blast volume.
+      const elev = (Math.random() - 0.5) * Math.PI;
+      const ce = Math.cos(elev);
+      const rad = (1.8 + Math.random() * 6.5) * sqrtS;
+      out.set(
+        e.x + Math.cos(a) * ce * rad,
+        e.y + Math.sin(elev) * rad,
+        e.z + Math.sin(a) * ce * rad,
+      );
+      const seaY = sampleWaveHeight(out.x, out.z, this.#timeS, this.#waves);
+      const depth = seaY - out.y;
+      if (depth <= 0.25) return kill(p, out);
+      rise = 0.45 + Math.random() * 1.15;
+      p.direction.set((Math.random() - 0.5) * 0.85, rise, (Math.random() - 0.5) * 0.85);
+      p.lifeTime = Math.min(e.lifeMax, depth / Math.max(0.5, rise));
+      sc = (0.1 + Math.random() * 0.34) * sqrtS;
+    } else {
+      // Explosive initial multi-size bubble swarm bursting outward from detonation origin.
+      const elev = (Math.random() - 0.5) * Math.PI;
+      const ce = Math.cos(elev);
+      const rad = Math.random() * 3.6 * e.scale;
+      out.set(
+        e.x + Math.cos(a) * ce * rad,
+        e.y + Math.sin(elev) * rad,
+        e.z + Math.sin(a) * ce * rad,
+      );
+      const seaY = sampleWaveHeight(out.x, out.z, this.#timeS, this.#waves);
+      const depth = seaY - out.y;
+      if (depth <= 0.25) return kill(p, out);
+      const spd = e.speedMin + Math.random() * (e.speedMax - e.speedMin);
+      rise = 1.4 + Math.random() * 2.8;
+      p.direction.set(
+        Math.cos(a) * ce * spd * 0.62,
+        rise + Math.sin(elev) * spd * 0.38,
+        Math.sin(a) * ce * spd * 0.62,
+      );
+      p.lifeTime = Math.min(e.lifeMax, depth / Math.max(0.85, rise));
+      // Strongly varied bubble sizes: tiny fizz, medium spheres & occasional large gas pockets.
+      const u = Math.random();
+      sc = (u > 0.84 ? 1.2 + Math.random() * 1.0 : 0.2 + u * 0.95) * sqrtS;
+    }
+
     this.#uwBubbles.minScaleX = this.#uwBubbles.maxScaleX = sc;
     this.#uwBubbles.minScaleY = this.#uwBubbles.maxScaleY = sc;
   };
@@ -2584,24 +2939,90 @@ export class ImpactEffects implements Disposable {
   readonly #spawnUwCloud = (_w: Matrix, out: Vector3, p: Particle): void => {
     const e = this.#uwCloudQueue.take();
     if (!e) return kill(p, out);
-    const isSediment = e.kind === 1;
     const a = Math.random() * Math.PI * 2;
+    const sqrtS = Math.sqrt(e.scale);
+    if (e.kind === 2) {
+      // Frothy hull cavitation turbulence washing off the submarine in world space.
+      const along = (Math.random() - 0.5) * 42;
+      const side = (Math.random() - 0.5) * 6.5;
+      out.set(
+        e.x + e.nx * along + e.nz * side,
+        e.y + (Math.random() - 0.5) * 3.0,
+        e.z + e.nz * along - e.nx * side,
+      );
+      p.direction.set(
+        (Math.random() - 0.5) * 2.4,
+        0.65 + Math.random() * 1.45,
+        (Math.random() - 0.5) * 2.4,
+      );
+      p.lifeTime = e.lifeMin + Math.random() * (e.lifeMax - e.lifeMin);
+      const sc = (0.55 + Math.random() * 0.65) * sqrtS;
+      this.#uwCloud.minScaleX = this.#uwCloud.maxScaleX = sc;
+      this.#uwCloud.minScaleY = this.#uwCloud.maxScaleY = sc;
+      return;
+    }
+    if (e.kind === 1) {
+      // Rising aerated crown billow plume streaming up from the top of the gas dome.
+      const rad = Math.sqrt(Math.random()) * 3.2 * sqrtS;
+      out.set(
+        e.x + Math.cos(a) * rad,
+        e.y + (Math.random() - 0.3) * 1.8 * sqrtS,
+        e.z + Math.sin(a) * rad,
+      );
+      const seaY = sampleWaveHeight(out.x, out.z, this.#timeS, this.#waves);
+      if (seaY - out.y <= 0.6) return kill(p, out);
+      const spd = e.speedMin + Math.random() * (e.speedMax - e.speedMin);
+      p.direction.set(
+        Math.cos(a) * spd * 0.32,
+        1.8 + Math.random() * 2.4 * sqrtS,
+        Math.sin(a) * spd * 0.32,
+      );
+      p.lifeTime = Math.min(
+        e.lifeMin + Math.random() * (e.lifeMax - e.lifeMin),
+        (seaY - out.y) / 1.8,
+      );
+      const sc = (0.7 + Math.random() * 0.85) * sqrtS;
+      this.#uwCloud.minScaleX = this.#uwCloud.maxScaleX = sc;
+      this.#uwCloud.minScaleY = this.#uwCloud.maxScaleY = sc;
+      return;
+    }
+    // Primary radial cauliflower gas billows expanding violently from detonation center.
     const elev = (Math.random() - 0.5) * Math.PI;
     const ce = Math.cos(elev);
-    const rad = Math.random() * (isSediment ? 5.2 : 2.8) * e.scale;
+    const rad = Math.random() * 3.6 * sqrtS;
     out.set(e.x + Math.cos(a) * ce * rad, e.y + Math.sin(elev) * rad, e.z + Math.sin(a) * ce * rad);
     const spd = e.speedMin + Math.random() * (e.speedMax - e.speedMin);
     p.direction.set(
-      Math.cos(a) * ce * spd * (isSediment ? 0.35 : 0.45),
-      Math.sin(elev) * spd * (isSediment ? 0.28 : 0.35) + (isSediment ? -0.15 : 0.45),
-      Math.sin(a) * ce * spd * (isSediment ? 0.35 : 0.45),
+      Math.cos(a) * ce * spd * 0.52,
+      Math.sin(elev) * spd * 0.42 + 0.75,
+      Math.sin(a) * ce * spd * 0.52,
     );
     p.lifeTime = e.lifeMin + Math.random() * (e.lifeMax - e.lifeMin);
-    const sc = isSediment
-      ? 0.25 + Math.random() * 0.45
-      : (0.85 + Math.random() * 0.95) * Math.sqrt(e.scale);
+    const sc = (0.95 + Math.random() * 1.05) * sqrtS;
     this.#uwCloud.minScaleX = this.#uwCloud.maxScaleX = sc;
     this.#uwCloud.minScaleY = this.#uwCloud.maxScaleY = sc;
+  };
+
+  readonly #spawnUwSediment = (_w: Matrix, out: Vector3, p: Particle): void => {
+    const e = this.#uwSedimentQueue.take();
+    if (!e) return kill(p, out);
+    const a = Math.random() * Math.PI * 2;
+    const elev = (Math.random() - 0.5) * Math.PI;
+    const ce = Math.cos(elev);
+    const rad = (1.2 + Math.random() * 6.4) * Math.sqrt(e.scale);
+    out.set(e.x + Math.cos(a) * ce * rad, e.y + Math.sin(elev) * rad, e.z + Math.sin(a) * ce * rad);
+    const seaY = sampleWaveHeight(out.x, out.z, this.#timeS, this.#waves);
+    if (seaY - out.y <= 0.4) return kill(p, out);
+    const spd = e.speedMin + Math.random() * (e.speedMax - e.speedMin);
+    p.direction.set(
+      Math.cos(a) * ce * spd * 0.35,
+      Math.sin(elev) * spd * 0.25 - 0.12,
+      Math.sin(a) * ce * spd * 0.35,
+    );
+    p.lifeTime = e.lifeMin + Math.random() * (e.lifeMax - e.lifeMin);
+    const sc = (0.28 + Math.random() * 0.62) * Math.sqrt(e.scale);
+    this.#uwSediment.minScaleX = this.#uwSediment.maxScaleX = sc;
+    this.#uwSediment.minScaleY = this.#uwSediment.maxScaleY = sc;
   };
 
   // --- setup helpers -----------------------------------------------------------------------

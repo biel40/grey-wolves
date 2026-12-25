@@ -27,6 +27,8 @@ export interface DiveModifiers {
   readonly damageTrimDeg?: number;
   /** Roll/pitch stability recovery stiffness scale in [0.55, 1] (lower = slower damped recovery). */
   readonly stabilityDampingScale?: number;
+  /** Temporary depth-hold planesman authority scale in [0.1, 1] during blast shock recovery (default 1). */
+  readonly depthHoldScale?: number;
   /** True after catastrophic hull implosion: disables planesman and sinks wreck to the seabed. */
   readonly imploded?: boolean;
 }
@@ -220,10 +222,14 @@ export function stepDive(
   const speedFactor = clamp(Math.abs(speedMps) / cfg.fullPlaneSpeedMps, 0, 1);
   const planes = (emergency ? cfg.crashPlaneAccelMps2 : cfg.planeAccelMps2) * speedFactor;
   const controlAuth = clamp(modifiers?.controlAuthority ?? 1, 0.2, 1);
+  // During transient underwater blast recovery, temporarily ease automatic depth-keeping
+  // so planes do not immediately erase blast heave displacement; emergency dives retain override.
+  const holdScale = emergency ? 1 : clamp(modifiers?.depthHoldScale ?? 1, 0.1, 1);
   const authority =
     (planes + cfg.trimAccelMps2) *
     (cfg.surfacePlaneFactor + (1 - cfg.surfacePlaneFactor) * immersion) *
-    controlAuth;
+    controlAuth *
+    holdScale;
   const rateLimit =
     (error > 0 ? (emergency ? cfg.maxCrashDiveRateMps : cfg.maxDiveRateMps) : cfg.maxRiseRateMps) *
     (cfg.restRateFactor + (1 - cfg.restRateFactor) * speedFactor);

@@ -119,11 +119,16 @@ export class CameraRig {
   #shakeAmp = 0;
   #shakeTimeS = 0;
   #shakeProfile: CameraShakeProfile = 'blast';
+  /** Boat-conducted structural & optical shock (affects periscope/bridge/deckGun/orbit, never freeRoam). */
+  #hullShockAmp = 0;
+  #hullShockTimeS = 0;
+  #periscopeOpticalShock = 0;
   #stressVib = 0;
   #stressTimeS = 0;
   #shakeMode: CameraMode | null = null;
   #shakeX = 0;
   #shakeY = 0;
+  #shakeZ = 0;
   /** Accessibility motion multiplier in [0, 1] (0.25 when reduced camera motion is enabled). */
   #motionScale = 1;
 
@@ -300,9 +305,26 @@ export class CameraRig {
   /** Adds a damped cinematic shockwave camera shake from a shell impact, torpedo or depth charge. */
   addBlastShake(intensity: number, profile: CameraShakeProfile = 'blast'): void {
     if (!(intensity > 0)) return;
-    this.#shakeAmp = Math.min(1.5, this.#shakeAmp * 0.45 + intensity);
+    // Soft ceiling prevents consecutive salvos from shaking the camera out of readability.
+    this.#shakeAmp = Math.min(1.35, this.#shakeAmp * 0.42 + intensity);
     this.#shakeTimeS = 0;
     this.#shakeProfile = profile;
+  }
+
+  /**
+   * Adds boat-conducted hydrodynamic blast shock affecting boat-mounted perspectives
+   * (periscope optical stabilization upset, bridge/deckGun mast shudder, restrained external kick),
+   * strictly leaving the independent Free Roam observer unaffected.
+   */
+  addSubmarineBlastShock(intensity: number): void {
+    if (!(intensity > 0)) return;
+    this.#hullShockAmp = Math.min(1.25, this.#hullShockAmp * 0.4 + intensity);
+    this.#hullShockTimeS = 0;
+  }
+
+  /** Decaying optical vibration level in [0, 1] for periscope lens shader & reticle tremor. */
+  get periscopeOpticalShock(): number {
+    return this.#periscopeOpticalShock;
   }
 
   /** Sets subtle continuous structural stress vibration in [0, 1] (warning / dangerous / critical depth). */
@@ -581,7 +603,12 @@ export class CameraRig {
   }
 
   #clearShakeOffset(): void {
-    if (this.#shakeMode === null || (this.#shakeX === 0 && this.#shakeY === 0)) return;
+    if (
+      this.#shakeMode === null ||
+      (this.#shakeX === 0 && this.#shakeY === 0 && this.#shakeZ === 0)
+    ) {
+      return;
+    }
     if (this.#shakeMode === 'freeRoam') {
       this.freeRoam.camera.rotation.x -= this.#shakeX;
       this.freeRoam.camera.rotation.y -= this.#shakeY;
@@ -591,56 +618,124 @@ export class CameraRig {
     } else if (this.#shakeMode === 'bridge' || this.#shakeMode === 'periscope') {
       this.station.camera.rotation.x -= this.#shakeX;
       this.station.camera.rotation.y -= this.#shakeY;
+      this.station.camera.rotation.z -= this.#shakeZ;
     } else {
       this.camera.beta -= this.#shakeX;
       this.camera.alpha -= this.#shakeY;
     }
     this.#shakeX = 0;
     this.#shakeY = 0;
+    this.#shakeZ = 0;
     this.#shakeMode = null;
   }
 
   #applyShakeOffset(dtS: number): void {
     let dx = 0;
     let dy = 0;
+    let dz = 0;
     const stepDt = Math.max(0, dtS);
 
+    // 1. World-space acoustic/blast shockwave envelope (scaled by distance to the active camera).
+    let worldEnv = 0;
     if (this.#shakeAmp > 0) {
       this.#shakeTimeS += stepDt;
       const decayS =
-        this.#shakeProfile === 'impact' ? 0.34 : this.#shakeProfile === 'underwater' ? 0.62 : 0.48;
-      const env = this.#shakeAmp * Math.exp(-this.#shakeTimeS / decayS);
-      if (env < 0.002) {
+        this.#shakeProfile === 'impact' ? 0.34 : this.#shakeProfile === 'underwater' ? 0.54 : 0.46;
+      worldEnv = this.#shakeAmp * Math.exp(-this.#shakeTimeS / decayS);
+      if (worldEnv < 0.002) {
         this.#shakeAmp = 0;
-      } else {
-        const t = this.#shakeTimeS;
-        const fScale =
-          this.#shakeProfile === 'impact' ? 1.38 : this.#shakeProfile === 'underwater' ? 0.72 : 1;
-        const scale = (this.isStationView ? 0.0085 : 0.0155) * this.#motionScale;
-        dx += env * scale * (Math.sin(t * 31 * fScale) + 0.55 * Math.sin(t * 53 * fScale + 1.2));
-        dy +=
-          env *
-          scale *
-          0.85 *
-          (Math.sin(t * 24 * fScale + 0.7) + 0.5 * Math.sin(t * 47 * fScale + 2.1));
+        worldEnv = 0;
       }
     }
 
-    if (this.#stressVib > 0.01) {
+    // 2. Boat-conducted structural & mast stabilization upset envelope (never affects Free Roam).
+    let hullEnv = 0;
+    if (this.#hullShockAmp > 0) {
+      this.#hullShockTimeS += stepDt;
+      hullEnv = this.#hullShockAmp * Math.exp(-this.#hullShockTimeS / 1.15);
+      if (hullEnv < 0.002) {
+        this.#hullShockAmp = 0;
+        hullEnv = 0;
+      }
+    }
+
+    const t = this.#shakeTimeS;
+    const ht = this.#hullShockTimeS;
+    const fScale =
+      this.#shakeProfile === 'impact' ? 1.38 : this.#shakeProfile === 'underwater' ? 0.72 : 1;
+
+    // 3. Perspective-specific camera responses (never applying identical shake across all views).
+    if (this.#mode === 'freeRoam') {
+      // Free Roam is an independent world observer: only a very restrained proximity pulse
+      // when the free camera itself sits close to a detonation, keeping the boat clearly observable.
+      if (worldEnv > 0) {
+        const s = 0.0048 * this.#motionScale;
+        dx += worldEnv * s * Math.sin(t * 24 * fScale);
+        dy += worldEnv * s * 0.75 * Math.sin(t * 19 * fScale + 0.8);
+      }
+      this.#periscopeOpticalShock = 0;
+    } else if (this.#mode === 'periscope') {
+      // Attack periscope: high-frequency optical lens tremor + slower damped mast whip &
+      // temporary horizon stabilization upset (attenuated by sqrt(mag) so ×6 stays readable).
+      const optEnv = Math.min(1.2, Math.max(hullEnv, worldEnv * 0.85));
+      this.#periscopeOpticalShock = clamp(optEnv * this.#motionScale, 0, 1);
+      if (optEnv > 0) {
+        const magAtten = 1 / Math.sqrt(Math.max(1, this.station.magnification));
+        const fastTremor = optEnv * Math.exp(-ht / 0.42) * 0.0052 * magAtten * this.#motionScale;
+        const slowSway = optEnv * 0.0078 * magAtten * this.#motionScale;
+        dx +=
+          fastTremor * (Math.sin(ht * 46) + 0.5 * Math.sin(ht * 73 + 1.1)) +
+          slowSway * Math.sin(ht * 7.8 + 0.4);
+        dy +=
+          fastTremor * 0.85 * (Math.sin(ht * 39 + 0.7) + 0.45 * Math.sin(ht * 64 + 2.0)) +
+          slowSway * 0.72 * Math.cos(ht * 6.4);
+        // Temporary subtle horizon roll stabilization upset inside the eyepiece (~<= 1.6 deg).
+        dz += optEnv * 0.022 * this.#motionScale * Math.sin(ht * 5.2 + 0.3);
+      }
+    } else if (this.#mode === 'bridge' || this.#mode === 'deckGun') {
+      // Open bridge / deck gun: crisp structural deck shock without submerged horizon sway.
+      const deckEnv = Math.min(1.2, Math.max(worldEnv, hullEnv * 0.7));
+      if (deckEnv > 0) {
+        const s = 0.0078 * this.#motionScale;
+        dx += deckEnv * s * (Math.sin(t * 32 * fScale) + 0.5 * Math.sin(t * 54 * fScale + 1.1));
+        dy +=
+          deckEnv *
+          s *
+          0.8 *
+          (Math.sin(t * 25 * fScale + 0.6) + 0.45 * Math.sin(t * 46 * fScale + 2.1));
+      }
+      this.#periscopeOpticalShock = 0;
+    } else {
+      // External follow (orbit / chase): moderate proximity pressure thump that settles quickly
+      // so the submarine's own multi-second 3D displacement, roll and pitch stay front and center.
+      const extEnv = Math.min(1.2, worldEnv * 0.82 + hullEnv * 0.18);
+      if (extEnv > 0) {
+        const s = 0.0112 * this.#motionScale;
+        dx += extEnv * s * (Math.sin(t * 27 * fScale) + 0.45 * Math.sin(t * 48 * fScale + 1.2));
+        dy +=
+          extEnv *
+          s *
+          0.78 *
+          (Math.sin(t * 21 * fScale + 0.7) + 0.42 * Math.sin(t * 41 * fScale + 2.0));
+      }
+      this.#periscopeOpticalShock = 0;
+    }
+
+    if (this.#stressVib > 0.01 && this.#mode !== 'freeRoam') {
       this.#stressTimeS += stepDt;
       const st = this.#stressTimeS;
       // Restrained metallic hull shudder (subtle in warning, firm in critical, never arcade).
       const amp =
         this.#stressVib *
         this.#stressVib *
-        (this.isStationView ? 0.0022 : 0.0036) *
+        (this.isStationView ? 0.0022 : 0.0032) *
         this.#motionScale;
       const pulse = 0.65 + 0.35 * Math.sin(st * 4.3);
       dx += amp * pulse * (Math.sin(st * 37) + 0.45 * Math.sin(st * 61 + 0.9));
       dy += amp * pulse * 0.8 * (Math.sin(st * 29 + 1.4) + 0.4 * Math.sin(st * 53 + 2.3));
     }
 
-    if (dx === 0 && dy === 0) return;
+    if (dx === 0 && dy === 0 && dz === 0) return;
 
     if (this.#mode === 'freeRoam') {
       this.freeRoam.camera.rotation.x += dx;
@@ -651,12 +746,14 @@ export class CameraRig {
     } else if (this.#mode === 'bridge' || this.#mode === 'periscope') {
       this.station.camera.rotation.x += dx;
       this.station.camera.rotation.y += dy;
+      this.station.camera.rotation.z += dz;
     } else {
       this.camera.beta += dx;
       this.camera.alpha += dy;
     }
     this.#shakeX = dx;
     this.#shakeY = dy;
+    this.#shakeZ = dz;
     this.#shakeMode = this.#mode;
   }
 }

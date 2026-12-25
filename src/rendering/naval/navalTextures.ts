@@ -258,6 +258,45 @@ export function blastSmokeAtlas(cellSize = 128, seed = 4606): TextureData {
 }
 
 /**
+ * Frothy cauliflower underwater gas-bubble cloud 2x2 atlas: dense billowing micro-bubble
+ * clusters with scalloped ridges, bright sunlit upper foam and deep shadowed ocean crevices.
+ * Designed specifically for underwater detonations (never terrestrial black/grey smoke).
+ */
+export function underwaterGasAtlas(cellSize = 128, seed = 4909): TextureData {
+  const fineField = generateTileableHeightField(cellSize, seed + 71, 3, 12);
+  return atlas(
+    cellSize,
+    seed,
+    (u, v, n, cell) => {
+      const ang = Math.atan2(v, u);
+      const cauliflower =
+        Math.sin(ang * 5 + cell * 2.1) * 0.11 +
+        Math.cos(ang * 8 - cell * 1.7) * 0.07 +
+        Math.sin(ang * 13 + cell * 0.9) * 0.04;
+      const sx = 1 + (cell % 2) * 0.1;
+      const sy = 1 + ((cell >> 1) & 1) * 0.08;
+      const r = Math.hypot(u * sx, v * sy);
+      const px = Math.min(cellSize - 1, Math.max(0, Math.floor((u + 1) * 0.5 * cellSize)));
+      const py = Math.min(cellSize - 1, Math.max(0, Math.floor((v + 1) * 0.5 * cellSize)));
+      const fine = fineField[py * cellSize + px] ?? 0.5;
+      const edge = 0.58 + cauliflower + (n - 0.5) * 0.62 + (fine - 0.5) * 0.18;
+      const body = clamp((edge - r) / 0.28, 0, 1);
+      const borderFade =
+        clamp((0.95 - Math.abs(u)) / 0.16, 0, 1) * clamp((0.95 - Math.abs(v)) / 0.16, 0, 1);
+      // Cellular micro-bubble froth relief inside the cloud mass.
+      const froth = 0.62 + 0.38 * fine;
+      const alpha = Math.pow(body, 1.18) * (0.55 + 0.45 * n) * borderFade;
+      // Bright upper/rim scattering with rich shadowed crevices so folds read volumetrically.
+      const topLight = 1 - clamp(v * 0.48 + 0.28, 0, 1);
+      const rimScatter = clamp(1 - body * 0.72, 0, 1) * 0.24;
+      const lum = clamp(0.46 + 0.34 * n * froth + 0.22 * topLight + rimScatter, 0.25, 1);
+      return [lum, alpha];
+    },
+    6,
+  );
+}
+
+/**
  * Radial scorch & shell-impact hull damage texture: dark jagged inner breach surrounded by
  * radially streaked carbon soot and blistered steel paint edge (transparent outside).
  */

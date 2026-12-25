@@ -351,18 +351,81 @@ export interface SubmarineBlastResponseConfig {
   /** Roll angular velocity impulse at full physical shock, deg/s. */
   readonly rollRateGainDegPerS: number;
   readonly maxRollRateKickDegPerS: number;
+  /** Maximum transient blast roll angle excursion (heavy-mass clamp), deg. */
+  readonly maxRollDeg: number;
+  /** Maximum transient blast roll angular rate, deg/s. */
+  readonly maxRollRateDegPerS: number;
+  /** Natural angular frequency of heavy-hull roll recovery oscillation, rad/s. */
+  readonly rollNaturalFreqRadPerS: number;
+  /** Viscous damping ratio for roll oscillation (< 1 = underdamped heavy rocking). */
+  readonly rollDampingRatio: number;
+
   /** Pitch angular velocity impulse at full physical shock, deg/s. */
   readonly pitchRateGainDegPerS: number;
   readonly maxPitchRateKickDegPerS: number;
-  /** Vertical heave velocity kick at full physical shock, m/s. */
+  /** Maximum transient blast pitch angle excursion (heavy-mass clamp), deg. */
+  readonly maxPitchDeg: number;
+  /** Maximum transient blast pitch angular rate, deg/s. */
+  readonly maxPitchRateDegPerS: number;
+  /** Natural angular frequency of heavy-hull pitch recovery oscillation, rad/s. */
+  readonly pitchNaturalFreqRadPerS: number;
+  /** Viscous damping ratio for pitch oscillation (< 1 = underdamped heavy pitching). */
+  readonly pitchDampingRatio: number;
+
+  /** Vertical heave drift velocity kick at full physical shock, m/s. */
   readonly verticalSpeedGainMps: number;
   readonly maxVerticalKickMps: number;
-  /** Smooth yaw angular velocity impulse fed into steering inertia (never instant snaps), deg/s. */
+  /** Maximum total transient vertical drift velocity, m/s. */
+  readonly maxTotalVerticalMps: number;
+  /** Vertical water drag decay rate on blast heave drift, 1/s. */
+  readonly heaveDragPerS: number;
+  /** Coupled vertical buoyant oscillation kick at full physical shock, m/s. */
+  readonly heaveOscGainMps: number;
+  /** Natural angular frequency of vertical heave oscillation, rad/s. */
+  readonly heaveNaturalFreqRadPerS: number;
+  /** Viscous damping ratio for vertical heave oscillation. */
+  readonly heaveDampingRatio: number;
+  /** Maximum transient vertical heave oscillation amplitude, m. */
+  readonly maxHeaveOscM: number;
+
+  /** Smooth yaw angular velocity impulse fed into hydrodynamic yaw inertia, deg/s. */
   readonly yawRateGainDegPerS: number;
   readonly maxYawRateKickDegPerS: number;
-  /** Lateral hydrodynamic sway impulse fed into steering inertia, m/s. */
+  /** Maximum total transient blast yaw rate, deg/s. */
+  readonly maxYawRateDegPerS: number;
+  /** Hydrodynamic rotational drag decay rate on transient blast yaw, 1/s. */
+  readonly yawDragPerS: number;
+
+  /** Lateral hydrodynamic sway impulse, m/s. */
   readonly swayGainMps: number;
   readonly maxSwayKickMps: number;
+  /** Maximum total transient blast lateral velocity, m/s. */
+  readonly maxTotalSwayMps: number;
+  /** Broadside hydrodynamic drag decay rate on transient blast sway, 1/s. */
+  readonly swayDragPerS: number;
+
+  /** Longitudinal (fore/aft) surge impulse, m/s. */
+  readonly surgeGainMps: number;
+  readonly maxSurgeKickMps: number;
+  /** Maximum total transient blast longitudinal surge velocity, m/s. */
+  readonly maxTotalSurgeMps: number;
+  /** Streamlined longitudinal hydrodynamic drag decay rate on blast surge, 1/s. */
+  readonly surgeDragPerS: number;
+
+  /** Soft saturation strength when consecutive blasts overlap in a short interval. */
+  readonly consecutiveSaturationScale: number;
+  /** Peak automatic heading/depth autopilot suppression in [0, 0.95] on strong impact. */
+  readonly autopilotSuppressionPeak: number;
+  /** Exponential recovery time constant for heading autopilot authority, s. */
+  readonly headingSuppressionDecayS: number;
+  /** Exponential recovery time constant for depth-keeping planesman authority, s. */
+  readonly depthSuppressionDecayS: number;
+  /** Exponential decay time constant for hull structural vibration signal, s. */
+  readonly vibrationDecayS: number;
+  /** Minimum damping multiplier under severe flooding/hull damage (longer recovery). */
+  readonly damagedDampingFloor: number;
+  /** Maximum integration substep for FPS-independent blast oscillation & drift, s. */
+  readonly maxSubstepS: number;
 }
 
 export interface DepthChargeConfig {
@@ -455,16 +518,51 @@ export const DEFAULT_DEPTH_CHARGE_CONFIG: DepthChargeConfig = Object.freeze({
   accumulatedDamageVulnerabilityFactor: 0.22,
   affectedSystemVulnerabilityFactor: 0.18,
   blastResponse: Object.freeze({
-    rollRateGainDegPerS: 5.2,
-    maxRollRateKickDegPerS: 9.5,
-    pitchRateGainDegPerS: 3.4,
-    maxPitchRateKickDegPerS: 6.0,
-    verticalSpeedGainMps: 0.42,
-    maxVerticalKickMps: 0.75,
-    yawRateGainDegPerS: 2.8,
-    maxYawRateKickDegPerS: 4.8,
-    swayGainMps: 0.65,
-    maxSwayKickMps: 1.15,
+    rollRateGainDegPerS: 13.5,
+    maxRollRateKickDegPerS: 16.5,
+    maxRollDeg: 15.5,
+    maxRollRateDegPerS: 18.0,
+    rollNaturalFreqRadPerS: 1.35,
+    rollDampingRatio: 0.34,
+
+    pitchRateGainDegPerS: 8.4,
+    maxPitchRateKickDegPerS: 10.5,
+    maxPitchDeg: 10.5,
+    maxPitchRateDegPerS: 12.0,
+    pitchNaturalFreqRadPerS: 1.12,
+    pitchDampingRatio: 0.38,
+
+    verticalSpeedGainMps: 1.55,
+    maxVerticalKickMps: 2.05,
+    maxTotalVerticalMps: 2.35,
+    heaveDragPerS: 0.72,
+    heaveOscGainMps: 1.05,
+    heaveNaturalFreqRadPerS: 0.98,
+    heaveDampingRatio: 0.42,
+    maxHeaveOscM: 1.65,
+
+    yawRateGainDegPerS: 4.5,
+    maxYawRateKickDegPerS: 6.2,
+    maxYawRateDegPerS: 6.8,
+    yawDragPerS: 0.62,
+
+    swayGainMps: 1.55,
+    maxSwayKickMps: 2.2,
+    maxTotalSwayMps: 2.65,
+    swayDragPerS: 0.78,
+
+    surgeGainMps: 0.74,
+    maxSurgeKickMps: 1.1,
+    maxTotalSurgeMps: 1.35,
+    surgeDragPerS: 0.58,
+
+    consecutiveSaturationScale: 0.85,
+    autopilotSuppressionPeak: 0.88,
+    headingSuppressionDecayS: 3.1,
+    depthSuppressionDecayS: 3.6,
+    vibrationDecayS: 1.45,
+    damagedDampingFloor: 0.66,
+    maxSubstepS: 1 / 60,
   }),
   patternCount: 4,
   dropIntervalS: 1.35,

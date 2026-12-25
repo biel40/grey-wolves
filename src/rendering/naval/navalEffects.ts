@@ -1083,6 +1083,21 @@ export class NavalEffects implements Disposable {
   }
 
   /**
+   * Emits world-space cavitation bubbles and turbulent wash around the player submarine's hull
+   * after a nearby underwater detonation (visible in External & Free Roam cameras).
+   */
+  spawnHullBlastTurbulence(
+    x: number,
+    y: number,
+    z: number,
+    headingRad: number,
+    intensity: number,
+  ): void {
+    if (this.#disposed) return;
+    this.#impacts.spawnHullBlastTurbulence(x, y, z, headingRad, intensity);
+  }
+
+  /**
    * Spawns a crisp localized ocean water-entry disturbance (splash + compact expanding foam ring)
    * when a depth charge hits the sea surface before sinking.
    */

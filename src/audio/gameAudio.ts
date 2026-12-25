@@ -452,14 +452,27 @@ export class GameAudio implements Disposable {
               ev.positionM.z,
               ev.launchMode === 'sternRail' ? 0.8 : 1.0,
             );
-          } else if (ev.kind === 'detonation' && (ev.shockFactor ?? 0) > 0.25) {
-            this.playImpactCategory(
-              'hull-creak',
-              subX,
-              subY,
-              subZ,
-              0.75 + (ev.shockFactor ?? 0) * 0.5,
-            );
+          } else if (ev.kind === 'detonation') {
+            const phys = ev.physicalImpulse ?? 0;
+            const shock = ev.shockFactor ?? 0;
+            if (phys > 0.22 || shock > 0.2) {
+              this.playImpactCategory(
+                'hull-creak',
+                subX,
+                subY,
+                subZ,
+                clamp(0.65 + Math.max(phys, shock) * 0.65, 0.5, 1.35),
+              );
+            }
+            if (phys > 0.5 || shock > 0.42) {
+              this.playImpactCategory(
+                'metal-impact',
+                subX,
+                subY,
+                subZ,
+                clamp(0.55 + Math.max(phys, shock) * 0.55, 0.45, 1.2),
+              );
+            }
           }
         }
       }

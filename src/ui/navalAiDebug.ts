@@ -240,11 +240,19 @@ function formatSubmarineDamageDebug(snapshot: SimulationSnapshot): string[] {
   const colliderActive = !p?.imploded && sub.depthM <= 6.5;
   const fmtSub = (k: keyof typeof subs): string =>
     `${fmtPct(subs[k].health)}(${subs[k].status[0]!.toUpperCase()})`;
-  return [
+  const out = [
     `SubDamage  hull=${hullPct} · flood=${floodPct} · stress=${p?.stressLevel ?? 'none'} · collider=${colliderActive ? 'EXPOSED(3D)' : 'SUBMERGED'} · hits=${d?.hitCount ?? 0} dc=${d?.depthChargeHitCount ?? 0} nm=${d?.nearMissCount ?? 0} · fire=${fmtPct(d?.fireIntensity ?? 0)} · leak=${((d?.leakRatePerS ?? 0) * 100).toFixed(2)}%/s`,
     `  subsys1  hull=${fmtSub('pressureHull')} wt=${fmtSub('watertightness')} dsl=${fmtSub('dieselEngines')} elcM=${fmtSub('electricMotors')} bat=${fmtSub('batteries')}`,
     `  subsys2  rud=${fmtSub('rudders')} scp=${fmtSub('periscopes')} hyd=${fmtSub('hydrophones')} torp=${fmtSub('torpedoTubes')} elec=${fmtSub('electricalSystems')}`,
   ];
+  const blast = sub.blastDynamics;
+  if (blast && (blast.phase !== 'idle' || blast.totalBlastCount > 0)) {
+    out.push(
+      `BlastHydro ${blast.phase} (#${blast.totalBlastCount}) · disp=${blast.episodeDisplacementM.toFixed(2)}m · imp=${fmtPct(blast.lastImpulseIntensity)} · vib=${fmtPct(blast.structuralVibration)} · autoSupp=hdg:${fmtPct(blast.headingSuppression)}/dep:${fmtPct(blast.depthSuppression)}`,
+      `  motion   roll=${blast.rollDeg.toFixed(1)}°(pk ${blast.peakRollDeg.toFixed(1)}°) pitch=${blast.pitchDeg.toFixed(1)}°(pk ${blast.peakPitchDeg.toFixed(1)}°) yaw=${blast.yawRateDegPerS.toFixed(2)}°/s · v=(${blast.surgeVelMps.toFixed(2)}, ${blast.swayVelMps.toFixed(2)}, ${blast.heaveDriftVelMps.toFixed(2)})m/s`,
+    );
+  }
+  return out;
 }
 
 function formatDepthChargeDebug(

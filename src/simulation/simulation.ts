@@ -2,6 +2,7 @@ import { createArtilleryMount, setMountAim, setMountManned } from './artilleryMo
 import type { BallisticProjectileConfig } from './artilleryProjectiles.ts';
 import type { ArtilleryImpactConfig } from './artilleryImpacts.ts';
 import type { BathymetryConfig } from './bathymetry.ts';
+import { IDLE_SUBMARINE_BLAST_DYNAMICS, applyBlastImpulses } from './blastHydrodynamics.ts';
 import {
   DEFAULT_NAVAL_ARTILLERY_CONFIG,
   DEFAULT_NAVAL_GROUP_CONFIG,
@@ -379,6 +380,7 @@ export class Simulation {
           submarine = {
             ...submarine,
             damage: INTACT_SUBMARINE_DAMAGE,
+            blastDynamics: IDLE_SUBMARINE_BLAST_DYNAMICS,
             pressure: createPressureState({
               depthM: submarine.depthM,
               vesselSeed: this.vesselSeed,
@@ -606,23 +608,67 @@ export class Simulation {
         }
       } else if (command.type === 'debugDepthCharge') {
         const eventTimeS = paused ? previous.timeS : previous.timeS + dtS;
-        const baseDepth = Math.max(18, command.triggerDepthM ?? Math.max(22, submarine.depthM));
-        const offsetM = command.offsetM ?? 14;
+        const dcCfg = this.#aiConfig.depthCharges;
+        const resolvedDepthM =
+          command.triggerDepthM !== undefined
+            ? command.triggerDepthM
+            : command.depthOffsetM !== undefined
+              ? submarine.depthM + command.depthOffsetM
+              : Math.max(22, submarine.depthM);
+        const baseDepth = clamp(resolvedDepthM, 10, dcCfg.maxTriggerDepthM);
+        const offsetM = Math.max(0, command.offsetM ?? 14);
         const rad = submarine.headingDeg * DEG_TO_RAD;
-        const count = command.action === 'dropStick' ? 4 : 1;
+        const isSalvo = command.action === 'detonateSalvo';
+        const isNear = command.action === 'detonateNear' || isSalvo;
+        const count =
+          command.action === 'dropStick'
+            ? 4
+            : isSalvo
+              ? clamp(Math.round(command.salvoCount ?? 4), 2, 6)
+              : 1;
+        const salvoIntervalS = clamp(command.salvoIntervalS ?? 0.55, 0.15, 2.0);
         const spawned: (typeof depthCharges)[number][] = [];
         const newEvents: (typeof depthChargeEvents)[number][] = [];
         for (let k = 0; k < count; k++) {
-          const along = (k - (count - 1) * 0.5) * 18;
-          const lat = k === 1 ? -offsetM : k === 2 ? offsetM : 6;
-          const px = submarine.positionM.x + Math.sin(rad) * along + Math.cos(rad) * lat;
-          const pz = submarine.positionM.z + Math.cos(rad) * along - Math.sin(rad) * lat;
+          let px: number;
+          let pz: number;
+          let launchMode: 'sternRail' | 'throwerPort' | 'throwerStarboard' = 'sternRail';
+          let triggerM: number;
+
+          if (isNear) {
+            // Directional placement relative to submarine heading (0° = bow, 90° = starboard).
+            const relDeg =
+              command.bearingRelDeg !== undefined
+                ? command.bearingRelDeg + (isSalvo ? (k - (count - 1) * 0.5) * 18 : 0)
+                : isSalvo
+                  ? 90 + (k % 2 === 0 ? -1 : 1) * (25 + k * 14)
+                  : 90;
+            const relRad = relDeg * DEG_TO_RAD;
+            const localX = Math.sin(relRad) * offsetM;
+            const localZ = Math.cos(relRad) * offsetM;
+            px = submarine.positionM.x + Math.sin(rad) * localZ + Math.cos(rad) * localX;
+            pz = submarine.positionM.z + Math.cos(rad) * localZ - Math.sin(rad) * localX;
+            triggerM = clamp(
+              baseDepth + (isSalvo ? (k - (count - 1) * 0.5) * 4 : 0),
+              10,
+              dcCfg.maxTriggerDepthM,
+            );
+            launchMode =
+              localX < -1 ? 'throwerPort' : localX > 1 ? 'throwerStarboard' : 'sternRail';
+          } else {
+            const along = (k - (count - 1) * 0.5) * 18;
+            const lat = k === 1 ? -offsetM : k === 2 ? offsetM : 6;
+            px = submarine.positionM.x + Math.sin(rad) * along + Math.cos(rad) * lat;
+            pz = submarine.positionM.z + Math.cos(rad) * along - Math.sin(rad) * lat;
+            launchMode = k === 1 ? 'throwerPort' : k === 2 ? 'throwerStarboard' : 'sternRail';
+            triggerM = clamp(
+              baseDepth + (k - (count - 1) * 0.5) * 6,
+              dcCfg.minTriggerDepthM,
+              dcCfg.maxTriggerDepthM,
+            );
+          }
+
           const id = this.#nextDepthChargeId++;
-          const launchMode = k === 1 ? 'throwerPort' : k === 2 ? 'throwerStarboard' : 'sternRail';
-          const triggerM =
-            command.action === 'detonateNear'
-              ? Math.max(12, command.triggerDepthM ?? Math.max(18, submarine.depthM))
-              : baseDepth + (k - (count - 1) * 0.5) * 6;
           const baseCharge = createDeployedDepthCharge({
             id,
             shipId: ships.find((s) => s.role !== 'merchant')?.id ?? 'dev-escort',
@@ -633,17 +679,25 @@ export class Simulation {
             launchMode,
             timeS: eventTimeS,
             ...(command.intensity !== undefined ? { intensity: command.intensity } : {}),
-            config: this.#aiConfig.depthCharges,
+            config: dcCfg,
           });
-          const charge =
-            command.action === 'detonateNear'
-              ? Object.freeze({
-                  ...baseCharge,
-                  state: 'ACTIVE' as const,
-                  depthM: Math.max(8, triggerM - 0.5),
-                  velocityMps: Object.freeze({ x: 0, y: baseCharge.sinkRateMps, z: 0 }),
-                })
-              : baseCharge;
+          // Stagger consecutive salvos cleanly through the real sinking entity lifecycle so each
+          // charge triggers its own single detonation, physics impulse & damage event.
+          const startDepthM = isNear
+            ? Math.max(
+                1.5,
+                triggerM - 0.18 - (isSalvo ? k * salvoIntervalS * baseCharge.sinkRateMps : 0),
+              )
+            : baseCharge.depthM;
+          const charge = isNear
+            ? Object.freeze({
+                ...baseCharge,
+                state: 'ACTIVE' as const,
+                depthM: startDepthM,
+                triggerDepthM: triggerM,
+                velocityMps: Object.freeze({ x: 0, y: baseCharge.sinkRateMps, z: 0 }),
+              })
+            : baseCharge;
           spawned.push(charge);
           newEvents.push(
             Object.freeze({
@@ -1135,58 +1189,39 @@ export class Simulation {
         submarine = { ...submarine, damage: dcResult.submarineCombatDamage };
       }
       if (dcResult.submarineBlastImpulses.length > 0 && !submarine.pressure?.imploded) {
-        // Restrained, heavy-mass damped hydrodynamic response (temporary roll/pitch/vertical/yaw-rate/sway
-        // impulse) that integrates smoothly through steering & diving stability without instantaneous jumps.
+        // Separated heavy-mass hydrodynamic blast impulse model (3D displacement, directional
+        // underdamped roll/pitch/heave/yaw oscillations, soft saturation & autopilot suppression).
         const br =
           this.#aiConfig.depthCharges.blastResponse ?? DEFAULT_DEPTH_CHARGE_CONFIG.blastResponse!;
-        let rollRateKick = 0;
-        let pitchRateKick = 0;
-        let vertKickMps = 0;
-        let yawRateKickDegPerS = 0;
-        let swayKickMps = 0;
-        for (let k = 0; k < dcResult.submarineBlastImpulses.length; k++) {
-          const imp = dcResult.submarineBlastImpulses[k];
-          if (!imp) continue;
-          const p = imp.physicalImpulse;
-          const latSign = Math.abs(imp.localX) > 1 ? -Math.sign(imp.localX) : 1;
-          const longArm = clamp(imp.localZ / 28, -1, 1);
-          const vertSign = imp.localY >= 0 ? 1 : -0.75; // shallower blast pushes boat gently downward
-          rollRateKick += latSign * p * br.rollRateGainDegPerS;
-          pitchRateKick +=
-            (longArm >= 0 ? 1 : -1) *
-            Math.max(0.35, Math.abs(longArm)) *
-            p *
-            br.pitchRateGainDegPerS;
-          vertKickMps += vertSign * p * br.verticalSpeedGainMps;
-          yawRateKickDegPerS += latSign * longArm * p * br.yawRateGainDegPerS;
-          swayKickMps += latSign * p * br.swayGainMps;
-        }
-        rollRateKick = clamp(rollRateKick, -br.maxRollRateKickDegPerS, br.maxRollRateKickDegPerS);
-        pitchRateKick = clamp(
-          pitchRateKick,
-          -br.maxPitchRateKickDegPerS,
-          br.maxPitchRateKickDegPerS,
+        const applied = applyBlastImpulses(
+          submarine.blastDynamics,
+          dcResult.submarineBlastImpulses,
+          br,
+          {
+            flooding: submarine.pressure?.flooding ?? 0,
+            hullIntegrity: submarine.pressure?.hullIntegrity ?? 1,
+          },
         );
-        vertKickMps = clamp(vertKickMps, -br.maxVerticalKickMps, br.maxVerticalKickMps);
-        yawRateKickDegPerS = clamp(
-          yawRateKickDegPerS,
-          -br.maxYawRateKickDegPerS,
-          br.maxYawRateKickDegPerS,
-        );
-        swayKickMps = clamp(swayKickMps, -br.maxSwayKickMps, br.maxSwayKickMps);
         const prevSteer = submarine.steering ?? STEERING_AT_REST;
         submarine = {
           ...submarine,
+          blastDynamics: applied.state,
           steering: {
             ...prevSteer,
-            yawRateDegPerS: clamp(prevSteer.yawRateDegPerS + yawRateKickDegPerS, -6.5, 6.5),
-            swayMps: clamp(prevSteer.swayMps + swayKickMps, -1.8, 1.8),
+            swayMps: clamp(prevSteer.swayMps + applied.coupledSwayMps, -1.8, 1.8),
           },
           dive: {
             ...submarine.dive,
-            rollRateDegPerS: clamp(submarine.dive.rollRateDegPerS + rollRateKick, -14, 14),
-            pitchRateDegPerS: clamp(submarine.dive.pitchRateDegPerS + pitchRateKick, -10, 10),
-            verticalSpeedMps: clamp(submarine.dive.verticalSpeedMps + vertKickMps, -3.5, 3.5),
+            rollRateDegPerS: clamp(
+              submarine.dive.rollRateDegPerS + applied.coupledDiveRollRateDegPerS,
+              -14,
+              14,
+            ),
+            pitchRateDegPerS: clamp(
+              submarine.dive.pitchRateDegPerS + applied.coupledDivePitchRateDegPerS,
+              -10,
+              10,
+            ),
           },
         };
       }

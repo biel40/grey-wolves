@@ -70,14 +70,14 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   batteries. See [naval artillery](NAVAL_ARTILLERY.md).
 - Merchant foundering uses a configurable countdown shortened by further hits.
   See [naval effects](GAME_SYSTEMS.md#naval-effects).
-- Naval impact audiovisual overhaul (`src/core/navalImpactRegistry.ts`, `impactEffects.ts`,
-  `impactAudioController.ts`, `hullImpactResponse.ts`, `submarineDamageFx.ts`): multi-phase direct
-  shell impacts (flash, hull light, stretched sparks, 3D tumbling steel shards, fireball, dark
-  smoke), hull-conformed normal-aligned persistent submarine scars, 3D volumetric shell water
-  columns with ragged droplets & ocean ripples, dedicated underwater explosions (Fresnel shock
-  shell, bubbles, cavitation turbulence, sediment), visual-only damped steel hull shudder,
-  7-category multi-variant spatial audio prepared for Phase 2 assets, and dev-only `?impacttest`
-  lab. See [NAVAL_IMPACT_AUDIOVISUAL](NAVAL_IMPACT_AUDIOVISUAL.md).
+- Naval impact audiovisual & underwater blast hydrodynamics (`src/core/navalImpactRegistry.ts`,
+  `src/simulation/blastHydrodynamics.ts`, `impactEffects.ts`, `impactAudioController.ts`,
+  `hullImpactResponse.ts`, `submarineDamageFx.ts`): multi-phase shell impacts, hull-conformed scars,
+  volumetric water columns, pulsating cauliflower underwater gas domes with multi-size/rising bubble
+  columns & localized world turbidity, FPS-independent 5-stage submarine 3D hydrodynamic blast
+  reaction/recovery with autopilot suppression & consecutive-salvo saturation, camera-specific
+  reactions, 16-category spatial audio and `?impacttest`/`?blasttest` lab. See
+  [NAVAL_IMPACT_AUDIOVISUAL](NAVAL_IMPACT_AUDIOVISUAL.md).
 - Naval explosions, destruction & sinking: depth/size/severity-scaled multilayer torpedo blasts
   at the exact collision point (3D flash core, sparks, steel shards, thin-instanced 3D water plume
   with crown curl-over, shock-vapor skirt, normal relief & waterline/underwater attenuation,

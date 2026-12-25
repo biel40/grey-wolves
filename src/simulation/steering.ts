@@ -76,6 +76,8 @@ export interface SteeringInput {
   readonly frozen: boolean;
   /** Optional steering gear operational authority in (0, 1] (degraded by combat damage, default 1). */
   readonly steeringAuthority?: number;
+  /** Temporary heading-autopilot suppression multiplier in [0.1, 1] during blast recovery (default 1). */
+  readonly autopilotScale?: number;
   readonly dtS: number;
 }
 
@@ -139,7 +141,9 @@ export function stepSteering(
 
   let rudderOrderDeg = prev.rudderOrderDeg;
   if (!input.frozen && prev.mode === 'heading') {
-    rudderOrderDeg = autopilotRudder(input, yawRate, fullRate, responseS, cfg) * cfg.maxRudderDeg;
+    const autoScale = clamp(input.autopilotScale ?? 1, 0.1, 1);
+    rudderOrderDeg =
+      autopilotRudder(input, yawRate, fullRate, responseS, cfg) * cfg.maxRudderDeg * autoScale;
   }
   const rudderAngleDeg = input.frozen
     ? prev.rudderAngleDeg

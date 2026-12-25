@@ -52,7 +52,8 @@ SubmarineState { positionM {x,z}, headingDeg, speedMps, depthM /* keel */,
                         bowPlaneAngle, sternPlaneAngle (actual) },
                  propulsion { engineOrder, orderedSpeedMps, mode, targetRpm, rpm, thrustN, … },
                  steering { mode, rudderOrderDeg, rudderAngleDeg, yawRateDegPerS, swayMps },
-                 route { waypoints, activeIndex, engaged } /* orders courses only */ }
+                 route { waypoints, activeIndex, engaged } /* orders courses only */
+                 blastDynamics? { phase, surge/sway/heaveVel, roll/pitch/yaw, suppression } }
 Command = setHeading | setRudder | setSpeed | setEngineOrder | setDepth{emergency?}
         | setRoute{waypoints, activeIndex?} | followRoute{following} | … | pause
 Simulation.step(dtSeconds, commands) -> SimulationSnapshot  // { tick, timeS, paused, submarine, diveState }

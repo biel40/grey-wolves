@@ -1,5 +1,6 @@
 import { createArtilleryMount } from './artilleryMount.ts';
 import type { BathymetryConfig } from './bathymetry.ts';
+import { sanitizeBlastDynamics, stepBlastHydrodynamics } from './blastHydrodynamics.ts';
 import type { DiveConfig, SubmarineConfig } from './config.ts';
 import { createDiveDynamics, isSubmergedPhase, normalizeDepthOrder, stepDive } from './diving.ts';
 import { DEG_TO_RAD, clamp, moveToward, normalizeHeadingDeg } from './math.ts';
@@ -141,6 +142,7 @@ export function sanitizeState(
         )
       : EMPTY_ROUTE,
     ...(state.damage ? { damage: state.damage } : {}),
+    ...(state.blastDynamics ? { blastDynamics: sanitizeBlastDynamics(state.blastDynamics) } : {}),
   };
 }
 
@@ -439,6 +441,16 @@ export function stepSubmarine(
   );
   const imploded = prevPressure.imploded;
 
+  // Step transient underwater blast hydrodynamic displacement, oscillations & autopilot suppression.
+  const blastStep = stepBlastHydrodynamics({
+    state: state.blastDynamics,
+    headingDeg: state.headingDeg,
+    dtS,
+    flooding: prevPressure.flooding,
+    hullIntegrity: prevPressure.hullIntegrity,
+    imploded,
+  });
+
   // The route pilot orders a course like the captain would (the helmsman still steers it).
   const routed = stepRoute(state.route ?? EMPTY_ROUTE, state.positionM, config.route);
   const orderedHeadingDeg = routed.headingDeg ?? state.targetHeadingDeg;
@@ -480,12 +492,15 @@ export function stepSubmarine(
       lengthM: config.propulsion.boat.lengthOverallM,
       frozen: imploded,
       steeringAuthority: steerAuthority,
+      autopilotScale: blastStep.headingAutopilotScale,
       dtS,
     },
     config.steering,
   );
   const turnRateDegPerS = steering.yawRateDegPerS;
-  const headingDeg = normalizeHeadingDeg(state.headingDeg + turnRateDegPerS * dtS);
+  const headingDeg = normalizeHeadingDeg(
+    state.headingDeg + turnRateDegPerS * dtS + blastStep.headingDeltaDeg,
+  );
 
   const extraSinkAccelMps2 = imploded
     ? config.pressureHull.implodedSinkAccelMps2
@@ -523,6 +538,7 @@ export function stepSubmarine(
       damageListDeg,
       damageTrimDeg,
       stabilityDampingScale,
+      depthHoldScale: blastStep.depthHoldScale,
       imploded,
     },
   );
@@ -541,14 +557,28 @@ export function stepSubmarine(
         dtS * periscopeRateScale,
       );
 
-  // Surge along the heading plus sway to starboard (+X at heading 0).
+  // Surge along the heading plus sway to starboard (+X at heading 0) plus transient blast drift.
   const headingRad = headingDeg * DEG_TO_RAD;
   const sin = Math.sin(headingRad);
   const cos = Math.cos(headingRad);
   const positionM = {
-    x: state.positionM.x + (sin * rawSpeedMps + cos * steering.swayMps) * dtS,
-    z: state.positionM.z + (cos * rawSpeedMps - sin * steering.swayMps) * dtS,
+    x:
+      state.positionM.x +
+      (sin * rawSpeedMps + cos * steering.swayMps) * dtS +
+      blastStep.worldDeltaX,
+    z:
+      state.positionM.z +
+      (cos * rawSpeedMps - sin * steering.swayMps) * dtS +
+      blastStep.worldDeltaZ,
   };
+  // Integrate transient blast vertical drift cleanly without lifting above sea level.
+  const displacedDepthM =
+    blastStep.depthDeltaM !== 0
+      ? Math.max(
+          vertical.dive.phase === 'surfaced' ? config.dive.surfacedDraughtM * 0.65 : 0,
+          vertical.depthM + blastStep.depthDeltaM,
+        )
+      : vertical.depthM;
 
   // Resolve physical submarine-seabed contact (bow, stern, keel, bilge, impact damage, drag).
   const seabed = resolveSeabedInteraction(
@@ -556,7 +586,7 @@ export function stepSubmarine(
       positionM,
       headingDeg,
       speedMps: rawSpeedMps,
-      depthM: vertical.depthM,
+      depthM: displacedDepthM,
       dive: vertical.dive,
       wasGrounded: Boolean(state.seabedContact?.grounded),
       dtS,
@@ -646,6 +676,9 @@ export function stepSubmarine(
     steering,
     route: routed.route,
     ...(nextDamage ? { damage: nextDamage } : {}),
+    ...(state.blastDynamics !== undefined || blastStep.state.phase !== 'idle'
+      ? { blastDynamics: blastStep.state }
+      : {}),
   };
 }
 

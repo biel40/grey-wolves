@@ -163,6 +163,7 @@ export class Hud implements Disposable {
   #shockPhase = 0;
   #shockApplied = false;
   #lastElectricalFault = '';
+  #lastInstrumentDisturbed = false;
 
   constructor(container: HTMLElement, options: HudOptions) {
     this.#options = options;
@@ -532,16 +533,18 @@ export class Hud implements Disposable {
     this.#depth.update(depth, depthOrder, formatDepth, sub.depthM, rawDepthOrderM, frameDtS);
     this.#diveControls.update(snapshot);
 
-    // Contextual mechanical instrument shock & electrical-system flicker feedback.
+    // Contextual mechanical instrument shock, temporary needle/dial disturbance & electrical flicker.
     const motionScale = this.#options.prefs.value.reducedCameraMotion ? 0.25 : 1;
-    const shock = !snapshot.paused
-      ? Math.min(1, Math.max(0, view.impactShock ?? 0)) * motionScale
-      : 0;
+    const simVib = sub.blastDynamics?.structuralVibration ?? 0;
+    const isInteriorStation =
+      view.station !== 'external' && view.station !== 'bridge' && view.station !== 'deckGun';
+    const rawShock = Math.min(1, Math.max(view.impactShock ?? 0, simVib * 0.92));
+    const shock = !snapshot.paused ? rawShock * motionScale * (isInteriorStation ? 1.12 : 0.72) : 0;
     if (shock > 0.015) {
       this.#shockPhase += Math.max(0.016, frameDtS) * 48;
-      const sx = (Math.sin(this.#shockPhase) * 2.8 * shock).toFixed(2);
-      const sy = (Math.cos(this.#shockPhase * 1.37) * 2.2 * shock).toFixed(2);
-      const sr = (Math.sin(this.#shockPhase * 0.91 + 0.5) * 0.55 * shock).toFixed(2);
+      const sx = (Math.sin(this.#shockPhase) * 3.1 * shock).toFixed(2);
+      const sy = (Math.cos(this.#shockPhase * 1.37) * 2.4 * shock).toFixed(2);
+      const sr = (Math.sin(this.#shockPhase * 0.91 + 0.5) * 0.62 * shock).toFixed(2);
       this.#instruments.style.transform = `translate(${sx}px, ${sy}px) rotate(${sr}deg)`;
       this.#shockApplied = true;
     } else if (this.#shockApplied) {
@@ -558,8 +561,20 @@ export class Hud implements Disposable {
           : '';
     if (elecFlag !== this.#lastElectricalFault) {
       this.#lastElectricalFault = elecFlag;
-      if (elecFlag) this.#instruments.dataset['electricalFault'] = elecFlag;
-      else delete this.#instruments.dataset['electricalFault'];
+      if (elecFlag) {
+        this.#instruments.dataset['electricalFault'] = elecFlag;
+        this.#stationLayer.dataset['electricalFault'] = elecFlag;
+      } else {
+        delete this.#instruments.dataset['electricalFault'];
+        delete this.#stationLayer.dataset['electricalFault'];
+      }
+    }
+    const disturbed =
+      !snapshot.paused && (transientFlicker || elecStatus === 'inoperative' || simVib > 0.35);
+    if (disturbed !== this.#lastInstrumentDisturbed) {
+      this.#lastInstrumentDisturbed = disturbed;
+      if (disturbed) this.#instruments.dataset['instrumentDisturbed'] = 'true';
+      else delete this.#instruments.dataset['instrumentDisturbed'];
     }
     if (Number.isFinite(this.#lastSpeedOrder) && speedOrder !== this.#lastSpeedOrder)
       this.#host.playUi?.('lever');

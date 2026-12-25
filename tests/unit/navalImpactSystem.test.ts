@@ -19,6 +19,7 @@ import {
   blastSmokeAtlas,
   hullScorchTexture,
   sparkTexture,
+  underwaterGasAtlas,
 } from '../../src/rendering/naval/navalTextures.ts';
 import {
   DEFAULT_HULL_IMPACT_RESPONSE_CONFIG,
@@ -115,6 +116,8 @@ describe('centralized naval impact registry and classification', () => {
       'water-impact',
       'near-miss-blast',
       'underwater-explosion',
+      'underwater-bubble-collapse',
+      'interior-hull-reverb',
       'hull-creak',
       'water-ingress',
       'electrical-fault',
@@ -383,16 +386,21 @@ describe('Submarine hull scar projection & procedural impact textures', () => {
     expect(tower.nx).toBeLessThan(-0.8);
   });
 
-  it('builds deterministic directional sparks, blast smoke and hull scorch textures', () => {
+  it('builds deterministic directional sparks, blast smoke, underwater gas and hull scorch textures', () => {
     const spark = sparkTexture(64);
     const smoke = blastSmokeAtlas(64);
+    const uwGas = underwaterGasAtlas(64);
     const scorch = hullScorchTexture(128);
     expect(spark.data).toEqual(sparkTexture(64).data);
     expect(smoke.data).toEqual(blastSmokeAtlas(64).data);
+    expect(uwGas.data).toEqual(underwaterGasAtlas(64).data);
     expect(scorch.data).toEqual(hullScorchTexture(128).data);
     expect(spark.data.length).toBe(64 * 64 * 4);
     expect(smoke.data.length).toBe(128 * 128 * 4);
+    expect(uwGas.data.length).toBe(128 * 128 * 4);
     expect(scorch.data.length).toBe(128 * 128 * 4);
+    // Underwater gas atlas keeps outer tile borders transparent (no atlas bleeding).
+    expect(uwGas.data[3] ?? 255).toBeLessThan(5);
     // Scorch texture center has opaque breach core while outer corners stay transparent.
     const centerAlpha = scorch.data[(64 * 128 + 64) * 4 + 3] ?? 0;
     const cornerAlpha = scorch.data[3] ?? 255;

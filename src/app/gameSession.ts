@@ -534,6 +534,11 @@ export class GameSession implements Disposable {
               perspective: () => this.#listeningPerspective(),
               diagnostics: () => this.#renderer.impactDiagnostics,
               audioStatus: () => this.#deps.audio?.impactAudioStatus() ?? [],
+              issue: (command) => this.issue(command),
+              snapshot: () => this.#current,
+              selectStation: (station) => this.selectStation(station),
+              cycleExternalCamera: () => this.#renderer.cycleCamera(),
+              cameraMode: () => this.#renderer.cameraMode,
             },
             () => this.#deps.focusTarget?.focus({ preventScroll: true }),
           ),
@@ -1023,6 +1028,7 @@ export class GameSession implements Disposable {
     view.frameDtS = frameDtS;
     view.cinematic = this.#implosionActive;
     view.impactShock = renderer.impactShockLevel;
+    view.periscopeOpticalShock = renderer.periscopeOpticalShock;
     view.cameraPose = renderer.listenerPose;
     const stressLevel = this.#current.submarine.pressure?.stressLevel;
     const elecStatus = this.#current.submarine.damage?.subsystems?.electricalSystems.status;

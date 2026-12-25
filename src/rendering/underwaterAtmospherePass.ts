@@ -41,7 +41,7 @@ uniform vec4 uRayParams;  // (timeS, sunRayIntensity, turbidity, sunIntensity)
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform vec3 uWaterTint;
-uniform float uBlastDistortion;
+uniform vec4 uBlastParams; // (distortion, turbidity, centerUvX, centerUvY)
 
 // Exact analytical wave height derived from DEFAULT_WAVE_COMPONENTS so the meniscus tracks
 // the actual displaced ocean mesh.
@@ -83,20 +83,41 @@ void main(void) {
     float ripple = sin(vUV.x * 28.0 + t * 2.4) * 0.0022;
     sampleUV = clamp(vUV + vec2(ripple * meniscusBand, -meniscusBand * 0.006), vec2(0.001), vec2(0.999));
   }
-  // Restrained localized underwater pressure-wave shimmer on nearby depth-charge detonations.
-  if (uBlastDistortion > 0.004 && signedH < 0.0) {
-    vec2 fromCenter = vUV - vec2(0.5);
-    float rad = length(fromCenter);
-    float ringWave = sin(rad * 26.0 - t * 22.0) * exp(-rad * 2.4);
-    vec2 radialDir = fromCenter / max(rad, 0.001);
-    sampleUV = clamp(
-      sampleUV + radialDir * (ringWave * 0.0045 * uBlastDistortion),
-      vec2(0.001),
-      vec2(0.999)
-    );
+  // World-anchored localized underwater pressure-wave distortion & turbulent cloud refraction.
+  float blastDist = uBlastParams.x;
+  float blastTurb = uBlastParams.y;
+  vec2 blastUV = uBlastParams.zw;
+  if ((blastDist > 0.004 || blastTurb > 0.006) && signedH < 0.0) {
+    vec2 fromBlast = vUV - blastUV;
+    vec2 aspectCorrected = vec2(fromBlast.x * aspect, fromBlast.y);
+    float rad = length(aspectCorrected);
+    vec2 radialDir = fromBlast / max(length(fromBlast), 0.001);
+    // Expanding localized acoustic pressure ring radiating from the 3D detonation screen position.
+    float ringWave = sin(rad * 24.0 - t * 21.0) * exp(-rad * 2.1);
+    float secondWave = sin(rad * 42.0 - t * 31.0) * exp(-rad * 3.4) * 0.45;
+    // Swirling localized hydrodynamic turbulence shimmer when camera sits inside the blast cloud.
+    float swirlX = sin(vUV.y * 19.0 + t * 4.2) * cos(vUV.x * 13.0 - t * 3.1);
+    float swirlY = cos(vUV.x * 17.0 + t * 3.8) * sin(vUV.y * 15.0 + t * 2.9);
+    vec2 offset =
+      radialDir * ((ringWave + secondWave) * 0.0062 * blastDist) +
+      vec2(swirlX, swirlY) * (0.0028 * blastTurb);
+    sampleUV = clamp(sampleUV + offset, vec2(0.001), vec2(0.999));
   }
 
   vec3 col = texture2D(textureSampler, sampleUV).rgb;
+
+  // Localized temporary visibility loss inside/near a decaying underwater blast turbidity cloud:
+  // subtle aerated teal-cyan swirling suspension & reduced local contrast, never flat opaque tint.
+  if (blastTurb > 0.006 && signedH < 0.0) {
+    float uwLocal = smoothstep(0.02, -0.05, signedH);
+    float cloudNoise =
+      0.55 +
+      0.25 * sin(vUV.x * 14.0 + t * 1.4 + sin(vUV.y * 9.0 - t * 0.9)) +
+      0.2 * cos(vUV.y * 18.0 - t * 1.9 + vUV.x * 7.0);
+    float veil = clamp(blastTurb * (0.28 + 0.24 * cloudNoise) * uwLocal, 0.0, 0.46);
+    vec3 aeratedTint = mix(uWaterTint * 1.55, vec3(0.24, 0.56, 0.6), 0.34);
+    col = mix(col, aeratedTint, veil);
+  }
 
   // Thin natural water-surface meniscus rim where the ocean plane slices the camera lens.
   if (meniscusBand > 0.001) {
@@ -181,6 +202,7 @@ export class UnderwaterAtmospherePass implements Disposable {
   readonly #camForward = new Vector3(0, 0, 1);
   readonly #projParams = new Vector4();
   readonly #rayParams = new Vector4();
+  readonly #blastParams = new Vector4(0, 0, 0.5, 0.5);
   readonly #sunDir = new Vector3(0, -1, 0);
   readonly #sunColor = new Color3(1, 1, 1);
   readonly #waterTint = new Color3(0.05, 0.13, 0.15);
@@ -192,7 +214,6 @@ export class UnderwaterAtmospherePass implements Disposable {
   #sunRayIntensity = 0;
   #turbidity = 1;
   #sunIntensity = 1;
-  #blastDistortion = 0;
   #disposed = false;
 
   constructor(isHeadless: boolean) {
@@ -226,9 +247,17 @@ export class UnderwaterAtmospherePass implements Disposable {
     timeS: number,
     suppressForPeriscope = false,
     blastDistortion = 0,
+    blastTurbidity = 0,
+    blastCenterU = 0.5,
+    blastCenterV = 0.5,
   ): void {
     if (this.#disposed || this.#isHeadless || !camera) return;
-    this.#blastDistortion = Math.min(1, Math.max(0, blastDistortion));
+    this.#blastParams.set(
+      Math.min(1, Math.max(0, blastDistortion)),
+      Math.min(1, Math.max(0, blastTurbidity)),
+      Math.min(1.25, Math.max(-0.25, blastCenterU)),
+      Math.min(1.25, Math.max(-0.25, blastCenterV)),
+    );
 
     if (suppressForPeriscope && cameraDepthM < 0) {
       this.#shouldRun = false;
@@ -298,7 +327,7 @@ export class UnderwaterAtmospherePass implements Disposable {
           'uSunDir',
           'uSunColor',
           'uWaterTint',
-          'uBlastDistortion',
+          'uBlastParams',
         ],
         null,
         1.0,
@@ -317,7 +346,7 @@ export class UnderwaterAtmospherePass implements Disposable {
         effect.setVector3('uSunDir', this.#sunDir);
         effect.setColor3('uSunColor', this.#sunColor);
         effect.setColor3('uWaterTint', this.#waterTint);
-        effect.setFloat('uBlastDistortion', this.#blastDistortion);
+        effect.setVector4('uBlastParams', this.#blastParams);
       });
       this.#postProcess = pp;
       this.#attached = true;

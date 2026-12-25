@@ -69,7 +69,11 @@ function start(): () => void {
   const encounterDebug = import.meta.env.DEV && params.has('encounter');
   const navalAiDebug = import.meta.env.DEV && (params.has('aidebug') || params.has('combatdebug'));
   const impactTestPanel =
-    import.meta.env.DEV && (params.has('impacttest') || params.has('impactfx'));
+    import.meta.env.DEV &&
+    (params.has('impacttest') ||
+      params.has('impactfx') ||
+      params.has('blasttest') ||
+      params.has('underwatertest'));
   const destroyerSandbox =
     import.meta.env.DEV && (params.has('destroyer') || params.has('enemysandbox') || convoySandbox);
   // The title screen opens the game; dev panels and `?skipmenu` go straight to the patrol.

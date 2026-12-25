@@ -52,6 +52,8 @@ export interface InterpolatedPose {
   seaRollRad: number;
   /** True when submarine snapshots carried authoritative simulation `seaMotion`. */
   hasSimSeaMotion: boolean;
+  /** Decaying hydrodynamic blast structural vibration in [0, 1]. */
+  blastVibration: number;
 }
 
 export function createPose(): InterpolatedPose {
@@ -77,6 +79,7 @@ export function createPose(): InterpolatedPose {
     seaPitchRad: 0,
     seaRollRad: 0,
     hasSimSeaMotion: false,
+    blastVibration: 0,
   };
 }
 
@@ -102,9 +105,18 @@ export function interpolatePose(
   out.speedMps = lerp(previous.speedMps, current.speedMps, alpha);
   const a = previous.dive;
   const b = current.dive;
+  const blastA = previous.blastDynamics;
+  const blastB = current.blastDynamics;
+  const blastPitchDeg = lerp(blastA?.pitchDeg ?? 0, blastB?.pitchDeg ?? 0, alpha);
+  const blastRollDeg = lerp(blastA?.rollDeg ?? 0, blastB?.rollDeg ?? 0, alpha);
   out.verticalSpeedMps = lerp(a.verticalSpeedMps, b.verticalSpeedMps, alpha);
-  out.pitchRad = lerp(a.pitchDeg, b.pitchDeg, alpha) * DEG_TO_RAD;
-  out.rollRad = -lerp(a.rollDeg, b.rollDeg, alpha) * DEG_TO_RAD; // sim: + = starboard down
+  out.pitchRad = clamp(lerp(a.pitchDeg, b.pitchDeg, alpha) + blastPitchDeg, -24, 24) * DEG_TO_RAD;
+  out.rollRad = -clamp(lerp(a.rollDeg, b.rollDeg, alpha) + blastRollDeg, -26, 26) * DEG_TO_RAD; // sim: + = starboard down
+  out.blastVibration = clamp(
+    lerp(blastA?.structuralVibration ?? 0, blastB?.structuralVibration ?? 0, alpha),
+    0,
+    1,
+  );
   out.ballast = lerp(a.ballast, b.ballast, alpha);
   out.ballastRatePerS = clamp((b.ballast - a.ballast) / fixedDtS, -1, 1);
   out.shaftRpm = lerp(previous.propulsion?.rpm ?? 0, current.propulsion?.rpm ?? 0, alpha);

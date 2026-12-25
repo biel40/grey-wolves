@@ -80,6 +80,8 @@ export interface HudView {
   cinematic?: boolean;
   /** Decaying impact/concussion shock level in [0, 1] for mechanical instrument tremor. */
   impactShock?: number;
+  /** Decaying periscope optical vibration level in [0, 1]. */
+  periscopeOpticalShock?: number;
   /** Active camera eye and look direction in world space (reused renderer object). */
   cameraPose?: Readonly<CameraLookPose>;
 }
@@ -501,6 +503,10 @@ export class OpticsOverlay implements StationPanel {
         iris: 'open',
         shutter: optics === 'up' ? 'open' : optics === 'lowered' ? 'closed' : 'partial',
         bottomInsetPx: view.stripInsetPx,
+        ...(view.periscopeOpticalShock !== undefined
+          ? { opticalShock: view.periscopeOpticalShock }
+          : {}),
+        ...(view.frameDtS !== undefined ? { frameDtS: view.frameDtS } : {}),
       });
     }
 

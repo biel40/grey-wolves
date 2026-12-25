@@ -195,10 +195,31 @@ export class GameRenderer implements Disposable {
   #primedDepthCharges = false;
   /** Decaying impact/concussion shock level in [0, 1] exposed for HUD instrument tremor. */
   #impactShockLevel = 0;
-  /** Temporary underwater turbidity/visibility kick in [0, 1] after a nearby underwater blast. */
+  /** Fixed world-space pool tracking localized underwater blast turbidity & pressure-wave origins. */
+  readonly #uwBlastVolumes: Array<{
+    active: boolean;
+    x: number;
+    y: number;
+    z: number;
+    radiusM: number;
+    intensity: number;
+    ageS: number;
+    lifeS: number;
+  }> = Array.from({ length: 4 }, () => ({
+    active: false,
+    x: 0,
+    y: -20,
+    z: 0,
+    radiusM: 42,
+    intensity: 0,
+    ageS: 0,
+    lifeS: 9,
+  }));
+  #uwBlastCursor = 0;
   #uwBlastTurbidity = 0;
-  /** Brief restrained underwater pressure-wave distortion pulse in [0, 1] (accessibility-scaled). */
   #uwBlastDistortion = 0;
+  #uwBlastScreenU = 0.5;
+  #uwBlastScreenV = 0.5;
   #cameraMotionScale = 1;
   #sandbox: NavalSandbox | null = null;
   #quality: GraphicsQuality;
@@ -423,6 +444,11 @@ export class GameRenderer implements Disposable {
     return this.#impactShockLevel;
   }
 
+  /** Current decaying periscope optical vibration level in [0, 1]. */
+  get periscopeOpticalShock(): number {
+    return this.#cameraRig.periscopeOpticalShock;
+  }
+
   /** Current audiovisual impact telemetry (dev impact test panel & tests). */
   get impactDiagnostics(): ImpactDiagnostics {
     return {
@@ -537,6 +563,19 @@ export class GameRenderer implements Disposable {
       scale: 1.08,
       seed: n * 211 + 43,
     });
+    this.#recordUnderwaterBlastVolume(
+      this.#tmpImpactWorld.x,
+      -detDepthM,
+      this.#tmpImpactWorld.z,
+      1.08,
+    );
+    this.#naval.spawnHullBlastTurbulence(
+      subPos.x,
+      subPos.y,
+      subPos.z,
+      this.#submarine.mesh.rotation.y,
+      0.92,
+    );
     this.#submarine.applyImpactImpulse(
       IMPACT_PROFILES['underwater-explosion'].hullImpulse * 0.92,
       side * 3.0,
@@ -544,6 +583,7 @@ export class GameRenderer implements Disposable {
       along,
       true,
     );
+    this.#cameraRig.addSubmarineBlastShock(0.88);
   }
 
   /** Clears active impact VFX, cosmetic preview scars and hull vibrations (dev reset). */
@@ -553,6 +593,11 @@ export class GameRenderer implements Disposable {
     this.#artillery.clear();
     this.#submarineDamageFx.clearPreviewScars();
     this.#submarine.resetImpactResponse();
+    for (let i = 0; i < this.#uwBlastVolumes.length; i++) {
+      this.#uwBlastVolumes[i]!.active = false;
+    }
+    this.#uwBlastTurbidity = 0;
+    this.#uwBlastDistortion = 0;
   }
 
   /** Moves the camera to an inspection angle around the submarine (dev impact panel). */
@@ -1030,6 +1075,7 @@ export class GameRenderer implements Disposable {
       current.paused,
       pose.periscopeExtension,
     );
+    this.#periscopeOptics.setOpticalShock(this.#cameraRig.periscopeOpticalShock, timeS);
     this.#fleet.update(
       current.ships,
       timeS,
@@ -1055,20 +1101,13 @@ export class GameRenderer implements Disposable {
       opticsCfg,
       this.#depthLight,
     );
-    if (this.#uwBlastTurbidity > 0 && simDt > 0) {
-      this.#uwBlastTurbidity *= Math.exp(-simDt * 0.42);
-      if (this.#uwBlastTurbidity < 0.005) this.#uwBlastTurbidity = 0;
-    }
-    if (this.#uwBlastDistortion > 0 && simDt > 0) {
-      this.#uwBlastDistortion *= Math.exp(-simDt * 4.5);
-      if (this.#uwBlastDistortion < 0.005) this.#uwBlastDistortion = 0;
-    }
+    this.#updateUnderwaterBlastVolumes(simDt, camPos, blend.water);
     const extraFog =
       Math.min(
         DEFAULT_DIVE_VISUAL_CONFIG.maxExtraUnderwaterFog,
         Math.max(0, cameraDepthM) * DEFAULT_DIVE_VISUAL_CONFIG.underwaterFogPerM,
       ) +
-      this.#uwBlastTurbidity * 0.022;
+      this.#uwBlastTurbidity * 0.026;
     this.#environment.setSkyTime(timeS);
     this.#environment.setAtmosphere(
       blend.water,
@@ -1092,6 +1131,9 @@ export class GameRenderer implements Disposable {
       timeS,
       this.#cameraRig.mode === 'periscope',
       this.#uwBlastDistortion * this.#cameraMotionScale,
+      this.#uwBlastTurbidity,
+      this.#uwBlastScreenU,
+      this.#uwBlastScreenV,
     );
     const camMode = this.#cameraRig.mode;
     const camKey = camMode === 'orbit' || camMode === 'chase' ? 'external' : camMode;
@@ -1241,18 +1283,7 @@ export class GameRenderer implements Disposable {
               scale,
               seed: ev.chargeId * 131 + 17,
             });
-            const camDx = ev.positionM.x - camPos.x;
-            const camDz = ev.positionM.z - camPos.z;
-            const camDy = -ev.depthM - camPos.y;
-            const camDist = Math.hypot(camDx, camDz, camDy);
-            if (camDist < 130 && blend.water > 0.15) {
-              const turbAdd = Math.pow(1 - camDist / 130, 1.35) * blend.water * Math.sqrt(scale);
-              this.#uwBlastTurbidity = Math.min(1, Math.max(this.#uwBlastTurbidity, turbAdd));
-              this.#uwBlastDistortion = Math.min(
-                1,
-                Math.max(this.#uwBlastDistortion, turbAdd * 0.9),
-              );
-            }
+            this.#recordUnderwaterBlastVolume(ev.positionM.x, -ev.depthM, ev.positionM.z, scale);
             const dx = ev.positionM.x - pose.x;
             const dz = ev.positionM.z - pose.z;
             const dy = ev.depthM - pose.depthM;
@@ -1266,6 +1297,16 @@ export class GameRenderer implements Disposable {
             if (physAtten > 0.02) {
               const dcImpulse = IMPACT_PROFILES['underwater-explosion'].hullImpulse * physAtten;
               this.#submarine.applyImpactImpulse(dcImpulse, dx * 0.15, -dy * 0.25, dz * 0.15, true);
+              this.#cameraRig.addSubmarineBlastShock(Math.min(1.2, physAtten * 1.15));
+              if (physAtten > 0.06) {
+                this.#naval.spawnHullBlastTurbulence(
+                  pose.x,
+                  this.#submarine.mesh.position.y,
+                  pose.z,
+                  pose.headingRad,
+                  physAtten,
+                );
+              }
               this.#impactShockLevel = Math.min(
                 1,
                 Math.max(this.#impactShockLevel, dcImpulse * 1.05),
@@ -1322,6 +1363,104 @@ export class GameRenderer implements Disposable {
     this.scene.render(false);
     this.#engine.endFrame();
     this.#updateSubmarineProjection(pose.depthM);
+  }
+
+  /** Records one world-anchored underwater blast volume for localized turbidity & refraction. */
+  #recordUnderwaterBlastVolume(x: number, y: number, z: number, scale: number): void {
+    const slot = this.#uwBlastVolumes[this.#uwBlastCursor % this.#uwBlastVolumes.length];
+    this.#uwBlastCursor++;
+    if (!slot) return;
+    const sqrtS = Math.sqrt(Math.max(0.4, scale));
+    slot.active = true;
+    slot.x = x;
+    slot.y = y;
+    slot.z = z;
+    slot.radiusM = 58 * sqrtS;
+    slot.intensity = Math.min(1.4, Math.max(0.4, scale));
+    slot.ageS = 0;
+    slot.lifeS = 9.5 * sqrtS;
+  }
+
+  /**
+   * Evaluates localized underwater visibility loss (turbidity) and projects the strongest active
+   * shockwave's 3D world position to screen UV (zero per-frame allocations).
+   */
+  #updateUnderwaterBlastVolumes(simDtS: number, camPos: Vector3, waterBlend: number): void {
+    let maxTurb = 0;
+    let maxDistort = 0;
+    let bestShockX = 0;
+    let bestShockY = 0;
+    let bestShockZ = 0;
+    let hasShock = false;
+
+    for (let i = 0; i < this.#uwBlastVolumes.length; i++) {
+      const vol = this.#uwBlastVolumes[i];
+      if (!vol?.active) continue;
+      if (simDtS > 0) vol.ageS += simDtS;
+      if (vol.ageS >= vol.lifeS) {
+        vol.active = false;
+        continue;
+      }
+      if (waterBlend <= 0.12) continue;
+
+      // Buoyant cloud rises gently in world space while expanding its localized turbidity radius.
+      const progress = vol.ageS / vol.lifeS;
+      const cloudY = Math.min(-0.5, vol.y + vol.ageS * 1.15);
+      const effectiveRadius = vol.radiusM * (0.55 + 0.75 * Math.min(1, vol.ageS / 2.2));
+      const dist = Math.hypot(vol.x - camPos.x, cloudY - camPos.y, vol.z - camPos.z);
+
+      if (dist < effectiveRadius) {
+        const prox = 1 - dist / effectiveRadius;
+        const lifeEnv = Math.min(1, vol.ageS / 0.18) * Math.pow(1 - progress, 1.35);
+        const turb = Math.min(1, prox * prox * lifeEnv * vol.intensity * waterBlend * 1.15);
+        if (turb > maxTurb) maxTurb = turb;
+      }
+
+      // Brief localized acoustic pressure-wave distortion ring (decays over ~1.1 s).
+      if (vol.ageS < 1.25 && dist < 145) {
+        const distFall = Math.pow(1 - dist / 145, 1.35);
+        const shockEnv = Math.exp(-vol.ageS * 3.1) * distFall * vol.intensity * waterBlend;
+        if (shockEnv > maxDistort) {
+          maxDistort = shockEnv;
+          bestShockX = vol.x;
+          bestShockY = vol.y;
+          bestShockZ = vol.z;
+          hasShock = true;
+        }
+      }
+    }
+
+    this.#uwBlastTurbidity = maxTurb;
+    this.#uwBlastDistortion = Math.min(1, maxDistort);
+
+    if (hasShock && this.scene.activeCamera) {
+      const m = this.scene.getTransformMatrix().m;
+      const clipX =
+        bestShockX * (m[0] ?? 0) +
+        bestShockY * (m[4] ?? 0) +
+        bestShockZ * (m[8] ?? 0) +
+        (m[12] ?? 0);
+      const clipY =
+        bestShockX * (m[1] ?? 0) +
+        bestShockY * (m[5] ?? 0) +
+        bestShockZ * (m[9] ?? 0) +
+        (m[13] ?? 0);
+      const clipW =
+        bestShockX * (m[3] ?? 0) +
+        bestShockY * (m[7] ?? 0) +
+        bestShockZ * (m[11] ?? 0) +
+        (m[15] ?? 0);
+      if (clipW > 0.25 && Number.isFinite(clipX) && Number.isFinite(clipY)) {
+        this.#uwBlastScreenU = Math.min(1.2, Math.max(-0.2, (clipX / clipW) * 0.5 + 0.5));
+        this.#uwBlastScreenV = Math.min(1.2, Math.max(-0.2, (clipY / clipW) * 0.5 + 0.5));
+      } else {
+        this.#uwBlastScreenU = 0.5;
+        this.#uwBlastScreenV = 0.5;
+      }
+    } else {
+      this.#uwBlastScreenU = 0.5;
+      this.#uwBlastScreenV = 0.5;
+    }
   }
 
   /** Projects the submarine's 3D world center through the active camera (allocation-free). */

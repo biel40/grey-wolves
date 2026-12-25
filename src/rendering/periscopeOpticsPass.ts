@@ -36,6 +36,7 @@ uniform vec3 uVignetteParams;    // (start, end, strength)
 uniform vec4 uGradingParams;     // (contrast, saturation, exposure, edgeFeather)
 uniform vec3 uGlassTint;
 uniform vec2 uPeripheralParams;  // (edgeSoftness, chromaticFringe)
+uniform vec2 uOpticalShock;      // (shockAmplitude 0..1, phaseTimeS)
 
 void main(void) {
   vec2 res = max(uResolution, vec2(1.0));
@@ -58,14 +59,26 @@ void main(void) {
   vec2 pDist = p * (1.0 + k * r2) / (1.0 + k * 0.72);
   vec2 sampleUV = clamp(uCenter + (pDist * rad) / aspectScale, vec2(0.001), vec2(0.999));
 
+  // Transient optical prism vibration during nearby underwater detonations.
+  float shockAmp = uOpticalShock.x;
+  if (shockAmp > 0.004) {
+    float ph = uOpticalShock.y;
+    vec2 jitter = vec2(
+      sin(ph * 54.0 + vUV.y * 8.0) * 0.0022,
+      cos(ph * 47.0 + vUV.x * 6.0) * 0.002
+    ) * shockAmp;
+    sampleUV = clamp(sampleUV + jitter, vec2(0.001), vec2(0.999));
+  }
+
   // Central ~60% of the field is sampled with a single sharp tap; only the outer optical rim
   // receives restrained peripheral focus falloff and ultra-subtle lateral dispersion.
   float edgeMask = smoothstep(0.6, 1.0, r);
+  float shockSoft = shockAmp * 0.0018;
   vec3 col;
-  if (uPeripheralParams.x > 0.00001 && edgeMask > 0.001) {
-    float blur = uPeripheralParams.x * edgeMask;
+  if ((uPeripheralParams.x > 0.00001 && edgeMask > 0.001) || shockSoft > 0.00015) {
+    float blur = uPeripheralParams.x * edgeMask + shockSoft;
     vec2 radialDir = r > 0.0001 ? (p / r) / aspectScale : vec2(0.0);
-    float fringe = uPeripheralParams.y * edgeMask;
+    float fringe = uPeripheralParams.y * edgeMask + shockAmp * 0.0011;
 
     vec2 uvR = clamp(sampleUV + radialDir * fringe, vec2(0.001), vec2(0.999));
     vec2 uvB = clamp(sampleUV - radialDir * fringe, vec2(0.001), vec2(0.999));
@@ -84,7 +97,7 @@ void main(void) {
       0.25 * texture2D(textureSampler, clamp(sampleUV + offY, vec2(0.001), vec2(0.999))).rgb +
       0.25 * texture2D(textureSampler, clamp(sampleUV - offY, vec2(0.001), vec2(0.999))).rgb;
 
-    col = mix(centerTap, softTap, edgeMask * 0.42);
+    col = mix(centerTap, softTap, clamp(edgeMask * 0.42 + shockAmp * 0.34, 0.0, 0.65));
   } else {
     col = texture2D(textureSampler, sampleUV).rgb;
   }
@@ -137,6 +150,8 @@ export class PeriscopeOpticsPass implements Disposable {
   #quality: GraphicsQuality;
   #qualitySettings: PeriscopeOpticalQualitySettings;
   #bottomInsetPx: number;
+  #opticalShock = 0;
+  #opticalShockTimeS = 0;
   #active = false;
   #postProcess: PostProcess | null = null;
   #attached = false;
@@ -191,6 +206,13 @@ export class PeriscopeOpticsPass implements Disposable {
     this.#bottomInsetPx = Math.max(0, Number.isFinite(insetPx) ? insetPx : 0);
   }
 
+  /** Updates transient optical blast vibration in [0, 1] and phase clock (allocation-free). */
+  setOpticalShock(level: number, timeS: number): void {
+    if (this.#disposed) return;
+    this.#opticalShock = Math.min(1, Math.max(0, Number.isFinite(level) ? level : 0));
+    this.#opticalShockTimeS = Number.isFinite(timeS) ? timeS : 0;
+  }
+
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
@@ -242,6 +264,7 @@ export class PeriscopeOpticsPass implements Disposable {
         'uGradingParams',
         'uGlassTint',
         'uPeripheralParams',
+        'uOpticalShock',
       ],
       null,
       1.0,
@@ -292,5 +315,6 @@ export class PeriscopeOpticsPass implements Disposable {
     );
     effect.setFloat3('uGlassTint', o.glassTint[0], o.glassTint[1], o.glassTint[2]);
     effect.setFloat2('uPeripheralParams', q.edgeSoftness, q.chromaticFringe);
+    effect.setFloat2('uOpticalShock', this.#opticalShock, this.#opticalShockTimeS);
   };
 }

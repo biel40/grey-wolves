@@ -6,7 +6,10 @@ import { TRAINING_SCENARIO } from '../../src/gameplay/trainingScenario.ts';
 import { GameRenderer, type ImpactTestKind } from '../../src/rendering/gameRenderer.ts';
 import type { NavalSoundKind } from '../../src/rendering/naval/navalEffects.ts';
 import { DEFAULT_FIXED_DT_S, DEFAULT_SUBMARINE_CONFIG } from '../../src/simulation/config.ts';
+import { createDiveDynamics } from '../../src/simulation/diving.ts';
+import { createPressureState } from '../../src/simulation/pressure.ts';
 import { Simulation } from '../../src/simulation/simulation.ts';
+import type { Command, SubmarineState } from '../../src/simulation/types.ts';
 import { ImpactTestPanel } from '../../src/ui/impactTestPanel.ts';
 
 describe('naval impact audiovisual overhaul integration', () => {
@@ -164,5 +167,137 @@ describe('naval impact audiovisual overhaul integration', () => {
 
     panel.dispose();
     expect(container.querySelector('[data-testid="impact-test-panel"]')).toBeNull();
+  });
+
+  it('differentiates camera reactions (periscope optical shock vs freeRoam isolation), keeps simulation invariant across graphics quality, and exercises live sandbox controls', () => {
+    const makeSub = (depthM: number): SubmarineState => ({
+      ...TRAINING_SCENARIO.initialSubmarine,
+      positionM: { x: 0, z: 0 },
+      headingDeg: 0,
+      speedMps: 0,
+      depthM,
+      targetDepthM: depthM,
+      periscopeRaised: true,
+      periscopeExtension: 1,
+      dive: createDiveDynamics(depthM, DEFAULT_SUBMARINE_CONFIG.dive),
+      pressure: createPressureState({ depthM }),
+    });
+
+    const runWithQuality = (quality: 'low' | 'high', cameraMode: 'periscope' | 'freeRoam') => {
+      const engine = new NullEngine();
+      engines.push(engine);
+      const renderer = new GameRenderer(engine, {
+        fixedDtS: DEFAULT_FIXED_DT_S,
+        attachCameraControls: false,
+        quality,
+        lighting: 'day',
+      });
+      renderer.setCameraMode(cameraMode);
+      const sim = new Simulation(makeSub(13), DEFAULT_SUBMARINE_CONFIG, [], {
+        perception: { enabled: false },
+      });
+      let prev = sim.snapshot;
+      let curr = sim.step(DEFAULT_FIXED_DT_S);
+      renderer.render(prev, curr, 1, DEFAULT_FIXED_DT_S);
+
+      let peakOpticalShock = 0;
+      for (let i = 0; i < 45; i++) {
+        prev = curr;
+        curr = sim.step(
+          DEFAULT_FIXED_DT_S,
+          i === 0
+            ? [
+                {
+                  type: 'debugDepthCharge',
+                  action: 'detonateNear',
+                  bearingRelDeg: 90,
+                  offsetM: 18,
+                  depthOffsetM: 2,
+                  intensity: 1.0,
+                },
+              ]
+            : [],
+        );
+        renderer.render(prev, curr, 1, DEFAULT_FIXED_DT_S);
+        peakOpticalShock = Math.max(peakOpticalShock, renderer.periscopeOpticalShock);
+      }
+      const subMesh = renderer.scene.getMeshByName('submarine')!;
+      const result = {
+        posX: curr.submarine.positionM.x,
+        depthM: curr.submarine.depthM,
+        hull: curr.submarine.pressure?.hullIntegrity ?? 1,
+        blastRoll: curr.submarine.blastDynamics?.rollDeg ?? 0,
+        meshRollZ: subMesh.rotation.z,
+        peakOpticalShock,
+      };
+      renderer.dispose();
+      return result;
+    };
+
+    const periLow = runWithQuality('low', 'periscope');
+    const freeHigh = runWithQuality('high', 'freeRoam');
+
+    // Graphics quality & camera mode NEVER alter simulation physics or damage.
+    expect(periLow.posX).toBeCloseTo(freeHigh.posX, 6);
+    expect(periLow.depthM).toBeCloseTo(freeHigh.depthM, 6);
+    expect(periLow.hull).toBeCloseTo(freeHigh.hull, 6);
+    expect(periLow.blastRoll).toBeCloseTo(freeHigh.blastRoll, 6);
+    // Submarine mesh visibly rolls in 3D space regardless of camera perspective.
+    expect(Math.abs(freeHigh.meshRollZ)).toBeGreaterThan(0.02);
+    // Periscope exhibits optical shock while Free Roam observer remains isolated.
+    expect(periLow.peakOpticalShock).toBeGreaterThan(0.15);
+    expect(freeHigh.peakOpticalShock).toBe(0);
+
+    // Live hydrodynamic controls in ImpactTestPanel issue directional, depth & salvo commands and show telemetry.
+    const container = document.createElement('div');
+    document.body.append(container);
+    const issued: Command[] = [];
+    const sim = new Simulation(makeSub(30), DEFAULT_SUBMARINE_CONFIG, [], {
+      perception: { enabled: false },
+    });
+    const panel = new ImpactTestPanel(container, {
+      trigger: () => {},
+      clear: () => {},
+      inspect: () => {},
+      quality: () => 'medium',
+      setQuality: () => {},
+      perspective: () => 'underwater',
+      diagnostics: () => ({
+        surfaceImpacts: 0,
+        waterColumns: 0,
+        underwaterExplosions: 1,
+        metalFragments: 0,
+        submarineScars: 0,
+        textureCategories: [],
+      }),
+      audioStatus: () => [],
+      issue: (cmd) => {
+        issued.push(cmd);
+        sim.step(DEFAULT_FIXED_DT_S, [cmd]);
+      },
+      snapshot: () => sim.snapshot,
+      selectStation: () => {},
+      cycleExternalCamera: () => {},
+      cameraMode: () => 'orbit',
+    });
+
+    panel.element.querySelector<HTMLButtonElement>('[data-blast-dir="stbd"]')!.click();
+    panel.element.querySelector<HTMLButtonElement>('[data-blast-salvo="rapid"]')!.click();
+    panel.element.querySelector<HTMLButtonElement>('[data-blast-depth="85"]')!.click();
+    panel.element.querySelector<HTMLButtonElement>('[data-sub-state="stop"]')!.click();
+
+    expect(issued.some((c) => c.type === 'debugDepthCharge' && c.action === 'detonateNear')).toBe(
+      true,
+    );
+    expect(issued.some((c) => c.type === 'debugDepthCharge' && c.action === 'detonateSalvo')).toBe(
+      true,
+    );
+    expect(issued.some((c) => c.type === 'setEngineOrder' && c.order === 'allStop')).toBe(true);
+    const statusText = panel.element.querySelector('[data-impact-status]')!.textContent ?? '';
+    expect(statusText).toContain('Recovery:');
+    expect(statusText).toContain('Disp:');
+    expect(statusText).toContain('AutoSupp:');
+
+    panel.dispose();
   });
 });

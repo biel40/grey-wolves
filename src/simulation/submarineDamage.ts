@@ -711,6 +711,7 @@ export function applySubmarineDepthChargeBlast(
       hitSub('hydrophones', cfg.hydrophoneHitPenalty * 0.42 * f);
     } else {
       hitSub('batteries', cfg.batteryHitPenalty * 0.48 * f * tier);
+      hitSub('electricMotors', cfg.electricMotorHitPenalty * 0.28 * f * tier);
       diving = clamp(prev.diving - cfg.divingHitPenalty * 0.38 * f * tier, 0, 1);
     }
     if (f >= 0.34) {

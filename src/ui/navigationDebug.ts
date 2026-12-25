@@ -39,6 +39,15 @@ export function navigationDebugLines(snapshot: SimulationSnapshot): string[] {
       `route      WP${Math.min(route.activeIndex + 1, route.waypoints.length)}/${route.waypoints.length} ${route.engaged ? 'following' : 'idle'}`,
     );
   }
+  const blast = sub.blastDynamics;
+  if (blast && (blast.phase !== 'idle' || blast.totalBlastCount > 0)) {
+    lines.push(
+      `blast      ${blast.phase} (#${blast.totalBlastCount}, imp ${blast.lastImpulseIntensity.toFixed(2)}, vib ${blast.structuralVibration.toFixed(2)})`,
+      `blast disp ${blast.episodeDisplacementM.toFixed(2)} m  v(${signed(blast.surgeVelMps, 2)}, ${signed(blast.swayVelMps, 2)}, ${signed(blast.heaveDriftVelMps, 2)}) m/s`,
+      `blast rot  roll ${signed(blast.rollDeg, 1)}° (pk ${blast.peakRollDeg.toFixed(1)}°)  pitch ${signed(blast.pitchDeg, 1)}° (pk ${blast.peakPitchDeg.toFixed(1)}°)  yaw ${signed(blast.yawRateDegPerS, 2)}°/s`,
+      `blast auto hdgSupp ${(blast.headingSuppression * 100).toFixed(0)}%  depthSupp ${(blast.depthSuppression * 100).toFixed(0)}%`,
+    );
+  }
   lines.push(`sim        t ${snapshot.timeS.toFixed(1)} s, tick ${snapshot.tick}`);
   return lines;
 }

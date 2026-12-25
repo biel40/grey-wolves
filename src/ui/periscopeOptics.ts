@@ -38,6 +38,10 @@ export interface PeriscopeOpticsState {
   readonly shutter?: PeriscopeShutterState;
   /** Unobstructed bottom inset in CSS px (e.g. command strip height). */
   readonly bottomInsetPx?: number;
+  /** Transient optical shock level in [0, 1] for subtle eyepiece reticle tremor. */
+  readonly opticalShock?: number;
+  /** Elapsed frame duration in seconds for smooth reticle tremor phase. */
+  readonly frameDtS?: number;
 }
 
 const VIEWBOX_SIZE = 1000;
@@ -101,6 +105,9 @@ export class PeriscopeOpticsView implements Disposable {
   #lastShutter: PeriscopeShutterState = 'open';
   #viewportW = 0;
   #viewportH = 0;
+  #shockPhase = 0;
+  #shockApplied = false;
+  readonly #reducedMotion: boolean;
 
   constructor(options: PeriscopeOpticsViewOptions) {
     this.#context = options.context;
@@ -109,6 +116,7 @@ export class PeriscopeOpticsView implements Disposable {
     this.#quality = options.quality ?? DEFAULT_GRAPHICS_QUALITY;
     this.#host = options.host ?? window;
     this.#bottomInsetPx = Math.max(0, options.bottomInsetPx ?? 0);
+    this.#reducedMotion = Boolean(options.reducedMotion);
 
     const id = ++instanceCounter;
     this.#clipId = `gw-po-clip-${id}`;
@@ -297,6 +305,19 @@ export class PeriscopeOpticsView implements Disposable {
         const active = Math.abs(item.zoom - state.magnification) < 0.05;
         item.element.classList.toggle('is-active', active);
       }
+    }
+
+    const shock = !this.#reducedMotion ? Math.min(1, Math.max(0, state.opticalShock ?? 0)) : 0;
+    if (shock > 0.015) {
+      this.#shockPhase += Math.max(0.016, state.frameDtS ?? 0.016) * 44;
+      const rx = (Math.sin(this.#shockPhase) * 2.2 * shock).toFixed(2);
+      const ry = (Math.cos(this.#shockPhase * 1.29) * 1.9 * shock).toFixed(2);
+      const rr = (Math.sin(this.#shockPhase * 0.62) * 0.85 * shock).toFixed(2);
+      this.#svg.style.transform = `translate(${rx}px, ${ry}px) rotate(${rr}deg)`;
+      this.#shockApplied = true;
+    } else if (this.#shockApplied) {
+      this.#svg.style.transform = '';
+      this.#shockApplied = false;
     }
   }
 

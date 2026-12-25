@@ -27,21 +27,37 @@ multi-layer spatial impact audio inspired by _Silent Hunter III/IV_ and _UBOAT_.
   collapsing `CURTAIN`), multi-size ragged ballistic droplets (`sprayAtlas`), secondary landing
   splashes and ocean shader crater displacement, ripples and lingering foam locked to live wave
   height (`sampleWaveHeight`).
-- **Underwater explosions** (`NavalEffects.spawnUnderwaterExplosion`): independent profile used by
-  depth charges and underwater tests — expanding Fresnel pressure-wave distortion shell, multi-size
-  rising bubble clouds, dark cavitation turbulence, suspended sediment, shallow-only surface boil,
-  and deep low-pass/low-shelf underwater audio (never pyrotechnic surface fireballs).
-- **Visual-only submarine structural response** (`src/rendering/uboat/hullImpactResponse.ts`,
-  `Uboat.visualRoot`, `CameraRig.addBlastShake`): damped high-frequency steel shudder (`<= 3.2 cm`),
-  restrained heavy-mass roll/pitch/heave micro-oscillations, localized periscope/hydroplane rattle
-  and profile-aware camera shake (`impact` / `underwater` / `blast`), strictly decoupled from
-  simulation navigation and diving poses.
-- **Multi-layer spatial impact audio** (`src/audio/impactAudioController.ts` inside `GameAudio`):
-  3D `PannerNode` inverse-distance attenuation, air/water speed-of-sound arrival delay (zero delay
-  for hull-conducted interior resonance), air absorption + perspective filtering (`aboveWater`,
-  `underwater`, `interior`), non-repeating random variant selection, pitch/volume jitter, per-category
-  and global voice caps, anti-stacking headroom scaling, and silent graceful no-op when optional
-  Phase 2 assets are unregistered or missing.
+- **Underwater explosions** (`NavalEffects.spawnUnderwaterExplosion`, `ImpactEffects`,
+  `underwaterGasAtlas`): independent profile with hydrostatic-pulsating 3-octave cauliflower
+  gas-bubble domes (`impactUwGasGlobes`, cyan-turquoise subsurface scatter + cavitation halo, zero
+  persistent fireballs or terrestrial smoke), dual-front Fresnel shock shells, multi-size radial
+  bubbles, sustained rising crown bubble column, fine micro-bubble veil, dedicated suspended
+  particulate system (`impactUwSediment`), world-space submarine hull cavitation wash
+  (`spawnHullBlastTurbulence`), and world-anchored screen-projected pressure refraction + localized
+  temporary turbidity in `UnderwaterAtmospherePass` (4-slot volume pool in `GameRenderer`).
+- **Submarine hydrodynamic blast response & recovery** (`src/simulation/blastHydrodynamics.ts`,
+  `SubmarineState.blastDynamics`, tuned in `DEFAULT_DEPTH_CHARGE_CONFIG.blastResponse`): pure-TS,
+  FPS-independent substepped (`1/60 s`) directional 3D impulse model separated from player helm
+  and propulsion — 3D surge/sway/heave displacement (never teleported back), underdamped heavy-mass
+  roll/pitch/buoyant-heave oscillations, hydrodynamic yaw drift, soft asymptotic saturation for
+  consecutive salvos, temporary automatic heading/depth autopilot suppression, and a 5-stage
+  recovery lifecycle (`impact` → `displaced` → `oscillating` → `recovering` → `idle`).
+- **Perspective-differentiated camera & HUD reactions** (`CameraRig`, `PeriscopeOpticsPass`,
+  `PeriscopeOpticsView`, `Hud`): External cameras receive a brief proximity thump so the boat's
+  multi-second 3D motion stays prominent; Free Roam stays an isolated world observer; Periscope
+  exhibits optical prism tremor, magnification-attenuated mast sway & horizon tilt; interior
+  stations and instruments experience structural vibration, electrical lighting flicker and
+  temporary dial disturbance.
+- **Visual-only submarine steel shudder** (`src/rendering/uboat/hullImpactResponse.ts`,
+  `Uboat.visualRoot`): damped high-frequency steel ringing (`<= 3.2 cm`) and localized fittings
+  rattle layered cleanly on top of the authoritative simulated pose.
+- **Multi-layer spatial impact audio** (`src/audio/impactAudioController.ts`, `GameAudio`):
+  16 independent audio categories with 3D `PannerNode` inverse-distance attenuation, air/water
+  arrival delay (instantaneous hull-conducted sub-bass & steel resonance inside interior views),
+  perspective shaping (`aboveWater`, `underwater`, `interior`), non-repeating variant selection,
+  voice caps, anti-stacking headroom scaling, and silent graceful no-op for pending Phase 2 slots
+  (`component-vibration`, `water-ingress`, `electrical-fault`, `depth-charge-drop`,
+  `underwater-bubble-collapse`, `interior-hull-reverb`).
 
 ## Phase 2 Asset Directory Structure
 
@@ -81,12 +97,17 @@ Edit only `src/core/navalImpactRegistry.ts` — no changes to VFX or audio logic
 3. **Profile tuning**: adjust durations, particle counts, light range, water column dimensions,
    hull/camera shock impulses and layer delays in `IMPACT_PROFILES`.
 
-## Development Test Panel (`?impacttest`)
+## Development Test Panel (`?impacttest` / `?blasttest`)
 
-In dev builds (`npm run dev`), open `/?impacttest` (or `/?impactfx`) to mount the dev-only
-**Impact VFX / SFX Lab** (`src/ui/impactTestPanel.ts`, stripped from production builds):
+In dev builds (`npm run dev`), open `/?impacttest` (or `/?blasttest`, `/?underwatertest`,
+`/?impactfx`) to mount the dev-only **Impact & Blast Lab** (`src/ui/impactTestPanel.ts`, stripped
+from production builds):
 
-- Trigger and immediately repeat: _Light Hull Hit_, _Heavy Hull Hit_, _Deck / Tower Hit_,
-  _Water Impact_, _Near-Miss Blast_, and _Underwater Blast_.
-- Switch camera inspection presets (_Hull_, _Deck_, _Sea_, _Under_, _Orbit_), change graphics
-  quality live, clear preview scars/FX, and inspect loaded vs pending Phase 2 asset categories.
+- Trigger direct/surface archetypes (_Light/Heavy Hull_, _Deck/Tower_, _Water_, _Near-Miss_,
+  _Underwater Blast_) or live simulation depth-charge detonations by intensity (`0.55×–2.0×`),
+  stand-off distance (`12–58 m`), direction (`Bow`, `StbdBow`, `Stbd`, `Port`, `Stern`, `Above`,
+  `Below`), depth (`18 / 42 / 85 m`) and consecutive salvos (`3× Rapid`, `5× Stick`).
+- Switch submarine state (_Stop 0 kn_, _Ahead 1/3_, _Ahead Full_, _Peri 13 m_, _Dive 32 m_,
+  _Repair All_), camera perspectives (_Orbit_, _Chase_, _Free_, _Periscope_, _Bridge_, _Interior_)
+  and graphics quality live while monitoring real-time displacement, rotation, impulse, autopilot
+  suppression, damage, recovery phase and audio slot status (also surfaced in `?debug` & `?aidebug`).

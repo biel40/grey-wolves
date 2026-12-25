@@ -2,6 +2,7 @@ import type { ShipArtilleryDamageState } from './artilleryImpacts.ts';
 import type { ArtilleryMountState } from './artilleryMount.ts';
 import type { BallisticShellState } from './artilleryProjectiles.ts';
 import type { BathymetryConfig } from './bathymetry.ts';
+import type { SubmarineBlastDynamicsState } from './blastHydrodynamics.ts';
 import type {
   DepthChargeEvent,
   DepthChargeState,
@@ -120,6 +121,8 @@ export interface SubmarineState {
   readonly route?: RouteState;
   /** Persistent combat damage: system faults (engines/steering/diving/periscope), fires, leaks & scars. */
   readonly damage?: SubmarineCombatDamageState;
+  /** Transient hydrodynamic blast displacement, underdamped oscillations & 5-stage recovery. */
+  readonly blastDynamics?: SubmarineBlastDynamicsState;
 }
 
 /**
@@ -445,9 +448,17 @@ export type Command =
   | {
       /** Development sandbox command: spawns real 3D depth-charge entities or near underwater blasts. */
       readonly type: 'debugDepthCharge';
-      readonly action: 'dropStick' | 'dropSingle' | 'detonateNear';
+      readonly action: 'dropStick' | 'dropSingle' | 'detonateNear' | 'detonateSalvo';
       readonly triggerDepthM?: number;
+      /** Vertical offset relative to submarine keel depth (- = above, + = below), m. */
+      readonly depthOffsetM?: number;
       readonly offsetM?: number;
+      /** Relative bearing around submarine in degrees (0 = bow, 90 = stbd, 180 = stern, 270 = port). */
+      readonly bearingRelDeg?: number;
+      /** Number of charges in a consecutive salvo (`detonateSalvo`, 2..6). */
+      readonly salvoCount?: number;
+      /** Stagger interval between consecutive detonations in seconds (`detonateSalvo`). */
+      readonly salvoIntervalS?: number;
       /** Optional fictional blast intensity scalar in [0.4, 2.0] for sandbox visual/damage testing. */
       readonly intensity?: number;
     }
