@@ -1,5 +1,7 @@
 import { DEFAULT_DECK_GUN_CONFIG, type ArtilleryMountConfig } from './artilleryMount.ts';
 import { DEFAULT_BATHYMETRY_CONFIG, type BathymetryConfig } from './bathymetry.ts';
+import type { ConvoyAutopilotConfig } from './convoyAutopilot.ts';
+import type { ConvoyContactConfig } from './convoyContacts.ts';
 import {
   DEFAULT_PRESSURE_HULL_CONFIG,
   DEFAULT_PRESSURE_PHYSICS,
@@ -33,6 +35,8 @@ export interface SubmarineConfig {
   readonly steering: SteeringConfig;
   /** Waypoint route pilot (see `route.ts`). */
   readonly route: RouteConfig;
+  /** Convoy contact tracking & automatic convoy navigation pilot (see `convoyAutopilot.ts`). */
+  readonly convoyAutopilot: ConvoyAutopilotConfig;
 
   /** Hard orderable keel-depth ceiling on the depth gauge (covers overdepth / collapse testing). */
   readonly maxDepthM: number;
@@ -317,6 +321,34 @@ export const DEFAULT_ROUTE_CONFIG: RouteConfig = Object.freeze({
   maxWaypoints: 32,
 });
 
+/** Non-omniscient player convoy contact detection, dead-reckoning & uncertainty defaults. */
+export const DEFAULT_CONVOY_CONTACT_CONFIG: ConvoyContactConfig = Object.freeze({
+  visualSightingRangeM: 4500,
+  periscopeSightingFactor: 0.85,
+  minVisibilityFactor: 0.55,
+  minPeriscopeExtension: 0.7,
+  visualBaseUncertaintyM: 180,
+  radioBaseUncertaintyM: 500,
+  lostBaseUncertaintyM: 250,
+  uncertaintyGrowthMps: 2.0,
+  maxUncertaintyRadiusM: 4500,
+  maxDeadReckonAgeS: 1800,
+  contactRetentionAfterLostS: 3600,
+});
+
+/** Automatic convoy navigation defaults (safe standoff, throttled intercept recalculation). */
+export const DEFAULT_CONVOY_AUTOPILOT_CONFIG: ConvoyAutopilotConfig = Object.freeze({
+  contacts: DEFAULT_CONVOY_CONTACT_CONFIG,
+  arrivalDistanceM: 1200,
+  vesselSafetyClearanceM: 550,
+  estimatedArrivalDistanceM: 450,
+  standoffOffsetM: 1050,
+  recalculateIntervalS: 3.0,
+  minRepathShiftM: 75,
+  maxInterceptLeadS: 600,
+  minClosingSpeedMps: 0.5,
+});
+
 /** Type VIIC steering (gameplay tuning: the sources give no turning data). */
 export const DEFAULT_STEERING_CONFIG: SteeringConfig = Object.freeze({
   maxRudderDeg: 35,
@@ -422,6 +454,7 @@ export const DEFAULT_SUBMARINE_CONFIG: SubmarineConfig = Object.freeze({
   propulsion: DEFAULT_PROPULSION_CONFIG,
   steering: DEFAULT_STEERING_CONFIG,
   route: DEFAULT_ROUTE_CONFIG,
+  convoyAutopilot: DEFAULT_CONVOY_AUTOPILOT_CONFIG,
 
   maxDepthM: 220,
   dive: DEFAULT_DIVE_CONFIG,

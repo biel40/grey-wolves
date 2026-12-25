@@ -9,6 +9,10 @@ import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import type { Scene } from '@babylonjs/core/scene';
+import {
+  resolveArtilleryClassProfile,
+  resolveArtilleryRecoilM,
+} from '../../core/navalArtilleryProfiles.ts';
 import type { ShipDamageZone } from '../../simulation/artilleryImpacts.ts';
 import { DEG_TO_RAD, clamp } from '../../simulation/math.ts';
 import type { ShipArtilleryState } from '../../simulation/navalArtillery.ts';
@@ -20,12 +24,11 @@ import {
   type ShipStructureState,
   type StructuralMetrics,
 } from '../../simulation/structuralDamage.ts';
-import type { NavalShipState, ShipDamageState } from '../../simulation/types.ts';
+import type { NavalShipState, ShipClass, ShipDamageState } from '../../simulation/types.ts';
 import { getVesselClassConfig } from '../../simulation/vesselClasses.ts';
 import { HullSinkingView, type HullBodyPose } from '../naval/hullSinkingDynamics.ts';
 import type { HullMotionState } from '../../simulation/hullSinkingDynamics.ts';
 import { NAVAL_FX_CONFIG, visualDestructionTierOf } from '../naval/navalFxConfig.ts';
-import { recoilOffsetM } from '../naval/artilleryFxConfig.ts';
 import type {
   DestroyerCollisionTarget,
   VesselCameraCollisionTarget,
@@ -262,8 +265,8 @@ export class DestroyerMaterialSet {
     mat.useRoughnessFromMetallicTextureAlpha = false;
     mat.ambientTextureStrength = 0.85;
     mat.environmentIntensity = 0.85;
-    // Sky, sun, explosion flash light and persistent ship-fire light.
-    mat.maxSimultaneousLights = 4;
+    // Sky, sun, explosion flash, persistent ship-fire light and 2 artillery muzzle flash lights.
+    mat.maxSimultaneousLights = 6;
 
     const addr = wrap ? Texture.WRAP_ADDRESSMODE : Texture.CLAMP_ADDRESSMODE;
     const albedo = this.#makeTex(
@@ -335,6 +338,7 @@ interface ImpactBreachSlot {
 /** Trainable gun mount nodes: training (yaw) -> elevation (pitch) -> per-barrel recoil & muzzle. */
 interface GunNodes {
   readonly id: string;
+  readonly caliberMm: number | undefined;
   readonly facingRad: number;
   readonly train: TransformNode;
   readonly elevation: TransformNode;
@@ -351,6 +355,7 @@ interface GunNodes {
  */
 export class DestroyerShip implements NavalEntityView {
   readonly id: string;
+  readonly shipClass: ShipClass;
   readonly root: Mesh;
   readonly #scene: Scene;
   readonly #archetype: DestroyerVisualArchetype;
@@ -418,6 +423,8 @@ export class DestroyerShip implements NavalEntityView {
   #heaveM = 0;
   #pitchRad = 0;
   #rollRad = 0;
+  #velX = 0;
+  #velZ = 0;
   #propAngleRad = 0;
   #anchored = false;
   #anchorX = 0;
@@ -451,6 +458,7 @@ export class DestroyerShip implements NavalEntityView {
     debris: ShipDebrisPool | null = null,
   ) {
     this.id = state.id;
+    this.shipClass = state.shipClass;
     this.#scene = scene;
     const archetype = getDestroyerArchetype(state.shipClass);
     this.#archetype = archetype;
@@ -904,6 +912,8 @@ export class DestroyerShip implements NavalEntityView {
 
     // Animate twin bronze screws & balanced rudder when afloat/operational.
     const effectiveSpeed = !dyn && fatal ? state.speedMps * c.speedFactor : state.speedMps;
+    this.#velX = sinH * effectiveSpeed;
+    this.#velZ = cosH * effectiveSpeed;
     if (dt > 0 && effectiveSpeed > 0.05 && !submerged) {
       this.#propAngleRad = (this.#propAngleRad + effectiveSpeed * dt * 2.4) % (Math.PI * 2);
     }
@@ -964,26 +974,27 @@ export class DestroyerShip implements NavalEntityView {
   }
 
   /**
-   * Poses the gun mounts from the simulation battery: training, elevation and the recoil
-   * slide (from each mount's last shot, on simulated time so pause freezes it). Allocation-free.
+   * Poses the gun mounts from the simulation battery: training, elevation and independent
+   * per-barrel hydro-pneumatic recoil along each barrel's local longitudinal bore axis (-Z).
+   * Driven by simulated time so pause freezes recoil cleanly. Allocation-free.
    */
   applyArtillery(battery: ShipArtilleryState | undefined, timeS: number): void {
     if (this.#disposed) return;
+    const mounts = battery?.mounts;
     for (let i = 0; i < this.#guns.length; i++) {
       const gun = this.#guns[i]!;
       let train = 0;
       let elevation = 0;
-      let recoil = 0;
       let activeBarrel = 0;
-      const mounts = battery?.mounts;
+      let mountState: ShipArtilleryState['mounts'][number] | undefined;
       if (mounts) {
         for (let j = 0; j < mounts.length; j++) {
           const m = mounts[j]!;
           if (m.id !== gun.id) continue;
+          mountState = m;
           train = m.trainOffsetDeg;
           elevation = m.elevationDeg;
           if (m.shotsFired > 0) activeBarrel = (m.shotsFired - 1) % gun.recoils.length;
-          if (m.lastFiredAtS !== null) recoil = recoilOffsetM(timeS - m.lastFiredAtS);
           break;
         }
       }
@@ -999,25 +1010,52 @@ export class DestroyerShip implements NavalEntityView {
       if (wrecked) {
         train = (i % 2 === 0 ? 1 : -1) * 23;
         elevation = -7;
-        recoil = 0;
       }
       gun.train.rotation.z = wrecked ? (i % 2 === 0 ? 0.13 : -0.11) : 0;
       gun.train.rotation.y = gun.facingRad + train * DEG_TO_RAD;
       // Babylon's +X rotation dips +Z: negate so positive elevation raises the bore.
       gun.elevation.rotation.x = -elevation * DEG_TO_RAD;
+
+      const recoilProfile = resolveArtilleryClassProfile(this.shipClass, gun.caliberMm).recoil;
+      const perBarrel = mountState?.barrelLastFiredAtS;
       for (let bi = 0; bi < gun.recoils.length; bi++) {
-        gun.recoils[bi]!.position.z = bi === activeBarrel ? -recoil : 0;
+        if (wrecked) {
+          gun.recoils[bi]!.position.z = 0;
+          continue;
+        }
+        const firedAt =
+          perBarrel && bi < perBarrel.length
+            ? perBarrel[bi]
+            : bi === activeBarrel
+              ? (mountState?.lastFiredAtS ?? null)
+              : null;
+        gun.recoils[bi]!.position.z =
+          firedAt !== null && firedAt !== undefined
+            ? -resolveArtilleryRecoilM(timeS - firedAt, recoilProfile)
+            : 0;
       }
     }
   }
 
-  /** World muzzle point and bore direction of a mount (false if unknown). Allocation-free. */
-  getMuzzleWorld(mountId: string, outPos: Vector3, outDir: Vector3): boolean {
+  /**
+   * World muzzle point, bore direction and optional ship velocity of a mount/barrel
+   * (false if unknown). Allocation-free.
+   */
+  getMuzzleWorld(
+    mountId: string,
+    outPos: Vector3,
+    outDir: Vector3,
+    barrelIndex?: number,
+    outVel?: Vector3,
+  ): boolean {
     if (this.#disposed) return false;
     for (let i = 0; i < this.#guns.length; i++) {
       const gun = this.#guns[i]!;
       if (gun.id !== mountId) continue;
-      const bIdx = gun.lastBarrel % gun.muzzles.length;
+      const bIdx =
+        barrelIndex !== undefined
+          ? ((barrelIndex % gun.muzzles.length) + gun.muzzles.length) % gun.muzzles.length
+          : gun.lastBarrel % gun.muzzles.length;
       gun.train.computeWorldMatrix(true);
       gun.elevation.computeWorldMatrix(true);
       gun.recoils[bIdx]!.computeWorldMatrix(true);
@@ -1025,6 +1063,7 @@ export class DestroyerShip implements NavalEntityView {
       world.getTranslationToRef(outPos);
       gun.elevation.getDirectionToRef(BORE_AXIS, outDir);
       outDir.normalize();
+      if (outVel) outVel.set(this.#velX, 0, this.#velZ);
       return true;
     }
     return false;
@@ -1119,6 +1158,7 @@ export class DestroyerShip implements NavalEntityView {
       }
       this.#guns.push({
         id: gun.id,
+        caliberMm: gun.mount.caliberMm,
         facingRad,
         train,
         elevation,

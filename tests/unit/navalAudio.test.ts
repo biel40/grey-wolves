@@ -534,27 +534,33 @@ describe('GameAudio naval gunfire clip', () => {
     expect(NAVAL_GUNFIRE_AUDIO_CUES.gunReport).toMatch(/^sfx\/gunfire\/[\w-]+\.mp3$/);
   });
 
-  it('plays the recorded gun report alone when it is loaded', async () => {
+  it('plays the 5-layer naval artillery blast when clips are loaded', async () => {
     const { audio, context } = await start(/\.mp3$/);
     audio.setListenerPose(0, 2, 0, 1, 0, 0);
     const before = context.sources.length;
-    audio.playNaval('gunFire', 300, 6, 0, 1);
-    expect(context.sources.length - before).toBe(1);
+    // Close range (180 m): crack, mainBlast, lowEnd, mechanical, distantTail all fire.
+    audio.playNaval('gunFire', 180, 6, 0, 1);
+    expect(context.sources.length - before).toBe(5);
+    // Long range (1200 m): mechanical layer is distance-culled, leaving 4 layers.
+    const beforeFar = context.sources.length;
+    audio.playNaval('gunFire', 1200, 6, 0, 1);
+    expect(context.sources.length - beforeFar).toBe(4);
     audio.dispose();
   });
 
-  it('falls back to the layered impact clips when the recording is missing', async () => {
+  it('degrades gracefully when only impact clips load and muffles interior/submerged perception', async () => {
     const { audio, context } = await start(/sfx\/impact\//);
     audio.setListenerPose(0, 2, 0, 1, 0, 0);
     const before = context.sources.length;
+    // Without torpedo/gunfire clips, crack/mainBlast/lowEnd/distantTail still play from impact clips.
     audio.playNaval('gunFire', 300, 6, 0, 1);
-    expect(context.sources.length - before).toBe(2);
-    // Heard from inside the hull the report is muffled.
+    expect(context.sources.length - before).toBe(4);
+    // Heard from inside the hull the dedicated artillery bus filter drops into interior muffle.
     audio.setListenerPerspective('interior');
+    audio.setListenerWater(0.8);
     audio.playNaval('gunFire', 600, 6, 0, 1);
-    expect(context.filters.at(-1)!.frequency.value).toBeLessThanOrEqual(
-      NAVAL_GUNFIRE_PERSPECTIVE_MIX.interior.cutoffHz,
-    );
+    const lowestCutoff = Math.min(...context.filters.map((f) => f.frequency.value));
+    expect(lowestCutoff).toBeLessThanOrEqual(NAVAL_GUNFIRE_PERSPECTIVE_MIX.interior.cutoffHz);
     audio.dispose();
   });
 
@@ -600,6 +606,25 @@ describe('GameAudio naval gunfire clip', () => {
     const afterEvents = context.sources.length;
     audio.update(withEvents);
     expect(context.sources.length).toBe(afterEvents);
+    audio.dispose();
+  });
+
+  it('suspends naval artillery playback on pause and resumes cleanly without dropping subsequent shots', async () => {
+    const { audio, context } = await start(/\.mp3$/);
+    audio.setListenerPose(0, 2, 0, 1, 0, 0);
+
+    // Pause blocks new gunfire voices and suspends AudioContext.
+    audio.pause();
+    expect(context.suspend).toHaveBeenCalled();
+    const whilePausedBefore = context.sources.length;
+    audio.playNaval('gunFire', 240, 6, 0, 1, 'tribalClassDestroyer', 120);
+    expect(context.sources.length).toBe(whilePausedBefore);
+
+    // Resume via unpaused snapshot restores playback cleanly for subsequent shots.
+    audio.update({ ...surfaced, paused: false, timeS: 2 });
+    const afterResumeBefore = context.sources.length;
+    audio.playNaval('gunFire', 240, 6, 0, 1, 'tribalClassDestroyer', 120);
+    expect(context.sources.length - afterResumeBefore).toBe(5);
     audio.dispose();
   });
 });

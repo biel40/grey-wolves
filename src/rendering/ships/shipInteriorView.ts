@@ -27,7 +27,7 @@ export function createInteriorMaterial(
   mat.environmentIntensity = 0.28;
   mat.directIntensity = 0.85;
   // Sky, sun, explosion flash light and persistent ship-fire light.
-  mat.maxSimultaneousLights = 4;
+  mat.maxSimultaneousLights = 6;
   if (detail) {
     mat.detailMap.texture = detail;
     mat.detailMap.isEnabled = true;

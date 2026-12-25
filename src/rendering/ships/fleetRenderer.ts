@@ -167,15 +167,19 @@ export class NavalFleetRenderer {
     }
   }
 
-  /** World muzzle point and bore axis of a ship's gun mount (false when not rendered). */
+  /** World muzzle point, bore axis and optional vessel velocity of a gun mount (false when not rendered). */
   readonly muzzleOf = (
     shipId: string,
     mountId: string,
     outPos: Vector3,
     outDir: Vector3,
+    barrelIndex?: number,
+    outVel?: Vector3,
   ): boolean => {
     const view = this.#views.get(shipId)?.view;
-    return view instanceof DestroyerShip ? view.getMuzzleWorld(mountId, outPos, outDir) : false;
+    return view instanceof DestroyerShip
+      ? view.getMuzzleWorld(mountId, outPos, outDir, barrelIndex, outVel)
+      : false;
   };
 
   /** Torpedo hit: explosion at the hull side, scar, fire source and a shudder of the hull. */

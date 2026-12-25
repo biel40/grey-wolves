@@ -33,12 +33,35 @@ gun. Contracts: [ARCHITECTURE](ARCHITECTURE.md#contracts); current state:
   - Optical sight: near clip beyond the muzzle so the gun never blocks the glass; 1° deflection
     ticks and range stadia (hm) calibrated from the shell ballistics
     (`flatFireSuperelevationDeg`): lay the mark for the target's range on its waterline.
-- **ArtilleryEffects & ArtilleryAudio** (`src/rendering/naval/artilleryFx.ts`,
-  `src/audio/artilleryAudio.ts`): hydraulic barrel recoil (`deckGunRecoil`), removable stowed
-  tampion, muzzle flash, temporary light, wind-drifting cordite smoke, ballistic tracers, wave-locked
-  water columns/splashes/foam, localized ship shell scars/fires, and layered spatial audio from
-  verified local recordings (fire, breech open/lock reload, deploy, dry click, splash, hull/super
-  hits) with distance attenuation, air absorption and speed-of-sound delay.
+- **ArtilleryEffects, ArtilleryAudioController & Profiles** (`src/core/navalArtilleryProfiles.ts`,
+  `src/rendering/naval/artilleryFx.ts`, `src/audio/artilleryAudioController.ts`,
+  `src/audio/listenerCoherence.ts`): unified per-class/per-caliber configurable profiles
+  (G-class 4.7″, Tribal-class 4.7″ twin & 4″ HA/LA twin, Type VIIC 8.8 cm) sharing one pooled
+  pipeline with zero class-specific duplication:
+  - **5-layer spatial audio (zero runtime synthesis)**: `crack`, `mainBlast`, `lowEnd`,
+    `mechanical`, and open-sea `distantTail` routed through a dedicated sub-bus with real-time
+    surface/periscope/interior/submerged filtering, inverse-distance attenuation, progressive
+    high-frequency air absorption, configurable speed-of-sound arrival delay, non-repeating
+    variant selection, priority-based salvo voice eviction, salvo anti-clipping compression and
+    pause/resume continuity. Nineteen CC0 recordings in
+    `public/assets/audio/sfx/artillery/` feed the layers; other local clips are the load-failure fallback ([ASSETS](ASSETS.md)).
+  - **Crew-coherent listening (`listenerCoherence.ts`)**: surface, periscope (directional optic
+    with wave exposure blend), interior pressure-hull and submerged perception stay coherent across
+    cameras; Free Roam never arbitrarily alters the crew's acoustic immersion, distance or delay.
+  - **Multi-layer organic muzzle flashes (80–150 ms)**: 3-plane 4-variant turbulent directional
+    flame plume aligned to the real barrel axis, asymmetric incandescent white-yellow throat core,
+    lateral muzzle blast shock collar, hot gas transition puffs and short-lived incandescent sparks
+    with distance LOD.
+  - **Volumetric detached combustion smoke**: world-space 2×2 cauliflower cordite smoke inheriting
+    moving-ship momentum, decelerating via aerodynamic drag, drifting downwind with buoyancy,
+    adapting to day/dusk/night lighting and throttling accumulation during multi-destroyer salvos.
+  - **Dynamic local lighting & water flash**: up to 2 prewarmed pooled `PointLight`s (`1` on low
+    quality, `2` on medium/high; `maxSimultaneousLights = 6` on vessel PBR materials) illuminating
+    the turret, deck, nearby superstructure and metallic fittings plus `uArtilleryFlash[2]`
+    localized wave-facet reflections in `ocean.ts`.
+  - **Independent 4-stage hydro-pneumatic recoil**: detonation → rapid kick → hydraulic arrest
+    damping → smooth run-out along each barrel's local longitudinal axis; Tribal-class twin turrets
+    track per-barrel fire timestamps (`barrelLastFiredAtS`) so both barrels recoil independently.
 
 ## Submarine wave coupling
 

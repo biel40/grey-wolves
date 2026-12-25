@@ -361,8 +361,8 @@ export class MerchantMaterialSet {
     mat.useRoughnessFromMetallicTextureAlpha = false;
     mat.ambientTextureStrength = 0.85;
     mat.environmentIntensity = 0.85;
-    // Sky, sun, explosion flash light and persistent ship-fire light.
-    mat.maxSimultaneousLights = 4;
+    // Sky, sun, explosion flash, persistent ship-fire light and 2 artillery muzzle flash lights.
+    mat.maxSimultaneousLights = 6;
 
     const addr = wrap ? Texture.WRAP_ADDRESSMODE : Texture.CLAMP_ADDRESSMODE;
     const albedo = this.#makeTex(

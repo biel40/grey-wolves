@@ -119,7 +119,7 @@ export class SubmarineStatusHud {
   #lastPropulsionKey = '';
   #lastBallast = -1;
   #lastTrim = Number.NaN;
-  #lastHelm = Number.NaN;
+  #lastHelm = '';
   #lastPeriscopeStatus: PeriscopeStatus | null = null;
   #lastTorpedoDoor: TorpedoDoorState | null = null;
   #lastTorpedoDepthLocked: boolean | null = null;
@@ -623,26 +623,38 @@ export class SubmarineStatusHud {
       this.#trimIcon.style.transform = `rotate(${clampedDeg.toFixed(1)}deg)`;
     }
 
-    // 6b. Helm mode, from the simulated steering and route state (text rebuilt only on change)
-    const route = sub.route?.engaged ? sub.route : null;
-    const manual = sub.steering?.mode === 'manual';
+    // 6b. Helm mode, from the simulated steering, convoy autopilot and route state (text rebuilt only on change)
+    const convoyAuto = sub.convoyAutopilot?.status === 'active' ? sub.convoyAutopilot : null;
+    const route = !convoyAuto && sub.route?.engaged ? sub.route : null;
+    const manual = !convoyAuto && sub.steering?.mode === 'manual';
     const leg = route ? route.activeIndex + 1 : 0;
     const legs = route ? route.waypoints.length : 0;
-    const helmKey = route
-      ? 1e6 + 1000 * leg + legs
-      : manual
-        ? -1
-        : Math.round(sub.targetHeadingDeg) % 360;
+    const courseDeg = Math.round(sub.targetHeadingDeg) % 360;
+    const helmKey = convoyAuto
+      ? `auto|${convoyAuto.targetName}`
+      : route
+        ? `route|${leg}|${legs}`
+        : manual
+          ? 'manual'
+          : `course|${courseDeg}`;
     if (helmKey !== this.#lastHelm) {
       this.#lastHelm = helmKey;
-      this.#helmRow.dataset['mode'] = route ? 'route' : manual ? 'manual' : 'course';
+      this.#helmRow.dataset['mode'] = convoyAuto
+        ? 'autopilot'
+        : route
+          ? 'route'
+          : manual
+            ? 'manual'
+            : 'course';
       setText(
         this.#helmOutput,
-        route
-          ? t('hud.helm.route', { n: leg, total: legs })
-          : manual
-            ? t('hud.helm.manual')
-            : `${t('hud.helm.course')} ${formatHeading(helmKey)}`,
+        convoyAuto
+          ? t('hud.helm.autopilot', { name: convoyAuto.targetName })
+          : route
+            ? t('hud.helm.route', { n: leg, total: legs })
+            : manual
+              ? t('hud.helm.manual')
+              : `${t('hud.helm.course')} ${formatHeading(courseDeg)}`,
       );
     }
 

@@ -3744,6 +3744,485 @@
   font: 0.85rem var(--font-type);
 }
 
+/* ---------- Convoy contacts & automatic navigation on chart ---------- */
+
+.chart-svg .convoy-uncertainty {
+  fill: rgb(120 42 28 / 0.08);
+  stroke: #6b2a1c;
+  stroke-width: 1.1;
+  stroke-dasharray: 5 4;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.chart-svg .convoy-uncertainty[data-status='lost'] {
+  fill: rgb(110 56 32 / 0.11);
+  stroke: #5b3322;
+  stroke-dasharray: 3 4;
+  opacity: 0.85;
+}
+
+.chart-svg .convoy-dr-track {
+  stroke: #6b2a1c;
+  stroke-width: 1.1;
+  stroke-dasharray: 4 4;
+  vector-effect: non-scaling-stroke;
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+.chart-svg .convoy-fix-mark {
+  fill: none;
+  stroke: #6b2a1c;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+.chart-svg .convoy-contact {
+  cursor: pointer;
+  outline: none;
+}
+
+.chart-svg .convoy-hit {
+  fill: transparent;
+  stroke: none;
+}
+
+.chart-svg .convoy-selection-ring {
+  fill: rgb(212 162 84 / 0.16);
+  stroke: #8f2d1b;
+  stroke-width: 1.8;
+  stroke-dasharray: 4 3;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.chart-svg .convoy-contact[data-autopilot='true'] .convoy-selection-ring {
+  stroke: #7a2415;
+  stroke-dasharray: none;
+}
+
+.chart-svg .convoy-contact:focus-visible .convoy-symbol {
+  stroke-width: 2.4;
+}
+
+.chart-svg .convoy-course-vec {
+  stroke: #6b2316;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.chart-svg .convoy-contact[data-status='detected'] .convoy-symbol {
+  fill: rgb(138 42 28 / 0.85);
+  stroke: #241914;
+  stroke-width: 1.4;
+  vector-effect: non-scaling-stroke;
+}
+
+.chart-svg .convoy-contact[data-status='detected'] .convoy-symbol-core {
+  fill: #e8dcc0;
+  pointer-events: none;
+}
+
+.chart-svg .convoy-contact[data-status='radio'] .convoy-symbol {
+  fill: rgb(221 208 174 / 0.65);
+  stroke: #6b2a1c;
+  stroke-width: 1.5;
+  stroke-dasharray: 3 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.chart-svg .convoy-contact[data-status='radio'] .convoy-symbol-cross {
+  stroke: #6b2a1c;
+  stroke-width: 1.3;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.chart-svg .convoy-contact[data-status='lost'] .convoy-symbol {
+  fill: rgb(221 208 174 / 0.35);
+  stroke: #5b3322;
+  stroke-width: 1.5;
+  stroke-dasharray: 3 3;
+  vector-effect: non-scaling-stroke;
+}
+
+.chart-svg .convoy-contact[data-status='lost'] .convoy-symbol-core {
+  fill: #5b3322;
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+.chart-svg .convoy-contact[data-status='lost'] .convoy-course-vec {
+  stroke-dasharray: 3 3;
+  opacity: 0.65;
+}
+
+.chart-svg .convoy-contact[data-status='lost'] .convoy-label {
+  font-style: italic;
+  fill: #4a2419;
+}
+
+.chart-svg .convoy-label {
+  fill: #4a1c14;
+}
+
+/* Active convoy autopilot route (clearly distinguished from manual route & ship track) */
+.chart-svg .convoy-route-line {
+  fill: none;
+  stroke: #8f2818;
+  stroke-width: 2.2;
+  stroke-dasharray: 9 5;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.chart-svg .convoy-route-line[data-estimate='true'] {
+  stroke: #7c3c1e;
+  stroke-dasharray: 6 5;
+}
+
+.chart-svg .convoy-route-chevron {
+  fill: #8f2818;
+  stroke: #e2d4b0;
+  stroke-width: 0.9;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.chart-svg .convoy-destination-zone {
+  fill: rgb(143 40 24 / 0.06);
+  stroke: rgb(143 40 24 / 0.45);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.chart-svg .convoy-destination-ring {
+  fill: rgb(226 212 176 / 0.6);
+  stroke: #8f2818;
+  stroke-width: 1.6;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.chart-svg .convoy-destination-cross {
+  stroke: #8f2818;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.chart-svg .convoy-dest-label {
+  fill: #6a1d11;
+}
+
+/* Contextual WWII cartographic menu for selected convoy */
+.chart-contact-menu {
+  position: absolute;
+  z-index: 6;
+  width: min(16.5rem, calc(100% - 1.2rem));
+  padding: 0.55rem 0.65rem;
+  border: 1px solid #3c2f24;
+  box-shadow: 0 8px 22px rgb(10 8 6 / 0.45);
+  font-size: 0.78rem;
+  color: var(--ink);
+}
+
+.chart-contact-menu-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.45rem;
+  padding-bottom: 0.4rem;
+  margin-bottom: 0.45rem;
+  border-bottom: 1px solid rgb(45 36 28 / 0.3);
+}
+
+.chart-contact-menu-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+  min-width: 0;
+}
+
+.chart-contact-menu h3 {
+  margin: 0;
+  font-family: var(--font-type);
+  font-size: 0.88rem;
+  letter-spacing: 0.03em;
+  color: #1f1a14;
+}
+
+.chart-contact-status {
+  display: inline-block;
+  align-self: flex-start;
+  padding: 0.08rem 0.38rem;
+  border: 1px solid rgb(60 40 28 / 0.35);
+  border-radius: 2px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: rgb(35 28 22 / 0.08);
+  color: #3d2418;
+}
+
+.chart-contact-status[data-status='detected'] {
+  border-color: rgb(120 34 22 / 0.55);
+  background: rgb(143 40 24 / 0.14);
+  color: #6b1d12;
+}
+
+.chart-contact-status[data-status='lost'] {
+  border-style: dashed;
+  color: #5b3322;
+}
+
+.chart-contact-close {
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 1px solid rgb(45 36 28 / 0.35);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.chart-contact-close:hover {
+  background: rgb(35 28 22 / 0.12);
+}
+
+.chart-contact-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.32rem;
+}
+
+.chart-contact-action {
+  width: 100%;
+  min-height: 2.25rem;
+  padding: 0.38rem 0.55rem;
+  border: 1px solid #3c2f24;
+  border-radius: 2px;
+  background: rgb(255 248 232 / 0.35);
+  color: #1f1a14;
+  font-family: var(--font-type);
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chart-contact-action:hover:not(:disabled) {
+  background: rgb(255 248 232 / 0.65);
+}
+
+.chart-contact-action[aria-pressed='true'] {
+  background: rgb(42 32 24 / 0.16);
+}
+
+.chart-contact-action-primary {
+  border-color: #6e2316;
+  background: rgb(138 42 28 / 0.16);
+  color: #5a180e;
+}
+
+.chart-contact-action-primary:hover:not(:disabled) {
+  background: rgb(138 42 28 / 0.28);
+}
+
+.chart-contact-action-cancel {
+  border-color: #6e3a20;
+  background: rgb(110 58 32 / 0.14);
+  color: #4f2512;
+}
+
+.chart-contact-action:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.chart-contact-info {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.2rem 0.55rem;
+  margin: 0.5rem 0 0;
+  padding-top: 0.45rem;
+  border-top: 1px dashed rgb(45 36 28 / 0.35);
+  font-size: 0.72rem;
+}
+
+.chart-contact-info dt {
+  color: #4a3a2d;
+  font-weight: 600;
+}
+
+.chart-contact-info dd {
+  margin: 0;
+  text-align: right;
+  font-family: var(--font-type);
+  font-weight: 700;
+  color: #1f1a14;
+}
+
+/* Chart bottom-left autopilot status strip */
+.chart-autopilot-bar {
+  position: absolute;
+  left: 0.6rem;
+  bottom: 0.6rem;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  max-width: calc(100% - 15.2rem);
+  padding: 0.45rem 0.6rem;
+  border: 1px solid #3c2f24;
+  font-size: 0.75rem;
+}
+
+.chart-autopilot-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.chart-autopilot-copy strong {
+  font-family: var(--font-type);
+  font-size: 0.78rem;
+  color: #5a180e;
+}
+
+.chart-autopilot-copy span {
+  font-family: var(--font-type);
+  font-size: 0.72rem;
+  color: #241c15;
+}
+
+/* Discrete in-chart arrival / lost-contact notification */
+.chart-notice {
+  position: absolute;
+  top: 0.7rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  max-width: min(28rem, calc(100% - 2rem));
+  padding: 0.45rem 0.75rem;
+  border: 1px solid #4d2c1c;
+  font-family: var(--font-type);
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-align: center;
+  color: #241913;
+  box-shadow: 0 6px 16px rgb(10 8 6 / 0.35);
+  pointer-events: none;
+}
+
+.chart-notice[data-tone='warn'] {
+  border-color: #7d3318;
+  color: #5b1d0f;
+}
+
+/* ---------- Discrete HUD convoy autopilot pill (exterior / bridge / periscope) ---------- */
+
+.hud-autopilot {
+  position: absolute;
+  top: max(var(--gap), env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.28rem 0.5rem 0.28rem 0.55rem;
+  border: 1px solid var(--gw-border);
+  border-radius: 3px;
+  font-size: 0.74rem;
+  line-height: 1.2;
+  pointer-events: auto;
+  max-width: calc(100vw - 14rem);
+}
+
+.hud-autopilot[hidden] {
+  display: none;
+}
+
+.hud-autopilot-title {
+  font-family: var(--font-type);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--brass-hi);
+  white-space: nowrap;
+}
+
+.hud-autopilot-tag {
+  padding: 0.06rem 0.3rem;
+  border: 1px solid rgb(212 150 72 / 0.45);
+  border-radius: 2px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: #e4b46b;
+  background: rgb(212 150 72 / 0.14);
+}
+
+.hud-autopilot-summary {
+  font-family: var(--font-type);
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud-autopilot-cancel {
+  flex: none;
+  padding: 0.2rem 0.5rem;
+  border: 1px solid var(--gw-border);
+  border-radius: 2px;
+  background: rgb(160 52 38 / 0.24);
+  color: #f0d7cc;
+  font-family: var(--font-type);
+  font-size: 0.7rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.hud-autopilot-cancel:hover {
+  background: rgb(160 52 38 / 0.42);
+}
+
+.sys-helm[data-mode='autopilot'] .helm-value {
+  color: var(--brass-hi);
+}
+
+@media (max-width: 720px) {
+  .chart-autopilot-bar {
+    max-width: calc(100% - 1.2rem);
+    bottom: 5.4rem;
+  }
+
+  .hud-autopilot {
+    top: auto;
+    bottom: calc(var(--strip-h, 0px) + 0.4rem);
+    max-width: calc(100vw - 1rem);
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+}
+
 /* ---------- Optics overlays (periscope and bridge) ---------- */
 
 .optics {

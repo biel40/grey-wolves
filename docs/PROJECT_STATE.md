@@ -60,14 +60,13 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   ship damage/foundering (`gameplayEvents.ts`, `encounters.ts`), engaging surfaced boats with
   4.7-inch guns and submerged contacts with depth charges, searching on lost contact and resuming
   patrol when clear. Contracts: [ARCHITECTURE](ARCHITECTURE.md#contracts).
-- Naval artillery & Type VIIC 8.8 cm SK C/35 deck gun: reusable pure-TS mount FSM
-  (`artilleryMount.ts`), RK2 ballistic projectile physics with drag, wind and continuous swept
-  collisions against dynamic ocean waves and 3D ship hulls/superstructures
-  (`artilleryProjectiles.ts`), 6-zone localized ship damage with flooding, fires, speed loss and
-  sinking integration (`artilleryImpacts.ts`), articulated pedestal/carriage/cradle/sight/recoiling
-  barrel model (`fittingsGeometry.ts`), wave-coupled `DeckGunStation` (`F10`/`U`, 1× open + 2.5×/5×
-  optical sight, WWII HUD), spatial audio (`artilleryAudio.ts`) and enemy destroyer 4.7-inch
-  batteries. See [naval artillery](NAVAL_ARTILLERY.md).
+- Naval artillery & Type VIIC 8.8 cm SK C/35 deck gun: reusable mount FSM (`artilleryMount.ts`),
+  RK2 ballistics with swept wave/hull collisions (`artilleryProjectiles.ts`), 6-zone ship damage
+  (`artilleryImpacts.ts`), articulated `DeckGunStation` (`F10`/`U`), enemy G-class 4.7″ & Tribal
+  twin 4.7″/4″ batteries with per-barrel 4-stage recoil, per-class profiles
+  (`navalArtilleryProfiles.ts`), 5-layer spatial audio (`artilleryAudioController.ts`,
+  `listenerCoherence.ts`), organic flashes (80–150 ms), detached smoke and pooled local lights +
+  ocean water flashes (`artilleryFx.ts`). See [naval artillery](NAVAL_ARTILLERY.md).
 - Merchant foundering uses a configurable countdown shortened by further hits.
   See [naval effects](GAME_SYSTEMS.md#naval-effects).
 - Naval impact audiovisual & underwater blast hydrodynamics (`src/core/navalImpactRegistry.ts`,
@@ -109,11 +108,11 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
 - Four lighting presets (moonlit `night` by default in the sandbox, `day`, `overcast`, `sunset`) with PBR IBL
   and dusk/night vessel navigation lights; three graphics quality profiles (`low`, `medium`, `high`)
   switchable live in the pause menu or via `?quality=` / `?lighting=`.
-- Physical navigation: SH III-style engine orders setting shaft regimes, thrust/resistance with
-  inertia and coasting, rudder, course or chart-route steering on curved paths, no pivoting at rest (see
-  [navigation](GAME_SYSTEMS.md#navigation)). Ordered/actual heading, speed and depth. Physical diving and surfacing (ballast,
-  buoyancy, hydroplanes, braking, trim/heel, alarm dive `X`) with dive-state HUD and
-  simulation-driven foam, bubbles, vent spray and runoff. See [navigation](GAME_SYSTEMS.md#navigation).
+- Physical navigation: SH III-style engine orders, thrust/inertia, rudder, course, chart-route and
+  convoy-autopilot steering (selectable chart convoys, radio/visual tracking, safe standoff & HUD
+  indicator), no pivoting at rest ([navigation](GAME_SYSTEMS.md#navigation)). Ordered/actual heading,
+  speed and depth. Physical diving/surfacing (ballast, hydroplanes, trim/heel, alarm dive `X`) with
+  dive-state HUD and simulation-driven foam, bubbles, vent spray and runoff.
 - Procedural seabed, hydrostatic pressure & submarine implosion: deterministic shared bathymetry
   (`getSeabedDepthAt`, presets for shallow / continental shelf / deep Atlantic) driving seamless
   2:1 LOD-stitched chunked terrain with natural sand/mud/rock shading, multi-point hull seabed

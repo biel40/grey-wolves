@@ -26,6 +26,7 @@ export type MissionNotice =
   'report' | 'sighted' | 'alert' | 'support' | 'confirmed' | 'withdraw' | 'optional';
 /** A radio contact report: where the convoy was, its course and speed, rounded like a grid square. */
 export interface ContactReport {
+  readonly groupId?: string;
   readonly name: string;
   readonly positionM: Vec2;
   readonly courseDeg: number;
@@ -115,6 +116,7 @@ export class MissionRun {
     if (group && !this.#sighted && (!last || s.timeS - last.timeS >= radio.intervalS)) {
       const grid = (v: number) => Math.round(v / radio.gridM) * radio.gridM;
       const report: ContactReport = {
+        groupId: group.id,
         name: group.name,
         positionM: { x: grid(group.referenceM.x), z: grid(group.referenceM.z) },
         courseDeg: (Math.round(group.headingDeg / 5) * 5) % 360,

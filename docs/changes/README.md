@@ -95,3 +95,5 @@ Template:
 - [2026-12-24 British Tribal-class destroyer (HMS Cossack F03, 1941)](2026-12-24-tribal-class-destroyer.md)
 - [2026-12-24 Shorter Happy Times approach](2026-12-24-happy-times-approach.md)
 - [2026-12-25 Underwater explosions & submarine hydrodynamic blast response](2026-12-25-underwater-explosions-hydrodynamics.md)
+- [2026-12-25 Automatic convoy navigation from the nautical chart](2026-12-25-chart-convoy-autopilot.md)
+- [2026-12-25 Naval artillery audio & visual overhaul](2026-12-25-naval-artillery-audiovisual-overhaul.md)

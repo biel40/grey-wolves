@@ -44,7 +44,7 @@ import {
   type SubmarineSubsystemId,
 } from './submarineDamage.ts';
 import type { WeaponFireBlockReason } from './targetingSystem.ts';
-import type { ImpactEvent, NavalShipState, SubmarineState, Vec2 } from './types.ts';
+import type { ImpactEvent, NavalShipState, ShipClass, SubmarineState, Vec2 } from './types.ts';
 import {
   getVesselClassConfig,
   type ArtilleryLayout,
@@ -84,6 +84,8 @@ export interface GunMountState {
   readonly cooldownS: number;
   readonly shotsFired: number;
   readonly lastFiredAtS: number | null;
+  /** Per-barrel last-fired timestamps for independent twin-turret recoil (length = barrel count). */
+  readonly barrelLastFiredAtS?: readonly (number | null)[];
   /** Knocked out by hull damage (stays out for the rest of the run unless repaired by debug). */
   readonly disabled: boolean;
 }
@@ -165,6 +167,10 @@ export interface ArtilleryEvent {
   readonly elevationDeg?: number;
   /** Caliber in mm (e.g. 88 for Type VIIC deck gun, 120 for destroyer 4.7-in). */
   readonly caliberMm?: number;
+  /** Active barrel index within a multi-barrel mount (0 = single or port barrel, 1 = starboard). */
+  readonly barrelIndex?: number;
+  /** Ship class of the firing vessel (enables per-class audiovisual profiles). */
+  readonly shipClass?: ShipClass;
   /** Entity struck (submarineHit / shipHit). */
   readonly targetId?: string;
   /** Hull integrity removed from the submarine (submarineHit) or target ship (shipHit). */
@@ -223,6 +229,7 @@ export function artilleryLayoutFor(ship: NavalShipState): ArtilleryLayout | unde
 }
 
 function createMount(layout: GunMountLayout): GunMountState {
+  const barrels = layout.barrels ?? 1;
   return Object.freeze({
     id: layout.id,
     status: 'STOWED',
@@ -231,6 +238,7 @@ function createMount(layout: GunMountLayout): GunMountState {
     cooldownS: 0,
     shotsFired: 0,
     lastFiredAtS: null,
+    barrelLastFiredAtS: Object.freeze(Array.from({ length: barrels }, () => null)),
     disabled: false,
   });
 }
@@ -586,6 +594,7 @@ function spawnBallisticEnemyShell(
   exact = false,
   caliberMm?: number,
   shellPower?: number,
+  barrelIndex = 0,
 ): void {
   const cfg = ctx.config;
   if (ctx.shells.length >= cfg.maxShells) return;
@@ -671,6 +680,8 @@ function spawnBallisticEnemyShell(
       bearingDeg: finalAzim * RAD_TO_DEG,
       elevationDeg: finalElev * RAD_TO_DEG,
       caliberMm: effCaliber,
+      barrelIndex,
+      shipClass: ship.shipClass,
     }),
   );
 }
@@ -854,6 +865,11 @@ function stepBattery(
     let elevationDeg = prev.elevationDeg;
     let shotsFired = prev.shotsFired;
     let lastFiredAtS = prev.lastFiredAtS;
+    const barrels = mLayout.barrels ?? 1;
+    let barrelLastFiredAtS: readonly (number | null)[] =
+      prev.barrelLastFiredAtS && prev.barrelLastFiredAtS.length === barrels
+        ? prev.barrelLastFiredAtS
+        : Object.freeze(Array.from({ length: barrels }, () => prev.lastFiredAtS));
     let status: GunMountStatus;
 
     // Forced debug shot: snaps the mount onto the target (never from a knocked-out gun).
@@ -903,13 +919,14 @@ function stepBattery(
       if (forcedHere && aimAt) {
         trainOffsetDeg = desiredOffset;
         elevationDeg = desiredElevation;
+        const barrelIndex = prev.shotsFired % barrels;
         const muzzle = muzzlePosition(
           ship,
           layout,
           mLayout,
           trainOffsetDeg,
           elevationDeg,
-          prev.shotsFired,
+          barrelIndex,
         );
         const shotIndex = prev.shotsFired * 16 + i;
         const shotAcc =
@@ -939,10 +956,14 @@ function stepBattery(
           Boolean(forced.exact),
           mLayout.caliberMm,
           mLayout.shellPower,
+          barrelIndex,
         );
         shotsFired++;
         shotsFiredThisTick++;
         lastFiredAtS = ctx.timeS;
+        const nextBarrels = [...barrelLastFiredAtS];
+        nextBarrels[barrelIndex] = ctx.timeS;
+        barrelLastFiredAtS = Object.freeze(nextBarrels);
         const reloadScale = (layout.reloadScale ?? 1) * (mLayout.reloadScale ?? 1);
         cooldownS = cfg.reloadS * reloadScale;
         status = 'RELOADING';
@@ -957,13 +978,14 @@ function stepBattery(
           Math.abs(elevationDeg - desiredElevation) <= cfg.aimToleranceDeg;
         if (laid) laidCount++;
         if (engaged && laid && mayFire && cooldownS <= 0 && aimAt && accuracy) {
+          const barrelIndex = prev.shotsFired % barrels;
           const muzzle = muzzlePosition(
             ship,
             layout,
             mLayout,
             trainOffsetDeg,
             elevationDeg,
-            prev.shotsFired,
+            barrelIndex,
           );
           const shotIndex = prev.shotsFired * 16 + i;
           spawnBallisticEnemyShell(
@@ -979,11 +1001,15 @@ function stepBattery(
             false,
             mLayout.caliberMm,
             mLayout.shellPower,
+            barrelIndex,
           );
           salvo++;
           shotsFired++;
           shotsFiredThisTick++;
           lastFiredAtS = ctx.timeS;
+          const nextBarrels = [...barrelLastFiredAtS];
+          nextBarrels[barrelIndex] = ctx.timeS;
+          barrelLastFiredAtS = Object.freeze(nextBarrels);
           const reloadScale = (layout.reloadScale ?? 1) * (mLayout.reloadScale ?? 1);
           cooldownS =
             (cfg.reloadS + rand(cfg.seed, shipHash, shotIndex + 7919) * cfg.reloadJitterS) *
@@ -1011,6 +1037,7 @@ function stepBattery(
         cooldownS,
         shotsFired,
         lastFiredAtS,
+        barrelLastFiredAtS,
         disabled,
       }),
     );

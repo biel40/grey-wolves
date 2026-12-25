@@ -3,6 +3,8 @@ import type { ArtilleryMountState } from './artilleryMount.ts';
 import type { BallisticShellState } from './artilleryProjectiles.ts';
 import type { BathymetryConfig } from './bathymetry.ts';
 import type { SubmarineBlastDynamicsState } from './blastHydrodynamics.ts';
+import type { ConvoyAutopilotState } from './convoyAutopilot.ts';
+import type { ConvoyContactRecord } from './convoyContacts.ts';
 import type {
   DepthChargeEvent,
   DepthChargeState,
@@ -119,6 +121,8 @@ export interface SubmarineState {
   readonly steering?: SteeringState;
   /** Waypoint route and whether the route pilot is steering it (defaults to no route). */
   readonly route?: RouteState;
+  /** Automatic navigation pilot toward a player-discovered convoy contact. */
+  readonly convoyAutopilot?: ConvoyAutopilotState;
   /** Persistent combat damage: system faults (engines/steering/diving/periscope), fires, leaks & scars. */
   readonly damage?: SubmarineCombatDamageState;
   /** Transient hydrodynamic blast displacement, underdamped oscillations & 5-stage recovery. */
@@ -351,6 +355,20 @@ export type Command =
     }
   /** Engages / resumes (true) or cancels (false) steering along the route. */
   | { readonly type: 'followRoute'; readonly following: boolean }
+  /** Registers or updates a player-received radio contact report for a convoy. */
+  | {
+      readonly type: 'reportConvoyContact';
+      readonly contactId: string;
+      readonly name: string;
+      readonly positionM: Vec2;
+      readonly courseDeg: number;
+      readonly speedMps: number;
+      readonly timeS: number;
+    }
+  /** Engages automatic navigation toward a detected/known convoy contact. */
+  | { readonly type: 'engageConvoyAutopilot'; readonly contactId: string }
+  /** Cancels active convoy automatic navigation and holds the present course. */
+  | { readonly type: 'cancelConvoyAutopilot' }
   /** `emergency` orders an alarm (crash) dive: no preparation delay, fast flooding, steep angle. */
   | { readonly type: 'setDepth'; readonly depthM: number; readonly emergency?: boolean }
   | { readonly type: 'setPeriscope'; readonly raised: boolean }
@@ -509,6 +527,8 @@ export interface SimulationSnapshot {
   readonly perception?: VesselPerceptionConfig;
   /** Convoys and escort groups, including dissolved (inert) ones. */
   readonly groups?: readonly NavalGroupState[];
+  /** Player-discovered convoy contacts (strictly non-omniscient: radio reports and visual sightings). */
+  readonly convoyContacts?: readonly ConvoyContactRecord[];
   /** Sunk vessels already removed from `ships`. */
   readonly wrecks?: readonly WreckRecord[];
   /** Recent gameplay domain events, oldest first (bounded log). */

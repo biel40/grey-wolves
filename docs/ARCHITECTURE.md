@@ -53,10 +53,12 @@ SubmarineState { positionM {x,z}, headingDeg, speedMps, depthM /* keel */,
                  propulsion { engineOrder, orderedSpeedMps, mode, targetRpm, rpm, thrustN, … },
                  steering { mode, rudderOrderDeg, rudderAngleDeg, yawRateDegPerS, swayMps },
                  route { waypoints, activeIndex, engaged } /* orders courses only */
+                 convoyAutopilot { status, targetContactId, destinationM, orderedHeadingDeg, remainingDistanceM, etaS, … }
                  blastDynamics? { phase, surge/sway/heaveVel, roll/pitch/yaw, suppression } }
 Command = setHeading | setRudder | setSpeed | setEngineOrder | setDepth{emergency?}
-        | setRoute{waypoints, activeIndex?} | followRoute{following} | … | pause
-Simulation.step(dtSeconds, commands) -> SimulationSnapshot  // { tick, timeS, paused, submarine, diveState }
+        | setRoute{waypoints, activeIndex?} | followRoute{following}
+        | reportConvoyContact | engageConvoyAutopilot | cancelConvoyAutopilot | … | pause
+Simulation.step(dtSeconds, commands) -> SimulationSnapshot  // { tick, timeS, paused, submarine, diveState, convoyContacts, … }
 ```
 
 - SI units internally (m, s, m/s). Knots exist only in `src/ui`.

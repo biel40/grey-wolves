@@ -103,14 +103,41 @@ Missing or failed clips stay gracefully silent (no synthesized fallback).
 
 ## Naval gunfire audio manifest
 
-One local clip in `public/assets/audio/sfx/gunfire/` (17.2 KB, mono 44.1 kHz 96 kbps MP3,
-offline-precached by the existing `assets/audio/sfx/**/*.mp3` pattern) for the destroyer gun report
-(`gunFire` cue). Extracted from the soundtrack of a U.S. Navy video. The recorded impact clips
-remain the fallback if it fails to load.
+`ArtilleryAudioController` (`src/audio/artilleryAudioController.ts`) and `ARTILLERY_AUDIO_BANKS`
+(`src/core/navalArtilleryProfiles.ts`) combine five spatial layers per cannon blast with zero
+runtime synthesis (`crack`, `mainBlast`, `lowEnd`, `mechanical`, `distantTail`). Each layer plays its
+dedicated recordings (below) and falls back to other local recordings (`provisionalVariants`) only if
+they fail to load.
 
-| Asset      | Path                                             | Source recording (Wikimedia Commons)                                                                                                                                                   | Author                                                                | Licence   | Notes                                                                                                                                                                                                                                                                                                                            |
-| ---------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Gun report | `public/assets/audio/sfx/gunfire/gun-report.mp3` | [Torpedo and 5" Gun Exercise aboard USS Curtis Wilbur (DDG 54).webm](https://commons.wikimedia.org/wiki/File:Torpedo_and_5%22_Gun_Exercise_aboard_USS_Curtis_Wilbur_%28DDG_54%29.webm) | U.S. Navy (Mass Communication Specialist video, Philippine Sea, 2019) | CC BY 3.0 | 1.40 s, 17.2 KB; single 5-inch Mk 45 shot from 25.526 s of the 29.7 s video (source SHA-1 `4889cc0b99a219ccad55554b5d634f40322601e5`): declipped, 35 Hz high-pass, 3 ms pre-roll, exponential fade into silence over the deck-wind bed, loudness-normalized (−14 LUFS, −1 dBTP). A modern gun standing in for the 4.7-inch Mk IX |
+| Asset      | Path                                             | Source recording (Wikimedia Commons)                                                                                                                                                   | Author                                                                | Licence   | Notes                                                                                                                                                                                                                                                                                                             |
+| ---------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Gun report | `public/assets/audio/sfx/gunfire/gun-report.mp3` | [Torpedo and 5" Gun Exercise aboard USS Curtis Wilbur (DDG 54).webm](https://commons.wikimedia.org/wiki/File:Torpedo_and_5%22_Gun_Exercise_aboard_USS_Curtis_Wilbur_%28DDG_54%29.webm) | U.S. Navy (Mass Communication Specialist video, Philippine Sea, 2019) | CC BY 3.0 | 1.40 s, 17.2 KB; single 5-inch Mk 45 shot from 25.526 s of the 29.7 s video (source SHA-1 `4889cc0b99a219ccad55554b5d634f40322601e5`): declipped, 35 Hz high-pass, 3 ms pre-roll, exponential fade into silence over the deck-wind bed, loudness-normalized (−14 LUFS, −1 dBTP). Fallback for `crack`/`mainBlast` |
+
+### Naval artillery layer recordings
+
+Nineteen local clips in `public/assets/audio/sfx/artillery/<layer>/` (505 KB, mono 44.1 kHz 96 kbps
+MP3, offline-precached by `assets/audio/sfx/**/*.mp3`), registered in `DEDICATED_ARTILLERY_VARIANTS`
+(`src/core/navalArtilleryProfiles.ts`). Cut from the public high-quality MP3 previews on Freesound;
+every source page states Creative Commons 0 (checked 2026-12-25). The `qubodup` sources marked † are
+extracted by their uploader from U.S. Government video (public domain per the page).
+
+Processing: layer band filter (crack 120 Hz high-pass; blast 30 Hz high-pass; low end 25–280 Hz;
+mechanical 80 Hz high-pass; tail 35 Hz high-pass), attack aligned to a ~4 ms pre-roll so the layers
+hit together, exponential fade-out, per-layer level match and a −2 dBFS look-ahead limiter. They are
+land guns, tanks and Foley standing in for naval 4.7″ / 4″ / 8.8 cm guns, not period naval recordings.
+
+| Clips                            | Source recording (Freesound)                                                                                                         | Author                   | Licence | Used from (s)             |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------ | ------- | ------------------------- |
+| `crack-01`, `crack-02`           | [K-55 Artillery.flac](https://freesound.org/people/qubodup/sounds/184365/) †                                                         | qubodup                  | CC0 1.0 | 5.99, 17.96               |
+| `crack-03`                       | [S20-48 A squad firing 37mm anti tank guns.wav](https://freesound.org/people/craigsmith/sounds/675587/)                              | craigsmith               | CC0 1.0 | 7.81                      |
+| `main-blast-01` to `-03`         | [Tanks Shooting.flac](https://freesound.org/people/qubodup/sounds/189344/) †                                                         | qubodup                  | CC0 1.0 | 3.82, 8.40, 14.67         |
+| `main-blast-04`                  | [Cannon Shot](https://freesound.org/people/qubodup/sounds/187767/) †                                                                 | qubodup                  | CC0 1.0 | 6.37                      |
+| `low-end-01`, `low-end-02`       | [Tank Shots](https://freesound.org/people/qubodup/sounds/239135/) †                                                                  | qubodup                  | CC0 1.0 | 3.47, 8.56                |
+| `low-end-03`, `low-end-04`       | [Tanks Shooting.flac](https://freesound.org/people/qubodup/sounds/189344/) †                                                         | qubodup                  | CC0 1.0 | 21.29, 28.55              |
+| `mechanical-01`, `mechanical-02` | [Metallic_Slamming_Heavy_Many.wav](https://freesound.org/people/mickyman5000/sounds/340598/)                                         | mickyman5000             | CC0 1.0 | 1.90, 2.77                |
+| `mechanical-03`                  | [2 Heavy Metal Clangs Free](https://freesound.org/people/AardsReal/sounds/842169/)                                                   | AardsReal                | CC0 1.0 | 0.31                      |
+| `mechanical-04`                  | [Mortar Shell Loading Slide 3](https://freesound.org/people/qubodup/sounds/854481/) (from a DVIDS video by Staff Sgt. Hector Tinoco) | qubodup                  | CC0 1.0 | 0.02                      |
+| `distant-tail-01` to `-04`       | [Gun salute (ZiS-3, distance - 1.2 km)](https://freesound.org/people/Walking.With.Microphones/sounds/634629/)                        | Walking.With.Microphones | CC0 1.0 | 7.52, 19.80, 31.92, 43.92 |
 
 ## Torpedo impact & water explosion audio manifest
 

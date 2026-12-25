@@ -2,6 +2,10 @@ import type { AbstractEngine } from '@babylonjs/core/Engines/abstractEngine';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { DEFAULT_AUDIO_SETTINGS, type AudioPerspective } from '../audio/audioConfig.ts';
 import type { GameAudio, SpatialEmitterPose } from '../audio/gameAudio.ts';
+import {
+  createResolvedAudioListener,
+  resolveCrewCoherentListener,
+} from '../audio/listenerCoherence.ts';
 import { MissionRun } from '../gameplay/missionRun.ts';
 import { orders, noticeText, MissionWatch, showMissionReport } from '../ui/missionViews.ts';
 import { MusicDirector } from '../audio/musicDirector.ts';
@@ -45,6 +49,8 @@ import {
 } from '../simulation/config.ts';
 import { hullPointY } from '../simulation/hullSinkingDynamics.ts';
 import { getLightingVisibilityProfile } from '../simulation/navalAiConfig.ts';
+import { reserveImmersion } from '../simulation/diving.ts';
+import { clamp } from '../simulation/math.ts';
 import { tallySinkings } from '../simulation/ships.ts';
 import { Simulation } from '../simulation/simulation.ts';
 import { jointZ } from '../simulation/structuralDamage.ts';
@@ -167,6 +173,7 @@ export class GameSession implements Disposable {
   readonly #commandBuffer: Command[] = [];
   readonly #propulsionBuffer: SpatialEmitterPose[] = [];
   readonly #musicDirector = new MusicDirector();
+  readonly #resolvedListener = createResolvedAudioListener();
   #previous: SimulationSnapshot;
   #current: SimulationSnapshot;
   #sandboxPanel: NavalSandboxPanel | null = null;
@@ -289,7 +296,18 @@ export class GameSession implements Disposable {
       const mission = deps.scenario.mission;
       if (mission) {
         this.#mission = new MissionRun(mission, (kind, detail) => {
-          if (detail?.report) this.#hud.addContactReport(detail.report);
+          if (detail?.report) {
+            this.#hud.addContactReport(detail.report);
+            this.#pending.push({
+              type: 'reportConvoyContact',
+              contactId: detail.report.groupId ?? detail.report.name,
+              name: detail.report.name,
+              positionM: detail.report.positionM,
+              courseDeg: detail.report.courseDeg,
+              speedMps: detail.report.speedMps,
+              timeS: detail.report.timeS,
+            });
+          }
           const { source, text } = noticeText(kind, detail, this.#current.submarine.positionM);
           this.#hud.report(t(source), text, this.#current.timeS, 'event');
         });
@@ -822,11 +840,36 @@ export class GameSession implements Disposable {
       }
     }
     const audio = this.#deps.audio;
-    audio?.setListenerWater(this.#renderer.cameraWaterBlend);
     if (audio) {
-      audio.setListenerPerspective(this.#listeningPerspective(), this.#station === 'periscope');
-      const pose = this.#renderer.listenerPose;
-      audio.setListenerPose(pose.x, pose.y, pose.z, pose.forwardX, pose.forwardY, pose.forwardZ);
+      const sub = this.#current.submarine;
+      const diveCfg = this.simulation.config.dive;
+      const resolved = resolveCrewCoherentListener(
+        {
+          station: this.#station,
+          isFreeRoam: this.#renderer.isFreeRoam,
+          cameraPose: this.#renderer.listenerPose,
+          cameraWaterBlend: this.#renderer.cameraWaterBlend,
+          submarine: {
+            x: sub.positionM.x,
+            z: sub.positionM.z,
+            depthM: sub.depthM,
+            headingDeg: sub.headingDeg,
+            surfacedDraughtM: diveCfg.surfacedDraughtM,
+            immersion: clamp(reserveImmersion(sub.depthM, diveCfg), 0, 1),
+          },
+        },
+        this.#resolvedListener,
+      );
+      audio.setListenerWater(resolved.waterBlend);
+      audio.setListenerPerspective(resolved.perspective, resolved.periscope);
+      audio.setListenerPose(
+        resolved.x,
+        resolved.y,
+        resolved.z,
+        resolved.forwardX,
+        resolved.forwardY,
+        resolved.forwardZ,
+      );
     }
     this.#renderer.drainNavalSounds(this.#onNavalSound);
     this.#renderer.drainTorpedoAudioEvents(this.#onTorpedoAudioEvent);
@@ -1179,19 +1222,25 @@ export class GameSession implements Disposable {
   };
 
   #listeningPerspective(): AudioPerspective {
-    // Interior submarine stations hear hull-conducted mechanisms and damped external water.
-    if (
-      this.#station === 'periscope' ||
-      this.#station === 'weapons' ||
-      this.#station === 'crew' ||
-      this.#station === 'damage' ||
-      this.#station === 'chart' ||
-      this.#station === 'hydrophone' ||
-      this.#station === 'log'
-    ) {
-      return 'interior';
-    }
-    return this.#renderer.cameraWaterBlend >= 0.5 ? 'underwater' : 'aboveWater';
+    const sub = this.#current.submarine;
+    const diveCfg = this.simulation.config.dive;
+    return resolveCrewCoherentListener(
+      {
+        station: this.#station,
+        isFreeRoam: this.#renderer.isFreeRoam,
+        cameraPose: this.#renderer.listenerPose,
+        cameraWaterBlend: this.#renderer.cameraWaterBlend,
+        submarine: {
+          x: sub.positionM.x,
+          z: sub.positionM.z,
+          depthM: sub.depthM,
+          headingDeg: sub.headingDeg,
+          surfacedDraughtM: diveCfg.surfacedDraughtM,
+          immersion: clamp(reserveImmersion(sub.depthM, diveCfg), 0, 1),
+        },
+      },
+      this.#resolvedListener,
+    ).perspective;
   }
 
   readonly #onTorpedoAudioEvent = (ev: TorpedoTubeAudioEvent): void => {
@@ -1270,8 +1319,8 @@ export class GameSession implements Disposable {
     }
   };
 
-  readonly #onNavalSound: NavalSoundSink = (kind, x, y, z, intensity) => {
-    this.#deps.audio?.playNaval(kind, x, y, z, intensity);
+  readonly #onNavalSound: NavalSoundSink = (kind, x, y, z, intensity, shipClass, caliberMm) => {
+    this.#deps.audio?.playNaval(kind, x, y, z, intensity, shipClass, caliberMm);
   };
 
   #mountNavalSandbox(Panel: typeof NavalSandboxPanel): void {

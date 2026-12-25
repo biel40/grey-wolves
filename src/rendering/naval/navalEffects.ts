@@ -13,6 +13,7 @@ import type { Scene } from '@babylonjs/core/scene';
 import type { Disposable } from '../../core/lifecycle.ts';
 import { IMPACT_PERFORMANCE_CONFIG, IMPACT_PROFILES } from '../../core/navalImpactRegistry.ts';
 import { clamp } from '../../simulation/math.ts';
+import type { ShipClass } from '../../simulation/types.ts';
 import type { CameraShakeProfile } from '../cameraRig.ts';
 import type { LightingConfig } from '../lighting.ts';
 import type { Ocean } from '../ocean.ts';
@@ -97,6 +98,8 @@ export type NavalSoundSink = (
   y: number,
   z: number,
   intensity: number,
+  shipClass?: ShipClass,
+  caliberMm?: number,
 ) => void;
 
 /** Strongest persistent fire and escaping-air sources (levels in [0, 1], world positions). */

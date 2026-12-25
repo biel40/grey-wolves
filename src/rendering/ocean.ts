@@ -58,6 +58,7 @@ export const DEFAULT_OCEAN_OPTIONS: OceanOptions = Object.freeze({
 const SHADER_NAME = 'greyWolvesOcean';
 const NAVAL_PATCHES = NAVAL_FX_CONFIG.maxFoamPatches;
 const NAVAL_FIRE_LIGHTS = NAVAL_FX_CONFIG.maxOceanFireLights;
+const ARTILLERY_FLASH_LIGHTS = 2;
 
 const VERTEX_SHADER = /* glsl */ `
 precision highp float;
@@ -172,6 +173,8 @@ uniform vec4 uNavalFlash;
 uniform vec3 uFlashColor;
 // Persistent burning ship fire reflection sources: (x, y, z, intensity).
 uniform vec4 uNavalFire[${NAVAL_FIRE_LIGHTS}];
+// Brief localized naval artillery muzzle-flash reflections: (x, y, z, intensity).
+uniform vec4 uArtilleryFlash[${ARTILLERY_FLASH_LIGHTS}];
 uniform float uFireReflectBoost;
 uniform vec4 uOceanGrid;
 uniform vec4 uWaveDirAmp[${WAVE_COUNT}];
@@ -366,6 +369,13 @@ void main(void) {
       float flashAttenU = uNavalFlash.w / (1.0 + dot(toFlashU, toFlashU) / 2600.0);
       surfaceCol += uFlashColor * flashAttenU * (0.45 + 0.85 * snellTrans);
     }
+    for (int i = 0; i < ${ARTILLERY_FLASH_LIGHTS}; i++) {
+      vec4 afU = uArtilleryFlash[i];
+      if (afU.w <= 0.005) continue;
+      vec3 toAfU = afU.xyz - vWorldPos;
+      float afAttenU = afU.w / (1.0 + dot(toAfU, toAfU) / 1450.0);
+      surfaceCol += vec3(1.0, 0.78, 0.42) * afAttenU * (0.35 + 0.65 * snellTrans);
+    }
 
     // Exact Beer-Lambert underwater transmittance + directional in-scattering converging to the
     // shared far-field water colour so the distant underside blends seamlessly into open water.
@@ -452,6 +462,22 @@ void main(void) {
     float falloffF = 1.0 / (1.0 + flashDist2 / 3600.0);
     vec3 flashTint = mix(uFlashColor, vec3(1.0, 0.90, 0.68), clamp(uNavalFlash.w * 0.55, 0.0, 0.7));
     color += flashTint * uNavalFlash.w * falloffF * (diffF * 1.45 + specF * (1.2 + 0.8 * fresnel));
+  }
+
+  // Brief localized naval artillery muzzle-flash reflections on water surrounding the firing ship.
+  for (int i = 0; i < ${ARTILLERY_FLASH_LIGHTS}; i++) {
+    vec4 af = uArtilleryFlash[i];
+    if (af.w <= 0.004) continue;
+    vec3 toAf = vec3(af.x, max(af.y, vWorldPos.y + 1.5), af.z) - vWorldPos;
+    float afDist2 = dot(toAf, toAf);
+    if (afDist2 > 28000.0) continue;
+    vec3 Laf = toAf * inversesqrt(max(afDist2, 0.25));
+    vec3 Haf = normalize(Laf + V);
+    float specAf = pow(max(dot(N, Haf), 0.0), 48.0) * 2.1 + pow(max(dot(N, Haf), 0.0), 8.0) * 0.48;
+    float diffAf = max(dot(N, Laf), 0.0) * 0.52 + 0.48;
+    float falloffAf = 1.0 / (1.0 + afDist2 / 1350.0);
+    vec3 afTint = mix(vec3(1.0, 0.56, 0.18), vec3(1.0, 0.90, 0.66), clamp(af.w * 0.65, 0.0, 0.85));
+    color += afTint * af.w * uFireReflectBoost * falloffAf * (diffAf * 1.25 + specAf * (1.1 + 0.85 * fresnel));
   }
 
   // Flickering wave-normal-modulated fire reflections from burning hulls (dramatic at night/dusk).
@@ -611,6 +637,7 @@ export class Ocean {
           'uNavalFlash',
           'uFlashColor',
           'uNavalFire',
+          'uArtilleryFlash',
           'uFireReflectBoost',
           'uOceanGrid',
           'uPixelAngle',
@@ -657,6 +684,10 @@ export class Ocean {
     mat.setArray4(
       'uNavalFire',
       Array.from({ length: NAVAL_FIRE_LIGHTS * 4 }, () => 0),
+    );
+    mat.setArray4(
+      'uArtilleryFlash',
+      Array.from({ length: ARTILLERY_FLASH_LIGHTS * 4 }, () => 0),
     );
     mat.setFloat('uFireReflectBoost', 1.0);
     mat.setVector4('uOceanGrid', this.#gridParams);
@@ -745,6 +776,14 @@ export class Ocean {
    */
   bindNavalFireLights(fires: number[]): void {
     this.#material.setArray4('uNavalFire', fires);
+  }
+
+  /**
+   * Binds localized artillery muzzle-flash water reflection sources (`2` vec4 each:
+   * x, y, z, intensity). Mutated in place every frame by `ArtilleryEffects` (allocation-free).
+   */
+  bindArtilleryFlashLights(flashes: number[]): void {
+    this.#material.setArray4('uArtilleryFlash', flashes);
   }
 
   /**

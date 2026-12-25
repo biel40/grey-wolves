@@ -367,7 +367,7 @@ function createPbrMaterial(name: string, scene: Scene): PBRMaterial {
   mat.directIntensity = 1.05;
   mat.environmentIntensity = 1.0;
   // Sky, sun, menu hull fill and transient muzzle/explosion flash lights.
-  mat.maxSimultaneousLights = 4;
+  mat.maxSimultaneousLights = 6;
   return mat;
 }
 

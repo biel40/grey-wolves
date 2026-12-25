@@ -158,10 +158,13 @@ export class ReportGenerator {
 
     this.#settle(this.#speed, engineOrderKey(sub), t, () => sink(this.#speedReport(sub, t)));
     this.#routeReports(p, sub, t, sink);
-    // Under direct rudder or the route navigator the ordered course keeps changing on its own:
+    this.#convoyAutopilotReports(p, sub, t, sink);
+    // Under direct rudder, waypoint route or convoy autopilot the ordered course updates on its own:
     // nothing to acknowledge until the captain orders one.
     const course =
-      sub.steering?.mode === 'manual' || sub.route?.engaged
+      sub.steering?.mode === 'manual' ||
+      sub.route?.engaged ||
+      sub.convoyAutopilot?.status === 'active'
         ? this.#heading.value
         : sub.targetHeadingDeg;
     this.#settle(this.#heading, course, t, (v) => {
@@ -564,6 +567,62 @@ export class ReportGenerator {
         sink(helmReport(t, tr('report.routeComplete', { heading }), 'report'));
       } else {
         sink(helmReport(t, tr('report.routeCancelled'), 'order'));
+      }
+    }
+  }
+
+  #convoyAutopilotReports(p: SubmarineState, sub: SubmarineState, t: number, sink: Sink): void {
+    const before = p.convoyAutopilot;
+    const now = sub.convoyAutopilot;
+    if (!now) return;
+    const wasActive = before?.status === 'active';
+    const isActive = now.status === 'active';
+    const name = now.targetName || before?.targetName || '';
+
+    if (isActive && !wasActive) {
+      const heading = formatHeading(
+        Math.round(now.orderedHeadingDeg ?? sub.targetHeadingDeg) % 360,
+      );
+      sink(helmReport(t, tr('report.convoyAutopilotEngaged', { name, heading }), 'order'));
+      return;
+    }
+
+    if (isActive && wasActive) {
+      if (now.contactStatus === 'lost' && before?.contactStatus === 'detected') {
+        sink({
+          timeS: t,
+          source: tr('source.bridge'),
+          message: tr('report.convoyAutopilotLost', { name }),
+          category: 'alert',
+        });
+      } else if (now.lastRecoveredTimeS > (before?.lastRecoveredTimeS ?? 0)) {
+        sink({
+          timeS: t,
+          source: tr('source.bridge'),
+          message: tr('report.convoyAutopilotReacquired', { name }),
+          category: 'event',
+        });
+      }
+      return;
+    }
+
+    if (!isActive && wasActive) {
+      this.#heading.value = this.#heading.reported = sub.targetHeadingDeg;
+      this.#headingSteady = true;
+      const heading = formatHeading(Math.round(sub.targetHeadingDeg) % 360);
+      if (now.status === 'arrived') {
+        sink(helmReport(t, tr('report.convoyAutopilotArrived', { name, heading }), 'event'));
+      } else if (now.status === 'reachedEstimateNoContact') {
+        sink({
+          timeS: t,
+          source: tr('source.bridge'),
+          message: tr('report.convoyAutopilotReachedEstimate', { name }),
+          category: 'alert',
+        });
+      } else if (now.status === 'targetDissolved') {
+        sink(helmReport(t, tr('report.convoyAutopilotDissolved', { name }), 'event'));
+      } else if (now.status === 'cancelled') {
+        sink(helmReport(t, tr('report.convoyAutopilotCancelled'), 'order'));
       }
     }
   }

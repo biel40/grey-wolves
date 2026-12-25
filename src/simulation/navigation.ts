@@ -2,6 +2,7 @@ import { createArtilleryMount } from './artilleryMount.ts';
 import type { BathymetryConfig } from './bathymetry.ts';
 import { sanitizeBlastDynamics, stepBlastHydrodynamics } from './blastHydrodynamics.ts';
 import type { DiveConfig, SubmarineConfig } from './config.ts';
+import { cancelConvoyAutopilot, IDLE_CONVOY_AUTOPILOT } from './convoyAutopilot.ts';
 import { createDiveDynamics, isSubmergedPhase, normalizeDepthOrder, stepDive } from './diving.ts';
 import { DEG_TO_RAD, clamp, moveToward, normalizeHeadingDeg } from './math.ts';
 import { sanitizePressureState, stepPressure } from './pressure.ts';
@@ -141,6 +142,7 @@ export function sanitizeState(
           config.route,
         )
       : EMPTY_ROUTE,
+    convoyAutopilot: state.convoyAutopilot ?? IDLE_CONVOY_AUTOPILOT,
     ...(state.damage ? { damage: state.damage } : {}),
     ...(state.blastDynamics ? { blastDynamics: sanitizeBlastDynamics(state.blastDynamics) } : {}),
   };
@@ -295,8 +297,9 @@ export function applyHelmCommand(
         ...state,
         targetHeadingDeg: normalizeHeadingDeg(command.headingDeg),
         steering: { ...(state.steering ?? STEERING_AT_REST), mode: 'heading' },
-        // A course from the captain overrides the route pilot.
+        // A course from the captain overrides both route and convoy autopilots.
         route: disengageRoute(state.route ?? EMPTY_ROUTE),
+        convoyAutopilot: cancelConvoyAutopilot(state.convoyAutopilot ?? IDLE_CONVOY_AUTOPILOT),
       };
     case 'setRudder': {
       if (!Number.isFinite(command.rudderDeg)) return state;
@@ -311,6 +314,7 @@ export function applyHelmCommand(
           rudderOrderDeg: clamp(command.rudderDeg, -max, max),
         },
         route: disengageRoute(state.route ?? EMPTY_ROUTE),
+        convoyAutopilot: cancelConvoyAutopilot(state.convoyAutopilot ?? IDLE_CONVOY_AUTOPILOT),
       };
     }
     case 'setRoute': {
@@ -338,7 +342,17 @@ export function applyHelmCommand(
       return {
         ...state,
         route,
+        convoyAutopilot: cancelConvoyAutopilot(state.convoyAutopilot ?? IDLE_CONVOY_AUTOPILOT),
         steering: { ...(state.steering ?? STEERING_AT_REST), mode: 'heading' },
+      };
+    }
+    case 'cancelConvoyAutopilot': {
+      const prev = state.convoyAutopilot ?? IDLE_CONVOY_AUTOPILOT;
+      if (prev.status !== 'active') return state;
+      return {
+        ...state,
+        targetHeadingDeg: state.headingDeg,
+        convoyAutopilot: cancelConvoyAutopilot(prev),
       };
     }
     case 'setSpeed':
@@ -372,6 +386,8 @@ export function applyHelmCommand(
       return toggleTorpedoDoorState(state, config);
     case 'launchTorpedo':
     case 'launchSternTorpedo':
+    case 'reportConvoyContact':
+    case 'engageConvoyAutopilot':
     case 'setDeckGunManned':
     case 'setDeckGunAim':
     case 'fireDeckGun':
@@ -451,9 +467,15 @@ export function stepSubmarine(
     imploded,
   });
 
-  // The route pilot orders a course like the captain would (the helmsman still steers it).
-  const routed = stepRoute(state.route ?? EMPTY_ROUTE, state.positionM, config.route);
-  const orderedHeadingDeg = routed.headingDeg ?? state.targetHeadingDeg;
+  // The convoy autopilot or waypoint route pilot orders a course like the captain would
+  // (the helmsman still steers it with rudders, inertia and turning circle).
+  const convoyAutoHeading =
+    state.convoyAutopilot?.status === 'active' ? state.convoyAutopilot.orderedHeadingDeg : null;
+  const routed =
+    convoyAutoHeading !== null
+      ? { route: state.route ?? EMPTY_ROUTE, headingDeg: null }
+      : stepRoute(state.route ?? EMPTY_ROUTE, state.positionM, config.route);
+  const orderedHeadingDeg = convoyAutoHeading ?? routed.headingDeg ?? state.targetHeadingDeg;
 
   // Shafts and surge, then rudders and yaw (on implosion the shafts stop and steering dies).
   const submergence = hullSubmergence(state.depthM, config.dive);
@@ -675,6 +697,7 @@ export function stepSubmarine(
     propulsion: surge.propulsion,
     steering,
     route: routed.route,
+    ...(state.convoyAutopilot ? { convoyAutopilot: state.convoyAutopilot } : {}),
     ...(nextDamage ? { damage: nextDamage } : {}),
     ...(state.blastDynamics !== undefined || blastStep.state.phase !== 'idle'
       ? { blastDynamics: blastStep.state }

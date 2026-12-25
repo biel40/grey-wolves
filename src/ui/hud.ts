@@ -6,14 +6,17 @@ import { t, type MessageKey } from '../i18n/index.ts';
 import type { SubmarineConfig } from '../simulation/config.ts';
 import type { Command, DiveState, SimulationSnapshot } from '../simulation/types.ts';
 import { CameraControlsBar } from './cameraControls.ts';
-import { ChartStation, TrackRecorder } from './chartStation.ts';
+import { ChartStation, formatNauticalMiles, TrackRecorder } from './chartStation.ts';
 import { CombatNotificationBanner } from './combatNotifications.ts';
 import { CommsLog } from './commsLog.ts';
 import { NavalContactHud } from './contactStatusHud.ts';
 import { DeckGunPanel } from './deckGunHud.ts';
 import {
+  formatClock,
+  lamp,
   mechButton,
   pictogram,
+  setLamp,
   setPressed,
   setTip,
   sharedDefs,
@@ -136,6 +139,10 @@ export class Hud implements Disposable {
   readonly #context: HTMLElement;
   readonly #hints: ShortcutHintsBar;
   readonly #paused: HTMLElement;
+  readonly #autopilotBar: HTMLElement;
+  readonly #autopilotLamp: HTMLSpanElement;
+  readonly #autopilotSummary: HTMLElement;
+  readonly #autopilotLostTag: HTMLElement;
   readonly #statusHud: SubmarineStatusHud;
   readonly #timeToolbar: TimeToolbar;
   readonly #submarineIndicator: SubmarinePositionIndicator;
@@ -164,6 +171,7 @@ export class Hud implements Disposable {
   #shockApplied = false;
   #lastElectricalFault = '';
   #lastInstrumentDisturbed = false;
+  #lastAutopilotKey = '';
 
   constructor(container: HTMLElement, options: HudOptions) {
     this.#options = options;
@@ -190,6 +198,42 @@ export class Hud implements Disposable {
 
     // --- Contextual naval contact survival indicator (top right) ---
     this.#contactStatus = new NavalContactHud(signal);
+
+    // --- Discrete convoy autopilot indicator (visible across exterior & interior views) ---
+    const autopilotBar = document.createElement('div');
+    autopilotBar.className = 'hud-autopilot hud-plate';
+    autopilotBar.dataset['hud'] = 'convoy-autopilot';
+    autopilotBar.setAttribute('role', 'status');
+    autopilotBar.setAttribute('aria-label', t('hud.autopilot.aria'));
+    autopilotBar.hidden = true;
+    this.#autopilotLamp = lamp('ok');
+    const apTitle = document.createElement('span');
+    apTitle.className = 'hud-autopilot-title';
+    apTitle.textContent = t('hud.autopilot.label');
+    this.#autopilotLostTag = document.createElement('span');
+    this.#autopilotLostTag.className = 'hud-autopilot-tag';
+    this.#autopilotLostTag.textContent = t('hud.autopilot.lostTag');
+    this.#autopilotLostTag.hidden = true;
+    this.#autopilotSummary = document.createElement('span');
+    this.#autopilotSummary.className = 'hud-autopilot-summary';
+    const apCancel = document.createElement('button');
+    apCancel.type = 'button';
+    apCancel.className = 'hud-autopilot-cancel';
+    apCancel.dataset['hud'] = 'convoy-autopilot-cancel';
+    apCancel.textContent = t('hud.autopilot.cancel');
+    setTip(apCancel, t('hud.autopilot.cancelTip'));
+    apCancel.addEventListener('click', () => host.issue({ type: 'cancelConvoyAutopilot' }), {
+      signal,
+    });
+    autopilotBar.append(
+      this.#autopilotLamp,
+      apTitle,
+      this.#autopilotLostTag,
+      this.#autopilotSummary,
+      apCancel,
+    );
+    stopCameraPointerPropagation(autopilotBar, signal);
+    this.#autopilotBar = autopilotBar;
 
     // --- Placards (top right) ---
     const placards = document.createElement('div');
@@ -367,6 +411,7 @@ export class Hud implements Disposable {
       this.log.element,
       this.#combatAlerts.element,
       this.#contactStatus.element,
+      this.#autopilotBar,
       placards,
       strip,
       restore,
@@ -601,6 +646,7 @@ export class Hud implements Disposable {
     }
 
     this.#statusHud.update(snapshot);
+    this.#updateAutopilotBar(snapshot, effectiveMode, view.station);
 
     const cameraModeText = cameraModeLabel(view.cameraMode);
     if (this.#cameraControls.update(view.cameraMode, cameraModeText, view.freeRoamSpeedMps)) {
@@ -686,6 +732,37 @@ export class Hud implements Disposable {
   /** Pencils a radio contact report onto the chart (kept for the session). */
   addContactReport(report: ContactReport): void {
     this.#contactReports.push(report);
+  }
+
+  #updateAutopilotBar(snapshot: SimulationSnapshot, mode: HudMode, station: StationId): void {
+    const auto = snapshot.submarine.convoyAutopilot;
+    const show =
+      auto?.status === 'active' && mode !== 'hidden' && station !== 'chart' && !this.#helpOpen;
+    if (!show || !auto) {
+      if (this.#lastAutopilotKey !== '') {
+        this.#lastAutopilotKey = '';
+        this.#autopilotBar.hidden = true;
+      }
+      return;
+    }
+    const distText = formatNauticalMiles(auto.remainingDistanceM);
+    const etaText = auto.etaS === null ? '—' : formatClock(auto.etaS);
+    const isEstimate = auto.contactStatus === 'lost' || auto.contactStatus === 'radio';
+    const key = `${auto.targetName}|${distText}|${etaText}|${auto.contactStatus ?? ''}`;
+    if (key === this.#lastAutopilotKey) return;
+    this.#lastAutopilotKey = key;
+    this.#autopilotBar.hidden = false;
+    this.#autopilotBar.dataset['contactStatus'] = auto.contactStatus ?? 'detected';
+    setLamp(this.#autopilotLamp, isEstimate ? 'warn' : 'ok');
+    this.#autopilotLostTag.hidden = !isEstimate;
+    setText(
+      this.#autopilotSummary,
+      t('hud.autopilot.summary', {
+        name: auto.targetName,
+        distance: distText,
+        eta: etaText,
+      }),
+    );
   }
 
   #panelFor(id: StationId): StationPanel | null {

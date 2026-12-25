@@ -279,7 +279,15 @@ export class GameRenderer implements Disposable {
     this.#cameraWetnessPass = new CameraWetnessPass(this.#isHeadless, profile, lighting);
     this.#implosionFx = new ImplosionEffects(scene, profile, lighting);
     this.#naval = new NavalEffects(scene, this.#ocean, profile, lighting);
-    this.#artillery = new ArtilleryEffects(scene, this.#naval, profile, lighting);
+    this.#artillery = new ArtilleryEffects(
+      scene,
+      this.#naval,
+      profile,
+      lighting,
+      undefined,
+      undefined,
+      this.#ocean,
+    );
     this.#depthCharges = new DepthChargeRenderer(
       scene,
       profile,
@@ -427,6 +435,7 @@ export class GameRenderer implements Disposable {
   get activeNavalParticles(): number {
     return (
       this.#naval.activeParticles +
+      this.#artillery.activeParticles +
       this.#depthCharges.activeParticles +
       this.#diveEffects.activeParticles +
       this.#underwaterParticles.activeParticles
@@ -842,11 +851,14 @@ export class GameRenderer implements Disposable {
     mountId: string,
     outPos: Vector3,
     outDir: Vector3,
+    barrelIndex?: number,
+    outVel?: Vector3,
   ): boolean => {
     if (shipId === SUBMARINE_TARGET_ID) {
+      if (outVel) outVel.setAll(0);
       return this.#submarine.getDeckGunMuzzleWorld(outPos, outDir);
     }
-    return this.#fleet.muzzleOf(shipId, mountId, outPos, outDir);
+    return this.#fleet.muzzleOf(shipId, mountId, outPos, outDir, barrelIndex, outVel);
   };
 
   readonly #onShipShellHit = (ev: ArtilleryEvent): void => {

@@ -1,11 +1,16 @@
 import { DisposableBag, type Disposable } from '../core/lifecycle.ts';
 import type { ImpactAudioCategory, ImpactProfileId } from '../core/navalImpactRegistry.ts';
+import type { ArtilleryAudioBankId } from '../core/navalArtilleryProfiles.ts';
 import type { SubmarineConfig } from '../simulation/config.ts';
 import { reserveImmersion } from '../simulation/diving.ts';
 import { clamp } from '../simulation/math.ts';
 import { maxRpm, type PropulsionMode } from '../simulation/propulsion.ts';
-import type { DiveState, SimulationSnapshot } from '../simulation/types.ts';
+import type { DiveState, ShipClass, SimulationSnapshot } from '../simulation/types.ts';
 import { ARTILLERY_AUDIO_LAYERS, isArtillerySoundKind } from './artilleryAudio.ts';
+import {
+  ArtilleryAudioController,
+  type ArtilleryAudioLayerStatus,
+} from './artilleryAudioController.ts';
 import {
   AUDIO_CUES,
   AUDIO_MIX,
@@ -170,6 +175,7 @@ export class GameAudio implements Disposable {
   readonly #submarineLoops = new Map<SubmarineLoop, LoopPlayback>();
   #submarinePreloaded = false;
   readonly #impactAudio = new ImpactAudioController();
+  readonly #artilleryAudio = new ArtilleryAudioController();
   #asdicAudio: AsdicAudioController | null = null;
   readonly #listener = { x: 0, y: 0, z: 0 };
   readonly #fire: Ambience = { voice: null, level: 0, x: 0, y: 0, z: 0 };
@@ -297,6 +303,7 @@ export class GameAudio implements Disposable {
     this.#listenerBlend = this.#immersion;
     this.#perspective = this.#immersion >= 0.5 ? 'underwater' : 'aboveWater';
     this.#periscope = false;
+    this.#artilleryAudio.updatePerception(this.#perspective, this.#periscope, this.#listenerBlend);
     this.#lastStressLevel = 'none';
     this.#stressNextCueTimeS = snapshot.timeS;
     this.#implosionPlayed = Boolean(sub.pressure?.imploded);
@@ -584,6 +591,7 @@ export class GameAudio implements Disposable {
     this.#listenerBlend = water;
     this.#applyListenerFilter();
     this.#syncSubmarineMix();
+    this.#artilleryAudio.updatePerception(this.#perspective, this.#periscope, this.#listenerBlend);
   }
 
   /** Active camera position and view direction (world space), every frame. */
@@ -621,6 +629,7 @@ export class GameAudio implements Disposable {
     this.#periscope = periscope;
     this.#perspective = perspective;
     this.#syncSubmarineMix();
+    this.#artilleryAudio.updatePerception(this.#perspective, this.#periscope, this.#listenerBlend);
     if (!changed) return;
     const context = this.#context;
     if (!context) return;
@@ -1008,6 +1017,39 @@ export class GameAudio implements Disposable {
     return this.#impactAudio.getStatus();
   }
 
+  /** Diagnostic overview of multi-layer naval artillery audio slots (dedicated vs provisional). */
+  artilleryAudioStatus(bankId?: ArtilleryAudioBankId): readonly ArtilleryAudioLayerStatus[] {
+    return this.#artilleryAudio.getStatus(bankId);
+  }
+
+  /**
+   * Plays a multi-layer 3D spatial naval gunfire detonation through `ArtilleryAudioController`
+   * (crack, main blast, low-end, mechanical recoil, open-sea tail).
+   */
+  playArtilleryShot(
+    x: number,
+    y: number,
+    z: number,
+    intensity = 1,
+    shipClass?: ShipClass | 'uboatDeckGun',
+    caliberMm?: number,
+    bankId?: ArtilleryAudioBankId,
+  ): number {
+    const context = this.#context;
+    const dest = this.#sfxBus ?? this.#master;
+    if (!this.#playing || !context || !dest) return 0;
+    if (context.state === 'suspended') {
+      void context.resume().catch(() => {});
+    }
+    this.#artilleryAudio.updatePerception(this.#perspective, this.#periscope, this.#listenerBlend);
+    return this.#artilleryAudio.playShot(context, dest, x, y, z, this.#listener, {
+      ...(bankId !== undefined ? { bankId } : {}),
+      ...(shipClass !== undefined ? { shipClass } : {}),
+      ...(caliberMm !== undefined ? { caliberMm } : {}),
+      intensity,
+    });
+  }
+
   /** Diagnostic overview of ASDIC sonar recording slots vs metallic fallback status. */
   asdicAudioStatus(): readonly AsdicAudioSlotStatus[] {
     return this.#asdicAudio ? this.#asdicAudio.getStatus() : [];
@@ -1017,12 +1059,32 @@ export class GameAudio implements Disposable {
    * Spatial one-shot at a world position: distance attenuation, air absorption, arrival delay
    * at the speed of sound, perspective shaping and anti-stacking headroom protection.
    */
-  playNaval(kind: NavalSound, x: number, y: number, z: number, intensity: number): void {
+  playNaval(
+    kind: NavalSound,
+    x: number,
+    y: number,
+    z: number,
+    intensity: number,
+    shipClass?: ShipClass,
+    caliberMm?: number,
+  ): void {
     const context = this.#context;
     if (!this.#playing || !context) return;
 
     if (isImpactProfileSound(kind)) {
       this.playImpactProfile(IMPACT_SOUND_PROFILES[kind], x, y, z, intensity);
+      return;
+    }
+
+    if (kind === 'gunFire' || kind === 'deckGunFire') {
+      this.playArtilleryShot(
+        x,
+        y,
+        z,
+        intensity,
+        kind === 'deckGunFire' ? 'uboatDeckGun' : (shipClass ?? 'gClassDestroyer'),
+        caliberMm,
+      );
       return;
     }
 
@@ -1365,6 +1427,7 @@ export class GameAudio implements Disposable {
     this.#navalLastCue.clear();
     this.#propulsionEmitters.clear();
     this.#impactAudio.stopAll();
+    this.#artilleryAudio.stopAll();
     this.#asdicAudio?.stopAll();
     for (const voice of this.#voices) {
       voice.source.stop();
@@ -1388,6 +1451,7 @@ export class GameAudio implements Disposable {
     this.#bag.dispose();
     this.endSession();
     this.#impactAudio.dispose();
+    this.#artilleryAudio.dispose();
     this.#asdicAudio?.dispose();
     this.#asdicAudio = null;
     this.#outsideSfx?.disconnect();
@@ -1551,6 +1615,9 @@ export class GameAudio implements Disposable {
     this.#preloadExtraNavalAudio(this.#context);
     this.#preloadSubmarineAudio(this.#context);
     this.#impactAudio.preload(this.#context);
+    this.#artilleryAudio.preload(this.#context, SHARED_AUDIO_PATHS);
+    if (this.#sfxBus) this.#artilleryAudio.attach(this.#context, this.#sfxBus);
+    this.#artilleryAudio.updatePerception(this.#perspective, this.#periscope, this.#listenerBlend);
     this.#asdicAudio?.preloadSlots(import.meta.env.BASE_URL);
     this.#syncSubmarineMix();
     this.#flushSubmarineEffects();
@@ -1599,6 +1666,7 @@ export class GameAudio implements Disposable {
                 if (this.#context === context) {
                   this.#torpedoBuffers.set(cue, decoded);
                   this.#impactAudio.registerBuffer(TORPEDO_AUDIO_CUES[cue].file, decoded);
+                  this.#artilleryAudio.registerBuffer(TORPEDO_AUDIO_CUES[cue].file, decoded);
                 }
                 resolve(decoded);
               },
@@ -1644,6 +1712,7 @@ export class GameAudio implements Disposable {
                 if (this.#context === context) {
                   this.#impactBuffers.set(cue, decoded);
                   this.#impactAudio.registerBuffer(files[cue], decoded);
+                  this.#artilleryAudio.registerBuffer(files[cue], decoded);
                 }
                 resolve(decoded);
               },
@@ -2041,6 +2110,14 @@ export class GameAudio implements Disposable {
 
 /** Recorded clips decoded into `#impactBuffers`. */
 type RecordedNavalClip = NavalImpactAudioCue | NavalDestructionAudioClip | NavalGunfireAudioClip;
+
+/** Paths already preloaded by GameAudio (pushed via `registerBuffer` to avoid duplicate XHRs). */
+const SHARED_AUDIO_PATHS: ReadonlySet<string> = new Set([
+  ...Object.values(NAVAL_IMPACT_AUDIO_CUES),
+  ...Object.values(NAVAL_DESTRUCTION_AUDIO_CLIPS),
+  ...Object.values(NAVAL_GUNFIRE_AUDIO_CUES),
+  ...Object.values(TORPEDO_AUDIO_CUES).map((c) => c.file),
+]);
 
 function isImpactAudioCue(kind: NavalSound): kind is NavalImpactAudioCue {
   return kind in NAVAL_IMPACT_AUDIO_CUES;

@@ -14,6 +14,16 @@ import {
   type SubmarineConfig,
 } from './config.ts';
 import {
+  IDLE_CONVOY_AUTOPILOT,
+  engageConvoyAutopilot,
+  stepConvoyAutopilot,
+} from './convoyAutopilot.ts';
+import {
+  EMPTY_CONVOY_CONTACTS,
+  applyRadioConvoyReport,
+  stepConvoyContacts,
+} from './convoyContacts.ts';
+import {
   createDeployedDepthCharge,
   stepDepthCharges,
   syncDepthChargeRacks,
@@ -33,6 +43,7 @@ import {
   type NavalAiSystemConfig,
 } from './navalAiConfig.ts';
 import { applyHelmCommand, getDiveState, sanitizeState, stepSubmarine } from './navigation.ts';
+import { disengageRoute, EMPTY_ROUTE } from './route.ts';
 import { STEERING_AT_REST } from './steering.ts';
 import {
   applyArtilleryControl,
@@ -178,6 +189,19 @@ export class Simulation {
     this.#obstacles = options?.obstacles;
     const submarine = sanitizeState(initialState, config, this.bathymetry, this.vesselSeed);
     const ships = initialShips.map(sanitizeShip);
+    const initialGroups = options?.groups ?? [];
+    const initialConvoyContacts = stepConvoyContacts(
+      {
+        contacts: EMPTY_CONVOY_CONTACTS,
+        groups: initialGroups,
+        ships,
+        submarine,
+        periscopeDepthMaxM: config.periscopeDepthMaxM,
+        perception: this.#perceptionConfig,
+        timeS: 0,
+      },
+      config.convoyAutopilot.contacts,
+    );
     this.#snapshot = {
       tick: 0,
       timeS: 0,
@@ -193,7 +217,8 @@ export class Simulation {
         distanceTravelledM: 0,
       },
       perception: this.#perceptionConfig,
-      groups: options?.groups ?? [],
+      groups: initialGroups,
+      convoyContacts: initialConvoyContacts,
       wrecks: [],
       gameplayEvents: [],
       encounters: Object.freeze((options?.encounters ?? []).map(createEncounterState)),
@@ -228,6 +253,7 @@ export class Simulation {
     let mutableImpacts: ImpactEvent[] | null = null;
     let vesselEventsByShipId: Map<string, VesselIntelEvent[]> | null = null;
     let groups = previous.groups ?? [];
+    let convoyContacts = previous.convoyContacts ?? EMPTY_CONVOY_CONTACTS;
     let wrecks = previous.wrecks ?? [];
     let encounters = previous.encounters ?? [];
     let gameplayEvents = previous.gameplayEvents ?? [];
@@ -861,6 +887,33 @@ export class Simulation {
       } else if (submarine.pressure?.imploded) {
         // Controls are permanently disabled once the pressure hull collapses.
         continue;
+      } else if (command.type === 'reportConvoyContact') {
+        convoyContacts = applyRadioConvoyReport(
+          convoyContacts,
+          command,
+          paused ? previous.timeS : previous.timeS + dtS,
+          this.config.convoyAutopilot.contacts,
+        );
+      } else if (command.type === 'engageConvoyAutopilot') {
+        if (!submarine.pressure?.imploded) {
+          const contact = convoyContacts.find((c) => c.id === command.contactId);
+          if (contact) {
+            const eventTimeS = paused ? previous.timeS : previous.timeS + dtS;
+            const nextAuto = engageConvoyAutopilot(
+              contact,
+              submarine.positionM,
+              submarine.speedMps,
+              eventTimeS,
+              this.config.convoyAutopilot,
+            );
+            submarine = {
+              ...submarine,
+              route: disengageRoute(submarine.route ?? EMPTY_ROUTE),
+              steering: { ...(submarine.steering ?? STEERING_AT_REST), mode: 'heading' },
+              convoyAutopilot: nextAuto,
+            };
+          }
+        }
       } else if (command.type === 'setDeckGunManned') {
         const gun = submarine.deckGun ?? createArtilleryMount(this.config.deckGun);
         submarine = { ...submarine, deckGun: setMountManned(gun, Boolean(command.manned)) };
@@ -938,6 +991,26 @@ export class Simulation {
     if (!paused) {
       const prevX = submarine.positionM.x;
       const prevZ = submarine.positionM.z;
+      const prevAuto = submarine.convoyAutopilot ?? IDLE_CONVOY_AUTOPILOT;
+      if (prevAuto.status === 'active') {
+        const autoStep = stepConvoyAutopilot(
+          {
+            state: prevAuto,
+            contacts: convoyContacts,
+            submarinePosM: submarine.positionM,
+            submarineSpeedMps: submarine.speedMps,
+            submarineImploded: Boolean(submarine.pressure?.imploded),
+            timeS: nextTimeS,
+          },
+          this.config.convoyAutopilot,
+        );
+        const disengagedNow = autoStep.state.status !== 'active';
+        submarine = {
+          ...submarine,
+          convoyAutopilot: autoStep.state,
+          ...(disengagedNow ? { targetHeadingDeg: submarine.headingDeg } : {}),
+        };
+      }
       submarine = stepSubmarine(submarine, this.config, dtS, nextTimeS, this.bathymetry);
       if (!submarine.pressure?.imploded) {
         const currentArmament = sanitizeTorpedoArmamentState(
@@ -1270,6 +1343,18 @@ export class Simulation {
       const pruned = removeExpiredWrecks(resolved.ships, wrecks, nextTimeS, this.#wreckRetentionS);
       ships = pruned.ships;
       wrecks = pruned.wrecks;
+      convoyContacts = stepConvoyContacts(
+        {
+          contacts: convoyContacts,
+          groups,
+          ships,
+          submarine,
+          periscopeDepthMaxM: this.config.periscopeDepthMaxM,
+          perception: this.#perceptionConfig,
+          timeS: nextTimeS,
+        },
+        this.config.convoyAutopilot.contacts,
+      );
     }
 
     // Gameplay domain events: compare against the previous tick so each loss fires once.
@@ -1302,6 +1387,7 @@ export class Simulation {
       patrol,
       perception: this.#perceptionConfig,
       groups,
+      convoyContacts,
       wrecks,
       gameplayEvents,
       encounters,

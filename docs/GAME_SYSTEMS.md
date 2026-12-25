@@ -29,7 +29,8 @@ Observable behaviour per system. Numbers live in code: simulation limits and rat
 - Steering (`steering.ts`): the helmsman meets an ordered course on a braking curve (no
   overshoot) or the rudder is ordered directly. Authority comes from flow past the rudders (speed
   plus screw wash): no pivoting at rest, reversed astern, outward drift and speed loss in turns.
-- Route (`route.ts`): only orders the course to each waypoint; a course or rudder order cancels it.
+- Route (`route.ts`) & convoy autopilot (`convoyContacts.ts`, `convoyAutopilot.ts`): course-only
+  pilots (non-omniscient radio/visual intel, safe standoff, cancelled on manual course/rudder).
 - The periscope mast is raised and lowered manually (`P`, HUD toggle chip, or touch `PER`) and
   eases smoothly at the configured rate (`periscopeExtendRatePerS`).
 - Torpedo shutters (`TorpedoTubeController`, I–V; `G`/HUD/`TUB`) auto-close on dive or
@@ -122,7 +123,7 @@ Naval command interface (Silent Hunter III art direction, SH IV ergonomics; orig
   (`src/ui/reports.ts`); order confirmations wait until the order settles; repeats fold to ×n;
   collapsible, opacity slider, history (`F9`). The captain's log keeps the full journal.
 - Stations: periscope/bridge optics (mask, reticle, bearing ring, notepad, firing panel), chart
-  (track, route with next leg, distance to go, ETA and Follow toggle, ruler, notes), weapons,
+  (track, route/ETA, selectable convoys with contextual menu & dashed autopilot, ruler, notes), weapons,
   crew & damage, hydrophone (shell), log (orders, journal, patrol summary, radio), help (`F1`).
 - Weapons station blueprint (`typeVIICBlueprint.ts`): Type VII C elevation and compartment
   section with a live layer for loaded/reloading tubes, outer doors, disabled tubes and the eight
