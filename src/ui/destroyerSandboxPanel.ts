@@ -260,7 +260,7 @@ export class DestroyerSandboxPanel implements Disposable {
       );
       addBtn(
         convoyRow,
-        'Tribal (F03) + G (H31)',
+        'Tribal (G03) + G (H31)',
         () => {
           loadScenario(
             createDestroyerSandboxScenario({ compareBothClasses: true, perceptionEnabled: false }),

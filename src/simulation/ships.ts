@@ -279,11 +279,11 @@ export function createGClassDestroyer(init: DestroyerInit): NavalShipState {
   });
 }
 
-/** Creates a Royal Navy Tribal-class destroyer entity (1941 config, e.g. HMS Cossack F03). */
+/** Creates a Royal Navy Tribal-class destroyer entity (1941 config, e.g. HMS Cossack G03). */
 export function createTribalClassDestroyer(init: DestroyerInit): NavalShipState {
   return createNavalVessel({
     id: init.id ?? 'tribal-1',
-    name: init.name ?? 'HMS Cossack (F03)',
+    name: init.name ?? 'HMS Cossack (G03)',
     shipClass: 'tribalClassDestroyer',
     positionM: init.positionM,
     headingDeg: init.headingDeg ?? 0,

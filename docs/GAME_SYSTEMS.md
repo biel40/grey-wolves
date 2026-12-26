@@ -140,9 +140,9 @@ Naval command interface (Silent Hunter III art direction, SH IV ergonomics; orig
 
 ## Art direction
 
-The sandbox starts under the title screen's moonlight unless overridden by `?lighting=`;
-missions follow their own lighting keyframes. Presets live in `src/rendering/lighting.ts` (`day`,
-`overcast`, `sunset`, `night`) and graphics profiles in `src/rendering/quality.ts`. Ocean and
+The sandbox defaults to moonlight (`?lighting=` overrides it). Missions use timed lighting from
+`src/rendering/lighting.ts`. Compare [destroyer silhouettes and paint](DESTROYER_REFERENCE.md)
+under each graphics profile in `src/rendering/quality.ts`. Ocean and
 underwater optics are centralized in `src/rendering/oceanOptics.ts` / `oceanOpticsGlsl.ts` and
 shared by `ocean.ts`, `seabed.ts`, `underwaterAtmospherePass.ts` and vessel/debris/torpedo materials
 via `UnderwaterOpticsPlugin` (Beer-Lambert transmittance, North Atlantic in-scattering, caustics,

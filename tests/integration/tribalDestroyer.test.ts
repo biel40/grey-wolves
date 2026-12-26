@@ -45,7 +45,7 @@ describe('Tribal-class destroyer rendering, effects, breakup, camera collision &
 
     const tribal = createTribalClassDestroyer({
       id: 'cossack',
-      name: 'HMS Cossack (F03)',
+      name: 'HMS Cossack (G03)',
       positionM: { x: 0, z: 0 },
       headingDeg: 0,
       speedMps,
@@ -85,6 +85,19 @@ describe('Tribal-class destroyer rendering, effects, breakup, camera collision &
       scene.particleSystems.find((p) => p.name === 'navalFunnelSmoke') as ParticleSystem;
     return { scene, naval, fleet, solver, colliderSync, sim, cam, frame, funnelSystem };
   }
+
+  it('instances like weapons with independent recoil pivots and a separate high-angle twin', () => {
+    const { scene, frame } = setupTwoDestroyers();
+    frame();
+    const barrel = (name: string) => scene.meshes.find((m) => m.name.endsWith(name))!;
+    const a = barrel('_gunA_barrel_0');
+    const twin = barrel('_gunA_barrel_1');
+    expect(twin.isAnInstance).toBe(true);
+    expect(twin.parent).not.toBe(a.parent);
+    expect(barrel('_gunB_shield').isAnInstance).toBe(true);
+    expect(barrel('_gunX_barrel_0').isAnInstance).toBe(false);
+    expect(barrel('_gunY_barrel').isAnInstance).toBe(true);
+  });
 
   it('renders G-class and Tribal-class simultaneously with distinct funnels, muzzles and colliders', () => {
     const { scene, fleet, solver, sim, frame, funnelSystem } = setupTwoDestroyers(12);

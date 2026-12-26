@@ -842,7 +842,7 @@ export class Simulation {
             id: `destroyer-dev-${escortIndex}`,
             name:
               escortIndex % 2 === 0
-                ? `HMS Cossack F03 #${escortIndex}`
+                ? `HMS Cossack G03 #${escortIndex}`
                 : `HMS Garland H37 #${escortIndex}`,
             positionM: { x: spawnX, z: spawnZ },
             headingDeg: (submarine.headingDeg + 270) % 360,

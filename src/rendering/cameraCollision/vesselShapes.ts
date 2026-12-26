@@ -8,6 +8,11 @@
  * Pure TypeScript (no Babylon imports).
  */
 
+import {
+  G_CLASS_DESTROYER_ARTILLERY,
+  TRIBAL_CLASS_DESTROYER_ARTILLERY,
+  type ArtilleryLayout,
+} from '../../simulation/vesselClasses.ts';
 import type { ShipCollisionHull } from '../../simulation/types.ts';
 import type { MerchantPartId } from '../ships/merchantGeometry.ts';
 import type {
@@ -143,6 +148,23 @@ function destObb(
   });
 }
 
+/** Bound the trainable shield around the pivot. Thin moving barrels stay outside the solver. */
+function gunEnvelopes(prefix: string, layout: ArtilleryLayout): DestroyerColliderEntry[] {
+  return layout.mounts.map((m) => {
+    const r = m.barrels === 2 ? (m.caliberMm === 102 ? 1.55 : 1.88) : 1.23;
+    return destObb(
+      prefix + '_mount' + m.id,
+      -r,
+      r,
+      m.baseHeightM,
+      m.baseHeightM + layout.trunnionHeightM + 1,
+      m.localZ - r,
+      m.localZ + r,
+      false,
+    );
+  });
+}
+
 export const DESTROYER_EXTERIOR_COLLIDERS: readonly DestroyerColliderEntry[] = Object.freeze([
   // Hull envelope (6 tapered longitudinal sections).
   destObb('dest_sternHull', -3.6, 3.6, -3.15, 2.58, -49.25, -34.0, true),
@@ -152,16 +174,15 @@ export const DESTROYER_EXTERIOR_COLLIDERS: readonly DestroyerColliderEntry[] = O
   destObb('dest_bowTaperHull', -2.6, 2.6, -3.25, 5.28, 34.0, 45.5, true),
   destObb('dest_bowTipHull', -1.05, 1.05, -1.25, 5.48, 45.5, 49.25, true),
   // Superstructure, bridge, funnels, deckhouses & tripod foremast.
+  ...gunEnvelopes('dest', G_CLASS_DESTROYER_ARTILLERY),
   destObb('dest_bGunBarbette', -2.55, 2.55, 4.45, 6.7, 24.0, 29.8, false),
   destObb('dest_bridgeHouse', -2.9, 2.9, 4.45, 9.15, 16.3, 24.65, false),
-  destObb('dest_bridgeWings', -3.9, 3.9, 8.5, 10.35, 19.0, 23.75, false),
+  destObb('dest_bridgeWings', -3.9, 3.9, 8.5, 10.35, 18.5, 24.62, false),
   destObb('dest_directorTower', -1.25, 1.25, 10.0, 11.95, 19.2, 21.85, false),
   destObb('dest_foreBoilerCasing', -2.0, 2.0, 2.55, 4.05, 5.4, 13.0, false),
-  // Fore raked funnel: base z=8.6, y=3.8..15.6 (height=11.8), mid z = 8.6 - sin(0.105)*5.9 = 7.98.
-  destObb('dest_foreFunnel', -1.14, 1.14, 3.8, 15.6, 6.1, 9.85, false, 0.105),
+  destObb('dest_foreFunnel', -1.28, 1.28, 3.8, 13.32, 6.1, 10.1, false, 0.105),
   destObb('dest_aftBoilerCasing', -1.78, 1.78, 2.5, 3.72, -6.7, -0.5, false),
-  // Aft raked funnel: base z=-3.8, y=3.45..14.3 (height=10.85), mid z = -3.8 - sin(0.105)*5.42 = -4.37.
-  destObb('dest_aftFunnel', -0.98, 0.98, 3.45, 14.3, -5.82, -2.92, false, 0.105),
+  destObb('dest_aftFunnel', -1.12, 1.12, 3.45, 12.35, -5.85, -2.68, false, 0.105),
   destObb('dest_searchlightTower', -2.25, 2.25, 2.5, 6.95, -14.6, -10.6, false),
   destObb('dest_aftDeckhouse', -2.42, 2.42, 2.48, 5.08, -32.3, -24.5, false),
   Object.freeze({
@@ -173,7 +194,7 @@ export const DESTROYER_EXTERIOR_COLLIDERS: readonly DestroyerColliderEntry[] = O
 ]);
 
 // ---------------------------------------------------------------------------
-// Royal Navy Tribal-Class Destroyer (114.9 m LOA, 11.13 m beam, -3.96 m draught, 1941 HMS Cossack F03)
+// Royal Navy Tribal-Class Destroyer (114.9 m LOA, 11.13 m beam, -3.96 m draught, 1941 HMS Cossack G03)
 // Fitted to `tribalGeometry.ts` and split-ready across girder fractures.
 // ---------------------------------------------------------------------------
 
@@ -186,18 +207,17 @@ export const TRIBAL_EXTERIOR_COLLIDERS: readonly DestroyerColliderEntry[] = Obje
   destObb('tribal_bowTaperHull', -2.95, 2.95, -3.35, 5.95, 40.0, 53.0, true),
   destObb('tribal_bowTipHull', -1.15, 1.15, -1.35, 6.18, 53.0, 57.45, true),
   // Superstructure, bridge, twin barbettes, differentiated funnels, pom-pom, searchlight & masts.
-  destObb('tribal_bTurretBarbette', -2.8, 2.8, 4.75, 7.25, 29.4, 36.3, false),
+  ...gunEnvelopes('tribal', TRIBAL_CLASS_DESTROYER_ARTILLERY),
+  destObb('tribal_bTurretBarbette', -3.25, 3.25, 4.75, 7.25, 29.4, 36.3, false),
   destObb('tribal_lowerBridge', -3.25, 3.25, 4.6, 7.42, 16.5, 29.6, false),
   destObb('tribal_upperBridge', -2.9, 2.9, 7.3, 9.6, 19.5, 29.3, false),
-  destObb('tribal_bridgeWings', -4.25, 4.25, 9.2, 10.9, 20.0, 27.7, false),
+  destObb('tribal_bridgeWings', -4.25, 4.25, 9.2, 10.9, 19.4, 29.36, false),
   destObb('tribal_directorTower', -1.35, 1.35, 10.6, 13.55, 21.4, 24.2, false),
   destObb('tribal_foreBoilerCasing', -2.25, 2.25, 2.6, 4.55, 4.8, 16.5, false),
-  // Massive No. 1 raked funnel: z=9.4, y=4.3..15.8 (height=11.5), mid z = 9.4 - sin(0.095)*5.75 = 8.85.
-  destObb('tribal_foreFunnel', -1.42, 1.42, 4.3, 15.8, 6.35, 11.35, false, 0.095),
+  destObb('tribal_foreFunnel', -1.61, 1.61, 4.3, 14.24, 6.35, 11.52, false, 0.095),
   destObb('tribal_pomPomHouse', -1.95, 1.95, 2.55, 5.65, -1.6, 4.8, false),
   destObb('tribal_aftBoilerCasing', -1.85, 1.85, 2.5, 3.98, -10.5, -1.6, false),
-  // Slimmer, shorter No. 2 raked funnel: z=-6.2, y=3.75..13.5 (height=9.75), mid z = -6.2 - sin(0.095)*4.88 = -6.66.
-  destObb('tribal_aftFunnel', -0.96, 0.96, 3.75, 13.5, -8.15, -5.18, false, 0.095),
+  destObb('tribal_aftFunnel', -1.03, 1.03, 3.75, 11.6, -8.13, -5.02, false, 0.095),
   destObb('tribal_searchlightTower', -2.35, 2.35, 2.5, 7.3, -24.5, -19.9, false),
   destObb('tribal_aftDeckhouse', -2.6, 2.6, 2.45, 5.3, -37.3, -27.3, false),
   Object.freeze({

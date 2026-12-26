@@ -111,7 +111,7 @@ export function createSandboxDestroyer(options: DestroyerSandboxOptions = {}): N
   if (options.shipClass === 'tribalClassDestroyer') {
     return createTribalClassDestroyer({
       id: 'tribal-1',
-      name: 'HMS Cossack (F03)',
+      name: 'HMS Cossack (G03)',
       positionM: preset.startPositionM,
       headingDeg: options.startHeadingDeg ?? preset.startHeadingDeg,
       speedMps: options.startSpeedMps ?? preset.startSpeedMps,
@@ -145,7 +145,7 @@ export function createDestroyerSandboxScenario(options: DestroyerSandboxOptions 
     ? [
         createTribalClassDestroyer({
           id: 'tribal-1',
-          name: 'HMS Cossack (F03)',
+          name: 'HMS Cossack (G03)',
           positionM: { x: 185, z: -20 },
           headingDeg: 0,
           speedMps: options.startSpeedMps ?? 0,
@@ -166,9 +166,9 @@ export function createDestroyerSandboxScenario(options: DestroyerSandboxOptions 
       ]
     : [createSandboxDestroyer(options)];
   const label = options.compareBothClasses
-    ? 'HMS Cossack (F03) & HMS Griffin (H31)'
+    ? 'HMS Cossack (G03) & HMS Griffin (H31)'
     : options.shipClass === 'tribalClassDestroyer'
-      ? 'HMS Cossack (F03)'
+      ? 'HMS Cossack (G03)'
       : 'HMS Griffin (H31)';
   return {
     id: 'dev-destroyer-sandbox',

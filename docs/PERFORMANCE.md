@@ -11,6 +11,10 @@
   tiny emissive nav lights enabled only at overcast/sunset/night).
 - High-res U-boat PBR textures (512 / 1024 / 2048 px) are generated in a Web Worker and cached on
   the main thread; a 256 px initial set renders immediately so startup never stalls the main thread.
+- Intact destroyers use four static meshes per detail level. The G class has 15,800 / 4,484 / 1,648
+  static triangles and the Tribal 17,526 / 4,898 / 1,812. Guns, screws and rudder are additional.
+  Identical mountings and screws use instances within each ship. See the
+  [desktop comparison](changes/2026-12-26-destroyer-models.md) for whole-scene draw calls.
 - Displaced ocean is 1 draw call (`ShaderMaterial` on a non-uniform grid: 48 / 80 / 112 subdivisions
   per side). Sky dome is 1 draw call. Bow foam and curved stern wake add at most 2 draw calls when
   moving on the surface (disabled on `low` quality or when submerged).

@@ -33,14 +33,14 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   (hull fracture in two, collapsing funnel/masts, blown hatches, floating lifeboats and 3D flotsam)
   and procedural sinking presentation.
 - Enemy naval AI, perception & Royal Navy destroyers (G-class `HMS Griffin H31` & 1941 Tribal-class
-  `HMS Cossack F03`): extensible vessel class registry (`vesselClasses.ts`, `destroyerArchetypes.ts`),
+  `HMS Cossack G03`): extensible vessel class registry (`vesselClasses.ts`, `destroyerArchetypes.ts`),
   autonomous waypoint navigation (`vesselNavigation.ts`), modular deterministic FSM (`vesselFsm.ts`/
   `vesselAi.ts`), `NavalDetectionSystem` (`navalDetection.ts`) with per-class sensor config, 3D visual
   LOS/submersion/weather/fog checks, logical smoke/explosion/damaged-vessel stimuli
   (`navalStimuli.ts`), acoustics and active ASDIC sonar, per-ship Contact Registry
   (`navalContacts.ts`), `TargetingSystem` (`targetingSystem.ts`), single/twin 4.7-inch & 4-inch HA/LA
-  batteries, stern depth-charge ASW runs (`depthCharges.ts`), 3-LOD procedural G-class & Tribal-class
-  hulls, and dev-only inspectors (`?aidebug`, `?destroyer`, `?destroyer&class=both`, `?encounter`).
+  batteries, stern depth-charge ASW runs (`depthCharges.ts`), [three detail levels for both classes](DESTROYER_REFERENCE.md)
+  and dev-only inspectors (`?aidebug`, `?destroyer`, `?destroyer&class=both`, `?encounter`).
   See [naval AI](NAVAL_AI.md).
 - Sectional structural damage, 5-state survival (`OPERATIONAL` → `DAMAGED` → `CRITICAL` →
   `DOOMED` → `SUNK`) and progressive compartment flooding for G-class, Tribal-class and merchant
@@ -165,14 +165,11 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
 - Submarine surface wave buoyancy (`seaMotion` in `src/simulation/waves.ts`) is shared between
   simulation and rendering for deck gun aiming and ocean impacts. Merchant wave buoyancy is
   visual. The destroyer also simulates sectional buoyancy.
-- Merchant freighter, Royal Navy G-class and 1941 Tribal-class destroyer models exist; the remaining
-  ship profiles are presentation-only (sandbox). Destroyer silhouettes, ocean wakes and Happy Times
-  two-escort pacing still need the owner's inspection in a visible browser (`?destroyer&class=both`).
-- Destroyer damage: the requested H/I-class model redesign (new silhouette, details, wear
-  materials) is not done; the model is still the G-class hull with open funnel mouths. The stern
-  fracture was checked from both Free Roam presets in WebGL. Full-speed visual and performance
-  review on the owner's target devices remains open.
-  All synthesized audio (`navalSynth.ts`, UI clicks, `sonar-ping.mp3`) has been removed; unpopulated
+- The merchant freighter, G-class and 1941 Tribal-class have dedicated models. Other profiles are
+  for presentation in the sandbox. The [destroyer review](changes/2026-12-26-destroyer-models.md)
+  covered desktop WebGL in the sandbox and Happy Times. The owner still needs to assess wakes,
+  two-escort pacing and mobile performance. Compare silhouettes with `?destroyer&class=both`.
+- All synthesized audio (`navalSynth.ts`, UI clicks, `sonar-ping.mp3`) has been removed; unpopulated
   `.mp3` slots (`NAVAL_EXTRA_AUDIO_CUES`, `UI_AUDIO_CUES`) stay silent awaiting licensed recordings.
 - The sandbox encounter was verified by deterministic tests; in the browser only the `?encounter`
   panel and the destroyer's initial state were checked (the hidden pane delivers no frames).

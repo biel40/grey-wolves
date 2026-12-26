@@ -123,8 +123,8 @@ export const DESTROYER_VISUAL_ARCHETYPES: Readonly<
     dimensions: DESTROYER_DIMENSIONS,
     funnels: DESTROYER_FUNNELS,
     navLights: Object.freeze([
-      { suffix: 'navStbd', x: 3.88, y: 9.85, z: 22.8 },
-      { suffix: 'navPort', x: -3.88, y: 9.85, z: 22.8 },
+      { suffix: 'navStbd', x: 3.88, y: 9.91, z: 22.1 },
+      { suffix: 'navPort', x: -3.88, y: 9.91, z: 22.1 },
       { suffix: 'navMast', x: 0, y: 18.85, z: 15.52 },
       { suffix: 'navStern', x: 0, y: 3.1, z: -48.6 },
     ]),
@@ -147,8 +147,8 @@ export const DESTROYER_VISUAL_ARCHETYPES: Readonly<
     dimensions: TRIBAL_DIMENSIONS,
     funnels: TRIBAL_FUNNELS,
     navLights: Object.freeze([
-      { suffix: 'navStbd', x: 4.26, y: 10.45, z: 26.8 },
-      { suffix: 'navPort', x: -4.26, y: 10.45, z: 26.8 },
+      { suffix: 'navStbd', x: 4.26, y: 10.48, z: 25.1 },
+      { suffix: 'navPort', x: -4.26, y: 10.48, z: 25.1 },
       { suffix: 'navMast', x: 0, y: 19.85, z: 16.22 },
       { suffix: 'navStern', x: 0, y: 3.2, z: -56.6 },
     ]),

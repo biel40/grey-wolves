@@ -1,3 +1,4 @@
+import '@babylonjs/core/Meshes/instancedMesh';
 import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture';
@@ -64,6 +65,8 @@ import {
 } from './destroyerDamageGeometry.ts';
 import { buildBreachEmberCluster } from './hullFracture.ts';
 import type { NavalEntityView, PreviewDamage } from './merchantShip.ts';
+import { G_PENNANTS } from './destroyerConstruction.ts';
+import { hullPaintStrip } from './destroyerTextures.ts';
 import type { MerchantTextureLayer } from './merchantTextures.ts';
 import { ScorchWaterline } from './scorchWaterline.ts';
 import type { ShipDebrisPool } from './shipDebris.ts';
@@ -122,7 +125,7 @@ export class DestroyerMaterialSet {
       profile,
     );
     hullDetailTex.uScale = 16;
-    hullDetailTex.vScale = 5;
+    hullDetailTex.vScale = archetype.shipClass === 'gClassDestroyer' ? 8 * G_PENNANTS.length : 8;
 
     const panelDetailTex = this.#makeTex(
       `${pfx}PanelDetailMap`,
@@ -162,7 +165,7 @@ export class DestroyerMaterialSet {
     for (const mat of [hull, deck]) {
       mat.clearCoat.indexOfRefraction = 1.33;
       mat.clearCoat.roughness = 0.15;
-      mat.clearCoat.intensity = 0.24;
+      mat.clearCoat.intensity = 0.09;
     }
 
     this.bySlot = { hull, superstructure, deck, palette, damage };
@@ -360,6 +363,7 @@ export class DestroyerShip implements NavalEntityView {
   readonly #scene: Scene;
   readonly #archetype: DestroyerVisualArchetype;
   readonly #materials: DestroyerMaterialSet;
+  readonly #paintOffsetV: number;
   readonly #naval: NavalEffects | null;
   readonly #debris: ShipDebrisPool | null;
   readonly #waves: readonly WaveComponent[];
@@ -463,6 +467,7 @@ export class DestroyerShip implements NavalEntityView {
     const archetype = getDestroyerArchetype(state.shipClass);
     this.#archetype = archetype;
     this.#materials = materials;
+    this.#paintOffsetV = hullPaintStrip(state) / G_PENNANTS.length;
     this.#quality = quality;
     this.#naval = naval;
     this.#debris = debris;
@@ -1099,18 +1104,36 @@ export class DestroyerShip implements NavalEntityView {
       this.#syncLodMeshes(lodNode, lodData);
     }
 
+    // Only immutable parts are instanced. Plating and deck meshes must remain editable
+    // per ship so a breach or fracture cannot change another ship's geometry.
+    const sources = new Map<MeshData, Mesh>();
+    const fitting = (
+      name: string,
+      data: MeshData,
+      material: PBRMaterial,
+      parent: TransformNode,
+    ) => {
+      const source = sources.get(data);
+      if (source) {
+        const copy = source.createInstance(name);
+        copy.parent = parent;
+        copy.isPickable = false;
+      } else {
+        sources.set(data, this.#makeLodMesh(name, data, material, parent));
+      }
+    };
     // Animated stern fittings (visible at LOD0 and LOD1).
     for (const part of model.animatedParts) {
       const node = new TransformNode(`${meshName}_${part.id}`, this.#scene);
       node.rotationQuaternion = null;
       node.parent = body;
       node.position.set(part.pivot[0], part.pivot[1], part.pivot[2]);
-      const mesh = new Mesh(`${meshName}_${part.id}_mesh`, this.#scene);
-      applyMeshData(mesh, part.data);
-      mesh.material = this.#materials.bySlot[part.material];
-      mesh.parent = node;
-      mesh.isPickable = false;
-      mesh.receiveShadows = false;
+      fitting(
+        `${meshName}_${part.id}_mesh`,
+        part.data,
+        this.#materials.bySlot[part.material],
+        node,
+      );
       this.#animatedNodes.set(part.id, node);
     }
 
@@ -1123,13 +1146,7 @@ export class DestroyerShip implements NavalEntityView {
       train.position.set(gun.mount.localX, gun.mount.baseHeightM, gun.mount.localZ);
       const facingRad = gun.mount.facingDeg * DEG_TO_RAD;
       train.rotation.y = facingRad;
-      const shield = new Mesh(`${name}_shield`, this.#scene);
-      applyMeshData(shield, gun.shield);
-      shield.material = this.#materials.bySlot.superstructure;
-      shield.parent = train;
-      shield.isPickable = false;
-      shield.receiveShadows = false;
-
+      fitting(`${name}_shield`, gun.shield, this.#materials.bySlot.superstructure, train);
       const elevation = new TransformNode(`${name}_elevation`, this.#scene);
       elevation.rotationQuaternion = null;
       elevation.parent = train;
@@ -1144,12 +1161,7 @@ export class DestroyerShip implements NavalEntityView {
         const recoil = new TransformNode(`${name}_recoil${suffix}`, this.#scene);
         recoil.parent = elevation;
         recoil.position.set(bx, 0, 0);
-        const barrel = new Mesh(`${name}_barrel${suffix}`, this.#scene);
-        applyMeshData(barrel, gun.barrel);
-        barrel.material = this.#materials.bySlot.palette;
-        barrel.parent = recoil;
-        barrel.isPickable = false;
-        barrel.receiveShadows = false;
+        fitting(`${name}_barrel${suffix}`, gun.barrel, this.#materials.bySlot.palette, recoil);
         const muzzle = new TransformNode(`${name}_muzzle${suffix}`, this.#scene);
         muzzle.parent = recoil;
         muzzle.position.set(0, 0, gun.muzzleZ);
@@ -1319,6 +1331,7 @@ export class DestroyerShip implements NavalEntityView {
     for (const slot of DESTROYER_MATERIAL_SLOTS) {
       const sub = lod.meshes.find((m) => m.material === slot);
       const previous = meshes.get(slot);
+      const offsetV = slot === 'hull' ? this.#paintOffsetV : 0;
       if (!sub) {
         if (previous) {
           previous.mesh.dispose(false, false);
@@ -1326,7 +1339,7 @@ export class DestroyerShip implements NavalEntityView {
         }
       } else if (previous) {
         if (previous.data === sub.data) continue;
-        applyMeshData(previous.mesh, sub.data);
+        applyMeshData(previous.mesh, sub.data, offsetV);
         previous.data = sub.data;
       } else {
         const mesh = this.#makeLodMesh(
@@ -1334,6 +1347,7 @@ export class DestroyerShip implements NavalEntityView {
           sub.data,
           this.#materials.bySlot[slot],
           node,
+          offsetV,
         );
         meshes.set(slot, { mesh, data: sub.data });
       }
@@ -1498,9 +1512,15 @@ export class DestroyerShip implements NavalEntityView {
     );
   }
 
-  #makeLodMesh(name: string, data: MeshData, material: PBRMaterial, parent: TransformNode): Mesh {
+  #makeLodMesh(
+    name: string,
+    data: MeshData,
+    material: PBRMaterial,
+    parent: TransformNode,
+    offsetV = 0,
+  ): Mesh {
     const mesh = new Mesh(name, this.#scene);
-    applyMeshData(mesh, data);
+    applyMeshData(mesh, data, offsetV);
     mesh.material = material;
     mesh.parent = parent;
     mesh.isPickable = false;
@@ -1809,11 +1829,11 @@ export class DestroyerShip implements NavalEntityView {
   }
 }
 
-function applyMeshData(mesh: Mesh, data: MeshData): void {
+function applyMeshData(mesh: Mesh, data: MeshData, offsetV = 0): void {
   const vd = new VertexData();
   vd.positions = data.positions;
   vd.normals = data.normals;
-  vd.uvs = data.uvs;
+  vd.uvs = offsetV ? data.uvs.map((v, i) => (i % 2 === 1 ? v + offsetV : v)) : data.uvs;
   vd.colors = data.colors;
   vd.indices = data.indices;
   vd.applyToMesh(mesh, false);

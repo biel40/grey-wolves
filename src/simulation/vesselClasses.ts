@@ -230,7 +230,7 @@ export const G_CLASS_DESTROYER_SENSORS: VesselSensorConfig = Object.freeze({
 });
 
 /**
- * Tribal-class 1941 main armament (HMS Cossack F03 refit):
+ * Tribal-class 1941 main armament (HMS Cossack G03 refit):
  * - A, B (superfiring) and Y: Twin QF 4.7-inch (120 mm) Mk XII on CP Mk XIX mountings.
  * - X (superfiring aft, 1940-41 AA refit): Twin QF 4-inch (102 mm) Mk XVI HA/LA mounting.
  */
@@ -642,7 +642,7 @@ export const G_CLASS_DESTROYER_HULL: ShipCollisionHull = Object.freeze({
 });
 
 /**
- * Historical Royal Navy Tribal-class fleet destroyer hull envelope (1936 design, 1941 HMS Cossack F03):
+ * Historical Royal Navy Tribal-class fleet destroyer hull envelope (1936 design, 1941 HMS Cossack G03):
  * 114.9 m LOA (377 ft), 11.13 m beam (36 ft 6 in), 3.96 m deep draught (13 ft).
  */
 export const TRIBAL_CLASS_DESTROYER_HULL: ShipCollisionHull = Object.freeze({
@@ -759,7 +759,7 @@ export const VESSEL_CLASS_REGISTRY: Readonly<Record<ShipClass, VesselClassConfig
     id: 'tribalClassDestroyer',
     classCode: 'tribal-class',
     displayName: 'Royal Navy Tribal-Class Destroyer',
-    defaultName: 'HMS Cossack (F03)',
+    defaultName: 'HMS Cossack (G03)',
     faction: 'royalNavy',
     affiliation: 'hostile',
     role: 'destroyer',

@@ -32,7 +32,7 @@ import {
 
 const DT = 1 / 30;
 
-describe('Tribal-class destroyer (HMS Cossack F03, 1941) — class config, geometry & textures', () => {
+describe('Tribal-class destroyer (HMS Cossack G03, 1941) — class config, geometry & textures', () => {
   it('registers tribalClassDestroyer alongside gClassDestroyer with distinct dimensions, sensors & armament', () => {
     const gClass = getVesselClassConfig('gClassDestroyer');
     const tribal = getVesselClassConfig('tribalClassDestroyer');
