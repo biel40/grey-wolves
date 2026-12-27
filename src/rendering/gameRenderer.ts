@@ -47,6 +47,7 @@ import {
   type LightingConfig,
 } from './lighting.ts';
 import { ArtilleryEffects } from './naval/artilleryFx.ts';
+import { CollisionFeedback, type BoatShudder } from './naval/collisionFeedback.ts';
 import { DepthChargeRenderer } from './naval/depthChargeRenderer.ts';
 import { NavalEffects, type NavalAmbience, type NavalSoundSink } from './naval/navalEffects.ts';
 import { NavalSandbox } from './naval/navalSandbox.ts';
@@ -175,6 +176,7 @@ export class GameRenderer implements Disposable {
   readonly #cameraCollision: CameraCollisionSolver;
   readonly #colliderSync: VesselColliderSync;
   readonly #cameraRig: CameraRig;
+  readonly #collisionFeedback = new CollisionFeedback();
   #cameraCollisionDebugHook: ((solver: CameraCollisionSolver) => void) | null = null;
   readonly #periscopeOptics: PeriscopeOpticsPass;
   readonly #pose = createPose();
@@ -932,6 +934,14 @@ export class GameRenderer implements Disposable {
     this.#impactShockLevel = Math.min(1, Math.max(this.#impactShockLevel, impulse * 0.95));
   };
 
+  readonly #onHullContact: BoatShudder = (shake, aboard, localX, localY, localZ, underwater) => {
+    this.#cameraRig.addBlastShake(shake, underwater ? 'underwater' : 'impact');
+    if (!aboard) return;
+    this.#cameraRig.addSubmarineBlastShock(shake);
+    this.#submarine.applyImpactImpulse(shake, localX, localY, localZ, underwater);
+    this.#impactShockLevel = Math.min(1, Math.max(this.#impactShockLevel, shake));
+  };
+
   readonly #onSubmarineNearMiss = (ev: ArtilleryEvent, intensity: number): void => {
     const dx = ev.positionM.x - this.#pose.x;
     const dz = ev.positionM.z - this.#pose.z;
@@ -1077,10 +1087,11 @@ export class GameRenderer implements Disposable {
 
     // 2. Update submarine pose, implosion deformation & independent tube meshes first so follow camera stays locked.
     const pressure = current.submarine.pressure;
-    // A boat lost to shellfire founders; only a pressure or seabed failure implodes.
+    // A boat lost to shellfire or ramming founders; only a pressure or seabed failure implodes.
     if (
       pressure?.imploded &&
       pressure.implosion?.cause !== 'gunfire' &&
+      pressure.implosion?.cause !== 'collision' &&
       !this.#implosionFx.triggered
     ) {
       this.#implosionFx.trigger(pose.x, -pose.depthM + 2.4, pose.z, pose.headingRad);
@@ -1386,6 +1397,14 @@ export class GameRenderer implements Disposable {
     } else if (!this.#primedDepthCharges) {
       this.#primedDepthCharges = true;
     }
+    this.#collisionFeedback.update(
+      current.collisionEvents,
+      this.#naval,
+      camPos.x,
+      camPos.y,
+      camPos.z,
+      this.#onHullContact,
+    );
 
     if (this.#impactShockLevel > 0 && simDt > 0) {
       this.#impactShockLevel *= Math.exp(-simDt * 2.4);

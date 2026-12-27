@@ -95,6 +95,9 @@ superseded context in [changes](changes/), not here.
   into two bodies. Simulation owns flooding, body poses and seabed contact. Rendering interpolates
   those poses and clips prepared LODs on structural changes. This ties loss and wreck retirement
   to the hull's physical state and keeps geometry construction out of steady-state rendering.
+- **Own hull contact solver instead of a physics engine (2026-12-27).** Ships already have authoritative
+  navigation, sinking and diving models; an engine would duplicate them and add weight. Convex hull
+  sections, a fixed tick and inelastic impulses cover heavy vessels at about 10 µs per tick.
 - **Docs and code in English (owner).** Matches the codebase and costs fewer tokens; the brief PDF
   stays in Spanish.
 - **No Git yet.** The folder is not a repository; creating one or any remote is the owner's call.

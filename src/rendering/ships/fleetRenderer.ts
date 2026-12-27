@@ -88,6 +88,16 @@ export class NavalFleetRenderer {
     founderS: 60,
     founderingS: 0,
   };
+  /** Reused transient tilt of a hull contact between two ticks. */
+  readonly #interpTilt = {
+    driftX: 0,
+    driftZ: 0,
+    yawRateDegPerS: 0,
+    rollDeg: 0,
+    rollRateDegPerS: 0,
+    pitchDeg: 0,
+    pitchRateDegPerS: 0,
+  };
   readonly #destroyerMaterials = new Map<ShipClass, DestroyerMaterialSet>();
   #quality: QualityProfile;
   #lighting: LightingConfig;
@@ -318,6 +328,7 @@ export class NavalFleetRenderer {
         (prev.positionM.x !== ship.positionM.x ||
           prev.positionM.z !== ship.positionM.z ||
           prev.headingDeg !== ship.headingDeg ||
+          prev.contactMotion !== ship.contactMotion ||
           prev.hullMotion !== ship.hullMotion)
       ) {
         this.#interpPos.x = prev.positionM.x + (ship.positionM.x - prev.positionM.x) * alpha;
@@ -349,6 +360,14 @@ export class NavalFleetRenderer {
         interp.founderingS = ship.founderingS;
         interp.rudderAngle = rudderAngle;
         interp.turnHeelDeg = turnHeelDeg;
+        if (ship.contactMotion || prev.contactMotion) {
+          const tilt = this.#interpTilt;
+          const roll = prev.contactMotion?.rollDeg ?? 0;
+          const pitch = prev.contactMotion?.pitchDeg ?? 0;
+          tilt.rollDeg = roll + ((ship.contactMotion?.rollDeg ?? 0) - roll) * alpha;
+          tilt.pitchDeg = pitch + ((ship.contactMotion?.pitchDeg ?? 0) - pitch) * alpha;
+          interp.contactMotion = tilt;
+        } else delete interp.contactMotion;
         if (ship.artilleryDamage) interp.artilleryDamage = ship.artilleryDamage;
         else delete interp.artilleryDamage;
         if (ship.structure) interp.structure = ship.structure;

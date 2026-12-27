@@ -89,8 +89,11 @@ Simulation.step(dtSeconds, commands) -> SimulationSnapshot  // { tick, timeS, pa
   `founderS` and start `wreckRetentionS` then. `removeExpiredWrecks` moves expired hulls to
   `SimulationSnapshot.wrecks`, and `tallySinkings` aggregates both for HUD and Game Over.
 - Naval groups (`navalGroups.ts`, `formationSteering.ts`) coordinate shared routes, moving
-  formation slots, pairwise CPA collision avoidance and abstract non-omniscient group alerts
+  formation slots, [collision avoidance](COLLISIONS.md#avoidance) and abstract non-omniscient group alerts
   without overriding individual vessels' lifecycles, visual views or AI FSMs.
+- Hull contacts (`navalCollisions.ts`) are resolved after all vessels move and before weapons, for
+  every pair and in 3D. Results reach the snapshot as `collisionEvents`, `collisionContacts` and
+  `collisionWarning`; a push on a ship is `contactMotion`. See [collisions](COLLISIONS.md).
 - Torpedoes and their `ImpactEvent`s carry the `ownerId` of the boat that fired them, so scoring
   never assumes that every hit belongs to the player.
 - Gameplay domain events (`gameplayEvents.ts`) are derived inside `Simulation.step` by comparing
@@ -159,7 +162,8 @@ Simulation.step(dtSeconds, commands) -> SimulationSnapshot  // { tick, timeS, pa
   and a thumbnail. See [missions](MISSIONS.md#contract).
 - **New tunable:** add it to the relevant config object with a doc comment and units; never inline it.
 - **New naval vessel class:** add the `ShipClass` id to `src/simulation/types.ts`, register its hull,
-  manoeuvring, damage and `VesselFsmConfig` in `VESSEL_CLASS_REGISTRY` (`vesselClasses.ts`), map
+  manoeuvring, damage and `VesselFsmConfig` in `VESSEL_CLASS_REGISTRY` (`vesselClasses.ts`), add its
+  [collision profile](COLLISIONS.md#new-class), map
   its presentation profile in `shipProfiles.ts`, implement `NavalEntityView` (reusing
   `SinkingController`, `NavalEffects`, `SurfaceWake`) and wire it in `NavalFleetRenderer`. Enemy AI
   decisions (`vesselFsm.ts`, `vesselAi.ts`) never read player state directly; abstract perception

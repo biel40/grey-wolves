@@ -857,7 +857,8 @@ export class DestroyerShip implements NavalEntityView {
     if (dyn) {
       this.root.position.set(x, 0, z);
       this.root.rotation.set(0, headingRad, 0);
-      const turnHeelRad = (state.turnHeelDeg ?? 0) * DEG_TO_RAD;
+      const turnHeelRad =
+        ((state.turnHeelDeg ?? 0) + (state.contactMotion?.rollDeg ?? 0)) * DEG_TO_RAD;
       const alongBody = clamp(
         (state.hullMotion?.secondsSinceBreak ?? 0) / FRAGMENT_WAVE_BLEND_S,
         0,
@@ -894,8 +895,12 @@ export class DestroyerShip implements NavalEntityView {
     } else {
       // Combine wave motion, simulated outward turn heel, and sinking/shudder attitude.
       const coupling = c.waveCoupling;
-      const turnHeelRad = (state.turnHeelDeg ?? 0) * DEG_TO_RAD * coupling;
-      const pitch = this.#pitchRad * coupling + c.pitchRad + c.vibrationPitchRad;
+      const turnHeelRad =
+        ((state.turnHeelDeg ?? 0) + (state.contactMotion?.rollDeg ?? 0)) * DEG_TO_RAD * coupling;
+      const pitch =
+        (this.#pitchRad + (state.contactMotion?.pitchDeg ?? 0) * DEG_TO_RAD) * coupling +
+        c.pitchRad +
+        c.vibrationPitchRad;
       const roll = this.#rollRad * coupling - turnHeelRad - c.rollRad - c.vibrationRollRad;
       pivotRootOffset(pitch, headingRad, c.pivotZ, this.#offset);
       this.root.position.set(

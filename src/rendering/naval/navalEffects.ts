@@ -91,7 +91,10 @@ export type NavalSoundKind =
   | 'impactDeck'
   | 'impactWater'
   | 'impactNearMiss'
-  | 'impactUnderwater';
+  | 'impactUnderwater'
+  | 'collisionImpact'
+  | 'collisionScrape'
+  | 'collisionGroan';
 export type NavalSoundSink = (
   kind: NavalSoundKind,
   x: number,
@@ -156,7 +159,8 @@ const K_BURST = 5;
 const K_FUNNEL = 6;
 const MAX_BURSTS = 12;
 
-export type StructuralBurstKind = 'crack' | 'snap' | 'boilerSteam' | 'plumeMist' | 'kgunPuff';
+export type StructuralBurstKind =
+  'crack' | 'snap' | 'boilerSteam' | 'plumeMist' | 'kgunPuff' | 'hullContact';
 
 interface StructuralBurst {
   active: boolean;
@@ -1168,6 +1172,35 @@ export class NavalEffects implements Disposable {
     slot.intensity = clamp(intensity, 0.3, 2);
   }
 
+  /** Queues the sound of a hull contact; its visual effects are spawned separately. */
+  cueContact(
+    kind: 'collisionImpact' | 'collisionScrape' | 'collisionGroan',
+    x: number,
+    y: number,
+    z: number,
+    intensity: number,
+  ): void {
+    if (!this.#disposed) this.#cue(kind, x, y, z, intensity);
+  }
+
+  /** Sparks and torn plating of a hard hull contact, without flash, smoke or fire. */
+  spawnHullFragments(x: number, y: number, z: number, intensity: number): void {
+    if (this.#disposed || !this.#layers.debris) return;
+    this.#impacts.spawnDetonationBurst(
+      x,
+      Math.max(0.4, y),
+      z,
+      0,
+      1,
+      0,
+      0,
+      Math.round(10 * intensity),
+      Math.round(7 * intensity),
+      Math.min(1, intensity),
+      Math.round(Math.abs(x * 13 + z * 7) + 31),
+    );
+  }
+
   /** Releases every explosion, splash and particle (dev reset; ship emitters stay). */
   clear(): void {
     for (const ex of this.#explosions) if (ex.active) this.#endExplosion(ex);
@@ -1468,6 +1501,11 @@ export class NavalEffects implements Disposable {
       if (b.kind === 'kgunPuff') {
         if (this.#layers.smoke) this.#queue(this.#funnelSmoke).push(K_BURST, i, Math.max(3, 9 * q));
         if (this.#layers.mist) this.#queue(this.#mist).push(K_BURST, i, Math.max(2, 6 * q));
+        continue;
+      }
+      if (b.kind === 'hullContact') {
+        // Two hulls grinding under water: air and scale shaken loose, no smoke or fire.
+        if (this.#layers.bubbles) this.#queue(this.#bubbles).push(K_BURST, i, Math.max(3, 26 * q));
         continue;
       }
       if (b.kind === 'boilerSteam') {

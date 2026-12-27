@@ -103,3 +103,4 @@ Template:
 - [2026-12-27 Frame stability](2026-12-27-frame-stability.md)
 - [2026-12-27 Diesel exhaust smoke](2026-12-27-diesel-exhaust.md)
 - [2026-12-27 Navigation chart tooltips no longer clipped](2026-12-27-chart-tooltips.md)
+- [2026-12-27 Naval hull collisions](2026-12-27-naval-collisions.md)

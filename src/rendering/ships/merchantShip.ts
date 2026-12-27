@@ -1346,9 +1346,18 @@ export class MerchantShip implements NavalEntityView {
         );
       }
     } else {
-      const pitch = this.#pitchRad * coupling + dynPitchRad + c.vibrationPitchRad;
+      const tilt = state.contactMotion;
+      const pitch =
+        this.#pitchRad * coupling +
+        dynPitchRad +
+        c.vibrationPitchRad +
+        (tilt?.pitchDeg ?? 0) * DEG_TO_RAD;
       // Presentation roll is positive starboard down; Babylon +rz lifts starboard.
-      const roll = this.#rollRad * coupling - dynRollRad - c.vibrationRollRad;
+      const roll =
+        this.#rollRad * coupling -
+        dynRollRad -
+        c.vibrationRollRad -
+        (tilt?.rollDeg ?? 0) * DEG_TO_RAD;
       pivotRootOffset(pitch, headingRad, dynPivotZ, this.#offset);
       this.root.position.set(
         x + this.#offset.x,

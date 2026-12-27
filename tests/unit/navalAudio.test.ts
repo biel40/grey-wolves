@@ -218,12 +218,23 @@ describe('GameAudio naval cues', () => {
     expect(context.panners).toHaveLength(0);
   });
 
+  it('voices hull contacts with slowed steel recordings, duller under water', () => {
+    const before = context.sources.length;
+    audio.playNaval('collisionImpact', 40, 0.5, 0, 1);
+    expect(context.sources.length).toBeGreaterThan(before);
+    for (const source of context.sources.slice(before)) {
+      expect(source.playbackRate.value).toBeLessThan(0.8);
+    }
+  });
+
   it('keeps unconfigured ambience & UI slots silent with zero runtime synthesis', () => {
     expect(NAVAL_EXTRA_AUDIO_CUES).toEqual({
       plunge: null,
       steam: null,
       fireLoop: null,
       bubbleLoop: null,
+      hullCollision: null,
+      hullScrape: null,
     });
     expect(UI_AUDIO_CUES).toEqual({
       click: null,

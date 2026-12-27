@@ -238,6 +238,7 @@ export const es = {
   'gameover.menu': 'Volver al menú',
   'gameover.cause.pressureHullFailure': 'Fallo catastrófico del casco de presión.',
   'gameover.cause.seabedImpact': 'Brecha catastrófica en el casco por impacto contra el fondo.',
+  'gameover.cause.collision': 'Casco hundido por la colisión con otro buque.',
   'gameover.cause.gunfire': 'Casco perforado por el fuego de artillería en superficie.',
   'gameover.cause.depthCharge': 'Casco destrozado por cargas de profundidad enemigas.',
 
@@ -618,6 +619,11 @@ export const es = {
   'report.imploded': '¡Fallo del casco de presión!',
   'report.stressEased': 'De nuevo dentro de la profundidad segura. La tensión del casco disminuye.',
   'report.testDepth': '¡Cerca de la profundidad de prueba! Casco sometido a tensión.',
+  'report.collisionCourse': '¡Rumbo de colisión! ¡Buque justo en nuestra derrota!',
+  'report.collision.light': 'Rozamos contra otro casco.',
+  'report.collision.moderate': '¡Colisión! Daños localizados en el casco.',
+  'report.collision.severe': '¡Colisión grave! ¡Vías de agua: control de averías!',
+  'report.collision.critical': '¡Colisión catastrófica! ¡El casco no aguanta!',
   'report.bottomImpact':
     '¡Impacto contra el fondo! La quilla ha golpeado el lecho marino: ¡comprueben el casco!',
   'report.bottomRest': 'Quilla apoyada suavemente en el fondo.',

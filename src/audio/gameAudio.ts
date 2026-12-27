@@ -20,6 +20,8 @@ import {
   NAVAL_DESTRUCTION_AUDIO_CLIPS,
   NAVAL_DESTRUCTION_PERSPECTIVE_MIX,
   NAVAL_EXTRA_AUDIO_CUES,
+  COLLISION_AUDIO_LAYERS,
+  COLLISION_UNDERWATER_CUTOFF_HZ,
   NAVAL_GUNFIRE_AUDIO_CUES,
   NAVAL_GUNFIRE_PERSPECTIVE_MIX,
   NAVAL_IMPACT_AUDIO_CUES,
@@ -335,8 +337,9 @@ export class GameAudio implements Disposable {
       if (pressure?.imploded) {
         if (!this.#implosionPlayed) {
           this.#implosionPlayed = true;
-          // Shellfire losses already sounded their final hit; only a collapse implodes.
-          if (pressure.implosion?.cause !== 'gunfire') {
+          // Shellfire and ramming losses already sounded their final hit; only a collapse implodes.
+          const cause = pressure.implosion?.cause;
+          if (cause !== 'gunfire' && cause !== 'collision') {
             this.playNaval(
               'hullImplosion',
               sub.positionM.x,
@@ -1145,6 +1148,46 @@ export class GameAudio implements Disposable {
           false,
           true,
           Math.min(shape.cutoffHz, navalAbsorptionHz(distance)),
+        );
+      }
+      return;
+    }
+    if (kind === 'collisionImpact' || kind === 'collisionScrape' || kind === 'collisionGroan') {
+      const shape = NAVAL_DESTRUCTION_PERSPECTIVE_MIX[this.#perspective].hullBreak;
+      const ceilingHz = Math.min(
+        shape.cutoffHz,
+        navalAbsorptionHz(distance),
+        y < 0 ? COLLISION_UNDERWATER_CUTOFF_HZ : Infinity,
+      );
+      const { recorded, layers } = COLLISION_AUDIO_LAYERS[kind];
+      const own = recorded ? this.#extraBuffers.get(recorded) : undefined;
+      const gain = level * shape.gain;
+      const ref = cue.refDistanceM;
+      if (own) {
+        const rate = 0.92 + 0.16 * variation;
+        this.#playSpatial(context, own, x, y, z, gain, ref, delayS, rate, false, true, ceilingHz);
+        return;
+      }
+      for (const layer of layers) {
+        const buffer =
+          layer.bank === 'submarine'
+            ? this.#submarineBuffers.get(layer.clip as SubmarineCue)
+            : this.#impactBuffers.get(layer.clip as NavalImpactAudioCue);
+        if (!buffer) continue;
+        const [lo, hi] = layer.rate;
+        this.#playSpatial(
+          context,
+          buffer,
+          x,
+          y,
+          z,
+          gain * layer.gain,
+          ref,
+          delayS + layer.delayS,
+          lo + (hi - lo) * this.#nextVariation(),
+          false,
+          true,
+          Math.min(layer.cutoffHz, ceilingHz),
         );
       }
       return;

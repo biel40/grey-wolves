@@ -59,9 +59,10 @@ function start(): () => void {
       ? 'vectors'
       : 'panel';
   // Dev builds: `?navalfx`, `?depthtest`, `?oceantest`, `?destroyer`, `?convoy`, `?encounter`,
-  // `?camdebug` / `?debug=camera` show dev tools (compiled out of production).
+  // `?camdebug` / `?debug=camera`, `?colliders` show dev tools (compiled out of production).
   const cameraCollisionDebug =
     import.meta.env.DEV && (params.has('camdebug') || params.get('debug') === 'camera');
+  const hullContactDebug = import.meta.env.DEV && params.has('colliders');
   const navalSandbox = import.meta.env.DEV && params.has('navalfx');
   const depthTestPanel = import.meta.env.DEV && params.has('depthtest');
   const oceanTestPanel = import.meta.env.DEV && params.has('oceantest');
@@ -86,6 +87,7 @@ function start(): () => void {
     !navalAiDebug &&
     !impactTestPanel &&
     !cameraCollisionDebug &&
+    !hullContactDebug &&
     !params.has('skipmenu');
   const storedGraphics = readGraphicsPreferences(safeLocalStorage());
   const qualityParam = params.get('quality') ?? '';
@@ -134,6 +136,7 @@ function start(): () => void {
       navalAiDebug,
       impactTestPanel,
       cameraCollisionDebug,
+      hullContactDebug,
       mainMenu,
       reducedMotion: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false,
       webGLVersion: renderEngine.webGLVersion,
@@ -157,6 +160,10 @@ function start(): () => void {
         app.loadScenario(createOceanValidationScenario());
       },
     );
+  } else if (import.meta.env.DEV && params.get('colliders') === 'ram') {
+    void import('./gameplay/collisionScenario.ts').then(({ createCollisionScenario }) => {
+      app.loadScenario(createCollisionScenario());
+    });
   } else if (import.meta.env.DEV && convoySandbox) {
     void import('./gameplay/convoySandboxScenario.ts').then(({ createConvoySandboxScenario }) => {
       app.loadScenario(createConvoySandboxScenario());

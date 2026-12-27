@@ -50,7 +50,7 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   camera view and wrecks remain visible through seabed settling. See [naval damage](NAVAL_DAMAGE.md).
 - Modular convoy & escort system (`navalGroups.ts`, `formationSteering.ts`): configurable
   data-driven naval groups (`spawnNavalGroup`), moving formation station-keeping through turns,
-  pairwise CPA collision avoidance, persistent vessel damage with damaged-ship convoy speed pacing,
+  [hull collisions and avoidance](COLLISIONS.md), persistent vessel damage with damaged-ship convoy speed pacing,
   [group alerts](NAVAL_AI.md#convoy-alerts) with persistent escort search and merchant manoeuvres,
   automatic post-sinking wreck removal into `SimulationSnapshot.wrecks` (preserving HUD & Game Over
   tallies via `tallySinkings`), clean group dissolution, and dev-only 3-merchant + 2-destroyer
@@ -161,7 +161,7 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   deterministic simulation runs only, and Wolfpack was only won there: balance, pacing and the debrief need the owner's visible play.
 - Browsers refuse audio before the first gesture on a fresh visit, so the theme may only start
   with the gate's key press; where autoplay is allowed it plays from the first frame.
-- Time compression ×1–×8 runs more fixed ticks per frame; it drops to ×1 on alarm dives and hits.
+- Time compression ×1–×8 runs more fixed ticks per frame; it drops to ×1 on alarm dives, hits and hull contacts.
 - The submarine mix uses archival effects and field recordings. The hull stress and tank bubble
   edits use licensed public previews while their original masters require a Freesound account.
   See [audio credits](../public/AUDIO_CREDITS.md).

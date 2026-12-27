@@ -490,6 +490,9 @@ export const NAVAL_SOUNDS = [
   'impactWater',
   'impactNearMiss',
   'impactUnderwater',
+  'collisionImpact',
+  'collisionScrape',
+  'collisionGroan',
 ] as const;
 export type NavalSound = (typeof NAVAL_SOUNDS)[number];
 
@@ -542,15 +545,118 @@ export const NAVAL_DESTRUCTION_PERSPECTIVE_MIX: Readonly<
  * `'sfx/naval/fire-loop.mp3'`) once a real free-licence recording is added; `null` stays silent.
  */
 export const NAVAL_EXTRA_AUDIO_CUES: Readonly<
-  Record<'plunge' | 'steam' | 'fireLoop' | 'bubbleLoop', string | null>
+  Record<
+    'plunge' | 'steam' | 'fireLoop' | 'bubbleLoop' | 'hullCollision' | 'hullScrape',
+    string | null
+  >
 > = Object.freeze({
   plunge: null,
   steam: null,
   fireLoop: null,
   bubbleLoop: null,
+  /** Dedicated recordings of hulls colliding and scraping replace `COLLISION_AUDIO_LAYERS`. */
+  hullCollision: null,
+  hullScrape: null,
 });
 
 export type NavalExtraAudioCue = keyof typeof NAVAL_EXTRA_AUDIO_CUES;
+
+export type CollisionSound = 'collisionImpact' | 'collisionScrape' | 'collisionGroan';
+
+interface CollisionAudioLayer {
+  readonly bank: 'submarine' | 'impact';
+  readonly clip: 'creak' | 'deform' | 'collapse' | 'metalDebris' | 'explosionMetal';
+  readonly gain: number;
+  readonly rate: readonly [number, number];
+  readonly cutoffHz: number;
+  readonly delayS: number;
+}
+
+/** Hull contacts built from the licensed steel recordings, slowed down to the mass of a ship. */
+export const COLLISION_AUDIO_LAYERS: Readonly<
+  Record<
+    CollisionSound,
+    {
+      readonly recorded: NavalExtraAudioCue | null;
+      readonly layers: readonly CollisionAudioLayer[];
+    }
+  >
+> = Object.freeze({
+  collisionImpact: {
+    recorded: 'hullCollision',
+    layers: [
+      {
+        bank: 'impact',
+        clip: 'metalDebris',
+        gain: 0.9,
+        rate: [0.42, 0.52],
+        cutoffHz: 1100,
+        delayS: 0,
+      },
+      {
+        bank: 'impact',
+        clip: 'explosionMetal',
+        gain: 0.55,
+        rate: [0.48, 0.56],
+        cutoffHz: 700,
+        delayS: 0.02,
+      },
+      {
+        bank: 'submarine',
+        clip: 'deform',
+        gain: 0.6,
+        rate: [0.6, 0.72],
+        cutoffHz: 2400,
+        delayS: 0.18,
+      },
+    ],
+  },
+  collisionScrape: {
+    recorded: 'hullScrape',
+    layers: [
+      {
+        bank: 'submarine',
+        clip: 'deform',
+        gain: 0.6,
+        rate: [0.85, 1.05],
+        cutoffHz: 3200,
+        delayS: 0,
+      },
+      {
+        bank: 'submarine',
+        clip: 'creak',
+        gain: 0.5,
+        rate: [0.65, 0.85],
+        cutoffHz: 2600,
+        delayS: 0.25,
+      },
+    ],
+  },
+  collisionGroan: {
+    recorded: null,
+    layers: [
+      {
+        bank: 'submarine',
+        clip: 'collapse',
+        gain: 0.55,
+        rate: [0.5, 0.6],
+        cutoffHz: 900,
+        delayS: 0.45,
+      },
+      {
+        bank: 'submarine',
+        clip: 'creak',
+        gain: 0.7,
+        rate: [0.5, 0.62],
+        cutoffHz: 1800,
+        delayS: 1.1,
+      },
+    ],
+  },
+});
+
+/** Contacts under water lose their high frequencies before reaching any listener, Hz. */
+export const COLLISION_UNDERWATER_CUTOFF_HZ = 750;
 
 /**
  * Optional recorded `.mp3` clips for mechanical interface sounds (`UiSounds`). Set an entry to a
@@ -633,6 +739,9 @@ export const NAVAL_AUDIO = {
     impactWater: { level: 1.25, refDistanceM: 68 },
     impactNearMiss: { level: 1.48, refDistanceM: 84 },
     impactUnderwater: { level: 1.65, refDistanceM: 120 },
+    collisionImpact: { level: 1.5, refDistanceM: 75 },
+    collisionScrape: { level: 0.95, refDistanceM: 50 },
+    collisionGroan: { level: 1.1, refDistanceM: 90 },
   },
   rolloff: 1,
   maxDistanceM: 8000,

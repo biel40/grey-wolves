@@ -236,6 +236,7 @@ export const ca: Messages = {
   'gameover.menu': 'Torna al menú',
   'gameover.cause.pressureHullFailure': 'Fallada catastròfica del buc de pressió.',
   'gameover.cause.seabedImpact': 'Bretxa catastròfica al buc per impacte contra el fons.',
+  'gameover.cause.collision': 'Buc esbotzat per la col·lisió amb un altre vaixell.',
   'gameover.cause.gunfire': 'Buc perforat pel foc d’artilleria en superfície.',
   'gameover.cause.depthCharge': 'Buc de pressió destrossat per càrregues de profunditat enemigues.',
 
@@ -615,6 +616,11 @@ export const ca: Messages = {
   'report.imploded': 'Fallada del buc de pressió!',
   'report.stressEased': 'De nou dins la profunditat segura. La tensió del buc disminueix.',
   'report.testDepth': 'A prop de la profunditat de prova! Buc sotmès a tensió.',
+  'report.collisionCourse': 'Rumb de col·lisió! Vaixell just a la nostra derrota!',
+  'report.collision.light': 'Freguem contra un altre buc.',
+  'report.collision.moderate': 'Col·lisió! Danys localitzats al buc.',
+  'report.collision.severe': 'Col·lisió greu! Vies d’aigua: control d’avaries!',
+  'report.collision.critical': 'Col·lisió catastròfica! El buc no aguanta!',
   'report.bottomImpact':
     'Impacte contra el fons! La quilla ha topat amb el fons marí: comproveu el buc!',
   'report.bottomRest': 'Quilla recolzada suaument al fons.',

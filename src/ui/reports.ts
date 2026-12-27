@@ -46,6 +46,8 @@ export interface ReportSettings {
   readonly nearMissM: number;
   /** Minimum gap between near-miss reports, s. */
   readonly nearMissRepeatS: number;
+  /** Quiet gap after which a scrape or a collision course is reported again, s. */
+  readonly collisionRepeatS: number;
 }
 
 export const DEFAULT_REPORT_SETTINGS: ReportSettings = Object.freeze({
@@ -54,6 +56,7 @@ export const DEFAULT_REPORT_SETTINGS: ReportSettings = Object.freeze({
   underFireRepeatS: 45,
   nearMissM: 60,
   nearMissRepeatS: 12,
+  collisionRepeatS: 15,
 });
 
 type Sink = (report: Report) => void;
@@ -106,6 +109,9 @@ export class ReportGenerator {
   #lastDepthChargeEventId = 0;
   #lastAsdicPingId = 0;
   #lastTorpedoEventId = 0;
+  #lastCollisionId = 0;
+  #lastScrapeS = Number.NEGATIVE_INFINITY;
+  #lastCollisionWarningS = Number.NEGATIVE_INFINITY;
   #lastTorpedoRejectS = new Map<string, number>();
   #lastEnemyFireS = Number.NEGATIVE_INFINITY;
   #lastDepthChargeReportS = Number.NEGATIVE_INFINITY;
@@ -151,6 +157,7 @@ export class ReportGenerator {
       for (const ev of snapshot.torpedoEvents ?? []) {
         this.#lastTorpedoEventId = Math.max(this.#lastTorpedoEventId, ev.id);
       }
+      this.#lastCollisionId = snapshot.collisionEvents?.at(-1)?.id ?? 0;
       return;
     }
     if (snapshot === prev || snapshot.tick === prev.tick) return;
@@ -377,6 +384,7 @@ export class ReportGenerator {
     }
 
     this.#gunfireReports(snapshot, sink);
+    this.#collisionReports(snapshot, sink);
 
     const seabed = sub.seabedContact;
     if (seabed) {
@@ -397,6 +405,31 @@ export class ReportGenerator {
         });
       }
       this.#wasGrounded = seabed.grounded;
+    }
+  }
+
+  /** Hull contacts of the boat, and the lookout's warning before one. */
+  #collisionReports(snapshot: SimulationSnapshot, sink: Sink): void {
+    const t = snapshot.timeS;
+    const { collisionRepeatS } = this.#settings;
+    const alert = (message: string): void =>
+      sink({ timeS: t, source: tr('source.controlRoom'), message, category: 'alert' });
+    if (snapshot.collisionWarning) {
+      if (t - this.#lastCollisionWarningS >= collisionRepeatS) alert(tr('report.collisionCourse'));
+      this.#lastCollisionWarningS = t;
+    }
+    for (const ev of snapshot.collisionEvents ?? []) {
+      if (ev.id <= this.#lastCollisionId) continue;
+      this.#lastCollisionId = ev.id;
+      const own =
+        ev.a.id === SUBMARINE_TARGET_ID ? ev.a : ev.b.id === SUBMARINE_TARGET_ID ? ev.b : null;
+      if (!own) continue;
+      if (own.severity !== 'light') {
+        alert(tr(`report.collision.${own.severity}`));
+      } else {
+        if (t - this.#lastScrapeS >= collisionRepeatS) alert(tr('report.collision.light'));
+        this.#lastScrapeS = t;
+      }
     }
   }
 

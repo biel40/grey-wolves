@@ -40,6 +40,8 @@ import {
 } from '../rendering/naval/shipProfiles.ts';
 import type { SinkingPhase } from '../rendering/naval/sinkingController.ts';
 import type { CameraCollisionDebugViz } from '../rendering/debug/cameraCollisionDebugViz.ts';
+import type { HullContactDebugViz } from '../rendering/debug/hullContactDebugViz.ts';
+import { TARGET_SUBMARINE_ENTITY_ID } from '../simulation/targetingSystem.ts';
 import type { PerceptionDebugVisualizer } from '../rendering/ships/perceptionDebugViz.ts';
 import {
   DEFAULT_FIXED_DT_S,
@@ -136,6 +138,8 @@ export interface GameSessionDeps {
   readonly impactTestPanel?: boolean;
   /** Development builds only: visualize camera collision volumes & desired/resolved eye (`?camdebug`). */
   readonly cameraCollisionDebug?: boolean;
+  /** Development builds only: show hull volumes, contacts and blows (`?colliders`). */
+  readonly hullContactDebug?: boolean;
   /** Callback invoked when the dev depth-test panel applies a fresh scenario configuration. */
   readonly onScenarioOverride?: (scenario: Scenario) => void;
   /** Called only when torpedo controls cross the operational depth lock threshold (for TouchHelm). */
@@ -184,6 +188,7 @@ export class GameSession implements Disposable {
   #impactTestPanel: ImpactTestPanel | null = null;
   #perceptionViz: PerceptionDebugVisualizer | null = null;
   #cameraCollisionViz: CameraCollisionDebugViz | null = null;
+  #hullContactViz: HullContactDebugViz | null = null;
   #disposed = false;
   #implosionActive = false;
   #implosionElapsedS = 0;
@@ -587,6 +592,13 @@ export class GameSession implements Disposable {
       );
     }
 
+    if (import.meta.env.DEV && deps.hullContactDebug) {
+      void import('../rendering/debug/hullContactDebugViz.ts').then(({ HullContactDebugViz }) => {
+        if (this.#disposed) return;
+        this.#hullContactViz = this.#bag.use(new HullContactDebugViz(this.#renderer.scene));
+      });
+    }
+
     this.#hud.setTimeScaleLimits(false, TIME_COMPRESSION_RATES.length > 1);
     this.#syncTorpedoDepthLock();
     this.#updateHud();
@@ -823,6 +835,13 @@ export class GameSession implements Disposable {
       this.#pauseMenu.open();
     }
 
+    this.#hullContactViz?.update(
+      this.simulation.collisions,
+      this.#current,
+      this.simulation.config.dive.surfacedDraughtM,
+      this.#renderer.listenerPose.x,
+      this.#renderer.listenerPose.z,
+    );
     const renderT0 = this.#navalAiDebugPanel ? performance.now() : 0;
     this.#renderer.render(
       this.#previous,
@@ -1044,7 +1063,13 @@ export class GameSession implements Disposable {
       );
     }
     const hit = current.impacts.some((impact) => impact.timeS === current.timeS);
-    if (this.#timeIndex > 0 && (current.submarine.dive.emergency || hit)) {
+    // Hull contacts stay exact at any rate; the captain needs real time to react to one.
+    const colliding =
+      Boolean(current.collisionWarning) ||
+      (current.collisionContacts ?? []).some(
+        (c) => c.aId === TARGET_SUBMARINE_ENTITY_ID || c.bId === TARGET_SUBMARINE_ENTITY_ID,
+      );
+    if (this.#timeIndex > 0 && (current.submarine.dive.emergency || hit || colliding)) {
       this.#setTimeIndex(0);
       this.#hud.report(t('source.controlRoom'), t('report.timeCancelled'), current.timeS, 'alert');
     }
