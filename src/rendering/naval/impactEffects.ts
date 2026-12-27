@@ -67,6 +67,8 @@ export interface WaterColumnOptions {
   /** Caliber / blast scale multiplier (default 1). */
   readonly scale?: number;
   readonly seed?: number;
+  /** Adds drifting spray and small splashes as the column falls back (the player's own shots). */
+  readonly fallout?: boolean;
 }
 
 export interface UnderwaterExplosionOptions {
@@ -248,6 +250,8 @@ interface BurstQueueEntry {
 const GRAVITY = 9.81;
 const PARTICLE_STEP_S = 1 / 60;
 const BURST_SLOTS = 32;
+/** Clumps of falling water that hit the sea again after the player's shell column collapses. */
+const FALLOUT_SPLASHES = 4;
 const SHOCK_SHADER = 'greyWolvesUnderwaterShock';
 const GAS_SHADER = 'greyWolvesUnderwaterGas';
 
@@ -1493,6 +1497,27 @@ export class ImpactEffects implements Disposable {
 
     // Ocean shader surface heave, expanding shock ripple & lingering aerated foam patch.
     this.#host.claimOceanFoam(slot.x, slot.z, profile.oceanFoamScale * scale, seed);
+
+    if (options.fallout) {
+      const lod = navalLodScale(
+        this.#dist(slot.x, slot.y, slot.z),
+        this.#lodDistanceScale,
+        NAVAL_FX_CONFIG,
+        this.#opticMagnification,
+      );
+      const mist = Math.max(1, Math.round(6 * this.#quality * lod));
+      this.#host.emitMist?.(slot.x, slot.y + apexM * 0.35, slot.z, mist, scale * 0.5);
+      for (let i = 0; i < FALLOUT_SPLASHES; i++) {
+        const angle = ((i + fractSin(seed * 11.7 + i)) / FALLOUT_SPLASHES) * Math.PI * 2;
+        const reach = radiusM * (1.3 + fractSin(seed * 5.3 + i) * 1.6);
+        this.#host.scheduleSplash(
+          slot.x + Math.cos(angle) * reach,
+          slot.z + Math.sin(angle) * reach,
+          fallS * (0.62 + i * 0.09),
+          0.5 * scale,
+        );
+      }
+    }
 
     // Near-miss surface blasts also produce a compact base flash, smoke & underwater turbulence.
     if (profileId === 'near-miss-water') {

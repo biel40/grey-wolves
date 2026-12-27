@@ -1,4 +1,4 @@
-import { t } from '../i18n/index.ts';
+import { localeTag, t } from '../i18n/index.ts';
 import type { TorpedoTubeStatus } from '../simulation/torpedoSystem.ts';
 import type { DiveState, TorpedoDoorState } from '../simulation/types.ts';
 import { mpsToKnots } from './units.ts';
@@ -36,6 +36,13 @@ export function formatSpeed(tenthsOfKnot: number): string {
 
 export function formatDepth(metres: number): string {
   return `${metres} m`;
+}
+
+/** Gunnery distance: whole metres below 1 km, kilometres beyond ("850 m", "1,25 km"). */
+export function formatGunRange(metres: number): string {
+  if (metres < 1000) return `${Math.round(metres)} m`;
+  const km = metres / 1000;
+  return `${km.toLocaleString(localeTag(), { minimumFractionDigits: 2, maximumFractionDigits: 2 })} km`;
 }
 
 /** Dive state label; a boat holding inside the periscope band reads "Periscope depth". */

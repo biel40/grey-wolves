@@ -147,6 +147,16 @@ describe('SettingsPanel', () => {
     panel.element.querySelector<HTMLButtonElement>('#settings-submarine-indicator')!.click();
     panel.element.querySelector<HTMLButtonElement>('#settings-reduced-camera-motion')!.click();
 
+    panel.selectCategory('gameplay');
+    panel.element
+      .querySelector<HTMLButtonElement>(
+        '[data-setting="naval-aim-assist"] [data-value="simulation"]',
+      )!
+      .click();
+    const gun = panel.element.querySelector<HTMLInputElement>('#settings-gun-sensitivity')!;
+    gun.value = '65';
+    gun.dispatchEvent(new Event('input'));
+
     applyBtn.click();
 
     expect(ctx.onApply).toHaveBeenCalledOnce();
@@ -168,6 +178,8 @@ describe('SettingsPanel', () => {
         showHints: false,
         submarinePositionIndicator: false,
         reducedCameraMotion: true,
+        navalAimAssist: 'simulation',
+        gunSensitivity: 0.65,
       },
     });
     expect(applyBtn.disabled).toBe(true);
@@ -232,7 +244,7 @@ describe('SettingsPanel', () => {
 
     const tablist = panel.element.querySelector<HTMLElement>('[role="tablist"]')!;
     tablist.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
-    expect(panel.activeCategory).toBe('graphics');
+    expect(panel.activeCategory).toBe('gameplay');
     tablist.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
     expect(panel.activeCategory).toBe('controls');
     tablist.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
@@ -285,17 +297,14 @@ describe('SettingsPanel', () => {
       cb?.(now);
     };
 
-    // Press RB (button 5) twice -> switches from general -> graphics -> audio.
-    buttons[5]!.pressed = true;
-    step(100);
-    expect(panel.activeCategory).toBe('graphics');
-    buttons[5]!.pressed = false;
-    step(110);
-    buttons[5]!.pressed = true;
-    step(120);
-    expect(panel.activeCategory).toBe('audio');
-    buttons[5]!.pressed = false;
-    step(130);
+    // Each RB press (button 5) moves on one category: general -> gameplay -> graphics -> audio.
+    for (const [i, category] of (['gameplay', 'graphics', 'audio'] as const).entries()) {
+      buttons[5]!.pressed = true;
+      step(100 + i * 10);
+      expect(panel.activeCategory).toBe(category);
+      buttons[5]!.pressed = false;
+      step(105 + i * 10);
+    }
 
     // Focus master volume and press D-pad Left (button 14) -> decreases by 5%.
     const master = panel.element.querySelector<HTMLInputElement>('#settings-master-volume')!;

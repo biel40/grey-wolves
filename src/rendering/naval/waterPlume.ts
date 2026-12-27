@@ -76,6 +76,7 @@ varying float vAlpha;
 varying float vLump;
 varying float vFalling;
 varying vec4 vParams;
+varying float vFine;
 ${NOISE_GLSL}
 void main(void) {
 #ifdef INSTANCES
@@ -95,6 +96,11 @@ void main(void) {
   float isJet = step(1.5, shell) * (1.0 - step(2.5, shell));
   float isCurtain = step(2.5, shell) * (1.0 - step(3.5, shell));
   float isVapor = step(3.5, shell);
+
+  // 1 for shell splashes, 0 for torpedo-sized plumes: the detail below is sized for 50 m of water
+  // and would leave a shell column looking like a solid block. Domes and jets are part-height.
+  float columnApex = apex / mix(mix(1.0, 0.24, isDome), 0.62, isJet);
+  vFine = 1.0 - smoothstep(30.0, 46.0, columnApex);
 
   float g = uGravity;
   float v0 = sqrt(2.0 * g * apex);
@@ -216,6 +222,7 @@ varying float vAlpha;
 varying float vLump;
 varying float vFalling;
 varying vec4 vParams;
+varying float vFine;
 ${NOISE_GLSL}
 void main(void) {
   if (vAlpha <= 0.002) discard;
@@ -236,10 +243,12 @@ void main(void) {
   // water filaments and ragged falling sheets (never uniform white smoke).
   float streakY = mix(0.34, 0.10, vFalling);
   float fallShift = age * mix(0.78, -0.52, vFalling);
-  vec3 sampleP = vec3(vWorldPos.x * 0.34 + seed, vWorldPos.y * streakY - fallShift, vWorldPos.z * 0.34);
+  float detail = mix(1.0, 3.4, vFine);
+  vec3 q = vec3(vWorldPos.x * detail, vWorldPos.y * mix(1.0, 1.9, vFine), vWorldPos.z * detail);
+  vec3 sampleP = vec3(q.x * 0.34 + seed, q.y * streakY - fallShift, q.z * 0.34);
   float n1 = plumeNoise(sampleP);
-  float n2 = plumeNoise(vec3(vWorldPos.x * 0.96, vWorldPos.y * (streakY * 2.5) - fallShift * 1.6, vWorldPos.z * 0.96 + seed));
-  float filament = plumeNoise(vec3(vWorldPos.x * 1.95 + seed * 0.5, vWorldPos.y * 0.12 + age * 1.35, vWorldPos.z * 1.95 - seed));
+  float n2 = plumeNoise(vec3(q.x * 0.96, q.y * (streakY * 2.5) - fallShift * 1.6, q.z * 0.96 + seed));
+  float filament = plumeNoise(vec3(q.x * 1.95 + seed * 0.5, q.y * 0.12 + age * 1.35, q.z * 1.95 - seed));
   float density = mix(n1 * 0.56 + n2 * 0.44, n1 * 0.40 + n2 * 0.32 + filament * 0.28, vFalling * 0.85);
 
   // Lightweight 3-tap normal perturbation in fragment space (gives dramatic 3D cauliflower depth).
@@ -254,13 +263,15 @@ void main(void) {
   // only the outer curtain, vapor skirt and late-stage falling crown erode into wispy mist.
   float softShell = max(isCurtain, isVapor);
   float edgeMin = mix(0.004, 0.06, softShell);
-  float edgeMax = mix(0.16, 0.38, softShell);
+  float edgeMax = mix(mix(0.16, 0.38, softShell), 0.95, vFine);
   float edge = smoothstep(edgeMin, edgeMax, facing);
 
   float baseErosion = clamp((age - mix(2.7, 1.0, softShell)) * mix(0.072, 0.12, softShell), 0.0, 0.78);
   float heightErosion = vHeightFrac * mix(0.08, 0.20, isCurtain) + vFalling * mix(0.24, 0.30, isCurtain);
   float erosion = clamp(baseErosion + heightErosion + isJet * 0.05 + isVapor * 0.12, 0.0, 0.88);
-  float breakup = smoothstep(erosion - 0.06, erosion + 0.22, density + (1.0 - softShell) * (0.28 - 0.12 * vFalling));
+  // Small columns are spray, not solid water: torn from the start, more so towards the crown.
+  erosion = min(erosion + vFine * (0.30 + 0.22 * vHeightFrac), 0.88);
+  float breakup = smoothstep(erosion - 0.06, erosion + mix(0.22, 0.42, vFine), density + (1.0 - softShell) * (0.28 - 0.12 * vFalling));
 
   float shellOpacity = isVapor > 0.5
     ? 0.52
@@ -280,7 +291,7 @@ void main(void) {
   float wrap = clamp(NdotL * 0.62 + 0.38, 0.0, 1.0);
   float rimLight = pow(clamp(1.0 - facing, 0.0, 1.0), 2.4) * 0.24 * (0.35 + 0.65 * vHeightFrac);
   float back = pow(clamp(dot(-V, L), 0.0, 1.0), 3.6) * 0.42 * (0.35 + 0.65 * vHeightFrac + 0.35 * isVapor);
-  float foaminess = clamp(0.32 + 0.44 * vHeightFrac + 0.36 * vLump + 0.26 * softShell, 0.0, 1.0);
+  float foaminess = clamp(0.32 + 0.44 * vHeightFrac + 0.36 * vLump + 0.26 * softShell + 0.45 * vFine, 0.0, 1.0);
   vec3 albedo = mix(uDeepWaterColor, uWaterColor, foaminess);
   vec3 col = albedo * (uAmbient * 1.06 + uSunColor * (wrap * 0.94 + back + rimLight));
 

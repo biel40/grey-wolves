@@ -30,9 +30,31 @@ gun. Contracts: [ARCHITECTURE](ARCHITECTURE.md#contracts); current state:
     (pointer lock; `Esc` releases), then clicks fire. Without capture (touch, lock refused),
     dragging aims and only a still click fires; a drag never fires and a click during pause is
     dropped. Mouse sensitivity scales with 1/magnification.
+  - The optical sight centers on the full viewport and temporarily hides the general HUD and
+    touch helm. The gun plate keeps ammunition, readiness, reload, fire and exit controls.
+    Leaving the sight restores the selected HUD mode.
   - Optical sight: near clip beyond the muzzle so the gun never blocks the glass; 1° deflection
     ticks and range stadia (hm) calibrated from the shell ballistics
-    (`flatFireSuperelevationDeg`): lay the mark for the target's range on its waterline.
+    (`flatFireSuperelevationDeg`): lay the mark for the target's range on its waterline. A dim lamp
+    lights the reticle at night.
+  - Fine laying: the optic slows the mouse beyond its magnification, touch is slower still, and a
+    key starts slowly and builds up (`DEFAULT_DECK_GUN_CAMERA_CONFIG`). The player multiplier is
+    `UiPreferences.gunSensitivity`. The magnification readout is a button (2.5× / 5×) for touch.
+  - Sighting aids (`src/simulation/gunSighting.ts`, `src/ui/deckGunAimAssist.ts`): estimated range to
+    the vessel or water under the crosshair (none at the horizon or in the sky), and a dashed amber
+    ring where a shell fired _now_ would land; the ring closes when that is a hull. The prediction
+    flies a `createDeckGunShell` shell through `stepBallisticProjectiles`, exactly like a real shot.
+    Ships are taken where they are, so moving targets must still be led, and the ring swings with
+    the boat's pitch because the real fall of shot does too.
+  - A vessel stays ranged while the crosshair is raised above it to lay a range mark. Haze and the
+    mission's sighting range limit it, so the sight never reveals an unseen ship.
+  - `UiPreferences.navalAimAssist` (Settings → Gameplay): `assisted` adds the ring's range, the
+    suggested range mark and the last fall of shot; `standard` (default) shows range and ring;
+    `simulation` leaves the bare reticle.
+  - Following the shot: the player's shells are drawn as a small dark body (dull ember at night) with
+    a minimum apparent size and a thin wake; gun smoke thins in front of the gunner's lens; the ring
+    fades just after a shell lands. Water throws a white column with falling clumps; a hull flashes
+    and gives off dark smoke.
 - **ArtilleryEffects, ArtilleryAudioController & Profiles** (`src/core/navalArtilleryProfiles.ts`,
   `src/rendering/naval/artilleryFx.ts`, `src/audio/artilleryAudioController.ts`,
   `src/audio/listenerCoherence.ts`): unified per-class/per-caliber configurable profiles

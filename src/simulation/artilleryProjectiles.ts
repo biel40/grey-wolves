@@ -433,6 +433,13 @@ function testSubmarineCollision(
   return best;
 }
 
+/** Height no wave can exceed, m: every component cresting at once. */
+function maxWaveCrestM(waves: readonly WaveComponent[]): number {
+  let sum = 0;
+  for (const wave of waves) sum += Math.abs(wave.amplitudeM);
+  return sum;
+}
+
 /** Finds exact intersection fraction `t in [0, 1]` with the dynamic wave surface via bisection. */
 function testOceanCollision(
   ax: number,
@@ -445,7 +452,9 @@ function testOceanCollision(
   timeEndS: number,
   cfg: BallisticProjectileConfig,
   waves: readonly WaveComponent[],
+  maxCrestM: number,
 ): { readonly t: number; readonly y: number } | null {
+  if (by > maxCrestM) return null;
   const seaEnd = sampleWaveHeight(bx, bz, timeEndS, waves);
   if (by > seaEnd) return null;
 
@@ -496,6 +505,7 @@ export function stepBallisticProjectiles(
   const g = config.gravityMps2;
   const wx = config.windX;
   const wz = config.windZ;
+  const maxCrestM = maxWaveCrestM(waves);
 
   const active: BallisticShellState[] = [];
   const impacts: ProjectileImpact[] = [];
@@ -619,7 +629,7 @@ export function stepBallisticProjectiles(
       }
 
       // 3. Dynamic ocean wave surface
-      const waterHit = testOceanCollision(px, py, pz, nx, ny, nz, t0, t1, config, waves);
+      const waterHit = testOceanCollision(px, py, pz, nx, ny, nz, t0, t1, config, waves, maxCrestM);
       if (waterHit && waterHit.t < bestT) {
         bestT = waterHit.t;
         bestImpact = {

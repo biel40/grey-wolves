@@ -104,3 +104,5 @@ Template:
 - [2026-12-27 Diesel exhaust smoke](2026-12-27-diesel-exhaust.md)
 - [2026-12-27 Navigation chart tooltips no longer clipped](2026-12-27-chart-tooltips.md)
 - [2026-12-27 Naval hull collisions](2026-12-27-naval-collisions.md)
+- [2026-12-27 Full-viewport deck gun sight](2026-12-27-deck-gun-sight.md)
+- [2026-12-27 Deck gun aiming assistance](2026-12-27-deck-gun-aim-assist.md)

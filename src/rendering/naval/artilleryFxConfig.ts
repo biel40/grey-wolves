@@ -39,6 +39,32 @@ export const ARTILLERY_FX_CONFIG = Object.freeze({
   tracerWidthM: 0.55,
   tracerDayVisibility: 0.48,
   tracerNightVisibility: 1,
+  /**
+   * The player's own shell as the gunner follows it: a small dark body by day, a dull ember by
+   * night. It keeps a minimum apparent size so it can be tracked, and leaves a thin pale wake.
+   */
+  ownShell: Object.freeze({
+    pool: 8,
+    /** Extra height of the water column of an 8.8 cm shot, so its fall can be spotted afar. */
+    columnScale: 1.3,
+    sizeM: 0.4,
+    /** Smallest apparent size, as a fraction of the distance at 1x magnification. */
+    minAngularSize: 0.0052,
+    dayColor: [0.09, 0.09, 0.09] as const,
+    nightColor: [0.8, 0.52, 0.28] as const,
+    dayAlpha: 0.9,
+    nightAlpha: 0.75,
+    wakeCapacity: 260,
+    wakeSpacingM: 11,
+    wakeMaxPerFrame: 6,
+    wakeLifeS: [0.7, 1.15] as readonly [number, number],
+    wakeAlpha: 0.2,
+  }),
+  /**
+   * Gun smoke this close to the gunner's eye thins out (clear at the first distance, full at the
+   * second, m): a puff on the lens would hide the fall of every shot.
+   */
+  gunnerSmokeClearM: [10, 60] as readonly [number, number],
   /** Water column per shell splash: particle count, vertical launch speed range (m/s) & organic size variation. */
   columnParticles: 78,
   columnSpeedMps: [10, 21] as readonly [number, number],

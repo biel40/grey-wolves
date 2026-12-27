@@ -12,6 +12,7 @@ import {
   type ArtilleryBlockReason,
   type ArtilleryMountConfig,
   type ArtilleryMountState,
+  type MountMuzzleWorld,
   type PlatformWorldPose,
 } from './artilleryMount.ts';
 import {
@@ -537,6 +538,38 @@ export function submarinePlatformPose(
     pitchRad: sub.dive.pitchDeg * DEG_TO_RAD + (sea?.pitchRad ?? 0),
     rollRad: -sub.dive.rollDeg * DEG_TO_RAD + (sea?.rollRad ?? 0),
   };
+}
+
+/**
+ * The deck gun shell as it leaves `muzzle`, with the boat's own way added. Shared by the shot that
+ * is really fired and by the sight's predicted fall of shot, so the two can never disagree.
+ */
+export function createDeckGunShell(
+  sub: SubmarineState,
+  muzzle: MountMuzzleWorld,
+  id: number,
+  timeS: number,
+  gunConfig: ArtilleryMountConfig,
+  projectileConfig: BallisticProjectileConfig,
+): BallisticShellState {
+  const headingRad = sub.headingDeg * DEG_TO_RAD;
+  return createBallisticShell(
+    {
+      id,
+      ownerId: SUBMARINE_TARGET_ID,
+      mountId: gunConfig.id,
+      caliberMm: gunConfig.caliberMm,
+      positionM: muzzle.position,
+      direction: muzzle.direction,
+      muzzleVelocityMps: gunConfig.muzzleVelocityMps,
+      platformVx: Math.sin(headingRad) * sub.speedMps,
+      platformVz: Math.cos(headingRad) * sub.speedMps,
+      dragCoeffPerM: gunConfig.dragCoeffPerM,
+      shellPower: gunConfig.shellPower,
+      firedAtS: timeS,
+    },
+    projectileConfig,
+  );
 }
 
 interface StepContext {
@@ -1568,26 +1601,7 @@ export function stepNavalArtillery(
 
     if (mountStep.fired && ballisticActive.length < projCfg.maxActiveProjectiles) {
       const shellId = ctx.nextShellId++;
-      const subHeadingRad = sub.headingDeg * DEG_TO_RAD;
-      ballisticActive.push(
-        createBallisticShell(
-          {
-            id: shellId,
-            ownerId: SUBMARINE_TARGET_ID,
-            mountId: nextDeckGun.id,
-            caliberMm: gunCfg.caliberMm,
-            positionM: muzzle.position,
-            direction: muzzle.direction,
-            muzzleVelocityMps: gunCfg.muzzleVelocityMps,
-            platformVx: Math.sin(subHeadingRad) * sub.speedMps,
-            platformVz: Math.cos(subHeadingRad) * sub.speedMps,
-            dragCoeffPerM: gunCfg.dragCoeffPerM,
-            shellPower: gunCfg.shellPower,
-            firedAtS: input.timeS,
-          },
-          projCfg,
-        ),
-      );
+      ballisticActive.push(createDeckGunShell(sub, muzzle, shellId, input.timeS, gunCfg, projCfg));
       ctx.events.push(
         Object.freeze({
           id: ctx.nextEventId++,

@@ -7,6 +7,7 @@ import { Texture } from '@babylonjs/core/Materials/Textures/texture';
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color';
 import { Vector3, type Matrix } from '@babylonjs/core/Maths/math.vector';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
+import { CreatePlane } from '@babylonjs/core/Meshes/Builders/planeBuilder';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import type { Particle } from '@babylonjs/core/Particles/particle';
@@ -106,6 +107,16 @@ interface Tracer {
   shellId: number;
 }
 
+/** Billboarded body of one of the player's shells, with the last point of its wake. */
+interface OwnShell {
+  readonly mesh: Mesh;
+  shellId: number;
+  seen: boolean;
+  wakeX: number;
+  wakeY: number;
+  wakeZ: number;
+}
+
 /** Pre-allocated spawn source for smoke, hot combustion gas and sparks (zero runtime allocs). */
 interface BlastSource {
   x: number;
@@ -161,6 +172,15 @@ export class ArtilleryEffects implements Disposable {
   readonly #flashes: FlashSlot[] = [];
   readonly #tracers: Tracer[] = [];
   readonly #lights: PointLight[] = [];
+  readonly #ownShells: OwnShell[] = [];
+  readonly #ownShellMat: StandardMaterial;
+  readonly #wake: ParticleSystem;
+  readonly #wakePoints: Float32Array;
+  #wakeLen = 0;
+  #wakeHead = 0;
+  #ownShellAlpha: number;
+  #opticMagnification = 1;
+  #gunnerView = false;
   readonly #oceanFlashes: number[] = [0, 0, 0, 0, 0, 0, 0, 0];
   readonly #topIndices: number[] = [-1, -1];
   readonly #topScores: number[] = [0, 0];
@@ -334,6 +354,25 @@ export class ArtilleryEffects implements Disposable {
       this.#tracers.push({ mesh, shellId: -1 });
     }
 
+    // The player's shells: alpha-blended, since an additive streak vanishes against a bright sky.
+    const own = cfg.ownShell;
+    const dotData = buildShellDotTexture(32);
+    const dotTex = this.#texture('artilleryShellDot', dotData, 32, 32);
+    const dotMat = this.#additive('artilleryShellDotMat', dotTex, new Color3(...own.dayColor));
+    dotMat.diffuseTexture = null;
+    dotMat.alphaMode = Constants.ALPHA_COMBINE;
+    this.#ownShellMat = dotMat;
+    this.#ownShellAlpha = own.dayAlpha;
+    for (let i = 0; i < own.pool; i++) {
+      const mesh = CreatePlane(`artilleryOwnShell_${i}`, { size: 1 }, scene);
+      mesh.material = dotMat;
+      mesh.billboardMode = Mesh.BILLBOARDMODE_ALL;
+      mesh.isPickable = false;
+      mesh.renderingGroupId = 1;
+      mesh.setEnabled(false);
+      this.#ownShells.push({ mesh, shellId: -1, seen: false, wakeX: 0, wakeY: 0, wakeZ: 0 });
+    }
+
     // 4. Prewarmed pooled dynamic flash PointLights (intensity 0 when idle -> zero shader recompiles).
     for (let i = 0; i < cfg.maxLights; i++) {
       const light = new PointLight(`artilleryFlashLight_${i}`, Vector3.Zero(), scene);
@@ -394,6 +433,15 @@ export class ArtilleryEffects implements Disposable {
     this.#addColor(this.#sparks, this.#sparkTint, [0, 0.45, 1], [0.92, 0.72, 0]);
     this.#sparks.startPositionFunction = this.#spawnSparks;
 
+    // 8. Thin air-disturbance wake behind the player's shells.
+    this.#wakePoints = new Float32Array(own.pool * own.wakeMaxPerFrame * 3);
+    this.#wake = this.#system('artilleryShellWake', own.wakeCapacity, smokeTex, true);
+    this.#wake.blendMode = ParticleSystem.BLENDMODE_STANDARD;
+    this.#wake.minLifeTime = own.wakeLifeS[0];
+    this.#wake.maxLifeTime = own.wakeLifeS[1];
+    this.#wake.colorDead.set(0.8, 0.82, 0.84, 0);
+    this.#wake.startPositionFunction = this.#spawnWake;
+
     for (let i = 0; i < MAX_SOURCES; i++) {
       this.#smokeSources.push(createSource());
       this.#hotGasSources.push(createSource());
@@ -432,8 +480,20 @@ export class ArtilleryEffects implements Disposable {
   /** Total active particles across smoke, hot combustion gas and sparks (diagnostics, tests). */
   get activeParticles(): number {
     return (
-      this.#smoke.particles.length + this.#hotGas.particles.length + this.#sparks.particles.length
+      this.#smoke.particles.length +
+      this.#hotGas.particles.length +
+      this.#sparks.particles.length +
+      this.#wake.particles.length
     );
+  }
+
+  /**
+   * Who is watching: the optic's magnification (1 = naked eye) keeps shells trackable, and the
+   * gunner's own view thins the smoke in front of the lens.
+   */
+  setObserver(magnification: number, gunnerView: boolean): void {
+    this.#opticMagnification = Math.max(1, magnification);
+    this.#gunnerView = gunnerView;
   }
 
   setQuality(profile: QualityProfile): void {
@@ -452,6 +512,15 @@ export class ArtilleryEffects implements Disposable {
       isNight || lighting.id === 'sunset'
         ? this.#cfg.tracerNightVisibility
         : this.#cfg.tracerDayVisibility;
+
+    const own = this.#cfg.ownShell;
+    const [r, g, b] = isNight ? own.nightColor : own.dayColor;
+    this.#ownShellMat.emissiveColor.set(r, g, b);
+    this.#ownShellAlpha = isNight ? own.nightAlpha : own.dayAlpha;
+    const wakeShade = isNight ? 0.42 : 0.86;
+    this.#wake.color1.set(wakeShade, wakeShade, wakeShade, own.wakeAlpha);
+    this.#wake.color2.set(wakeShade, wakeShade, wakeShade, own.wakeAlpha * 0.7);
+    this.#wake.colorDead.set(wakeShade, wakeShade, wakeShade, 0);
 
     // WWII cordite propellant smoke: pale whitish-grey with warm early undertone in daylight,
     // naturally muted against moonlit North Atlantic night skies.
@@ -540,6 +609,7 @@ export class ArtilleryEffects implements Disposable {
     this.#smoke.updateSpeed = step;
     this.#hotGas.updateSpeed = step;
     this.#sparks.updateSpeed = step;
+    this.#wake.updateSpeed = step;
     this.#smokeLen = 0;
     this.#smokeHead = 0;
     this.#hotGasLen = 0;
@@ -569,10 +639,12 @@ export class ArtilleryEffects implements Disposable {
 
     this.#updateFlashes(running ? simDtS : 0);
     this.#updateTracers(shells, ballisticShells, timeS, alpha);
+    this.#updateOwnShells(ballisticShells, alpha, running);
 
     this.#smoke.manualEmitCount = countOf(this.#smokeSources, this.#smokeLen);
     this.#hotGas.manualEmitCount = countOf(this.#hotGasSources, this.#hotGasLen);
     this.#sparks.manualEmitCount = countOf(this.#sparkSources, this.#sparkLen);
+    this.#wake.manualEmitCount = this.#wakeLen;
   }
 
   /** Drops every live effect (dev reset). */
@@ -582,8 +654,13 @@ export class ArtilleryEffects implements Disposable {
       t.shellId = -1;
       t.mesh.setEnabled(false);
     }
+    for (const s of this.#ownShells) {
+      s.shellId = -1;
+      s.mesh.setEnabled(false);
+    }
     for (const l of this.#lights) l.intensity = 0;
     this.#oceanFlashes.fill(0);
+    this.#wake.reset();
     this.#smoke.reset();
     this.#hotGas.reset();
     this.#sparks.reset();
@@ -597,6 +674,8 @@ export class ArtilleryEffects implements Disposable {
     this.#smoke.dispose(false);
     this.#hotGas.dispose(false);
     this.#sparks.dispose(false);
+    this.#wake.dispose(false);
+    for (const s of this.#ownShells) s.mesh.dispose(false, false);
     for (const l of this.#lights) l.dispose();
     this.#lights.length = 0;
     for (const f of this.#flashes) f.node.dispose(false, false);
@@ -835,8 +914,13 @@ export class ArtilleryEffects implements Disposable {
         profileId: isNearMiss ? 'near-miss-water' : 'shell-water',
         x,
         z,
-        scale: caliberScale * varScale * (isNearMiss ? 1.08 : 1),
+        scale:
+          caliberScale *
+          varScale *
+          (isNearMiss ? 1.08 : 1) *
+          (isSubDeckGun ? cfg.ownShell.columnScale : 1),
         seed: ev.shellId * 131 + ev.id,
+        fallout: isSubDeckGun,
       },
       false,
     );
@@ -1110,6 +1194,79 @@ export class ArtilleryEffects implements Disposable {
     }
   }
 
+  /** Draws the player's shells at a size that can be followed and lays their wake. */
+  #updateOwnShells(
+    shells: readonly BallisticShellState[] | undefined,
+    alpha: number,
+    running: boolean,
+  ): void {
+    const cfg = this.#cfg.ownShell;
+    this.#wakeLen = 0;
+    this.#wakeHead = 0;
+    for (const s of this.#ownShells) s.seen = false;
+    const count = shells?.length ?? 0;
+    for (let i = 0; i < count; i++) {
+      const shell = shells![i]!;
+      if (shell.ownerId !== SUBMARINE_TARGET_ID) continue;
+      let slot: OwnShell | undefined;
+      for (const s of this.#ownShells) {
+        if (s.shellId === shell.id) {
+          slot = s;
+          break;
+        }
+        if (!slot && s.shellId < 0) slot = s;
+      }
+      if (!slot) continue;
+      const p = this.#shellPos;
+      interpolateBallisticShell(shell, alpha, p);
+      if (slot.shellId !== shell.id) {
+        slot.shellId = shell.id;
+        slot.wakeX = p.x;
+        slot.wakeY = p.y;
+        slot.wakeZ = p.z;
+      }
+      slot.seen = true;
+      const dist = Math.hypot(p.x - this.#cameraX, p.y - this.#cameraY, p.z - this.#cameraZ);
+      const size = Math.max(cfg.sizeM, (dist * cfg.minAngularSize) / this.#opticMagnification);
+      slot.mesh.position.set(p.x, p.y, p.z);
+      slot.mesh.scaling.setAll(size);
+      slot.mesh.visibility = this.#ownShellAlpha;
+      slot.mesh.setEnabled(shell.ageS > 0.04);
+
+      if (!running) continue;
+      const dx = p.x - slot.wakeX;
+      const dy = p.y - slot.wakeY;
+      const dz = p.z - slot.wakeZ;
+      const gaps = Math.floor(Math.hypot(dx, dy, dz) / cfg.wakeSpacingM);
+      if (gaps <= 0) continue;
+      const n = Math.min(cfg.wakeMaxPerFrame, gaps);
+      for (let k = 1; k <= n; k++) {
+        const o = this.#wakeLen * 3;
+        this.#wakePoints[o] = slot.wakeX + (dx * k) / n;
+        this.#wakePoints[o + 1] = slot.wakeY + (dy * k) / n;
+        this.#wakePoints[o + 2] = slot.wakeZ + (dz * k) / n;
+        this.#wakeLen++;
+      }
+      slot.wakeX = p.x;
+      slot.wakeY = p.y;
+      slot.wakeZ = p.z;
+      this.#wake.minSize = size * 0.8;
+      this.#wake.maxSize = size * 1.3;
+    }
+    for (const s of this.#ownShells) {
+      if (s.shellId < 0 || s.seen) continue;
+      s.shellId = -1;
+      s.mesh.setEnabled(false);
+    }
+  }
+
+  readonly #spawnWake = (_w: Matrix, out: Vector3, p: Particle): void => {
+    if (this.#wakeHead >= this.#wakeLen) return kill(p, out);
+    const o = this.#wakeHead++ * 3;
+    out.set(this.#wakePoints[o]!, this.#wakePoints[o + 1]!, this.#wakePoints[o + 2]!);
+    p.direction.set(WIND_SMOKE_X, 0, WIND_SMOKE_Z);
+  };
+
   #cue(
     kind: ArtillerySoundKind,
     x: number,
@@ -1253,6 +1410,7 @@ export class ArtilleryEffects implements Disposable {
     const dt = this.#simDtS;
     if (dt <= 0) return;
     const drag = Math.exp(-3.0 * dt);
+    const [clearM, fullM] = this.#cfg.gunnerSmokeClearM;
     const sizeGradients = this.#smoke.getSizeGradients();
     const colorGradients = this.#smoke.getColorGradients();
     for (let i = 0; i < particles.length; i++) {
@@ -1285,6 +1443,14 @@ export class ArtilleryEffects implements Disposable {
         p.color.r = clamp(p.color.r * toneVar, 0, 1);
         p.color.g = clamp(p.color.g * toneVar, 0, 1);
         p.color.b = clamp(p.color.b * toneVar, 0, 1);
+      }
+      if (this.#gunnerView) {
+        const dist = Math.hypot(
+          p.position.x - this.#cameraX,
+          p.position.y - this.#cameraY,
+          p.position.z - this.#cameraZ,
+        );
+        p.color.a *= clamp((dist - clearM) / (fullM - clearM), 0, 1);
       }
     }
   };
@@ -1786,6 +1952,18 @@ function buildMuzzleCollarTexture(
     }
   }
   return { data, width: size, height: size };
+}
+
+/** Soft-edged round dot for a shell seen from behind. */
+function buildShellDotTexture(size: number): Uint8Array {
+  const data = new Uint8Array(size * size * 4).fill(255);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const r = Math.hypot(((x + 0.5) / size) * 2 - 1, ((y + 0.5) / size) * 2 - 1);
+      data[(y * size + x) * 4 + 3] = Math.round(clamp((1 - r) / 0.45, 0, 1) * 255);
+    }
+  }
+  return data;
 }
 
 /** Slender glowing driving-band streak texture for flying artillery shells. */

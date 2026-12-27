@@ -29,12 +29,17 @@ import {
 } from './settingsControls.ts';
 import {
   DEFAULT_UI_PREFERENCES,
+  MAX_GUN_SENSITIVITY,
+  MIN_GUN_SENSITIVITY,
+  NAVAL_AIM_ASSISTS,
+  type NavalAimAssist,
   type PanelIllumination,
   type UiPreferences,
 } from './uiPreferences.ts';
 
 export const SETTINGS_CATEGORIES = [
   'general',
+  'gameplay',
   'graphics',
   'audio',
   'interface',
@@ -76,6 +81,7 @@ export interface SettingsPanelOptions {
 const CATEGORY_ICONS: Readonly<Record<SettingsCategory, string>> = Object.freeze({
   general:
     '<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.2"/><circle cx="15" cy="17" r="2.2"/>',
+  gameplay: '<circle cx="12" cy="12" r="7.5"/><path d="M12 2.5v6M12 15.5v6M2.5 12h6M15.5 12h6"/>',
   audio:
     '<path d="M4 10v4h4l5 4V6L8 10H4z"/><path d="M16.5 9.2a4.2 4.2 0 0 1 0 5.6"/><path d="M19 6.8a7.4 7.4 0 0 1 0 10.4"/>',
   graphics: '<rect x="3" y="4.5" width="18" height="12" rx="1.5"/><path d="M8.5 20h7M12 16.5V20"/>',
@@ -104,6 +110,7 @@ const TEMPLATE = /* html */ `
 
       <div class="settings-content" data-settings="content">
         <div class="settings-pane" role="tabpanel" id="settings-pane-general" aria-labelledby="settings-tab-general" data-pane="general"></div>
+        <div class="settings-pane" role="tabpanel" id="settings-pane-gameplay" aria-labelledby="settings-tab-gameplay" data-pane="gameplay" hidden></div>
         <div class="settings-pane" role="tabpanel" id="settings-pane-graphics" aria-labelledby="settings-tab-graphics" data-pane="graphics" hidden></div>
         <div class="settings-pane" role="tabpanel" id="settings-pane-audio" aria-labelledby="settings-tab-audio" data-pane="audio" hidden></div>
         <div class="settings-pane" role="tabpanel" id="settings-pane-interface" aria-labelledby="settings-tab-interface" data-pane="interface" hidden></div>
@@ -167,7 +174,9 @@ export function snapshotsEqual(a: PlayerSettingsSnapshot, b: PlayerSettingsSnaps
     a.ui.logCollapsed === b.ui.logCollapsed &&
     a.ui.showHints === b.ui.showHints &&
     a.ui.submarinePositionIndicator === b.ui.submarinePositionIndicator &&
-    a.ui.reducedCameraMotion === b.ui.reducedCameraMotion
+    a.ui.reducedCameraMotion === b.ui.reducedCameraMotion &&
+    a.ui.navalAimAssist === b.ui.navalAimAssist &&
+    pctEqual(a.ui.gunSensitivity, b.ui.gunSensitivity)
   );
 }
 
@@ -183,8 +192,8 @@ function createCategoryIcon(category: SettingsCategory): SVGSVGElement {
 }
 
 /**
- * Two-column naval simulator Settings panel: left category navigation (General, Audio,
- * Graphics, Controls, Interface), right scrollable content pane, and consistent footer
+ * Two-column naval simulator Settings panel: left category navigation (General, Gameplay,
+ * Graphics, Audio, Interface, Controls), right scrollable content pane, and consistent footer
  * (Restore Defaults, Back, Apply Changes). Supports mouse, touch, keyboard and gamepad.
  */
 export class SettingsPanel implements Disposable {
@@ -217,6 +226,8 @@ export class SettingsPanel implements Disposable {
   #showHintsToggle!: ToggleControlHandle;
   #submarineIndicatorToggle!: ToggleControlHandle;
   #reducedMotionToggle!: ToggleControlHandle;
+  #aimAssistControl!: SegmentedControlHandle<NavalAimAssist>;
+  #gunSensitivity!: SliderControlHandle;
   #controlsListHost!: HTMLElement;
 
   #open = false;
@@ -246,6 +257,7 @@ export class SettingsPanel implements Disposable {
 
     this.#buildCategoryTabs();
     this.#buildGeneralPane();
+    this.#buildGameplayPane();
     this.#buildAudioPane();
     this.#buildGraphicsPane();
     this.#buildControlsPane();
@@ -332,6 +344,8 @@ export class SettingsPanel implements Disposable {
     this.#showHintsToggle.refreshLabels();
     this.#submarineIndicatorToggle.refreshLabels();
     this.#reducedMotionToggle.refreshLabels();
+    this.#aimAssistControl.refreshLabels();
+    this.#gunSensitivity.refreshLabels();
     this.#renderControlsReference();
   }
 
@@ -407,6 +421,52 @@ export class SettingsPanel implements Disposable {
       this.#bag.signal,
     );
     group.append(this.#languageControl.element);
+    pane.append(group);
+  }
+
+  #buildGameplayPane(): void {
+    const pane = this.#panes.get('gameplay')!;
+    this.#buildPaneHeader(pane, 'gameplay');
+    const group = document.createElement('div');
+    group.className = 'settings-group';
+    this.#aimAssistControl = createSegmentedControl<NavalAimAssist>(
+      {
+        id: 'settings-naval-aim-assist',
+        label: () => t('settings.navalAimAssist'),
+        description: (level) => t(`settings.navalAimAssistDesc.${level}`),
+        values: NAVAL_AIM_ASSISTS,
+        optionLabel: (level) => t(`navalAimAssist.${level}`),
+        initial: this.#draft.ui.navalAimAssist,
+        dataAttr: 'naval-aim-assist',
+        onChange: (navalAimAssist) => {
+          this.#draft = { ...this.#draft, ui: { ...this.#draft.ui, navalAimAssist } };
+          this.#options.playSound?.('rotary');
+          this.#onDraftChanged();
+        },
+      },
+      this.#bag.signal,
+    );
+    const divider = document.createElement('hr');
+    divider.className = 'settings-divider';
+    this.#gunSensitivity = createSliderControl(
+      {
+        id: 'settings-gun-sensitivity',
+        label: () => t('settings.gunSensitivity'),
+        description: () => t('settings.gunSensitivityDesc'),
+        min: Math.round(MIN_GUN_SENSITIVITY * 100),
+        max: Math.round(MAX_GUN_SENSITIVITY * 100),
+        step: 5,
+        initial: Math.round(this.#draft.ui.gunSensitivity * 100),
+        dataAttr: 'gun-sensitivity',
+        valueDataAttr: 'gun-sensitivity',
+        onInput: (val) => {
+          this.#draft = { ...this.#draft, ui: { ...this.#draft.ui, gunSensitivity: val / 100 } };
+          this.#onDraftChanged();
+        },
+      },
+      this.#bag.signal,
+    );
+    group.append(this.#aimAssistControl.element, divider, this.#gunSensitivity.element);
     pane.append(group);
   }
 
@@ -830,6 +890,8 @@ export class SettingsPanel implements Disposable {
     this.#showHintsToggle.setChecked(d.ui.showHints);
     this.#submarineIndicatorToggle.setChecked(d.ui.submarinePositionIndicator);
     this.#reducedMotionToggle.setChecked(d.ui.reducedCameraMotion);
+    this.#aimAssistControl.setValue(d.ui.navalAimAssist);
+    this.#gunSensitivity.setValue(Math.round(d.ui.gunSensitivity * 100));
   }
 
   #syncMutedDimming(): void {

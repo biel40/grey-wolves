@@ -60,6 +60,7 @@ import { isTorpedoDepthExceeded } from '../simulation/torpedoes.ts';
 import type { Command, SimulationSnapshot } from '../simulation/types.ts';
 import { getVesselClassConfig } from '../simulation/vesselClasses.ts';
 import { visibilityForLightingPreset } from '../simulation/vesselPerception.ts';
+import { DeckGunAimAssist } from '../ui/deckGunAimAssist.ts';
 import { DebugOverlay, type DebugMode } from '../ui/debugOverlay.ts';
 import type { DestroyerSandboxPanel } from '../ui/destroyerSandboxPanel.ts';
 import type { EncounterDebugPanel } from '../ui/encounterDebugPanel.ts';
@@ -84,7 +85,7 @@ import {
   stationAvailability,
   type StationId,
 } from '../ui/stations.ts';
-import { safeLocalStorage, UiPreferenceStore } from '../ui/uiPreferences.ts';
+import { safeLocalStorage, UiPreferenceStore, type UiPreferences } from '../ui/uiPreferences.ts';
 import { freeRoamKeyHints, helpReference, keyHints } from './controls.ts';
 
 export interface GameSessionDeps {
@@ -201,6 +202,9 @@ export class GameSession implements Disposable {
   #lastRenderMs = 0;
   #lastFps = 60;
   readonly #prefs: UiPreferenceStore;
+  readonly #gunAssist: DeckGunAimAssist;
+  readonly #gunImpactNdc = { x: 0, y: 0 };
+  #gunAssistActive = false;
   readonly #view: HudView = {
     cameraMode: 'orbit',
     freeRoamSpeedMps: 0,
@@ -276,12 +280,18 @@ export class GameSession implements Disposable {
             : {}),
         }),
       );
-      this.#renderer.setCameraMotionScale(this.#prefs.value.reducedCameraMotion ? 0.25 : 1);
-      this.#bag.add(
-        this.#prefs.subscribe((prefs) => {
-          this.#renderer.setCameraMotionScale(prefs.reducedCameraMotion ? 0.25 : 1);
-        }),
+      const applyCameraPrefs = (prefs: UiPreferences): void => {
+        this.#renderer.setCameraMotionScale(prefs.reducedCameraMotion ? 0.25 : 1);
+        this.#renderer.setDeckGunSensitivity(prefs.gunSensitivity);
+      };
+      applyCameraPrefs(this.#prefs.value);
+      this.#bag.add(this.#prefs.subscribe(applyCameraPrefs));
+      this.#gunAssist = new DeckGunAimAssist(
+        config.deckGun,
+        config.dive.surfacedDraughtM,
+        deps.scenario.mission?.sightingRangeM,
       );
+      this.#view.deckGunAim = this.#gunAssist.view;
       this.#hud = this.#bag.use(
         new Hud(deps.uiRoot, {
           scenarioTitle: deps.scenario.title,
@@ -960,6 +970,7 @@ export class GameSession implements Disposable {
     stepTimeScale: (direction) => this.stepTimeScale(direction),
     setOpticBearing: (deg) => this.#renderer.setOpticBearing(deg),
     toggleDeckGunOptics: () => this.#renderer.toggleDeckGunOptics(),
+    stepDeckGunOpticalZoom: () => this.#renderer.stepDeckGunOpticalZoom(),
     focusGame: () => this.#deps.focusTarget?.focus({ preventScroll: true }),
     playUi: (kind) => this.#deps.uiSounds?.play(kind),
     onStripInsetChange: (insetPx) => this.#renderer.setPeriscopeBottomInset(insetPx),
@@ -1099,6 +1110,8 @@ export class GameSession implements Disposable {
     view.deckGunBoreNdcX = renderer.deckGunBoreNdcX;
     view.deckGunBoreNdcY = renderer.deckGunBoreNdcY;
     view.deckGunPointerLocked = renderer.deckGunPointerLocked;
+    view.deckGunReticleLit = renderer.lighting === 'night';
+    this.#updateGunAssist(frameDtS);
     view.quality = renderer.quality;
     view.stripInsetPx = this.#hud.stripInsetPx;
     view.timeScale = this.loop.timeScale;
@@ -1118,6 +1131,30 @@ export class GameSession implements Disposable {
       elecStatus === 'inoperative';
     const illumination = emergencyLight ? 'emergency' : this.#prefs.value.illumination;
     this.#hud.update(this.#current, view, this.#hudMode, illumination);
+  }
+
+  /** Refreshes the deck gun sight readings (after the frame is drawn, so they match it). */
+  #updateGunAssist(frameDtS: number): void {
+    const assist = this.#gunAssist;
+    const gun = this.#renderer.deckGunCamera;
+    if (!gun) {
+      if (this.#gunAssistActive) assist.reset();
+      this.#gunAssistActive = false;
+      return;
+    }
+    this.#gunAssistActive = true;
+    assist.update(
+      this.#current,
+      this.#prefs.value.navalAimAssist,
+      gun.eye,
+      gun.lineOfSight,
+      this.#current.paused ? 0 : frameDtS,
+    );
+    const v = assist.view;
+    if (!v.impactValid) return;
+    gun.projectToNdc(v.impactM.x, v.impactM.y, v.impactM.z, this.#gunImpactNdc);
+    v.impactNdcX = this.#gunImpactNdc.x;
+    v.impactNdcY = this.#gunImpactNdc.y;
   }
 
   /** Synchronizes touch torpedo control locks strictly on state transitions (zero per-frame calls). */

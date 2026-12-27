@@ -31,6 +31,7 @@ import {
 } from './cameraCollision/types.ts';
 import { VesselColliderSync } from './cameraCollision/vesselSync.ts';
 import { CameraRig, type CameraMode } from './cameraRig.ts';
+import type { DeckGunCamera } from './deckGunCamera.ts';
 import {
   CameraWetnessController,
   type CameraWetnessConfig,
@@ -861,6 +862,21 @@ export class GameRenderer implements Disposable {
     return this.#cameraRig.deckGun?.pointerLocked ?? false;
   }
 
+  /** Deck gun camera while its station is active (eye, line of sight, projection). */
+  get deckGunCamera(): DeckGunCamera | null {
+    const gun = this.#cameraRig.deckGun;
+    return gun?.active ? gun : null;
+  }
+
+  /** Player multiplier for deck gun mouse and touch aiming (1 = default). */
+  setDeckGunSensitivity(multiplier: number): void {
+    this.#cameraRig.deckGun?.setSensitivity(multiplier);
+  }
+
+  stepDeckGunOpticalZoom(): void {
+    this.#cameraRig.deckGun?.stepOpticalZoom();
+  }
+
   cycleDeckGunZoom(): void {
     this.#cameraRig.deckGun?.cycleZoom();
   }
@@ -1239,6 +1255,10 @@ export class GameRenderer implements Disposable {
 
     // 6. Update naval artillery, active torpedoes, underwater launch FX and impact VFX.
     this.#fleet.updateArtillery(current.artillery, timeS);
+    this.#artillery.setObserver(
+      this.#cameraRig.mode === 'deckGun' ? this.deckGunMagnification : this.opticMagnification,
+      this.#cameraRig.mode === 'deckGun',
+    );
     this.#artillery.update(
       current.artilleryEvents,
       current.shells,

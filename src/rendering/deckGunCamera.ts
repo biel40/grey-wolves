@@ -19,8 +19,18 @@ export interface DeckGunCameraConfig {
   readonly zoomLevels: readonly number[];
   /** Mouse sensitivity at 1x magnification, degrees per CSS pixel (divided by magnification). */
   readonly mouseDegPerPx: number;
+  /** Extra slow-down in the optical sight, where the target asks for small corrections (0..1). */
+  readonly opticalSensitivity: number;
+  /** Touch drag gain relative to the mouse: a fingertip is far less precise. */
+  readonly touchSensitivity: number;
+  /** Longest pointer step taken from one captured-mouse event, px (browsers report rare spikes). */
+  readonly maxPointerStepPx: number;
   /** Keyboard fine-lay rate at 1x magnification, deg/s (divided by sqrt(magnification)). */
   readonly keyRateDegPerS: number;
+  /** Fraction of that rate a key starts at, so a tap is a fine correction (0..1). */
+  readonly keyRampStart: number;
+  /** Time a key must be held to reach the full rate, s. */
+  readonly keyRampS: number;
   /** Fraction of submarine hull roll inherited by the gunner camera up vector (0 = level, 1 = rigid). */
   readonly rollCoupling: number;
   /** Brief vertical camera kick on firing, radians. */
@@ -39,7 +49,12 @@ export const DEFAULT_DECK_GUN_CAMERA_CONFIG: DeckGunCameraConfig = Object.freeze
   baseFovRad: 0.86,
   zoomLevels: Object.freeze([1, 2.5, 5]),
   mouseDegPerPx: 0.1,
+  opticalSensitivity: 0.55,
+  touchSensitivity: 0.7,
+  maxPointerStepPx: 160,
   keyRateDegPerS: 20,
+  keyRampStart: 0.08,
+  keyRampS: 0.9,
   rollCoupling: 0.82,
   recoilKickRad: 0.022,
   recoilKickDecayS: 0.18,
@@ -73,8 +88,11 @@ export class DeckGunCamera implements Disposable {
   readonly #right = new Vector3();
   readonly #camUp = new Vector3();
   readonly #target = new Vector3();
+  readonly #projected = new Vector3();
   #active = false;
   #zoomIndex = 0;
+  #sensitivity = 1;
+  #keyHeldS = 0;
   #desiredAzimuthDeg = 0;
   #desiredElevationDeg = 2;
   #aimDirty = false;
@@ -82,6 +100,7 @@ export class DeckGunCamera implements Disposable {
   #pointerLocked = false;
   #lockUnavailable = false;
   #dragPointer: number | null = null;
+  #dragGain = 1;
   #dragX = 0;
   #dragY = 0;
   #dragTravelPx = 0;
@@ -139,6 +158,21 @@ export class DeckGunCamera implements Disposable {
     return this.#desiredElevationDeg;
   }
 
+  /** Gunner's eye, world space. */
+  get eye(): Readonly<Vector3> {
+    return this.#pos;
+  }
+
+  /** Unit line of sight through the crosshair, world space (recoil kick excluded). */
+  get lineOfSight(): Readonly<Vector3> {
+    return this.#fwd;
+  }
+
+  /** Player multiplier for mouse and touch aiming (1 = default). */
+  setSensitivity(multiplier: number): void {
+    this.#sensitivity = Math.max(0.05, multiplier);
+  }
+
   /** True while the mouse is captured for aiming. */
   get pointerLocked(): boolean {
     return this.#pointerLocked;
@@ -170,6 +204,7 @@ export class DeckGunCamera implements Disposable {
     this.#aimDirty = false;
     this.#fireRequested = false;
     this.#dragPointer = null;
+    this.#keyHeldS = 0;
     this.#boreNdcX = Number.NaN;
     this.#boreNdcY = Number.NaN;
     this.#applyFov();
@@ -192,6 +227,38 @@ export class DeckGunCamera implements Disposable {
   toggleOpticalView(): void {
     this.#zoomIndex = this.#zoomIndex === 0 ? 1 : 0;
     this.#applyFov();
+  }
+
+  /** Steps through the optical magnifications only (2.5x, 5x), never leaving the sight. */
+  stepOpticalZoom(): void {
+    const next = this.#zoomIndex + 1;
+    this.#zoomIndex = next < this.#config.zoomLevels.length ? next : 1;
+    this.#applyFov();
+  }
+
+  /**
+   * Projects a world point into the last rendered view, NDC (x right, y up; NaN when behind the
+   * eye). Uses the camera's own matrix so the result stays glued to the sea through any shake.
+   */
+  projectToNdc(x: number, y: number, z: number, out: { x: number; y: number }): void {
+    const ahead =
+      (x - this.#pos.x) * this.#dir.x +
+      (y - this.#pos.y) * this.#dir.y +
+      (z - this.#pos.z) * this.#dir.z;
+    if (!this.#active || ahead < 1) {
+      out.x = Number.NaN;
+      out.y = Number.NaN;
+      return;
+    }
+    Vector3.TransformCoordinatesFromFloatsToRef(
+      x,
+      y,
+      z,
+      this.camera.getTransformationMatrix(),
+      this.#projected,
+    );
+    out.x = this.#projected.x;
+    out.y = this.#projected.y;
   }
 
   /** Applies a brief controlled upward recoil impulse when the 8.8 cm fires. */
@@ -242,11 +309,19 @@ export class DeckGunCamera implements Disposable {
       const yawDir = (input.isHeld('trainRight') ? 1 : 0) - (input.isHeld('trainLeft') ? 1 : 0);
       const pitchDir = (input.isHeld('elevateUp') ? 1 : 0) - (input.isHeld('elevateDown') ? 1 : 0);
       if (yawDir !== 0 || pitchDir !== 0) {
-        const rate = this.#config.keyRateDegPerS / Math.sqrt(this.magnification);
+        // Starts slow and builds up: a tap nudges the sight, a held key swings the gun.
+        const { keyRampStart, keyRampS, keyRateDegPerS } = this.#config;
+        const ramp = clamp(this.#keyHeldS / Math.max(0.01, keyRampS), 0, 1);
+        const rate =
+          (keyRateDegPerS * (keyRampStart + (1 - keyRampStart) * ramp * ramp)) /
+          Math.sqrt(this.magnification);
+        this.#keyHeldS += dt;
         this.setDesiredAim(
           this.#desiredAzimuthDeg + yawDir * rate * dt,
           this.#desiredElevationDeg + pitchDir * rate * dt,
         );
+      } else {
+        this.#keyHeldS = 0;
       }
     }
 
@@ -328,8 +403,10 @@ export class DeckGunCamera implements Disposable {
     this.camera.fov = magnifiedFov(this.#config.baseFovRad, this.magnification);
   }
 
-  #applyPointerDelta(dx: number, dy: number): void {
-    const scale = this.#config.mouseDegPerPx / this.magnification;
+  #applyPointerDelta(dx: number, dy: number, gain = 1): void {
+    const optical = this.opticalView ? this.#config.opticalSensitivity : 1;
+    const scale =
+      (this.#config.mouseDegPerPx * this.#sensitivity * optical * gain) / this.magnification;
     this.setDesiredAim(
       this.#desiredAzimuthDeg + dx * scale,
       this.#desiredElevationDeg - dy * scale,
@@ -400,6 +477,8 @@ export class DeckGunCamera implements Disposable {
         this.#fireRequested = true;
         return;
       }
+      // A second finger (a tap on the sea, a resting palm) must not take over the aim.
+      if (this.#dragPointer !== null && event.pointerType === 'touch') return;
       // Not captured: the press starts a drag-to-aim. With a mouse the first click captures the
       // pointer and never fires; where capture is unavailable a still click fires on release.
       this.#dragPointer = event.pointerId;
@@ -407,6 +486,7 @@ export class DeckGunCamera implements Disposable {
       this.#dragY = event.clientY;
       this.#dragTravelPx = 0;
       const mouse = event.pointerType === 'mouse';
+      this.#dragGain = event.pointerType === 'touch' ? this.#config.touchSensitivity : 1;
       if (mouse && !this.#lockUnavailable) this.#requestPointerLock();
       this.#dragFiresOnRelease = mouse && this.#lockUnavailable;
     });
@@ -414,7 +494,11 @@ export class DeckGunCamera implements Disposable {
     this.#bag.listen(doc, 'pointermove', (event: PointerEvent) => {
       if (!this.#active) return;
       if (this.#pointerLocked) {
-        this.#applyPointerDelta(event.movementX, event.movementY);
+        const max = this.#config.maxPointerStepPx;
+        this.#applyPointerDelta(
+          clamp(event.movementX, -max, max),
+          clamp(event.movementY, -max, max),
+        );
         return;
       }
       if (event.pointerId !== this.#dragPointer) return;
@@ -423,7 +507,7 @@ export class DeckGunCamera implements Disposable {
       this.#dragX = event.clientX;
       this.#dragY = event.clientY;
       this.#dragTravelPx += Math.abs(dx) + Math.abs(dy);
-      this.#applyPointerDelta(dx, dy);
+      this.#applyPointerDelta(dx, dy, this.#dragGain);
     });
 
     const endDrag = (event: PointerEvent): void => {

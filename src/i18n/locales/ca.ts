@@ -92,6 +92,21 @@ export const ca: Messages = {
   'settings.reducedCameraMotionDesc':
     'Atenua les sacsejades de càmera i vibracions estructurals davant explosions properes (accessibilitat).',
   'hud.submarineIndicator.label': 'U-BOAT',
+  'settings.cat.gameplay': 'Jugabilitat',
+  'settings.desc.gameplay': 'Ajudes i maneig del canó de coberta.',
+  'settings.navalAimAssist': 'Assistència d’apuntament naval',
+  'settings.navalAimAssistDesc.assisted':
+    'Distància estimada, impacte previst amb el seu abast i marca d’alça suggerida.',
+  'settings.navalAimAssistDesc.standard':
+    'Distància estimada i un marcador discret de l’impacte previst.',
+  'settings.navalAimAssistDesc.simulation':
+    'Només la retícula òptica: sense distància ni impacte previst.',
+  'navalAimAssist.assisted': 'Assistit',
+  'navalAimAssist.standard': 'Estàndard',
+  'navalAimAssist.simulation': 'Simulació',
+  'settings.gunSensitivity': 'Sensibilitat del canó',
+  'settings.gunSensitivityDesc':
+    'Velocitat d’apuntament amb ratolí o tàctil, independent de la resta de càmeres.',
   'settings.appliedNotice': 'Canvis aplicats.',
   'settings.defaultsRestoredNotice':
     'Valors predeterminats carregats. Prem Aplica els canvis per desar.',
@@ -985,6 +1000,17 @@ export const ca: Messages = {
   'deckGun.port': 'Br',
   'deckGun.opticalMode': 'Òptica',
   'deckGun.normalMode': 'Lliure',
+  'deckGun.range': 'Distància est.',
+  'deckGun.reference.vessel': 'Vaixell',
+  'deckGun.reference.sea': 'Mar',
+  'deckGun.reference.horizon': 'Horitzó',
+  'deckGun.reference.none': 'Sense referència',
+  'deckGun.impact': 'Impacte est.',
+  'deckGun.fallOfShot.water': 'Aigua a {range}',
+  'deckGun.fallOfShot.ship': 'Blanc a {range}',
+  'deckGun.magnification': 'Òptica {mag}×',
+  'deckGun.magnificationTip': 'Canviar l’augment de l’òptica (Tab)',
+  'deckGun.opticalHint': '{fire} · Foc   {zoom} · Òptica   {exit} · Sortir',
   'deckGun.state.INACTIVE': 'En repòs',
   'deckGun.state.DEPLOYING': 'Desplegant',
   'deckGun.state.READY': 'Llest',

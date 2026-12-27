@@ -94,6 +94,21 @@ export const es = {
   'settings.reducedCameraMotionDesc':
     'Atenúa las sacudidas de cámara y vibraciones estructurales ante explosiones cercanas (accesibilidad).',
   'hud.submarineIndicator.label': 'U-BOAT',
+  'settings.cat.gameplay': 'Jugabilidad',
+  'settings.desc.gameplay': 'Ayudas y manejo del cañón de cubierta.',
+  'settings.navalAimAssist': 'Asistencia de apuntado naval',
+  'settings.navalAimAssistDesc.assisted':
+    'Distancia estimada, impacto previsto con su alcance y marca de alza sugerida.',
+  'settings.navalAimAssistDesc.standard':
+    'Distancia estimada y un marcador discreto del impacto previsto.',
+  'settings.navalAimAssistDesc.simulation':
+    'Solo la retícula óptica: sin distancia ni impacto previsto.',
+  'navalAimAssist.assisted': 'Asistido',
+  'navalAimAssist.standard': 'Estándar',
+  'navalAimAssist.simulation': 'Simulación',
+  'settings.gunSensitivity': 'Sensibilidad del cañón',
+  'settings.gunSensitivityDesc':
+    'Velocidad de apuntado con ratón o táctil, independiente del resto de cámaras.',
   'settings.appliedNotice': 'Cambios aplicados.',
   'settings.defaultsRestoredNotice':
     'Valores predeterminados cargados. Pulsa Aplicar cambios para guardar.',
@@ -987,6 +1002,17 @@ export const es = {
   'deckGun.port': 'Br',
   'deckGun.opticalMode': 'Óptica',
   'deckGun.normalMode': 'Libre',
+  'deckGun.range': 'Distancia est.',
+  'deckGun.reference.vessel': 'Navío',
+  'deckGun.reference.sea': 'Mar',
+  'deckGun.reference.horizon': 'Horizonte',
+  'deckGun.reference.none': 'Sin referencia',
+  'deckGun.impact': 'Impacto est.',
+  'deckGun.fallOfShot.water': 'Agua a {range}',
+  'deckGun.fallOfShot.ship': 'Blanco a {range}',
+  'deckGun.magnification': 'Óptica {mag}×',
+  'deckGun.magnificationTip': 'Cambiar el aumento de la óptica (Tab)',
+  'deckGun.opticalHint': '{fire} · Fuego   {zoom} · Óptica   {exit} · Salir',
   'deckGun.state.INACTIVE': 'En reposo',
   'deckGun.state.DEPLOYING': 'Desplegando',
   'deckGun.state.READY': 'Listo',

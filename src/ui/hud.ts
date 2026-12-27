@@ -77,6 +77,7 @@ export interface HudHost {
   stepTimeScale(direction: 1 | -1): void;
   setOpticBearing(relativeDeg: number): void;
   toggleDeckGunOptics?(): void;
+  stepDeckGunOpticalZoom?(): void;
   focusGame(): void;
   playUi?(kind: UiSoundKind): void;
   /** Called whenever the bottom command strip height changes (keeps periscope optics aligned). */
@@ -158,6 +159,7 @@ export class Hud implements Disposable {
 
   #lastStation: StationId | null = null;
   #lastMode: HudMode | null = null;
+  #gunOptical = false;
   #lastIllumination = '';
   #lastDiveState: DiveState | null = null;
   #lastDeckGunAvailabilityKey = '';
@@ -474,6 +476,7 @@ export class Hud implements Disposable {
     this.#bag.add(() => {
       root.remove();
       delete container.dataset['illumination'];
+      container.removeAttribute('data-gun-optical');
       container.style.removeProperty('--strip-h');
     });
     this.#hints.setHints(options.helmHints);
@@ -536,13 +539,15 @@ export class Hud implements Disposable {
 
     const isFreeRoam = view.cameraMode === 'freeRoam';
     const effectiveMode: HudMode = mode === 'hidden' ? 'hidden' : isFreeRoam ? 'minimal' : mode;
-    if (effectiveMode !== this.#lastMode) {
+    if (view.station !== this.#lastStation) this.#applyStation(view.station);
+    const gunOptical = this.#activePanel instanceof DeckGunPanel && view.deckGunOptical === true;
+    if (effectiveMode !== this.#lastMode || gunOptical !== this.#gunOptical) {
+      this.#gunOptical = gunOptical;
+      this.#uiRoot.toggleAttribute('data-gun-optical', gunOptical);
       this.#lastMode = effectiveMode;
       this.element.dataset['mode'] = effectiveMode;
       this.#measureStrip();
     }
-
-    if (view.station !== this.#lastStation) this.#applyStation(view.station);
 
     // Instruments (continuous physical values drive damped needles; quantized values drive text)
     const frameDtS = view.frameDtS ?? 0;
@@ -791,6 +796,13 @@ export class Hud implements Disposable {
         panel = new DeckGunPanel(ctx, {
           onFire: () => this.#host.issue({ type: 'fireDeckGun' }),
           onToggleOptics: () => this.#host.toggleDeckGunOptics?.(),
+          onStepZoom: () => this.#host.stepDeckGunOpticalZoom?.(),
+          opticalHint: t('deckGun.opticalHint', {
+            fire: keyLabel(this.#options.bindings, 'fireDeckGun'),
+            zoom: keyLabel(this.#options.bindings, 'opticZoom'),
+            exit: keyLabel(this.#options.bindings, 'togglePause'),
+          }),
+          showHints: () => this.#options.prefs.value.showHints,
         });
         break;
       case 'chart':

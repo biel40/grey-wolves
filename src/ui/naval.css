@@ -4327,8 +4327,75 @@
   z-index: 0;
 }
 
-.deck-gun-mask-fill {
-  fill: rgb(6 7 8 / 0.94);
+/* Keep the live instruments mounted. Only the gun and modal layers accept input. */
+.ui-layer[data-gun-optical] > :not(.hud, dialog, [role='dialog'], .gameover-layer),
+[data-gun-optical] > .hud > :not(.station-layer) {
+  display: none !important;
+}
+
+/* Override both the command-strip inset and the user's hidden HUD mode. */
+[data-gun-optical] > .hud > .station-layer {
+  display: block !important;
+  bottom: 0;
+  isolation: isolate;
+}
+
+/* Fixed so the surround still spans the viewport as the strip returns on exit.
+   The SVG and controls paint above it in the station's own stacking context. */
+.deck-gun-hud::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background: radial-gradient(
+    circle closest-side,
+    transparent calc(var(--gun-aperture) - 7%),
+    rgb(0 0 0 / 0.35) calc(var(--gun-aperture) - 1px),
+    #000 var(--gun-aperture)
+  );
+  opacity: 0;
+  transition: opacity var(--t-panel) ease-in-out;
+}
+
+[data-gun-optical] .deck-gun-hud::before {
+  opacity: 1;
+}
+
+[data-gun-optical] .deck-gun-plate {
+  top: max(var(--gap), env(safe-area-inset-top));
+  right: max(var(--gap), env(safe-area-inset-right));
+  width: min(11rem, 95%);
+  padding: 0.45rem 0.6rem;
+  gap: 0.3rem;
+  background: #111418;
+}
+
+[data-gun-optical] .deck-gun-banner {
+  top: auto;
+  bottom: max(var(--gap), env(safe-area-inset-bottom));
+  left: max(var(--gap), env(safe-area-inset-left));
+  max-width: calc(100% - 2 * var(--gap));
+  transform: none;
+  background: #101316;
+}
+
+[data-gun-optical] .deck-gun-grid {
+  column-gap: 0.2rem;
+}
+
+[data-gun-optical] .deck-gun-header .engraved,
+[data-gun-optical] .deck-gun-grid > :nth-child(n + 3) {
+  display: none;
+}
+
+[data-gun-optical] .deck-gun-controls .mech {
+  min-height: 44px;
+  padding-inline: 0.2rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .deck-gun-hud::before {
+    transition: none;
+  }
 }
 
 .deck-gun-reticle line,
@@ -4367,6 +4434,15 @@
   font-size: 10px;
 }
 
+/* In darkness the etched lines vanish, so a dim lamp lights them from the side. */
+.deck-gun-hud[data-optical='true'][data-lit='true'] .deck-gun-reticle :is(line, path) {
+  stroke: rgb(176 158 112 / 0.62);
+}
+
+.deck-gun-hud[data-lit='true'] .deck-gun-reticle .reticle-range-label {
+  fill: rgb(190 172 126 / 0.8);
+}
+
 /* Where the barrel actually points while it slews toward the ordered lay (view centre). */
 .deck-gun-bore circle,
 .deck-gun-bore line {
@@ -4374,6 +4450,141 @@
   stroke-width: 1.4;
   fill: none;
   vector-effect: non-scaling-stroke;
+}
+
+/* Predicted fall of shot: a small dashed ring in dulled amber, apart from the etched reticle. */
+.deck-gun-impact circle,
+.deck-gun-impact path,
+.deck-gun-lay path {
+  stroke: rgb(214 178 106 / 0.7);
+  stroke-width: 1.3;
+  fill: none;
+  vector-effect: non-scaling-stroke;
+}
+
+.deck-gun-impact circle {
+  stroke-dasharray: 4 3;
+}
+
+.deck-gun-hud[data-assist='assisted'] .deck-gun-impact :is(circle, path) {
+  stroke: rgb(222 188 118 / 0.92);
+}
+
+/* A thin dark halo keeps the amber legible over a sunset sea. */
+.deck-gun-impact,
+.deck-gun-lay {
+  filter: drop-shadow(0 0 1px rgb(0 0 0 / 0.75));
+}
+
+/* A shell has just landed: step back so the marker never covers the splash. */
+.deck-gun-impact {
+  transition: opacity 250ms linear;
+}
+
+.deck-gun-hud[data-spotting='true'] .deck-gun-impact {
+  opacity: 0.25;
+}
+
+/* On a hull the ring closes: shape, not just colour, tells it from open water. */
+.deck-gun-impact[data-target='ship'] circle {
+  stroke-dasharray: none;
+}
+
+.deck-gun-impact text {
+  fill: rgb(236 222 186 / 0.95);
+  paint-order: stroke;
+  stroke: rgb(12 16 18 / 0.6);
+  stroke-width: 2.5px;
+  font-family: var(--font-instrument);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.deck-gun-sight-info {
+  display: none;
+}
+
+[data-gun-optical] .deck-gun-sight-info {
+  position: absolute;
+  z-index: 3;
+  top: max(var(--gap), env(safe-area-inset-top));
+  left: max(var(--gap), env(safe-area-inset-left));
+  display: grid;
+  justify-items: start;
+  gap: 0.35rem;
+  color: rgb(200 194 172 / 0.85);
+  font-family: var(--font-instrument);
+}
+
+.deck-gun-magnification {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 0.82rem;
+  letter-spacing: 0.14em;
+  text-align: left;
+  text-transform: uppercase;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+
+.deck-gun-magnification:hover {
+  color: rgb(228 214 176);
+}
+
+.deck-gun-magnification:focus-visible {
+  outline: 1px solid rgb(214 178 106 / 0.8);
+  outline-offset: 2px;
+}
+
+.deck-gun-range {
+  display: grid;
+  gap: 0.12rem;
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.deck-gun-range [data-deck-gun='range'] {
+  color: rgb(222 200 148);
+  font-size: 1.5rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  line-height: 1.15;
+  text-transform: none;
+}
+
+.deck-gun-range [data-deck-gun='reference'] {
+  color: rgb(152 164 122);
+}
+
+.deck-gun-range [data-deck-gun='fall-of-shot'] {
+  margin-top: 0.5rem;
+  text-transform: none;
+}
+
+.deck-gun-range [data-deck-gun='fall-of-shot'][data-result='ship'] {
+  color: rgb(222 188 118);
+}
+
+/* Simulation level: the bare etched reticle. */
+.deck-gun-hud[data-assist='simulation'] .deck-gun-range,
+.deck-gun-hud[data-assist='simulation'] [data-deck-gun='range-field'],
+.deck-gun-hud[data-assist='simulation'] .deck-gun-grid dt:has(+ [data-deck-gun='range-field']) {
+  display: none;
+}
+
+[data-gun-optical] .deck-gun-capture-hint {
+  top: auto;
+  bottom: max(0.6rem, env(safe-area-inset-bottom));
+  background: none;
+  color: rgb(168 164 146 / 0.85);
+  white-space: pre;
 }
 
 .deck-gun-capture-hint {

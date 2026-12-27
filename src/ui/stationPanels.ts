@@ -24,6 +24,7 @@ import {
 } from '../simulation/torpedoSystem.ts';
 import type { SimulationSnapshot, SubmarineState } from '../simulation/types.ts';
 import type { CameraLookPose } from './contactStatusModel.ts';
+import type { DeckGunAimView } from './deckGunAimAssist.ts';
 import type { CommsLog } from './commsLog.ts';
 import {
   formatClock,
@@ -67,6 +68,10 @@ export interface HudView {
   /** Actual barrel bore on screen in NDC (x right, y up); NaN when off-view. */
   deckGunBoreNdcX?: number;
   deckGunBoreNdcY?: number;
+  /** True in darkness: the sight's reticle lamp is lit. */
+  deckGunReticleLit?: boolean;
+  /** Range and fall-of-shot readings of the deck gun sight (reused object). */
+  deckGunAim?: Readonly<DeckGunAimView>;
   /** True while the mouse is captured for aiming. */
   deckGunPointerLocked?: boolean;
   quality: GraphicsQuality;

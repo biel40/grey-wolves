@@ -62,7 +62,7 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   patrol when clear. Contracts: [ARCHITECTURE](ARCHITECTURE.md#contracts).
 - Naval artillery & Type VIIC 8.8 cm SK C/35 deck gun: reusable mount FSM (`artilleryMount.ts`),
   RK2 ballistics with swept wave/hull collisions (`artilleryProjectiles.ts`), 6-zone ship damage
-  (`artilleryImpacts.ts`), articulated `DeckGunStation` (`F10`/`U`), enemy G-class 4.7″ & Tribal
+  (`artilleryImpacts.ts`), articulated `DeckGunStation` (`F10`/`U`) with aim assist, enemy G-class 4.7″ & Tribal
   twin 4.7″/4″ batteries with per-barrel 4-stage recoil, per-class profiles
   (`navalArtilleryProfiles.ts`), 5-layer spatial audio (`artilleryAudioController.ts`,
   `listenerCoherence.ts`), organic flashes (80–150 ms), detached smoke and pooled local lights +

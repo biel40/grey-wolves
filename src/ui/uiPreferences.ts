@@ -1,6 +1,14 @@
 /** Interface preferences persisted across sessions (never simulation state). */
 export type PanelIllumination = 'standard' | 'night';
 
+/** How much the deck gun sight helps: range and marked fall of shot, or the bare reticle. */
+export const NAVAL_AIM_ASSISTS = ['assisted', 'standard', 'simulation'] as const;
+export type NavalAimAssist = (typeof NAVAL_AIM_ASSISTS)[number];
+
+/** Limits of the deck gun sensitivity multiplier. */
+export const MIN_GUN_SENSITIVITY = 0.25;
+export const MAX_GUN_SENSITIVITY = 2;
+
 export interface UiPreferences {
   readonly illumination: PanelIllumination;
   /** UI sound volume in [0, 1], scaled by the master volume. */
@@ -14,6 +22,9 @@ export interface UiPreferences {
   readonly submarinePositionIndicator: boolean;
   /** Accessibility: reduces camera blast shake and structural vibration intensity. */
   readonly reducedCameraMotion: boolean;
+  readonly navalAimAssist: NavalAimAssist;
+  /** Deck gun mouse and touch sensitivity multiplier (1 = default). */
+  readonly gunSensitivity: number;
 }
 
 export const UI_STORAGE_KEY = 'grey-wolves.ui.v1';
@@ -26,7 +37,13 @@ export const DEFAULT_UI_PREFERENCES: UiPreferences = Object.freeze({
   showHints: true,
   submarinePositionIndicator: true,
   reducedCameraMotion: false,
+  navalAimAssist: 'standard',
+  gunSensitivity: 1,
 });
+
+function aimAssist(value: unknown, fallback: NavalAimAssist): NavalAimAssist {
+  return NAVAL_AIM_ASSISTS.find((level) => level === value) ?? fallback;
+}
 
 function clamp(value: unknown, min: number, max: number, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value)
@@ -54,6 +71,13 @@ export function readUiPreferences(storage: Storage | null): UiPreferences {
         typeof raw?.reducedCameraMotion === 'boolean'
           ? raw.reducedCameraMotion
           : d.reducedCameraMotion,
+      navalAimAssist: aimAssist(raw?.navalAimAssist, d.navalAimAssist),
+      gunSensitivity: clamp(
+        raw?.gunSensitivity,
+        MIN_GUN_SENSITIVITY,
+        MAX_GUN_SENSITIVITY,
+        d.gunSensitivity,
+      ),
     };
   } catch {
     return DEFAULT_UI_PREFERENCES;
@@ -104,6 +128,13 @@ export class UiPreferenceStore {
         patch.reducedCameraMotion !== undefined
           ? Boolean(patch.reducedCameraMotion)
           : d.reducedCameraMotion,
+      navalAimAssist: aimAssist(patch.navalAimAssist, d.navalAimAssist),
+      gunSensitivity: clamp(
+        patch.gunSensitivity,
+        MIN_GUN_SENSITIVITY,
+        MAX_GUN_SENSITIVITY,
+        d.gunSensitivity,
+      ),
     };
     this.#value = next;
     if (options?.persist ?? true) {

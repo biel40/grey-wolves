@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { GameSession } from '../../src/app/gameSession.ts';
 import { ActionState } from '../../src/core/input/actions.ts';
 import { SANDBOX_MERCHANT_ID } from '../../src/gameplay/sandboxEncounter.ts';
+import { UiPreferenceStore } from '../../src/ui/uiPreferences.ts';
 import { TRAINING_SCENARIO } from '../../src/gameplay/trainingScenario.ts';
 import { getLightingConfig } from '../../src/rendering/lighting.ts';
 import { getQualityProfile } from '../../src/rendering/quality.ts';
@@ -28,7 +29,110 @@ describe('Deck Gun 8.8 cm SK C/35 sandbox integration (all 12 validation scenari
     document.body.innerHTML = '';
   });
 
-  function mountSession() {
+  it('isolates the optical sight across toggles, resizes and station changes', () => {
+    const { uiRoot, scheduler, session, input } = mountSession();
+    const frame = () => scheduler.frames(1, 1000 / 30);
+    session.selectStation('deckGun');
+    frame();
+    const gun = uiRoot.querySelector<HTMLElement>('.deck-gun-hud')!;
+    const toggle = gun.querySelector<HTMLButtonElement>('[data-deck-gun="optics-btn"]')!;
+    const strip = uiRoot.querySelector('.command-strip');
+    expect(strip).not.toBeNull();
+    const active = () => uiRoot.hasAttribute('data-gun-optical');
+    expect(active()).toBe(false);
+    for (const [width, height] of [
+      [1920, 1080],
+      [2560, 1440],
+      [3840, 2160],
+      [3840, 1600],
+      [390, 844],
+      [1024, 768],
+    ] as const) {
+      Object.defineProperties(gun, {
+        clientWidth: { configurable: true, value: width },
+        clientHeight: { configurable: true, value: height },
+      });
+      if (!active()) toggle.click();
+      frame();
+      expect(active()).toBe(true);
+      const ring = gun.querySelector('.reticle-ring')!;
+      expect(Number(ring.getAttribute('cx'))).toBe(width / 2);
+      expect(Number(ring.getAttribute('cy'))).toBe(height / 2);
+      expect(Number(ring.getAttribute('r'))).toBeCloseTo(Math.min(width, height) * 0.42);
+    }
+    for (const expected of [false, true, false, true]) {
+      toggle.click();
+      frame();
+      expect(active()).toBe(expected);
+      expect(toggle.getAttribute('aria-pressed')).toBe(String(expected));
+      expect(uiRoot.querySelector('.command-strip')).toBe(strip);
+    }
+    input.press('toggleHud', 'test');
+    input.press('opticZoom', 'test');
+    frame();
+    expect(active()).toBe(true);
+    expect(uiRoot.querySelector('.hud')?.getAttribute('data-mode')).toBe('hidden');
+    toggle.click();
+    frame();
+    expect(active()).toBe(false);
+    expect(uiRoot.querySelector('.hud')?.getAttribute('data-mode')).toBe('hidden');
+    toggle.click();
+    frame();
+    expect(active()).toBe(true);
+    session.selectStation('bridge');
+    frame();
+    expect(active()).toBe(false);
+    expect(gun.isConnected).toBe(false);
+  });
+
+  it('shows the sighting aids of each assistance level', () => {
+    const uiPreferences = new UiPreferenceStore(null);
+    const { uiRoot, scheduler, session } = mountSession(uiPreferences);
+    session.selectStation('deckGun');
+    session.issue({ type: 'setDeckGunAim', azimuthDeg: 0, elevationDeg: 1 });
+    scheduler.frames(90, 1000 / 30);
+    const gun = uiRoot.querySelector<HTMLElement>('.deck-gun-hud')!;
+    const part = (id: string) => gun.querySelector<HTMLElement>(`[data-deck-gun="${id}"]`)!;
+    const visible = (selector: string) =>
+      gun.querySelector(selector)!.getAttribute('visibility') === 'visible';
+    part('optics-btn').click();
+    scheduler.frames(30, 1000 / 30);
+
+    // SS Northwood lies 380 m dead ahead.
+    expect(gun.dataset['assist']).toBe('standard');
+    expect(gun.dataset['reference']).toBe('vessel');
+    expect(part('range').textContent).toMatch(/^3[5-8]0 m$/);
+    expect(part('range-field').textContent).toBe(part('range').textContent);
+    expect(visible('.deck-gun-impact')).toBe(true);
+    expect(visible('.impact-callout')).toBe(false);
+    expect(visible('.deck-gun-lay')).toBe(false);
+
+    uiPreferences.update({ navalAimAssist: 'assisted' });
+    scheduler.frames(30, 1000 / 30);
+    expect(visible('.deck-gun-impact')).toBe(true);
+    expect(visible('.impact-callout')).toBe(true);
+    expect(visible('.deck-gun-lay')).toBe(true);
+
+    uiPreferences.update({ navalAimAssist: 'simulation' });
+    scheduler.frames(30, 1000 / 30);
+    expect(gun.dataset['assist']).toBe('simulation');
+    expect(visible('.deck-gun-impact')).toBe(false);
+    expect(visible('.impact-callout')).toBe(false);
+    expect(visible('.deck-gun-lay')).toBe(false);
+    expect(part('range').textContent).not.toMatch(/\d/);
+    expect(gun.querySelector('.reticle-ring')).not.toBeNull();
+
+    // The magnification button stays in the sight: 2.5x -> 5x -> 2.5x.
+    const zoom = part('magnification');
+    zoom.click();
+    scheduler.frames(1, 1000 / 30);
+    expect(zoom.textContent).toContain('5.0');
+    zoom.click();
+    scheduler.frames(1, 1000 / 30);
+    expect(zoom.textContent).toContain('2.5');
+  });
+
+  function mountSession(uiPreferences?: UiPreferenceStore) {
     const engine = new NullEngine();
     disposables.push(engine);
     const uiRoot = document.createElement('div');
@@ -42,6 +146,7 @@ describe('Deck Gun 8.8 cm SK C/35 sandbox integration (all 12 validation scenari
       scenario: TRAINING_SCENARIO,
       scheduler,
       attachCameraControls: false,
+      ...(uiPreferences ? { uiPreferences } : {}),
       onRestartRequested: () => {},
       onFatalError: (err) => {
         throw err;

@@ -4,6 +4,7 @@ import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { Scene } from '@babylonjs/core/scene';
 import { ZERO_SEA_MOTION } from '../../src/simulation/waves.ts';
 import { afterEach, describe, expect, it } from 'vitest';
+import type { ActionSource } from '../../src/core/input/actions.ts';
 import { TRAINING_SCENARIO } from '../../src/gameplay/trainingScenario.ts';
 import { createPose, interpolatePose } from '../../src/rendering/coordinates.ts';
 import { DeckGunCamera } from '../../src/rendering/deckGunCamera.ts';
@@ -80,6 +81,82 @@ describe('Deck gun aiming: ordered-lay camera, bore marker and click/drag input'
     expect(gun.opticalView).toBe(true);
     expect(gun.camera.minZ).toBeGreaterThan(3.5);
     expect(normalNear).toBeLessThan(0.5);
+  });
+
+  const drag = (canvas: HTMLElement, pointerType: string, dx: number, pointerId = 1): void => {
+    const ev = (type: string, x: number) =>
+      new PointerEvent(type, { pointerId, pointerType, button: 0, clientX: x, bubbles: true });
+    canvas.dispatchEvent(ev('pointerdown', 100));
+    document.dispatchEvent(ev('pointermove', 100 + dx));
+    document.dispatchEvent(ev('pointerup', 100 + dx));
+  };
+
+  it('slows the mouse down in the sight, more so for touch, and obeys the player setting', () => {
+    const { canvas, gun } = setup(0, 2);
+    const turn = (pointerType: string): number => {
+      gun.setDesiredAim(0, 2);
+      drag(canvas, pointerType, 50);
+      return gun.desiredAzimuthDeg;
+    };
+    gun.activate(0, 2);
+    const open = turn('mouse');
+    expect(turn('touch')).toBeLessThan(open);
+    gun.toggleOpticalView();
+    const optical = turn('mouse');
+    // Finer than magnification alone would make it, so the sight never feels faster than the view.
+    expect(optical).toBeLessThan(open / gun.magnification);
+    gun.setSensitivity(0.5);
+    expect(turn('mouse')).toBeCloseTo(optical / 2, 6);
+  });
+
+  it('ignores a second finger while the first one aims', () => {
+    const { canvas, gun } = setup(0, 2);
+    gun.activate(0, 2);
+    const ev = (type: string, pointerId: number, x: number) =>
+      new PointerEvent(type, {
+        pointerId,
+        pointerType: 'touch',
+        button: 0,
+        clientX: x,
+        bubbles: true,
+      });
+    canvas.dispatchEvent(ev('pointerdown', 1, 100));
+    canvas.dispatchEvent(ev('pointerdown', 2, 600));
+    document.dispatchEvent(ev('pointermove', 2, 700));
+    expect(gun.desiredAzimuthDeg).toBe(0);
+    document.dispatchEvent(ev('pointermove', 1, 150));
+    expect(gun.desiredAzimuthDeg).toBeGreaterThan(0);
+  });
+
+  it('turns a key tap into a fine correction and a held key into a swing', () => {
+    const { gun } = setup(0, 2);
+    gun.activate(0, 2);
+    const input = {
+      isHeld: (action: string) => action === 'trainRight',
+      consumePresses: () => 0,
+    } as unknown as ActionSource;
+    for (let i = 0; i < 5; i++) gun.update(1 / 60, input, false);
+    const tap = gun.desiredAzimuthDeg;
+    expect(tap).toBeGreaterThan(0);
+    expect(tap).toBeLessThan(0.3);
+    for (let i = 0; i < 115; i++) gun.update(1 / 60, input, false);
+    expect(gun.desiredAzimuthDeg).toBeGreaterThan(15);
+  });
+
+  it('projects the crosshair direction to the centre of the view and hides what is behind', () => {
+    const { gun } = setup(30, 4);
+    gun.activate(30, 4);
+    gun.update(1 / 60, undefined, false);
+    const ndc = { x: 9, y: 9 };
+    // Drawing a frame computes these; nothing is drawn here.
+    gun.camera.getViewMatrix();
+    gun.camera.getProjectionMatrix();
+    const { eye, lineOfSight: s } = gun;
+    gun.projectToNdc(eye.x + s.x * 900, eye.y + s.y * 900, eye.z + s.z * 900, ndc);
+    expect(Math.abs(ndc.x)).toBeLessThan(1e-3);
+    expect(Math.abs(ndc.y)).toBeLessThan(1e-3);
+    gun.projectToNdc(eye.x - s.x * 900, eye.y, eye.z - s.z * 900, ndc);
+    expect(ndc.x).toBeNaN();
   });
 
   it('never fires from a drag; without pointer lock a still click fires on release', () => {

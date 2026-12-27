@@ -6,6 +6,7 @@ import type {
   ArtilleryMountStateId,
 } from '../simulation/artilleryMount.ts';
 import { flatFireSuperelevationDeg } from '../simulation/artilleryProjectiles.ts';
+import { SuperelevationTable } from '../simulation/gunSighting.ts';
 import type { SimulationSnapshot } from '../simulation/types.ts';
 import {
   lamp,
@@ -16,7 +17,9 @@ import {
   svg,
   type LampState,
 } from './components.ts';
+import type { DeckGunAimView, FallOfShot } from './deckGunAimAssist.ts';
 import { setText } from './dom.ts';
+import { formatGunRange } from './format.ts';
 import type { HudView, PanelContext, StationPanel } from './stationPanels.ts';
 
 /**
@@ -33,13 +36,39 @@ import type { HudView, PanelContext, StationPanel } from './stationPanels.ts';
  *   hits it; minimal open ring in normal gunner view).
  * - Barrel marker: where the gun actually points while it slews toward the ordered lay
  *   (the view centre); it merges into the reticle once the gun is laid.
+ * - Sighting aids by assistance level (`DeckGunAimAssist`): estimated range to whatever is under
+ *   the crosshair, a dashed amber ring where a shell fired now would land and, when assisted, its
+ *   range, the suggested range mark and the last fall of shot.
  */
 export class DeckGunPanel implements StationPanel {
   readonly element: HTMLElement;
   readonly #svg: SVGSVGElement;
-  readonly #maskPath: SVGPathElement;
   readonly #reticleGroup: SVGGElement;
   readonly #boreMarker: SVGGElement;
+  readonly #impactMarker: SVGGElement;
+  readonly #impactCallout: SVGGElement;
+  readonly #impactLine: SVGPathElement;
+  readonly #impactLabel: SVGTextElement;
+  readonly #layMark: SVGGElement;
+  readonly #superelevation: SuperelevationTable;
+  readonly #magnificationButton: HTMLButtonElement;
+  readonly #rangeBlock: HTMLElement;
+  readonly #rangeReference: HTMLElement;
+  readonly #rangeValue: HTMLElement;
+  readonly #fallOfShotText: HTMLElement;
+  readonly #rangeField: HTMLElement;
+  readonly #opticalHint: string;
+  readonly #showHints: () => boolean;
+  #impactX = Number.NaN;
+  #impactY = Number.NaN;
+  #impactSide = 0;
+  #lastImpactRangeM = Number.NaN;
+  #layMarkY = Number.NaN;
+  #lastReadoutKey = '';
+  #lastRangeM = Number.NaN;
+  #lastFallOfShot: FallOfShot = 'none';
+  #lastFallOfShotRangeM = Number.NaN;
+  #lastHint = '';
   readonly #captureHint: HTMLElement;
   readonly #finePointer: boolean;
   /** Bore superelevation per sight range mark (deg), from the configured shell ballistics. */
@@ -47,7 +76,6 @@ export class DeckGunPanel implements StationPanel {
   #lastFov = 0;
   #boreX = Number.NaN;
   #boreY = Number.NaN;
-  #lastCaptureHint: boolean | null = null;
   readonly #stateLamp: HTMLSpanElement;
   readonly #stateText: HTMLElement;
   readonly #reloadBarFill: HTMLElement;
@@ -70,6 +98,9 @@ export class DeckGunPanel implements StationPanel {
     actions: {
       readonly onFire: () => void;
       readonly onToggleOptics: () => void;
+      readonly onStepZoom: () => void;
+      readonly opticalHint: string;
+      readonly showHints: () => boolean;
     },
   ) {
     const root = document.createElement('div');
@@ -77,23 +108,37 @@ export class DeckGunPanel implements StationPanel {
     root.dataset['hud'] = 'deck-gun';
     this.element = root;
 
-    // 1. Reticle & optical aperture SVG (pointer-events: none).
+    // The CSS surround and the etched ring share the same aperture.
+    root.style.setProperty('--gun-aperture', `${SIGHT_RADIUS * 200}%`);
     const reticleSvg = svg('svg', {
       class: 'deck-gun-reticle-svg',
       'aria-hidden': 'true',
     });
     this.#svg = reticleSvg;
-    this.#maskPath = svg(
-      'path',
-      { class: 'deck-gun-mask-fill', 'fill-rule': 'nonzero' },
-      reticleSvg,
-    );
     this.#reticleGroup = svg('g', { class: 'deck-gun-reticle' }, reticleSvg);
     this.#boreMarker = svg('g', { class: 'deck-gun-bore', visibility: 'hidden' }, reticleSvg);
     svg('circle', { cx: 0, cy: 0, r: 7 }, this.#boreMarker);
     svg('line', { x1: -13, y1: 0, x2: -7, y2: 0 }, this.#boreMarker);
     svg('line', { x1: 7, y1: 0, x2: 13, y2: 0 }, this.#boreMarker);
+    this.#layMark = svg('g', { class: 'deck-gun-lay', visibility: 'hidden' }, reticleSvg);
+    svg('path', { d: 'M-22 -4L-15 0L-22 4M22 -4L15 0L22 4' }, this.#layMark);
+    this.#impactMarker = svg('g', { class: 'deck-gun-impact', visibility: 'hidden' }, reticleSvg);
+    svg('circle', { cx: 0, cy: 0, r: 9 }, this.#impactMarker);
+    svg('path', { d: 'M-3 0H3M0 -3V3', class: 'impact-cross' }, this.#impactMarker);
+    this.#impactCallout = svg(
+      'g',
+      { class: 'impact-callout', visibility: 'hidden' },
+      this.#impactMarker,
+    );
+    this.#impactLine = svg('path', {}, this.#impactCallout);
+    this.#impactLabel = svg('text', { y: 32 }, this.#impactCallout);
     this.#rangeMarks = sightRangeMarks(ctx.config.deckGun);
+    this.#superelevation = new SuperelevationTable(
+      ctx.config.deckGun,
+      SIGHT_RANGE_MARKS_M[SIGHT_RANGE_MARKS_M.length - 1] ?? 0,
+    );
+    this.#opticalHint = actions.opticalHint;
+    this.#showHints = actions.showHints;
     this.#finePointer =
       typeof window !== 'undefined' &&
       typeof window.matchMedia === 'function' &&
@@ -102,9 +147,36 @@ export class DeckGunPanel implements StationPanel {
     const captureHint = document.createElement('div');
     captureHint.className = 'deck-gun-capture-hint';
     captureHint.dataset['deckGun'] = 'capture-hint';
-    captureHint.textContent = t('deckGun.captureHint');
     captureHint.hidden = true;
     this.#captureHint = captureHint;
+
+    // Sight readings beside the optical aperture (shown only in the optic).
+    const info = document.createElement('div');
+    info.className = 'deck-gun-sight-info';
+    this.#magnificationButton = document.createElement('button');
+    this.#magnificationButton.type = 'button';
+    this.#magnificationButton.className = 'deck-gun-magnification';
+    this.#magnificationButton.dataset['deckGun'] = 'magnification';
+    this.#magnificationButton.dataset['interactive'] = '';
+    this.#magnificationButton.title = t('deckGun.magnificationTip');
+    stopCameraPointerPropagation(this.#magnificationButton, ctx.signal);
+    this.#magnificationButton.addEventListener('click', actions.onStepZoom, {
+      signal: ctx.signal,
+    });
+    this.#rangeBlock = document.createElement('div');
+    this.#rangeBlock.className = 'deck-gun-range';
+    const readout = (id: string): HTMLElement => {
+      const el = document.createElement('span');
+      el.dataset['deckGun'] = id;
+      this.#rangeBlock.append(el);
+      return el;
+    };
+    readout('range-label').textContent = t('deckGun.range');
+    this.#rangeValue = readout('range');
+    this.#rangeReference = readout('reference');
+    this.#fallOfShotText = readout('fall-of-shot');
+    this.#fallOfShotText.hidden = true;
+    info.append(this.#magnificationButton, this.#rangeBlock);
 
     // 2. Contextual block / unavailability banner (hidden when clear to fire).
     const banner = document.createElement('div');
@@ -158,6 +230,7 @@ export class DeckGunPanel implements StationPanel {
       return dd;
     };
     this.#ammoText = addField('deckGun.ammo', 'ammo');
+    this.#rangeField = addField('deckGun.range', 'range-field');
     this.#azimuthText = addField('deckGun.azimuth', 'azimuth');
     this.#elevationText = addField('deckGun.elevation', 'elevation');
     this.#zoomText = addField('deckGun.sight', 'sight');
@@ -188,7 +261,7 @@ export class DeckGunPanel implements StationPanel {
     controls.append(this.#fireButton, this.#opticsButton);
 
     plate.append(header, reloadRow, grid, controls);
-    root.append(reticleSvg, captureHint, banner, plate);
+    root.append(reticleSvg, info, captureHint, banner, plate);
   }
 
   update(snapshot: SimulationSnapshot, view: HudView): void {
@@ -199,22 +272,44 @@ export class DeckGunPanel implements StationPanel {
     this.#updateReticle(optical, view.deckGunFovRad ?? 0);
     this.#updateBoreMarker(view.deckGunBoreNdcX ?? Number.NaN, view.deckGunBoreNdcY ?? Number.NaN);
 
-    const showCaptureHint = this.#finePointer && !(view.deckGunPointerLocked ?? false);
-    if (showCaptureHint !== this.#lastCaptureHint) {
-      this.#lastCaptureHint = showCaptureHint;
-      this.#captureHint.hidden = !showCaptureHint;
+    const aim = view.deckGunAim;
+    if (aim) {
+      this.#updateReadout(aim);
+      this.#updateImpactMarker(aim, optical);
+      this.#updateLayMark(aim, optical, view.deckGunFovRad ?? 0);
+    }
+
+    // Until the mouse is captured, how to capture it comes before anything else.
+    const hint = !this.#finePointer
+      ? ''
+      : !(view.deckGunPointerLocked ?? false)
+        ? t('deckGun.captureHint')
+        : optical && this.#showHints()
+          ? this.#opticalHint
+          : '';
+    if (hint !== this.#lastHint) {
+      this.#lastHint = hint;
+      setText(this.#captureHint, hint);
+      this.#captureHint.hidden = hint === '';
     }
 
     if (!mount) return;
 
-    const stateKey = `${mount.state}:${mount.blockReason}:${mount.obstructed}:${optical}:${mag.toFixed(1)}`;
+    const lit = view.deckGunReticleLit ?? false;
+    const stateKey = `${lit}:${mount.state}:${mount.blockReason}:${mount.obstructed}:${optical}:${mag.toFixed(1)}`;
     if (stateKey !== this.#lastStateKey) {
       this.#lastStateKey = stateKey;
       this.element.dataset['optical'] = String(optical);
+      this.element.dataset['lit'] = String(lit);
       this.element.dataset['gunState'] = mount.state;
       setLamp(this.#stateLamp, lampForMount(mount));
       setText(this.#stateText, formatMountState(mount.state));
       this.#opticsButton.setAttribute('aria-pressed', String(optical));
+      setText(this.#magnificationButton, t('deckGun.magnification', { mag: mag.toFixed(1) }));
+      setText(
+        this.#opticsButton.firstElementChild!,
+        t(optical ? 'common.close' : 'deckGun.optics'),
+      );
       const canFire =
         (mount.state === 'READY' || mount.state === 'DAMAGED') &&
         mount.ammoRemaining > 0 &&
@@ -254,6 +349,110 @@ export class DeckGunPanel implements StationPanel {
     const condPct = Math.round(mount.condition * 100);
     setText(this.#conditionText, `${condPct}%`);
     this.#conditionText.dataset['tone'] = condPct <= 0 ? 'alert' : condPct <= 55 ? 'warn' : 'ok';
+  }
+
+  /** Estimated range and last fall of shot; writes only when a shown value changes. */
+  #updateReadout(aim: Readonly<DeckGunAimView>): void {
+    const key = `${aim.assist}:${aim.reference}:${aim.spotting}`;
+    if (key !== this.#lastReadoutKey) {
+      this.#lastReadoutKey = key;
+      this.element.dataset['assist'] = aim.assist;
+      this.element.dataset['reference'] = aim.reference;
+      this.element.dataset['spotting'] = String(aim.spotting);
+      setText(this.#rangeReference, t(`deckGun.reference.${aim.reference}`));
+    }
+    if (!Object.is(aim.rangeM, this.#lastRangeM) || this.#rangeValue.textContent === '') {
+      this.#lastRangeM = aim.rangeM;
+      const text = Number.isNaN(aim.rangeM) ? '— — —' : formatGunRange(aim.rangeM);
+      setText(this.#rangeValue, text);
+      setText(this.#rangeField, text);
+    }
+    const fall = aim.assist === 'assisted' ? aim.fallOfShot : 'none';
+    if (fall !== this.#lastFallOfShot || aim.fallOfShotRangeM !== this.#lastFallOfShotRangeM) {
+      this.#lastFallOfShot = fall;
+      this.#lastFallOfShotRangeM = aim.fallOfShotRangeM;
+      this.#fallOfShotText.hidden = fall === 'none';
+      this.#fallOfShotText.dataset['result'] = fall;
+      if (fall !== 'none') {
+        setText(
+          this.#fallOfShotText,
+          t(`deckGun.fallOfShot.${fall}`, { range: formatGunRange(aim.fallOfShotRangeM) }),
+        );
+      }
+    }
+  }
+
+  /** Dashed ring where a shell fired now would land; hidden without a prediction or off the glass. */
+  #updateImpactMarker(aim: Readonly<DeckGunAimView>, optical: boolean): void {
+    const cx = this.#lastWidth * 0.5;
+    const cy = this.#lastHeight * 0.5;
+    const x = cx * (1 + aim.impactNdcX);
+    const y = cy * (1 - aim.impactNdcY);
+    const inView = optical
+      ? Math.hypot(x - cx, y - cy) < Math.min(cx, cy) * 2 * SIGHT_RADIUS - IMPACT_EDGE_PX
+      : x > IMPACT_EDGE_PX &&
+        x < cx * 2 - IMPACT_EDGE_PX &&
+        y > IMPACT_EDGE_PX &&
+        y < cy * 2 - IMPACT_EDGE_PX;
+    if (aim.assist === 'simulation' || !aim.impactValid || !inView) {
+      if (!Number.isNaN(this.#impactX)) {
+        this.#impactX = Number.NaN;
+        this.#impactMarker.setAttribute('visibility', 'hidden');
+        this.#impactCallout.setAttribute('visibility', 'hidden');
+        this.#impactSide = 0;
+      }
+      return;
+    }
+    if (Number.isNaN(this.#impactX)) this.#impactMarker.setAttribute('visibility', 'visible');
+    if (!(Math.abs(x - this.#impactX) < 0.25 && Math.abs(y - this.#impactY) < 0.25)) {
+      this.#impactX = x;
+      this.#impactY = y;
+      this.#impactMarker.setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)})`);
+    }
+    const target = aim.impactOnShip ? 'ship' : 'water';
+    if (this.#impactMarker.dataset['target'] !== target) {
+      this.#impactMarker.dataset['target'] = target;
+    }
+
+    // The callout opens towards the emptier side of the glass; hysteresis stops it flapping.
+    let side = 0;
+    if (aim.assist === 'assisted') {
+      side = this.#impactSide || 1;
+      if (x > cx + IMPACT_EDGE_PX * 3) side = -1;
+      else if (x < cx + IMPACT_EDGE_PX) side = 1;
+    }
+    if (side !== this.#impactSide) {
+      this.#impactSide = side;
+      this.#impactCallout.setAttribute('visibility', side === 0 ? 'hidden' : 'visible');
+      if (side !== 0) {
+        this.#impactLine.setAttribute('d', `M${side * 9} 5L${side * 26} 19H${side * 118}`);
+        this.#impactLabel.setAttribute('x', String(side * 28));
+        this.#impactLabel.setAttribute('text-anchor', side > 0 ? 'start' : 'end');
+      }
+    }
+    if (side !== 0 && aim.impactRangeM !== this.#lastImpactRangeM) {
+      this.#lastImpactRangeM = aim.impactRangeM;
+      this.#impactLabel.textContent = `${t('deckGun.impact')} ${formatGunRange(aim.impactRangeM)}`;
+    }
+  }
+
+  /** Suggested point of the vertical hair to lay on the ranged vessel's waterline (assisted). */
+  #updateLayMark(aim: Readonly<DeckGunAimView>, optical: boolean, fovRad: number): void {
+    const deg =
+      optical && aim.assist === 'assisted' && aim.reference === 'vessel' && fovRad > 0
+        ? this.#superelevation.at(aim.rangeM)
+        : Number.NaN;
+    const h = this.#lastHeight;
+    const drop = (Math.tan(deg * DEG) * h * 0.5) / Math.tan(fovRad * 0.5);
+    const y = drop < Math.min(this.#lastWidth, h) * SIGHT_RADIUS - 8 ? h * 0.5 + drop : Number.NaN;
+    if (Object.is(y, this.#layMarkY)) return;
+    this.#layMarkY = y;
+    this.#layMark.setAttribute('visibility', Number.isNaN(y) ? 'hidden' : 'visible');
+    if (Number.isNaN(y)) return;
+    this.#layMark.setAttribute(
+      'transform',
+      `translate(${(this.#lastWidth * 0.5).toFixed(1)} ${y.toFixed(1)})`,
+    );
   }
 
   /** Places the actual-bore marker; hidden when off-view or within a few px of the centre. */
@@ -306,19 +505,7 @@ export class DeckGunPanel implements StationPanel {
     this.#svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
     const cx = w * 0.5;
     const cy = h * 0.5;
-    const r = Math.min(w, h) * 0.42;
-
-    if (optical) {
-      // Darkened circular naval gunnery optical housing around the Zeiss glass aperture.
-      this.#maskPath.setAttribute(
-        'd',
-        `M0 0H${w}V${h}H0ZM${cx} ${cy - r}a${r} ${r} 0 1 0 0 ${r * 2}a${r} ${r} 0 1 0 0 ${-r * 2}Z`,
-      );
-      this.#maskPath.style.display = '';
-    } else {
-      this.#maskPath.setAttribute('d', '');
-      this.#maskPath.style.display = 'none';
-    }
+    const r = Math.min(w, h) * SIGHT_RADIUS;
 
     const g = this.#reticleGroup;
     while (g.firstChild) g.firstChild.remove();
@@ -402,6 +589,7 @@ function bannerMessageFor(mount: ArtilleryMountState): string {
   return formatBlockReason(mount.blockReason);
 }
 
+const SIGHT_RADIUS = 0.42;
 const DEG = Math.PI / 180;
 /** Spacing of the optical sight's deflection (lead) ticks, deg. */
 const SIGHT_DEFLECTION_TICK_DEG = 1;
@@ -409,6 +597,9 @@ const SIGHT_DEFLECTION_TICK_DEG = 1;
 const SIGHT_RANGE_MARKS_M: readonly number[] = [500, 1000, 1500, 2000, 2500, 3000, 4000];
 /** Below this distance (px) from the centre the barrel counts as laid and its marker hides. */
 const BORE_MARKER_HIDE_PX = 3;
+
+/** The fall-of-shot marker hides this close to the rim of the glass or the screen, px. */
+const IMPACT_EDGE_PX = 14;
 
 /** Range stadia from the mount's shell ballistics (marks beyond maximum range are dropped). */
 export function sightRangeMarks(
