@@ -141,7 +141,7 @@ Naval command interface (Silent Hunter III art direction, SH IV ergonomics; orig
 ## Art direction
 
 The sandbox defaults to moonlight (`?lighting=` overrides it). Missions use timed lighting from
-`src/rendering/lighting.ts`. Compare [destroyer silhouettes and paint](DESTROYER_REFERENCE.md)
+`src/rendering/lighting.ts` ([Wolfpack night](MISSIONS.md)). Compare [destroyer silhouettes and paint](DESTROYER_REFERENCE.md)
 under each graphics profile in `src/rendering/quality.ts`. Ocean and
 underwater optics are centralized in `src/rendering/oceanOptics.ts` / `oceanOpticsGlsl.ts` and
 shared by `ocean.ts`, `seabed.ts`, `underwaterAtmospherePass.ts` and vessel/debris/torpedo materials

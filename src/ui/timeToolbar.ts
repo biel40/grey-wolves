@@ -11,6 +11,7 @@ import {
 import { setText } from './dom.ts';
 
 export interface TimeToolbarOptions {
+  readonly startTimeS?: number | undefined;
   readonly bindings: KeyBindings;
   readonly onTogglePause: () => void;
   readonly onStepTimeScale: (direction: 1 | -1) => void;
@@ -36,8 +37,11 @@ export class TimeToolbar {
   #lastPaused: boolean | null = null;
   #lastTimeScale = -1;
   #lastClock = -1;
+  readonly #startTimeS: number | undefined;
 
   constructor(options: TimeToolbarOptions) {
+    this.#startTimeS = options.startTimeS;
+    const local = options.startTimeS !== undefined;
     const { bindings, onTogglePause, onStepTimeScale, signal } = options;
 
     const root = document.createElement('section');
@@ -130,15 +134,15 @@ export class TimeToolbar {
     const elapsedGroup = document.createElement('div');
     elapsedGroup.className = 'time-metric time-elapsed';
     elapsedGroup.dataset['tipAlign'] = 'end';
-    setTip(elapsedGroup, t('hud.clockTip'));
+    setTip(elapsedGroup, t(local ? 'mission.localTime' : 'hud.clockTip'));
     this.#clockOutput = document.createElement('output');
     this.#clockOutput.className = 'time-clock-value';
     this.#clockOutput.dataset['hud'] = 'clock';
-    this.#clockOutput.setAttribute('aria-label', t('hud.clockAria'));
+    this.#clockOutput.setAttribute('aria-label', t(local ? 'mission.localTime' : 'hud.clockAria'));
     this.#clockOutput.textContent = '00:00:00';
     const elapsedCaption = document.createElement('span');
     elapsedCaption.className = 'time-caption';
-    elapsedCaption.textContent = t('hud.time.elapsed');
+    elapsedCaption.textContent = t(local ? 'mission.localTime' : 'hud.time.elapsed');
     elapsedGroup.append(this.#clockOutput, elapsedCaption);
 
     body.append(this.#pauseButton, dividerA, compression, dividerB, elapsedGroup);
@@ -167,7 +171,7 @@ export class TimeToolbar {
     const wholeSeconds = Math.floor(elapsedS);
     if (wholeSeconds !== this.#lastClock) {
       this.#lastClock = wholeSeconds;
-      setText(this.#clockOutput, formatClock(wholeSeconds));
+      setText(this.#clockOutput, formatClock(wholeSeconds, this.#startTimeS));
     }
   }
 

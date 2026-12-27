@@ -1,4 +1,9 @@
-import { DEFAULT_SUBMARINE_CONFIG } from '../simulation/config.ts';
+import {
+  DEFAULT_SUBMARINE_CONFIG,
+  DEFAULT_SUBMARINE_COMBAT_DAMAGE_CONFIG,
+} from '../simulation/config.ts';
+import { TARGET_SUBMARINE_ENTITY_ID } from '../simulation/targetingSystem.ts';
+import { SUBMARINE_SUBSYSTEM_IDS } from '../simulation/submarineDamage.ts';
 import type {
   Command,
   NavalShipState,
@@ -14,6 +19,11 @@ export interface MissionScore {
   readonly durationS: number;
 }
 export interface MissionResult extends MissionScore {
+  readonly secondary?: {
+    readonly tanker: boolean;
+    readonly tonnage: boolean;
+    readonly unscathed: boolean;
+  };
   readonly merchants: number;
   readonly escorts: number;
   readonly launched: number;
@@ -23,7 +33,16 @@ export interface MissionResult extends MissionScore {
   readonly shells: number;
 }
 export type MissionNotice =
-  'report' | 'sighted' | 'alert' | 'support' | 'confirmed' | 'withdraw' | 'optional';
+  | 'report'
+  | 'sighted'
+  | 'alert'
+  | 'support'
+  | 'confirmed'
+  | 'withdraw'
+  | 'optional'
+  | 'breakContact'
+  | 'tanker'
+  | 'tonnage';
 /** A radio contact report: where the convoy was, its course and speed, rounded like a grid square. */
 export interface ContactReport {
   readonly groupId?: string;
@@ -46,6 +65,13 @@ export class MissionRun {
   readonly #notify: Notify | undefined;
   readonly #losses = new Set<string>();
   readonly #hits = new Set<number>();
+  readonly #struck = new Set<string>();
+  #withdrawFrom: Vec2 | null = null;
+  #remainingM = 0;
+  #lastLockS = 0;
+  #clearInS = 0;
+  #tanker = false;
+  #critical = false;
   readonly #reports: ContactReport[] = [];
   #sighted = false;
   #alert = false;
@@ -69,7 +95,16 @@ export class MissionRun {
     return this.#escorts;
   }
   get withdrawing() {
-    return this.#exitX !== null;
+    return this.#exitX !== null || this.#withdrawFrom !== null;
+  }
+  get sighted() {
+    return this.#sighted;
+  }
+  get remainingM() {
+    return this.#remainingM;
+  }
+  get clearInS() {
+    return this.#clearInS;
   }
   get result() {
     return this.#result;
@@ -84,9 +119,20 @@ export class MissionRun {
   #confirm(ship: NavalShipState | WreckRecord) {
     if (this.#losses.has(ship.id)) return;
     this.#losses.add(ship.id);
+    // The Rockall quota is convoy-wide. Individual objectives require a recorded player hit.
+    const goal = this.definition.objectives;
+    if ('merchantCount' in goal && !this.#struck.has(ship.id)) return;
     if (ship.shipClass === 'merchantCargo') {
       this.#grt += ship.tonnageGrt ?? 0;
       this.#merchants++;
+      if (
+        'merchantCount' in goal &&
+        !this.#tanker &&
+        this.definition.convoy.members.some((m) => m.id === ship.id && m.convoyType === 'tanker')
+      ) {
+        this.#tanker = true;
+        this.#notify?.('tanker');
+      }
       this.#notify?.('confirmed', {
         name: ship.name,
         ...(ship.tonnageGrt === undefined ? {} : { grt: ship.tonnageGrt }),
@@ -99,7 +145,12 @@ export class MissionRun {
     const def = this.definition;
     const group = s.groups?.find((g) => g.id === def.convoy.id);
     const encounter = s.encounters?.find((e) => e.id === def.id);
-    if (group && encounter?.phase === 'DORMANT' && s.timeS >= def.reinforcements.callAtS) {
+    if (
+      group &&
+      def.reinforcements &&
+      encounter?.phase === 'DORMANT' &&
+      s.timeS >= def.reinforcements.callAtS
+    ) {
       pending.push({
         type: 'triggerEncounter',
         encounterId: encounter.id,
@@ -130,7 +181,31 @@ export class MissionRun {
       this.#alert = true;
       this.#notify?.('alert');
     }
-    for (const impact of s.impacts) if (impact.torpedoId > 0) this.#hits.add(impact.torpedoId);
+    const goal = def.objectives;
+    const individual = 'merchantCount' in goal;
+    for (const impact of s.impacts) {
+      if (impact.ownerId === TARGET_SUBMARINE_ENTITY_ID) this.#struck.add(impact.targetId);
+      if (
+        impact.torpedoId > 0 &&
+        (impact.ownerId === TARGET_SUBMARINE_ENTITY_ID || (!individual && !impact.ownerId))
+      )
+        this.#hits.add(impact.torpedoId);
+    }
+    if (s.artilleryEvents)
+      for (const e of s.artilleryEvents) {
+        if (e.kind === 'shipHit' && e.shipId === TARGET_SUBMARINE_ENTITY_ID && e.targetId)
+          this.#struck.add(e.targetId);
+      }
+    if (individual && !this.#critical) {
+      this.#critical =
+        (sub.pressure?.hullIntegrity ?? 1) <=
+        DEFAULT_SUBMARINE_COMBAT_DAMAGE_CONFIG.criticalThreshold;
+      if (sub.damage)
+        for (const id of SUBMARINE_SUBSYSTEM_IDS) {
+          const status = sub.damage.subsystems[id].status;
+          if (status === 'critical' || status === 'inoperative') this.#critical = true;
+        }
+    }
     const before = this.#grt;
     let afloat = 0;
     let unsettled = 0;
@@ -139,15 +214,24 @@ export class MissionRun {
         this.#confirm(ship);
         continue;
       }
+      if (individual && ship.contacts)
+        for (const c of ship.contacts) {
+          if (
+            c.entityId === TARGET_SUBMARINE_ENTITY_ID &&
+            (c.hasVisualLock || c.hasSubmergedTrack || c.active)
+          )
+            this.#lastLockS = s.timeS;
+        }
       if (ship.shipClass !== 'merchantCargo' || this.#losses.has(ship.id)) continue;
-      afloat += ship.tonnageGrt ?? 0;
+      const value = individual ? 1 : (ship.tonnageGrt ?? 0);
+      afloat += value;
       if (
         ship.damageState === 'heavilyDamaged' ||
         ship.structure?.sections.some(
           (section) => section.fire > 0 || (section.floodRate > 0 && section.flooding < 1),
         )
       )
-        unsettled += ship.tonnageGrt ?? 0;
+        unsettled += individual && !this.#struck.has(ship.id) ? 0 : value;
       if (
         !this.#sighted &&
         (s.diveState === 'surfaced' ||
@@ -160,7 +244,6 @@ export class MissionRun {
       }
     }
     if (s.wrecks) for (const wreck of s.wrecks) this.#confirm(wreck);
-    const { merchantGrt, withdrawWestM, optionalGrt } = def.objectives;
     const x = sub.positionM.x;
     const remaining = sub.torpedoesRemaining + sub.sternTorpedoesRemaining;
     const shells = sub.deckGun?.ammoRemaining ?? 0;
@@ -171,17 +254,54 @@ export class MissionRun {
       !s.ballisticShells?.length;
     let outcome: MissionScore['outcome'] | undefined;
     if (sub.pressure?.imploded) outcome = 'lost';
-    else if (this.#exitX !== null && x <= this.#exitX) outcome = 'success';
-    else if (this.#grt + (unarmed ? unsettled : afloat) < merchantGrt) outcome = 'impossible';
-    else if (this.#exitX === null && this.#grt >= merchantGrt) {
-      this.#exitX = Math.min(0, x) - withdrawWestM;
-      this.#notify?.('withdraw');
+    else if (individual) {
+      if (before <= goal.exceedGrt && this.#grt > goal.exceedGrt) this.#notify?.('tonnage');
+      if (
+        this.#merchants + (unarmed ? unsettled : afloat) < goal.merchantCount ||
+        (!this.#sighted && !afloat)
+      )
+        outcome = 'impossible';
+      else if (this.#sighted && this.#merchants >= goal.merchantCount) {
+        if (!this.#withdrawFrom) {
+          this.#withdrawFrom = sub.positionM;
+          this.#lastLockS = s.timeS;
+          this.#notify?.('breakContact');
+        }
+        const z = sub.positionM.z;
+        const origin = this.#withdrawFrom;
+        const centre = group?.referenceM ?? origin;
+        this.#remainingM = Math.max(
+          0,
+          goal.withdrawM - Math.hypot(x - origin.x, z - origin.z),
+          goal.exitRadiusM - Math.hypot(x - centre.x, z - centre.z),
+        );
+        this.#clearInS = Math.max(0, goal.clearTimeS - (s.timeS - this.#lastLockS));
+        if (!this.#remainingM && !this.#clearInS) outcome = 'success';
+      }
+    } else {
+      const { merchantGrt, withdrawWestM, optionalGrt } = goal;
+      if (this.#exitX !== null && x <= this.#exitX) outcome = 'success';
+      else if (this.#grt + (unarmed ? unsettled : afloat) < merchantGrt) outcome = 'impossible';
+      else if (this.#exitX === null && this.#grt >= merchantGrt) {
+        this.#exitX = Math.min(0, x) - withdrawWestM;
+        this.#notify?.('withdraw');
+      }
+      if (optionalGrt && before < optionalGrt && this.#grt >= optionalGrt)
+        this.#notify?.('optional');
     }
-    if (optionalGrt && before < optionalGrt && this.#grt >= optionalGrt) this.#notify?.('optional');
     if (!outcome) return;
     const start = def.initialSubmarine;
     this.#result = {
       outcome,
+      ...(individual
+        ? {
+            secondary: {
+              tanker: this.#tanker,
+              tonnage: this.#grt > goal.exceedGrt,
+              unscathed: outcome === 'success' && !this.#critical,
+            },
+          }
+        : {}),
       grt: this.#grt,
       merchants: this.#merchants,
       escorts: this.#escorts,

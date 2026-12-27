@@ -130,6 +130,7 @@ export class ChartStation implements StationPanel {
   readonly #delete: HTMLButtonElement;
   readonly #recorder: TrackRecorder;
   readonly #contactReports: readonly ContactReport[];
+  readonly #startTimeS: number | undefined;
   readonly #contactsLegend: HTMLElement;
   readonly #contactMenu: HTMLElement;
   readonly #menuTitle: HTMLElement;
@@ -211,6 +212,7 @@ export class ChartStation implements StationPanel {
   ) {
     this.#recorder = recorder;
     this.#contactReports = reports;
+    this.#startTimeS = ctx.startTimeS;
     this.#issue = issue;
     this.#arrivalRadiusM = ctx.config.convoyAutopilot.arrivalDistanceM;
     this.#estimatedArrivalRadiusM = ctx.config.convoyAutopilot.estimatedArrivalDistanceM;
@@ -224,7 +226,7 @@ export class ChartStation implements StationPanel {
     h.textContent = t('station.chart.label');
     const sub = document.createElement('span');
     sub.className = 'panel-sub';
-    sub.textContent = t('chart.sub');
+    sub.textContent = ctx.missionOrders ? ctx.scenarioTitle : t('chart.sub');
     const spacer = document.createElement('span');
     spacer.className = 'spacer';
     head.append(
@@ -828,7 +830,7 @@ export class ChartStation implements StationPanel {
         name: report.name,
         course: formatHeading(report.courseDeg),
         speed: formatSpeed(speedDisplayUnits(report.speedMps)),
-        time: formatClock(report.timeS),
+        time: formatClock(report.timeS, this.#startTimeS),
       });
     });
     this.#estimateKey = '';
@@ -1209,7 +1211,10 @@ export class ChartStation implements StationPanel {
     );
     setText(this.#infoFields.bearingRange.value, `${bearing} · ${range}`);
     setText(this.#infoFields.courseSpeed.value, courseSpeed);
-    setText(this.#infoFields.updated.value, formatClock(contact.lastDetectedTimeS));
+    setText(
+      this.#infoFields.updated.value,
+      formatClock(contact.lastDetectedTimeS, this.#startTimeS),
+    );
     setText(this.#infoFields.uncertainty.value, `±${formatRange(contact.uncertaintyRadiusM)}`);
 
     // Strictly non-omniscient: vessel count and escort presence are shown ONLY when visually observed.

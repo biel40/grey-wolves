@@ -293,9 +293,10 @@ export function stopCameraPointerPropagation(element: HTMLElement, signal: Abort
   element.addEventListener('wheel', stopEventPropagation, { signal, passive: true });
 }
 
-/** Formats seconds as HH:MM:SS (simulated time). */
-export function formatClock(totalS: number): string {
-  const s = Math.max(0, Math.floor(totalS));
+/** Elapsed times can exceed a day. Only a mission's local clock wraps at midnight. */
+export function formatClock(totalS: number, startTimeS?: number): string {
+  const elapsed = Math.max(0, Math.floor(totalS));
+  const s = startTimeS === undefined ? elapsed : (elapsed + startTimeS) % 86400;
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
   const sec = s % 60;

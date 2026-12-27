@@ -24,6 +24,7 @@ import {
   type PreviewDamage,
 } from './merchantShip.ts';
 import { ShipDebrisPool } from './shipDebris.ts';
+import { ConvoyLod, convoyDetailRange } from './convoyLod.ts';
 
 /** Dev sandbox overrides applied to the test vessel (the first ship). */
 export interface NavalPreviewSettings {
@@ -62,6 +63,9 @@ export class NavalFleetRenderer {
   readonly #merchantMaterials: MerchantMaterialSet;
   readonly #debris: ShipDebrisPool;
   readonly #views = new Map<string, ViewRecord>();
+  #distant?: ConvoyLod;
+  /** Nearest silhouette waiting for its full model: a zoom change must not build a dozen at once. */
+  #promoteId: string | null = null;
   readonly #seenIds = new Set<string>();
   readonly #prevById = new Map<string, NavalShipState>();
   /** Reused mutable state object for allocation-free snapshot interpolation. */
@@ -114,7 +118,7 @@ export class NavalFleetRenderer {
   }
 
   get count(): number {
-    return this.#views.size;
+    return this.#views.size + (this.#distant?.count ?? 0);
   }
 
   get debrisCount(): number {
@@ -228,6 +232,7 @@ export class NavalFleetRenderer {
     previousShips?: readonly NavalShipState[],
     alpha = 1,
     cameraPos?: Vector3,
+    zoom = 1,
   ): void {
     if (this.#disposed) return;
     this.#seenIds.clear();
@@ -239,12 +244,47 @@ export class NavalFleetRenderer {
       }
     }
 
+    const promoteId = this.#promoteId;
+    let nextPromoteM = Infinity;
+    this.#promoteId = null;
     for (let i = 0; i < ships.length; i++) {
       const ship = ships[i];
       if (!ship) continue;
       this.#seenIds.add(ship.id);
       const gen = ship.spawnGeneration ?? 0;
       let rec = this.#views.get(ship.id);
+      if (ship.convoyType) {
+        // Damaged ships skip the queue: their impact effects need the full model this frame.
+        if (cameraPos && ship.damageState === 'intact' && !ship.hitCount) {
+          const rangeM = Math.hypot(
+            cameraPos.x - ship.positionM.x,
+            cameraPos.y,
+            cameraPos.z - ship.positionM.z,
+          );
+          const far = rangeM > convoyDetailRange(this.#quality.lodDistanceScale, zoom, !!rec);
+          if (far || (!rec && ship.id !== promoteId)) {
+            if (!far && rangeM < nextPromoteM) {
+              nextPromoteM = rangeM;
+              this.#promoteId = ship.id;
+            }
+            if (rec) {
+              rec.view.dispose();
+              this.#views.delete(ship.id);
+            }
+            this.#distant ??= new ConvoyLod(this.#scene, this.#naval, this.#lighting);
+            // Paint is baked while the mission loads, not when the first escort closes in.
+            if (isDestroyerArchetype(ship.shipClass)) this.#destroyerMaterialsFor(ship.shipClass);
+            this.#distant.update(
+              ship,
+              ship.convoyType,
+              timeS,
+              this.#quality.wakeAndFoam && cameraPos.y > 0,
+            );
+            continue;
+          }
+        }
+        this.#distant?.remove(ship.id);
+      }
       const fresh = !rec || rec.shipClass !== ship.shipClass || rec.generation !== gen;
       if (!rec || rec.shipClass !== ship.shipClass || rec.generation !== gen) {
         if (rec) rec.view.dispose();
@@ -263,7 +303,7 @@ export class NavalFleetRenderer {
         ship.damageState === 'intact' &&
         rec.elapsedS < FAR_INTERVAL_S &&
         Math.hypot(cameraPos.x - ship.positionM.x, cameraPos.z - ship.positionM.z) >
-          FAR_UPDATE_M * this.#quality.lodDistanceScale &&
+          FAR_UPDATE_M * this.#quality.lodDistanceScale * zoom &&
         !fresh &&
         dtS > 0
       )
@@ -317,12 +357,13 @@ export class NavalFleetRenderer {
         else delete interp.hullMotion;
         if (ship.damageTrimDeg !== undefined) interp.damageTrimDeg = ship.damageTrimDeg;
         else delete interp.damageTrimDeg;
-        rec.view.update(interp, timeS, viewDt, cameraPos, prev.hullMotion, alpha);
+        rec.view.update(interp, timeS, viewDt, cameraPos, prev.hullMotion, alpha, zoom);
       } else {
-        rec.view.update(ship, timeS, viewDt, cameraPos);
+        rec.view.update(ship, timeS, viewDt, cameraPos, undefined, 1, zoom);
       }
     }
     this.#debris.update(timeS, dtS);
+    this.#distant?.prune(this.#seenIds);
 
     // Dispose views for any ships removed from the simulation.
     for (const [id, rec] of this.#views) {
@@ -440,6 +481,7 @@ export class NavalFleetRenderer {
     this.#disposed = true;
     for (const rec of this.#views.values()) rec.view.dispose();
     this.#views.clear();
+    this.#distant?.dispose();
     this.#prevById.clear();
     this.#debris.dispose();
     this.#merchantMaterials.dispose();
@@ -447,25 +489,29 @@ export class NavalFleetRenderer {
     this.#destroyerMaterials.clear();
   }
 
+  #destroyerMaterialsFor(shipClass: ShipClass): DestroyerMaterialSet {
+    let mats = this.#destroyerMaterials.get(shipClass);
+    if (!mats) {
+      mats = new DestroyerMaterialSet(
+        this.#scene,
+        this.#quality,
+        this.#isHeadless,
+        this.#ocean,
+        getDestroyerArchetype(shipClass),
+      );
+      this.#destroyerMaterials.set(shipClass, mats);
+    }
+    return mats;
+  }
+
   #createView(ship: NavalShipState): NavalEntityView {
     const profile = profileForShipClass(ship.shipClass);
     if (isDestroyerArchetype(ship.shipClass)) {
-      let mats = this.#destroyerMaterials.get(ship.shipClass);
-      if (!mats) {
-        mats = new DestroyerMaterialSet(
-          this.#scene,
-          this.#quality,
-          this.#isHeadless,
-          this.#ocean,
-          getDestroyerArchetype(ship.shipClass),
-        );
-        this.#destroyerMaterials.set(ship.shipClass, mats);
-      }
       const meshName = this.#views.size === 0 ? 'destroyerShip' : `destroyerShip_${ship.id}`;
       return new DestroyerShip(
         this.#scene,
         ship,
-        mats,
+        this.#destroyerMaterialsFor(ship.shipClass),
         this.#quality,
         this.#lighting,
         this.#naval,
@@ -486,6 +532,7 @@ export class NavalFleetRenderer {
       meshName,
       undefined,
       this.#debris,
+      this.#quality,
     );
   }
 

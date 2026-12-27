@@ -32,16 +32,30 @@ vec3 nightSky(vec3 d) {
   float time = uSkyParams.w;
   vec3 right = normalize(vec3(uMoonDir.z, 0.0, -uMoonDir.x));
   vec2 sky = vec2(dot(d, right), height);
-  vec2 disc = vec2(sky.x, dot(d, cross(uMoonDir, right))) / 0.021;
-  float r = length(d - uMoonDir) / 0.021;
+  #ifdef ATLANTIC_NIGHT
+    const float radius=0.009;
+    time *= 0.36;
+  #else
+    const float radius=0.021;
+  #endif
+  vec2 disc = vec2(sky.x, dot(d, cross(uMoonDir, right))) / radius;
+  float r = length(d - uMoonDir) / radius;
   float halo = 1.0 / (1.0 + 0.14 * r * r);
   float glow = exp(-r * 0.16);
   vec3 silver = vec3(0.61, 0.80, 1.0);
+  #ifdef ATLANTIC_NIGHT
+    silver = vec3(0.72,0.81,0.88);
+    glow = exp(-r*0.095);
+  #endif
   vec3 col = mix(uSkyLowerBand, uSkyZenith, smoothstep(0.0, 0.32, height));
   col += silver * (0.32 * halo + 0.33 * glow);
 
   // Sparse pinpricks behind the cloud deck, fading into marine haze at the horizon.
   vec2 grid = sky * 102.0;
+  #ifdef ATLANTIC_NIGHT
+    // Stereographic projection avoids streaks and mirrored constellations overhead.
+    grid=d.xz/(1.0+height)*128.0;
+  #endif
   vec2 cell = floor(grid);
   vec2 star = fract(grid) - vec2(hash(cell + 51.0), hash(cell + 98.0));
   float light = smoothstep(0.89, 1.0, hash(cell));
@@ -60,11 +74,17 @@ vec3 nightSky(vec3 d) {
   float bank = turbulence(uv + 0.6 * noise2d(uv * 1.7 + time * 0.014));
   float wisps = noise2d(uv * vec2(2.2, 5.8) - time * 0.022);
   float density = bank + 0.09 * wisps - 0.22 * halo - 0.06 * glow;
+  #ifdef ATLANTIC_NIGHT
+    density=bank+0.12*wisps-0.09*halo-0.025*glow;
+  #endif
   float cover = smoothstep(0.38, 0.68, density);
   vec3 shadow = vec3(0.012, 0.031, 0.060) + silver * 0.07 * bank;
   vec3 lining = silver * (0.1 + 0.55 * glow) * (1.0 - cover);
   col = mix(col, shadow + lining, cover * 0.97);
   vec3 fog = uHorizonHaze + silver * 0.18 * exp(-length(d.xz - uMoonDir.xz) * 8.0);
+  #ifdef ATLANTIC_NIGHT
+    fog = uHorizonHaze + silver * 0.045 * exp(-length(d.xz - uMoonDir.xz) * 8.0);
+  #endif
   col = mix(fog, col, smoothstep(0.0, 0.064, height));
   return col;
 }

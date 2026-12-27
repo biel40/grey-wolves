@@ -105,6 +105,30 @@ export const en: Messages = {
   'menu.begin': 'Begin patrol',
   'menu.missions': 'Missions',
   'mission.happy.title': 'Happy Times',
+  'mission.wolfpack.title': 'Wolfpack',
+  'mission.wolfpack.subtitle': 'Night of the Wolves',
+  'mission.wolfpack.location': 'North Atlantic',
+  'mission.wolfpack.briefing':
+    'North Atlantic, March 1943.\n\nHigh Command has located two large Allied convoys carrying vital supplies to Britain.\n\nNumerous German submarines have been ordered to converge on their positions.\n\nUse the cover of darkness to locate the enemy convoy and attack before Allied air cover arrives.\n\nTonight, the wolves hunt in a pack.',
+  'mission.wolfpack.conditions': 'Type VII-C · Surfaced · Moderate sea · Partly cloudy night',
+  'mission.high': 'High difficulty',
+  'mission.localTime': 'Ship’s time',
+  'mission.locate': 'Locate the enemy convoy.',
+  'mission.sinkCount': 'Sink at least {count} merchant ships.',
+  'mission.evade':
+    'Break contact for {seconds} s and leave the area. Move {distance} m from the withdrawal point and {radius} m from the convoy centre.',
+  'mission.bonus': 'Secondary objectives',
+  'mission.sinkTanker': 'Sink a tanker',
+  'mission.exceed': 'Exceed {grt}',
+  'mission.surviveIntact': 'Survive without critical damage',
+  'mission.breakContact': 'Quota met. Break contact and leave the area.',
+  'mission.tanker': 'Objective met · Tanker sunk',
+  'mission.tonnage': 'Tonnage objective exceeded.',
+  'mission.merchantProgress': 'Merchants {count}/{quota} · {grt}',
+  'mission.disengage': 'Withdraw · {distance} m · Evade {seconds} s',
+  'mission.noTargets': 'Mission failed · Objective out of reach',
+  'mission.notMet': 'Not achieved',
+  'mission.met': 'Achieved',
   'mission.happy.location': 'North Atlantic · Rockall Bank',
   'mission.happy.briefing':
     'BdU reports British convoy HX 114 steaming north, east-south-east of our position: four small merchants, four freighters and two tankers screened by two British destroyers. Its position is marked on the chart. The sun is setting: get ahead of the convoy and attack under cover of darkness. Expect additional escorts.',
@@ -1026,6 +1050,7 @@ export const en: Messages = {
 
   // --- Contextual naval contact survival indicator ---
   'contact.region': 'Naval contact status',
+  'contact.flower': 'Flower-class corvette',
   'contact.cycleTip': 'Cycle to next visible contact',
   'contact.status.operational': 'Operational',
   'contact.status.damaged': 'Damaged',

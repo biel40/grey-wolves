@@ -240,6 +240,7 @@ export class Environment {
       this.#skyMaterial.setTexture('uMoon', this.#moon);
     }
     this.#skyMaterial.setDefine('MOONLIGHT', nightSky > 0);
+    this.#skyMaterial.setDefine('ATLANTIC_NIGHT', lighting.blackout === true);
     this.#skyMaterial.setFloat('uNight', nightSky);
     this.setLightDirection(lighting.sunDirection);
     this.#sun.diffuse.copyFrom(lighting.sunColor);

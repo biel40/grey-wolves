@@ -501,7 +501,7 @@ function buildBowIndices(rowsPerSide: number): Uint32Array {
 }
 
 /** Procedural bubbly foam alpha/emissive texture with soft lateral edges. */
-function createFoamTexture(scene: Scene, name = 'wakeFoamTexture'): RawTexture {
+export function createFoamTexture(scene: Scene, name = 'wakeFoamTexture'): RawTexture {
   const size = FOAM_TEX_SIZE;
   const coarse = generateTileableHeightField(size, 4201, 3, 6);
   const fine = generateTileableHeightField(size, 4202, 3, 18);

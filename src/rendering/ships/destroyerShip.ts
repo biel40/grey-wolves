@@ -1,4 +1,5 @@
 import '@babylonjs/core/Meshes/instancedMesh';
+import { convoyLoad } from './convoyLod.ts';
 import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture';
@@ -381,6 +382,7 @@ export class DestroyerShip implements NavalEntityView {
   readonly #guns: GunNodes[] = [];
   readonly #navLightMats: StandardMaterial[] = [];
   readonly #navLightMeshes: Mesh[] = [];
+  readonly #baseSoot: number;
   readonly #breaches: ImpactBreachSlot[] = [];
   /** Hull bodies under the root: [whole ship / aft half, fore half after a girder failure]. */
   readonly #bodies: readonly [TransformNode, TransformNode];
@@ -494,6 +496,7 @@ export class DestroyerShip implements NavalEntityView {
     root.isPickable = false;
     root.rotationQuaternion = null;
     this.root = root;
+    if (state.convoyType === 'flower') root.scaling.y = convoyLoad(state.convoyType, seed).height;
     const aftBody = new TransformNode(`${meshName}_bodyAft`, scene);
     aftBody.rotationQuaternion = null;
     aftBody.parent = root;
@@ -521,7 +524,8 @@ export class DestroyerShip implements NavalEntityView {
       }
       this.#gunComponents.push(found);
     }
-    this.#buildNavLights();
+    this.#baseSoot = lighting.blackout ? 0.64 : 0.06;
+    if (!lighting.blackout) this.#buildNavLights();
     this.#buildBreaches();
     // Interiors are built at load (cached per class), never at the first hit.
     this.#interior = new ShipInteriorView(
@@ -773,6 +777,7 @@ export class DestroyerShip implements NavalEntityView {
     cameraPos?: Vector3,
     previousMotion?: HullMotionState,
     alpha = 1,
+    zoom = 1,
   ): void {
     if (this.#disposed) return;
     const dt = Math.max(0, dtS);
@@ -908,7 +913,8 @@ export class DestroyerShip implements NavalEntityView {
 
     // Distance-based LOD selection (reusing QualityProfile LOD thresholds).
     if (cameraPos) {
-      const dist = Math.hypot(cameraPos.x - x, cameraPos.y - this.root.position.y, cameraPos.z - z);
+      const dist =
+        Math.hypot(cameraPos.x - x, cameraPos.y - this.root.position.y, cameraPos.z - z) / zoom;
       const lod0Max = this.#quality.id === 'low' ? 120 : this.#quality.id === 'medium' ? 190 : 250;
       const lod1Max = this.#quality.id === 'low' ? 360 : this.#quality.id === 'medium' ? 520 : 680;
       const desiredLod = dist < lod0Max ? 0 : dist < lod1Max ? 1 : 2;
@@ -1791,7 +1797,11 @@ export class DestroyerShip implements NavalEntityView {
           ? (cfg.idleExhaust + (1 - cfg.idleExhaust) * speedFrac) * (0.3 + 0.7 * propulsion)
           : 0;
       const damage = sec ? clamp(sec.fire * 1.2 + sec.visualDamage * 0.6, 0, 1) : 0;
-      e.funnelSoot[i] = clamp(0.06 + 0.18 * speedFrac + damage + (crippled ? 0.25 : 0), 0, 1);
+      e.funnelSoot[i] = clamp(
+        this.#baseSoot + 0.18 * speedFrac + damage + (crippled ? 0.25 : 0),
+        0,
+        1,
+      );
       e.funnelBody[i] = dyn?.isForeAt(this.#funnelZ[i] ?? 0) ? 1 : 0;
     }
     e.velX = sinH * speedMps;

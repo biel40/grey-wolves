@@ -131,10 +131,13 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   "Legionnaire", Scott Buckley, CC BY 4.0) with 2D fallback, navigation (Begin patrol, Missions,
   Options, Credits), blackout into patrol with full menu-scene disposal, return from pause or Game
   Over; "Age of Wonder" in Credits. See [title screen](GAME_SYSTEMS.md#title-screen).
-- Single mission **Happy Times** (Rockall, 1941): convoy HX 114 screened by two destroyers
+- Mission **Happy Times** (Rockall, 1941): convoy HX 114 screened by two destroyers
   (`HMS Griffin` G-class & `HMS Cossack` Tribal-class) plus called-in patrols, 25,000 GRT quota then
   westward withdrawal, shorter approach with BdU contact reports on the chart, sunset→night light, debrief
   and best result. See [missions](MISSIONS.md).
+- Mission **Wolfpack**, phase 1 (North Atlantic, March 1943): night attack on 42 merchants and eight
+  escorts, individual kill credit, escape on any bearing and secondary orders. See
+  [missions](MISSIONS.md#wolfpack-north-atlantic-16-march-1943-2315).
 - Recorded submarine machinery, ballast, environment and pressure effects with persistent volume
   controls and mute. See [audio](GAME_SYSTEMS.md#audio).
 - Adaptive patrol soundtrack (17 Scott Buckley tracks, CC BY 4.0) chosen by situation: calm
@@ -155,7 +158,7 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   hydrophone data; battery, fuel, air, crew and repair parties are not simulated (hull integrity,
   pressure stress and flooding are simulated).
 - No save/load; only each mission's best result is stored. Happy Times was won and lost in
-  deterministic simulation runs only: balance, pacing and the debrief need the owner's visible play.
+  deterministic simulation runs only, and Wolfpack was only won there: balance, pacing and the debrief need the owner's visible play.
 - Browsers refuse audio before the first gesture on a fresh visit, so the theme may only start
   with the gate's key press; where autoplay is allowed it plays from the first frame.
 - Time compression ×1–×8 runs more fixed ticks per frame; it drops to ×1 on alarm dives and hits.
@@ -169,6 +172,9 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   for presentation in the sandbox. The [destroyer review](changes/2026-12-26-destroyer-models.md)
   covered desktop WebGL in the sandbox and Happy Times. The owner still needs to assess wakes,
   two-escort pacing and mobile performance. Compare silhouettes with `?destroyer&class=both`.
+- Wolfpack uses [stand-in models](MISSIONS.md#wolfpack-north-atlantic-16-march-1943-2315) for corvettes,
+  troopships, the rescue ship and heavy freighters. Its frame time was measured on one desktop GPU
+  only ([figures](PERFORMANCE.md#measurements)); phones are untested.
 - All synthesized audio (`navalSynth.ts`, UI clicks, `sonar-ping.mp3`) has been removed; unpopulated
   `.mp3` slots (`NAVAL_EXTRA_AUDIO_CUES`, `UI_AUDIO_CUES`) stay silent awaiting licensed recordings.
 - The sandbox encounter was verified by deterministic tests; in the browser only the `?encounter`
@@ -187,7 +193,6 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   the propulsion, steering and sea-motion tuning needs the owner's feel check in a visible browser.
 - PWA installability not verified (needs a real HTTPS deployment).
 - Real-device performance not measured in a visible browser yet; see [PERFORMANCE](PERFORMANCE.md).
-- Not a Git repository yet (owner decision pending).
 - Language can only be changed from the title screen (not the pause menu); decimals keep a dot in
   every language; dev panels (`?navalfx`, `?depthtest`, `?debug`) are English only. Catalan and
   Spanish naval terminology still needs the owner's review.

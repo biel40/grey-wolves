@@ -1109,6 +1109,16 @@ export interface VesselAvoidanceConfig {
 
 /** Shared group behaviour: formation motion, alerts and lifecycle. */
 export interface NavalGroupConfig {
+  /** Keep cruising past stragglers and reserve the inner screen, even during local contacts. */
+  readonly screenPatrol?: {
+    readonly amplitudeM: number;
+    readonly periodS: number;
+    readonly periodSpreadS: number;
+    /** Recall a hunter beyond this radius until it has rejoined its own station. */
+    readonly pursuitRadiusM: number;
+    readonly rejoinM: number;
+  };
+  readonly leaveStragglers?: boolean;
   readonly steering: FormationSteeringConfig;
   readonly avoidance: VesselAvoidanceConfig;
   /** Fraction of the slowest member's top speed the formation may order. */
@@ -1265,6 +1275,125 @@ export const HAPPY_TIMES_CONFIG = {
     patrols: [
       { id: 'greyhound', name: 'HMS Greyhound', positionM: { x: 5500, z: -1500 } },
       { id: 'garland', name: 'HMS Garland', positionM: { x: 6200, z: -800 } },
+    ],
+  },
+} as const;
+
+/** Fictional combined HX 229 / SC 122 formation. Rows run from van to rear, port to starboard. */
+export const WOLFPACK_CONFIG = {
+  date: '1943-03-16',
+  startTimeS: (23 * 60 + 15) * 60,
+  durationMin: [35, 65],
+  start: { positionM: { x: 0, z: 0 }, headingDeg: 184, speedMps: 5 * MPS_PER_KNOT },
+  lighting: [{ atS: 0, preset: 'night' }],
+  environment: 'atlanticNight',
+  fogDensityAir: 0.000145,
+  perception: {
+    enabled: true,
+    lightingPreset: 'night',
+    difficulty: 'intense',
+    visibilityFactor: 0.45,
+  },
+  contactReports: { intervalS: 480, gridM: 1000 },
+  sightingRangeM: 2400,
+  objectives: {
+    merchantCount: 2,
+    exceedGrt: 15000,
+    exitRadiusM: 5000,
+    withdrawM: 2000,
+    clearTimeS: 60,
+  },
+  groupConfig: {
+    ...DEFAULT_NAVAL_GROUP_CONFIG,
+    columnSpacingM: 650,
+    rowSpacingM: 450,
+    screenDistanceM: 950,
+    minScreenEscorts: 4,
+    respondersPerAlert: 2,
+    leaveStragglers: true,
+    screenPatrol: {
+      amplitudeM: 155,
+      periodS: 390,
+      periodSpreadS: 17,
+      pursuitRadiusM: 4100,
+      rejoinM: 460,
+    },
+    alertSpeedFactor: 1,
+    scatterM: 35,
+    speedVariation: 0.025,
+  },
+  formation: {
+    id: 'hx229-sc122',
+    name: 'HX 229 / SC 122',
+    headingDeg: 67.5,
+    cruiseSpeedMps: 8 * MPS_PER_KNOT,
+    routeLengthM: 180000,
+    playerSlot: { rightM: -6800, forwardM: 3500 },
+    jitterM: 24,
+    grt: { small: 3100, medium: 5800, heavy: 8300, tanker: 9800, transport: 11000, rescue: 2200 },
+    rows: [
+      ['small', 'medium', 'heavy', 'medium', 'tanker', 'medium', 'small'],
+      ['medium', 'heavy', 'tanker', 'transport', 'medium', 'heavy', 'small'],
+      ['small', 'medium', 'heavy', 'tanker', 'medium', 'medium', 'small'],
+      ['medium', 'heavy', 'medium', 'transport', 'tanker', 'heavy', 'medium'],
+      ['small', 'medium', 'tanker', 'heavy', 'medium', 'medium', 'small'],
+      ['small', 'medium', 'small', 'rescue', 'heavy', 'medium', 'small'],
+    ],
+    // Fictional radio names, stable independently of the visible or surviving ship list.
+    names: [
+      'Alder',
+      'Kelvin',
+      'Glen Orchy',
+      'Larch',
+      'Crown Tide',
+      'Kennet',
+      'Audrey',
+      'Ribble',
+      'Brent',
+      'Ocean Star',
+      'Highland Queen',
+      'Redhill',
+      'Eastgate',
+      'Skerry',
+      'Haven',
+      'Braemar',
+      'Stirling',
+      'Gulf Stream',
+      'Vernon',
+      'Kenmore',
+      'Oak',
+      'Devon',
+      'Glencoe',
+      'Winslow',
+      'Pacific Rose',
+      'Atlantic Sun',
+      'Leith',
+      'Taunton',
+      'Magpie',
+      'Medway',
+      'Petrel',
+      'Southbank',
+      'Wessex',
+      'Downs',
+      'Wren',
+      'Adair',
+      'Norwood',
+      'Wye',
+      'Hearth',
+      'Langley',
+      'Glasgow',
+      'Selby',
+    ],
+    // One hunter and one screening corvette in each sector. Offsets in units of half-span.
+    escorts: [
+      ['Griffin', 'gClassDestroyer', -0.55, 1],
+      ['Cossack', 'tribalClassDestroyer', -1, -0.5],
+      ['Greyhound', 'gClassDestroyer', 1, 0.5],
+      ['Zulu', 'tribalClassDestroyer', 0.55, -1],
+      ['Bluebell', 'flower', 0.55, 1],
+      ['Campanula', 'flower', -1, 0.5],
+      ['Dianthus', 'flower', 1, -0.5],
+      ['Violet', 'flower', -0.55, -1],
     ],
   },
 } as const;

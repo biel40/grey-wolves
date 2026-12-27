@@ -320,6 +320,7 @@ export function createLaunchedTorpedo(
   submarine: SubmarineState,
   config: SubmarineConfig,
   tube: 'bow' | 'stern' = 'bow',
+  ownerId?: string,
 ): { readonly submarine: SubmarineState; readonly torpedo: TorpedoState } {
   const isStern = tube === 'stern';
   const currentSystem =
@@ -371,6 +372,7 @@ export function createLaunchedTorpedo(
 
   const torpedo: TorpedoState = {
     id,
+    ...(ownerId ? { ownerId } : {}),
     positionM: { x: muzzle.x, z: muzzle.z },
     depthM: spawnDepthM,
     targetDepthM,
@@ -656,6 +658,7 @@ export function stepTorpedoes(
             id: impactId++,
             timeS,
             torpedoId: torp.id,
+            ...(torp.ownerId ? { ownerId: torp.ownerId } : {}),
             targetId: struck.id,
             positionM: { x: bestHit.worldX, z: bestHit.worldZ },
             depthM: hitDepthM,

@@ -87,6 +87,8 @@ export interface HudOptions {
   readonly scenarioTitle: string;
   readonly scenarioSummary: string;
   readonly missionOrders?: string;
+  readonly startTimeS?: number | undefined;
+  readonly identificationRangeM?: number;
   readonly config: SubmarineConfig;
   readonly totalTorpedoes: number;
   readonly totalSternTorpedoes: number;
@@ -191,13 +193,13 @@ export class Hud implements Disposable {
     this.element = root;
 
     // --- Communications log (top left) ---
-    this.log = new CommsLog(options.prefs, signal);
+    this.log = new CommsLog(options.prefs, signal, { startTimeS: options.startTimeS });
 
     // --- Tactical combat & damage notifications (top center) ---
     this.#combatAlerts = new CombatNotificationBanner();
 
     // --- Contextual naval contact survival indicator (top right) ---
-    this.#contactStatus = new NavalContactHud(signal);
+    this.#contactStatus = new NavalContactHud(signal, options.identificationRangeM);
 
     // --- Discrete convoy autopilot indicator (visible across exterior & interior views) ---
     const autopilotBar = document.createElement('div');
@@ -355,6 +357,7 @@ export class Hud implements Disposable {
     right.className = 'strip-right';
 
     this.#timeToolbar = new TimeToolbar({
+      startTimeS: options.startTimeS,
       bindings: options.bindings,
       onTogglePause: () => host.toggleTacticalPause(),
       onStepTimeScale: (dir) => host.stepTimeScale(dir),
@@ -424,6 +427,7 @@ export class Hud implements Disposable {
       trigger: (a) => host.trigger(a),
       log: this.log,
       scenarioTitle: options.scenarioTitle,
+      startTimeS: options.startTimeS,
       scenarioSummary: options.scenarioSummary,
       ...(options.missionOrders ? { missionOrders: options.missionOrders } : {}),
       initialBow: options.totalTorpedoes,

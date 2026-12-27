@@ -218,6 +218,9 @@ export interface NavalShipState {
   /** Progress through the class foundering duration, capped at `founderS`. */
   readonly founderingS: number;
   readonly variant?: 'coaster' | 'freighter' | 'tanker';
+  /** Manifest entry independent of the reusable hull / combat class. */
+  readonly convoyType?:
+    'small' | 'medium' | 'heavy' | 'tanker' | 'transport' | 'rescue' | 'destroyer' | 'flower';
   /** Gross register tonnage (GRT) or standard displacement used for reporting. */
   readonly tonnageGrt?: number;
   /** Historical service faction (data-driven from vessel class or scenario override). */
@@ -292,6 +295,7 @@ export type TorpedoPhase = (typeof TORPEDO_PHASES)[number];
 
 /** Active underwater torpedo projectile state. */
 export interface TorpedoState {
+  readonly ownerId?: string;
   readonly id: number;
   readonly positionM: Vec2;
   readonly depthM: number;
@@ -326,6 +330,7 @@ export interface TorpedoState {
 
 /** Recorded torpedo hit against a naval entity, retained briefly so renderers never miss a tick. */
 export interface ImpactEvent {
+  readonly ownerId?: string;
   readonly id: number;
   readonly timeS: number;
   readonly torpedoId: number;

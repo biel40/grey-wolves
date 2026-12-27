@@ -113,6 +113,31 @@ export const es = {
   'menu.begin': 'Iniciar patrulla',
   'menu.missions': 'Misiones',
   'mission.happy.title': 'Happy Times',
+  'mission.wolfpack.title': 'Wolfpack',
+  'mission.wolfpack.subtitle': 'La noche de los lobos',
+  'mission.wolfpack.location': 'Atlántico Norte',
+  'mission.wolfpack.briefing':
+    'Atlántico Norte, marzo de 1943.\n\nEl alto mando ha localizado dos grandes convoyes aliados que transportan suministros esenciales hacia Gran Bretaña.\n\nNumerosos submarinos alemanes han recibido órdenes de converger sobre sus posiciones.\n\nAprovecha la oscuridad de la noche, localiza el convoy enemigo y ataca antes de que llegue la cobertura aérea aliada.\n\nEsta noche, los lobos cazan en manada.',
+  'mission.wolfpack.conditions':
+    'Tipo VII-C · En superficie · Mar moderada · Noche parcialmente nublada',
+  'mission.high': 'Dificultad alta',
+  'mission.localTime': 'Hora de a bordo',
+  'mission.locate': 'Localiza el convoy enemigo.',
+  'mission.sinkCount': 'Hunde al menos {count} mercantes.',
+  'mission.evade':
+    'Rompe el contacto durante {seconds} s y sal de la zona. Aléjate {distance} m del punto de retirada y {radius} m del centro del convoy.',
+  'mission.bonus': 'Objetivos secundarios',
+  'mission.sinkTanker': 'Hundir un petrolero',
+  'mission.exceed': 'Superar {grt}',
+  'mission.surviveIntact': 'Sobrevivir sin daños críticos',
+  'mission.breakContact': 'Cuota cumplida. Rompe el contacto y abandona la zona.',
+  'mission.tanker': 'Objetivo cumplido · Petrolero hundido',
+  'mission.tonnage': 'Objetivo de tonelaje superado.',
+  'mission.merchantProgress': 'Mercantes {count}/{quota} · {grt}',
+  'mission.disengage': 'Retirada · {distance} m · Evasión {seconds} s',
+  'mission.noTargets': 'Misión fallida · Objetivo inalcanzable',
+  'mission.notMet': 'No logrado',
+  'mission.met': 'Logrado',
   'mission.happy.location': 'Atlántico Norte · Banco de Rockall',
   'mission.happy.briefing':
     'El BdU informa de un convoy británico, el HX 114, que navega hacia el norte al estesudeste de nuestra posición: cuatro mercantes ligeros, cuatro cargueros y dos petroleros escoltados por dos destructores británicos. Su situación está marcada en la carta. Cae el sol: adelántate al convoy y ataca al amparo de la noche. Se esperan refuerzos.',
@@ -1046,6 +1071,7 @@ export const es = {
 
   // --- Contextual naval contact survival indicator ---
   'contact.region': 'Estado del contacto naval',
+  'contact.flower': 'Corbeta clase Flower',
   'contact.cycleTip': 'Cambiar al siguiente contacto visible',
   'contact.status.operational': 'Operativo',
   'contact.status.damaged': 'Dañado',

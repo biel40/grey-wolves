@@ -1,7 +1,8 @@
 # Missions
 
 Single missions launched from the title screen's **Missions** dossier. Values are provisional and
-live in config (`HAPPY_TIMES_CONFIG` in `src/simulation/config.ts`); this page names the rules.
+live in config (`HAPPY_TIMES_CONFIG` and `WOLFPACK_CONFIG` in `src/simulation/config.ts`); this
+page names the rules.
 
 ## Contract
 
@@ -9,12 +10,16 @@ live in config (`HAPPY_TIMES_CONFIG` in `src/simulation/config.ts`); this page n
   convoy composition (`NavalGroupComposition`), objectives, sighting range, lighting keyframes and
   reinforcement patrols. `createMissionScenario` turns it into a normal `Scenario` (`mission` set):
   the convoy via `spawnNavalGroup`, patrols as looping G-class destroyers, and one encounter that
-  sends the patrols when a convoy merchant founders.
+  sends the patrols when a convoy merchant founders. Reinforcements, start time, own group tuning,
+  perception and the `atlanticNight` look are optional.
 - `MissionRun` (`src/gameplay/missionRun.ts`): session-owned ledger read from simulation
   snapshots only. It credits each merchant once (live `sunk` state or retired wreck), counts
   escorts, torpedo hits and launches, raises notices (`sighted`, `alert`, `support`, `confirmed`,
   `withdraw`, `optional`) and settles one result. It may queue a `triggerEncounter` command.
-- Outcomes: `lost` (pressure hull imploded, takes priority); `success` (quota reached, then the
+- Objectives come in two shapes: a convoy-wide tonnage quota (Happy Times) or a merchant count with
+  individual credit (Wolfpack). Individual credit needs a recorded hit by the player: torpedoes
+  and impacts carry `ownerId`, shells their firing ship.
+- Outcomes of a tonnage mission: `lost` (pressure hull imploded, takes priority); `success` (quota reached, then the
   boat is `withdrawWestM` west of where it stood, or of x = 0 if further east); `impossible`
   (sunk plus still reachable tonnage falls below the quota; with no torpedoes left, no usable
   deck gun — no shells or gun disabled — and nothing in flight, only merchants already flooding,
@@ -37,10 +42,35 @@ live in config (`HAPPY_TIMES_CONFIG` in `src/simulation/config.ts`); this page n
   sun sinks and reddens along its bearing, a dark twilight follows, then the moon and stars fade
   in (`TWILIGHT`, `nightSkyWeight` in `src/rendering`). The same blend drives enemy perception. The pause menu hides the lighting choice in missions.
 
+## Wolfpack (North Atlantic, 16 March 1943, 23:15)
+
+- Fictional merger of HX 229 and SC 122: 42 merchants in seven columns of six and eight escorts,
+  heading east-north-east at 8 knots. `wolfpackConvoy` (`src/gameplay/wolfpack.ts`) turns the
+  row manifest into fixed slots, so a loss never reshuffles the rest. Tankers and troopships keep
+  to the inner columns.
+- The boat starts surfaced at 5 knots, 5–6 km from the nearest merchant and ahead of the port
+  flank. The chart only has the rounded radio fix. The HUD names a ship inside `sightingRangeM`.
+- Primary orders: locate the convoy, sink `merchantCount` ships, then break contact. Success needs
+  all three at once: `withdrawM` from where the quota was met, `exitRadiusM` from the convoy
+  centre and `clearTimeS` without any escort holding the boat.
+- Secondary orders, shown in the debrief: a tanker, more than `exceedGrt`, no critical damage at
+  any moment.
+- Half of the screen never leaves the convoy, and hunters are recalled when they stray
+  ([escort reserve](NAVAL_AI.md#convoy-alerts)). Stragglers are left behind.
+- Clocks show ship's time and wrap at midnight. Durations stay elapsed.
+- `atlanticNight` (`lighting.ts`) gives this mission a smaller moon, sky haze, broken reflections, a
+  larger sea and blacked-out ships without navigation lights. The other missions keep their look.
+- Convoy ships are shared silhouettes (`convoyLod.ts`) until they come into range, which grows with
+  optical zoom. Full models then load nearest first, one per frame. A damaged ship gets it at once.
+- Stand-in models: the Flower corvettes use the G-class hull, sensors and weapons with their own
+  silhouette at range. Troopships, the rescue ship and heavy freighters are the standard freighter
+  with other deck loads. Dedicated models are pending for all of them.
+- Not in this phase: allied U-boats, pack coordination, aircraft, dawn, flares and searchlights.
+
 ## Presentation
 
 - Dossier and debrief: `src/ui/missionViews.ts` + `missions.css` (thumbnail
-  `public/assets/missions/rockall.svg`). A single mission opens directly on its briefing.
+  `public/assets/missions/`), one tab per mission.
 - In patrol: objective strip beside the comms log (`MissionWatch`), notices in the comms log,
   `withdrawal` music once the quota is met, `victory` on success. The debrief replaces the Game
   Over dossier and offers Retry (same mission) or Missions (back to the dossier).
@@ -51,3 +81,6 @@ live in config (`HAPPY_TIMES_CONFIG` in `src/simulation/config.ts`); this page n
 (approach on the reports, real torpedoes, withdrawal; a surfaced attacker is lost),
 `tests/unit/chartReports.test.ts` (dead reckoning, chart fit) and
 `tests/integration/mainMenu.test.ts` (dossier → patrol → debrief → retry → selection).
+Wolfpack: `tests/unit/wolfpack.test.ts` (manifest, screen, credit, secondary orders),
+`tests/integration/wolfpackPlaythrough.test.ts` (two real sinkings and escape) and
+`tests/integration/convoyDetail.test.ts` (model streaming).

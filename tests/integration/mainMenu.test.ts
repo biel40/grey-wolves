@@ -55,6 +55,43 @@ describe('GameApp title screen (NullEngine)', () => {
     scheduler.frames(2, FRAME_MS);
   }
 
+  it('launches Wolfpack from the dossier, tracks a radio fix and releases the fleet on restart', () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    vi.advanceTimersByTime(FIRST_REVEAL_MS);
+    document.querySelector<HTMLButtonElement>('[data-action="missions"]')!.click();
+    document.querySelector<HTMLButtonElement>('.mission-tabs [value="wolfpack"]')!.click();
+    document
+      .querySelector<HTMLButtonElement>(
+        'article:not([hidden]) [data-action="deploy"][value="wolfpack"]',
+      )!
+      .click();
+    vi.advanceTimersByTime(TITLE_TIMING.departS * 1000);
+    scheduler.frames(6, FRAME_MS);
+    const original = app!.session!;
+    expect(original.snapshot.ships).toHaveLength(50);
+    expect(original.snapshot.convoyContacts?.[0]?.status).toBe('radio');
+    expect(original.lighting).toBe('night');
+    expect(document.querySelector('.time-clock-value')?.textContent).toBe('23:15:00');
+    expect(document.querySelector<HTMLElement>('[data-hud="contact-status"]')?.hidden).toBe(true);
+    expect(original.scene.meshes.length).toBeLessThan(500);
+    const shipId = original.snapshot.ships[0]!.id;
+    expect(original.scene.getMeshByName('convoy_' + shipId)).not.toBeNull();
+    original.issue({ type: 'debugSetVessel', shipId, integrity: 0 });
+    scheduler.frames(4, FRAME_MS);
+    expect(original.scene.getMeshByName('convoy_' + shipId)).toBeNull();
+    expect(original.scene.getMeshByName('merchantShip')).not.toBeNull();
+    expect(original.scene.getMeshByName(shipId + '_navStbd')).toBeNull();
+    app!.restart();
+    scheduler.frames(4, FRAME_MS);
+    expect(original.scene.isDisposed).toBe(true);
+    expect(engine.scenes).toHaveLength(1);
+    expect(app!.session!.snapshot.ships).toHaveLength(50);
+    expect(onFatalError).not.toHaveBeenCalled();
+    app!.dispose();
+    expect(scheduler.pendingCount).toBe(0);
+    expect(engine.scenes).toHaveLength(0);
+  });
+
   it('starts a mission, debriefs, retries and returns to a clean selection and sandbox', () => {
     const click = (selector: string) =>
       document.querySelector<HTMLButtonElement>(selector)!.click();

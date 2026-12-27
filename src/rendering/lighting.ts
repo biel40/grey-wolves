@@ -8,6 +8,7 @@ import type { LightingPreset } from '../core/visualSettings.ts';
  * hemispheric fill, ocean shading, PBR environment reflection and nav-light glow.
  */
 export interface LightingConfig {
+  readonly blackout?: boolean;
   readonly id: LightingPreset;
   /** Direction the sun or moon rays travel (pointing downward into the scene). */
   readonly sunDirection: Vector3;
@@ -138,6 +139,33 @@ export const LIGHTING_CONFIGS: Readonly<Record<LightingPreset, LightingConfig>> 
 });
 
 type MutableLighting = { -readonly [K in keyof LightingConfig]: LightingConfig[K] };
+
+/** March Atlantic. Key light points towards the boat from just above the convoy. */
+export function atlanticNight(fogDensityAir: number): LightingConfig {
+  return {
+    ...LIGHTING_CONFIGS.night,
+    blackout: true,
+    navLightIntensity: 0,
+    fogDensityAir,
+    sunDirection: dir(0.046, -0.146, 1),
+    sunColor: new Color3(0.72, 0.81, 0.88),
+    sunIntensity: 0.46,
+    skyLightColor: new Color3(0.28, 0.36, 0.45),
+    skyLightIntensity: 0.41,
+    groundBounceColor: new Color3(0.06, 0.095, 0.12),
+    ambientColor: new Color3(0.095, 0.135, 0.17),
+    environmentIntensity: 0.36,
+    skyZenith: new Color3(0.019, 0.043, 0.079),
+    skyLowerBand: new Color3(0.075, 0.124, 0.184),
+    horizonHaze: new Color3(0.17, 0.238, 0.304),
+    seaDeep: new Color3(0.023, 0.07, 0.11),
+    seaShallow: new Color3(0.048, 0.108, 0.154),
+    seaSpecular: new Color3(0.51, 0.6, 0.68),
+    foamColor: new Color3(0.5, 0.59, 0.64),
+    underwaterFog: new Color3(0.036, 0.103, 0.155),
+    abyss: new Color3(0.005, 0.017, 0.031),
+  };
+}
 const channels = Object.keys(LIGHTING_CONFIGS.day) as (keyof LightingConfig)[];
 
 /**

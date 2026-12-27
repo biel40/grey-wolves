@@ -98,3 +98,4 @@ Template:
 - [2026-12-25 Automatic convoy navigation from the nautical chart](2026-12-25-chart-convoy-autopilot.md)
 - [2026-12-25 Naval artillery audio & visual overhaul](2026-12-25-naval-artillery-audiovisual-overhaul.md)
 - [2026-12-26 G and Tribal destroyer models](2026-12-26-destroyer-models.md)
+- [2026-12-26 Wolfpack mission, phase 1](2026-12-26-wolfpack-mission.md)

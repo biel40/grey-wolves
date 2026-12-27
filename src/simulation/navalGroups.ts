@@ -41,6 +41,9 @@ export interface FormationSlotOffset {
 }
 
 export interface NavalGroupMember {
+  /** Stable patrol phase even after a neighbour drops out. */
+  readonly patrolIndex?: number;
+  readonly recalled?: boolean;
   readonly shipId: string;
   readonly role: NavalGroupMemberRole;
   readonly slot: FormationSlotOffset;
@@ -101,6 +104,7 @@ export interface GroupMemberSpec {
   readonly founderS?: number;
   readonly tonnageGrt?: number;
   readonly variant?: NavalShipState['variant'];
+  readonly convoyType?: NavalShipState['convoyType'];
 }
 
 /** Configurable convoy / naval group composition (zero scenarios hardcoded in simulation). */
@@ -252,6 +256,7 @@ export function spawnNavalGroup(
   const ships: NavalShipState[] = [];
   let merchantNum = 0;
   let escortNum = 0;
+  let patrolIndex = 0;
 
   for (let i = 0; i < composition.members.length; i++) {
     const spec = composition.members[i];
@@ -283,12 +288,14 @@ export function spawnNavalGroup(
         ...vessel,
         groupId: composition.id,
         ...(spec.variant ? { variant: spec.variant } : {}),
+        ...(spec.convoyType ? { convoyType: spec.convoyType } : {}),
       }),
     );
     members.push(
       Object.freeze({
         shipId: id,
         role: spec.role,
+        ...(config.screenPatrol && spec.role === 'escort' ? { patrolIndex: patrolIndex++ } : {}),
         slot,
         lastKnownHits: 0,
       }),
@@ -403,6 +410,23 @@ export function planNavalGroups(
       if (mem.role === 'merchant') mobileMerchants.push(ship);
     }
 
+    // The last escorts on the roster guard the convoy even if their own sensors pick up
+    // the target. They retain local targeting and weapons. Always leave a hunter if possible.
+    const patrol = config.screenPatrol;
+    let firstGuard = Infinity;
+    if (patrol && mobileMerchants.length) {
+      let reserve = Math.min(
+        config.minScreenEscorts ?? 0,
+        mobileMembers.length - mobileMerchants.length - 1,
+      );
+      for (let i = mobileMembers.length - 1; i >= 0 && reserve > 0; i--) {
+        const index = mobileMembers[i]!.mem.patrolIndex;
+        if (index !== undefined) {
+          firstGuard = index;
+          reserve--;
+        }
+      }
+    }
     let status: NavalGroupStatus = group.status;
     let formingTimeS = group.formingTimeS;
     let alertRemainingS = Math.max(0, group.alertRemainingS - dtS);
@@ -484,6 +508,7 @@ export function planNavalGroups(
         const entry = mobileMembers[i]!;
         if (entry.mem.role !== 'escort') continue;
         totalOperationalEscorts++;
+        if ((entry.mem.patrolIndex ?? -1) >= firstGuard || entry.mem.recalled) continue;
         const est = entry.ship.ai?.state ?? 'PATROL';
         const onStation = est === 'IDLE' || est === 'PATROL' || est === 'RETURNING_TO_PATROL';
         if (!onStation || entry.ship.id === triggerShipId) alreadyDetachedEscorts++;
@@ -572,7 +597,8 @@ export function planNavalGroups(
       for (let i = 0; i < paceGroup.length; i++) {
         const s = paceGroup[i]!;
         const cls = getVesselClassConfig(s.shipClass);
-        const dmgScale = s.damageState === 'damaged' ? config.damagedSpeedFactor : 1;
+        const dmgScale =
+          !config.leaveStragglers && s.damageState === 'damaged' ? config.damagedSpeedFactor : 1;
         const limit = cls.navigation.maxSpeedMps * config.speedMarginFraction * dmgScale;
         if (limit < maxSustainableSpeed) maxSustainableSpeed = limit;
       }
@@ -661,11 +687,23 @@ export function planNavalGroups(
       const scatter =
         status === 'alerted' && mem.role === 'merchant' && ship.damageState === 'intact';
       const side = Math.sign(mem.slot.rightM) || (mem.slot.forwardM < 0 ? -1 : 1);
-      const slot =
+      let slot =
         scatter && mem.slot.rightM !== 0
           ? { ...mem.slot, rightM: mem.slot.rightM + side * config.scatterM }
           : mem.slot;
+      const index = mem.patrolIndex;
+      if (patrol && index !== undefined && speedMps > 0) {
+        const phase =
+          (2 * Math.PI * timeS) / (patrol.periodS + index * patrol.periodSpreadS) + index * 2.4;
+        slot = {
+          rightM: slot.rightM + patrol.amplitudeM * Math.sin(phase),
+          forwardM: slot.forwardM + patrol.amplitudeM * Math.cos(phase),
+        };
+      }
       guidance.set(mem.shipId, {
+        ...(index !== undefined && (index >= firstGuard || mem.recalled)
+          ? { holdScreen: true }
+          : {}),
         alerted: status === 'alerted',
         groupId: group.id,
         role: mem.role,
@@ -775,6 +813,17 @@ export function resolveNavalGroups(
         continue;
       }
 
+      // Limit pursuit by the escort's distance from the convoy, never by the player's position.
+      let recalled = mem.recalled ?? false;
+      const patrol = config.screenPatrol;
+      if (patrol && mem.role === 'escort') {
+        const centre = recalled
+          ? stationWorldPosition(group.referenceM, group.headingDeg, mem.slot)
+          : group.referenceM;
+        recalled =
+          Math.hypot(ship.positionM.x - centre.x, ship.positionM.z - centre.z) >
+          (recalled ? patrol.rejoinM : patrol.pursuitRadiusM);
+      }
       // Detect fresh hull hits -> log `memberDamaged` and raise abstract group alert.
       const foundering = ship.damageState === 'heavilyDamaged';
       if (ship.hitCount > mem.lastKnownHits || (foundering && !mem.foundering)) {
@@ -788,7 +837,12 @@ export function resolveNavalGroups(
         });
         events = logged.events;
         nextEventId = logged.nextEventId;
-        keptMembers.push(Object.freeze({ ...mem, foundering, lastKnownHits: ship.hitCount }));
+        keptMembers.push(
+          Object.freeze({ ...mem, recalled, foundering, lastKnownHits: ship.hitCount }),
+        );
+      } else if (recalled !== (mem.recalled ?? false)) {
+        keptMembers.push(Object.freeze({ ...mem, recalled }));
+        memberChanged = true;
       } else {
         keptMembers.push(mem);
       }

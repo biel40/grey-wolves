@@ -19,6 +19,7 @@ export interface CameraLookPose {
 export interface NavalContactStatus {
   readonly shipId: string;
   readonly name: string;
+  readonly convoyType?: NavalShipState['convoyType'];
   readonly role: NonNullable<NavalShipState['role']>;
   readonly survivalState: ShipSurvivalState;
   /** True compass bearing from the player's submarine to the contact, degrees [0, 360). */
@@ -46,6 +47,7 @@ export interface ContactObservationInput {
   readonly opticsUp: boolean;
   readonly magnification: number;
   readonly pinnedShipId?: string | null;
+  readonly maxRangeM?: number | undefined;
 }
 
 const MAX_OBSERVATION_RANGE_M = 6500;
@@ -98,6 +100,7 @@ export function buildContactStatus(
   return {
     shipId: ship.id,
     name: ship.name,
+    convoyType: ship.convoyType,
     role: ship.role ?? getVesselClassConfig(ship.shipClass).role,
     survivalState,
     bearingDeg,
@@ -119,6 +122,7 @@ export function buildContactStatus(
  */
 export function resolveObservedContact(input: ContactObservationInput): NavalContactStatus | null {
   const { ships, submarine, cameraPose, station, opticsUp, magnification, pinnedShipId } = input;
+  const maxRangeM = input.maxRangeM ?? MAX_OBSERVATION_RANGE_M;
   if (ships.length === 0) return null;
   if (!isVisualObservationStation(station)) return null;
   if (station === 'periscope' && !opticsUp) return null;
@@ -131,7 +135,7 @@ export function resolveObservedContact(input: ContactObservationInput): NavalCon
       s.positionM.x - submarine.positionM.x,
       s.positionM.z - submarine.positionM.z,
     );
-    if (dist <= MAX_OBSERVATION_RANGE_M) {
+    if (dist <= maxRangeM) {
       visibleContacts++;
       if (pinnedShipId && s.id === pinnedShipId) pinnedShip = s;
     }
@@ -157,7 +161,7 @@ export function resolveObservedContact(input: ContactObservationInput): NavalCon
           s.positionM.x - submarine.positionM.x,
           s.positionM.z - submarine.positionM.z,
         );
-        if (subDist > MAX_OBSERVATION_RANGE_M) continue;
+        if (subDist > maxRangeM) continue;
 
         const sinkOffset = s.hullMotion?.aft.sinkM ?? s.damageSinkM;
         const targetY = Math.max(-45, s.hull.freeboardM * 0.5 - sinkOffset);
@@ -165,7 +169,7 @@ export function resolveObservedContact(input: ContactObservationInput): NavalCon
         const vy = targetY - cameraPose.y;
         const vz = s.positionM.z - cameraPose.z;
         const camDist = Math.hypot(vx, vy, vz);
-        if (camDist < 1e-3 || camDist > MAX_OBSERVATION_RANGE_M + 500) continue;
+        if (camDist < 1e-3 || camDist > maxRangeM + 500) continue;
 
         const dot = clamp((vx * fx + vy * fy + vz * fz) / camDist, -1, 1);
         if (dot <= 0) continue;
@@ -194,6 +198,7 @@ export function cycleContactSelection(
   ships: readonly NavalShipState[],
   submarine: SubmarineState,
   currentShipId: string | null,
+  maxRangeM = MAX_OBSERVATION_RANGE_M,
 ): string | null {
   const inRange: NavalShipState[] = [];
   for (let i = 0; i < ships.length; i++) {
@@ -202,7 +207,7 @@ export function cycleContactSelection(
       s.positionM.x - submarine.positionM.x,
       s.positionM.z - submarine.positionM.z,
     );
-    if (dist <= MAX_OBSERVATION_RANGE_M) inRange.push(s);
+    if (dist <= maxRangeM) inRange.push(s);
   }
   if (inRange.length === 0) return null;
   if (!currentShipId) return inRange[0]!.id;

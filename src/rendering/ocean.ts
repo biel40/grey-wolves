@@ -248,6 +248,10 @@ void main(void) {
   // Waves the grid cannot displace here are shaded per pixel from the same world-anchored
   // spectrum; the pixel footprint (stretched at grazing angles) fades them before they alias.
   float footprint = dist * uPixelAngle * inversesqrt(max(abs(V.y), ${OCEAN_WAVE_LOD.minGrazingSin.toFixed(4)}));
+  #ifdef ATLANTIC_NIGHT
+    // At high free-camera elevations one pixel spans many metres along the view ray.
+    footprint *= mix(1.0, inversesqrt(max(abs(V.y),0.02)),smoothstep(600.,2300.,dist));
+  #endif
   vec2 residualSlope = oceanResidualWaveSlope(vRestXZ, vCellSize, footprint);
   vec3 N = normalize(vec3(vNormal.x - residualSlope.x, vNormal.y, vNormal.z - residualSlope.y));
 
@@ -436,6 +440,14 @@ void main(void) {
   float specBroad = pow(NdotH, 36.0) * 0.12;
   float specTight = pow(NdotH, 420.0) * 1.35;
   float specGlint = pow(NdotH, 1600.0) * 2.1;
+  #ifdef ATLANTIC_NIGHT
+    // Wave facets reflect a small, diffused lunar disk. Keep the sky visible between glints.
+    color += uSeaSpecular * (0.32*specBroad + (0.29*specTight + 0.44*specGlint)*midFade)*sunVis;
+    float alignment=max(0.0,dot(R,L));
+    float silverPath=pow(alignment,175.0)*(0.14+0.58*pow(alignment,720.0));
+    color += uSeaSpecular * silverPath * smoothstep(0.0,0.10,R.y);
+    foamMask*=0.48+0.38*NdotL;
+  #else
   color += uSeaSpecular * (specBroad + (specTight + specGlint) * midFade) * sunVis;
   #ifdef MOONLIGHT
     // At grazing angles a wavering trail of broken highlights follows the moon's azimuth.
@@ -443,6 +455,7 @@ void main(void) {
     float trail = exp(-lateral * lateral * 480.0) * max(0.0, dot(R.xz, L.xz));
     float ripple = smoothstep(0.02, 0.18, R.y) * (1.0 - smoothstep(0.25, 0.85, R.y));
     color += uSeaSpecular * trail * (0.09 + 0.70 * ripple);
+  #endif
   #endif
 
   // Organic lacy whitecaps on steep breaking crests.
@@ -519,6 +532,43 @@ function registerOceanShader(): void {
   Effect.ShadersStore[`${SHADER_NAME}VertexShader`] = VERTEX_SHADER;
   Effect.ShadersStore[`${SHADER_NAME}FragmentShader`] = FRAGMENT_SHADER;
   shaderRegistered = true;
+}
+
+/**
+ * Fills `list` with what the refraction pass can show and returns the sky dome when it is part
+ * of it (camera below the surface). Babylon neither culls a custom render list nor tolerates
+ * `push` here: it hooks the array methods and would re-light every material in the scene each
+ * frame, so entries are assigned by index.
+ */
+export function collectRefractionMeshes(
+  scene: Scene,
+  ocean: AbstractMesh,
+  below: boolean,
+  list: AbstractMesh[],
+): AbstractMesh | null {
+  const { meshes, frustumPlanes } = scene;
+  let sky: AbstractMesh | null = null;
+  let n = 0;
+  for (let i = 0; i < meshes.length; i++) {
+    const m = meshes[i];
+    if (!m || m === ocean) continue;
+    const name = m.name;
+    if (name.endsWith('bowFoam') || name.endsWith('sternWake') || name === 'navalWaterPlumes') {
+      continue;
+    }
+    if (name === 'skyDome') {
+      if (below) {
+        sky = m;
+        list[n++] = m;
+      }
+      continue;
+    }
+    if (below && name.startsWith('seabedChunk_')) continue;
+    if (!m.isEnabled() || !m.isVisible) continue;
+    if (m.alwaysSelectAsActiveMesh || m.isInFrustum(frustumPlanes)) list[n++] = m;
+  }
+  list.length = n;
+  return sky;
 }
 
 /**
@@ -750,6 +800,7 @@ export class Ocean {
     this.optics.setLighting(lighting);
     const mat = this.#material;
     mat.setDefine('MOONLIGHT', lighting.id === 'night');
+    mat.setDefine('ATLANTIC_NIGHT', lighting.blackout === true);
     this.setLightDirection(lighting.sunDirection);
     mat.setColor3('uSunColor', lighting.sunColor);
     mat.setColor3('uSeaDeep', lighting.seaDeep);
@@ -939,31 +990,10 @@ export class Ocean {
 
     rtt.onBeforeRenderObservable.add(() => {
       const below = this.#cameraDepthM > 0;
-      const list = this.#refractionMeshes;
-      list.length = 0;
-      this.#skyMeshRef = null;
-      this.#savedSkyEnabled = false;
-
-      const meshes = this.#scene.meshes;
-      for (let i = 0; i < meshes.length; i++) {
-        const m = meshes[i];
-        if (!m || m === this.mesh) continue;
-        const name = m.name;
-        if (name.endsWith('bowFoam') || name.endsWith('sternWake') || name === 'navalWaterPlumes') {
-          continue;
-        }
-        if (name === 'skyDome') {
-          if (below) {
-            this.#skyMeshRef = m;
-            this.#savedSkyEnabled = m.isEnabled();
-            if (!this.#savedSkyEnabled) m.setEnabled(true);
-            list.push(m);
-          }
-          continue;
-        }
-        if (below && name.startsWith('seabedChunk_')) continue;
-        if (m.isEnabled() && m.isVisible) list.push(m);
-      }
+      const sky = collectRefractionMeshes(this.#scene, this.mesh, below, this.#refractionMeshes);
+      this.#skyMeshRef = sky;
+      this.#savedSkyEnabled = sky?.isEnabled() ?? false;
+      if (sky && !this.#savedSkyEnabled) sky.setEnabled(true);
 
       if (below) {
         const h = this.#lighting.horizonHaze;

@@ -88,6 +88,12 @@ SEARCHING persists through a group alert, including after contact loss. Repeated
 the alert up to a cap. Merchants spread the outer columns and vary speed through normal steering.
 Happy Times keeps the separate delayed encounter for distant patrols.
 
+With `screenPatrol` set (Wolfpack), escorts weave around their stations and the last
+`minScreenEscorts` on the roster hold the screen even while their own sensors track the boat. They
+keep targeting and firing from there. The rest may hunt, but beyond `pursuitRadiusM` from the convoy
+centre they are recalled until they rejoin. `leaveStragglers` keeps the convoy at its cruising
+speed instead of waiting for damaged ships.
+
 Investigation, search and reevaluation increase sampling frequency and speed up recognition of
 an exposed hull. Other visual profiles retain their own gain. Group timing, relay and formation
 settings live in DEFAULT_NAVAL_GROUP_CONFIG. The development panel shows the group timer, latest

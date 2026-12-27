@@ -23,6 +23,7 @@ const COMPACT_LINES = 4;
 const REPEAT_WINDOW_S = 8;
 
 export interface CommsLogOptions {
+  readonly startTimeS?: number | undefined;
   readonly toastDurationMs?: number;
   readonly maxToasts?: number;
 }
@@ -62,6 +63,7 @@ export class CommsLog {
   readonly #activeToasts: ActiveToast[] = [];
   readonly #toastDurationMs: number;
   readonly #maxToasts: number;
+  readonly #startTimeS: number | undefined;
   #open = false;
   #expanded = false;
   #openedByHistory = false;
@@ -69,6 +71,7 @@ export class CommsLog {
 
   constructor(prefs: UiPreferenceStore, signal: AbortSignal, options: CommsLogOptions = {}) {
     this.#prefs = prefs;
+    this.#startTimeS = options.startTimeS;
     this.#toastDurationMs = options.toastDurationMs ?? CRITICAL_TOAST_DURATION_MS;
     this.#maxToasts = options.maxToasts ?? CRITICAL_TOAST_LIMIT;
 
@@ -350,7 +353,7 @@ export class CommsLog {
     item.className = 'comms-toast';
     item.dataset['category'] = entry.category;
     const time = document.createElement('time');
-    time.textContent = formatClock(entry.timeS);
+    time.textContent = formatClock(entry.timeS, this.#startTimeS);
     const source = document.createElement('span');
     source.className = 'src';
     source.textContent = entry.source;
@@ -414,7 +417,7 @@ export class CommsLog {
     item.className = 'comms-entry';
     item.dataset['category'] = entry.category;
     const time = document.createElement('time');
-    time.textContent = formatClock(entry.timeS);
+    time.textContent = formatClock(entry.timeS, this.#startTimeS);
     const source = document.createElement('span');
     source.className = 'src';
     source.textContent = entry.source;

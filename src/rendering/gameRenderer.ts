@@ -40,13 +40,18 @@ import { CameraWetnessPass } from './cameraWetnessPass.ts';
 import { createPose, interpolatePose } from './coordinates.ts';
 import { Environment } from './environment.ts';
 import { ImplosionEffects } from './implosionFx.ts';
-import { getLightingConfig, LightingBlend, type LightingConfig } from './lighting.ts';
+import {
+  atlanticNight,
+  getLightingConfig,
+  LightingBlend,
+  type LightingConfig,
+} from './lighting.ts';
 import { ArtilleryEffects } from './naval/artilleryFx.ts';
 import { DepthChargeRenderer } from './naval/depthChargeRenderer.ts';
 import { NavalEffects, type NavalAmbience, type NavalSoundSink } from './naval/navalEffects.ts';
 import { NavalSandbox } from './naval/navalSandbox.ts';
 import type { SinkingPhase } from './naval/sinkingController.ts';
-import { Ocean } from './ocean.ts';
+import { DEFAULT_OCEAN_OPTIONS, Ocean } from './ocean.ts';
 import {
   computeDepthLighting,
   createDepthLightSample,
@@ -92,6 +97,7 @@ export interface GameRendererOptions {
   readonly attachCameraControls: boolean;
   readonly quality?: GraphicsQuality;
   readonly lighting?: LightingPreset;
+  readonly atlanticFogDensity?: number;
   readonly bathymetry?: BathymetryConfig;
   readonly torpedoTubeConfig?: Partial<TorpedoTubeAnimConfig>;
   readonly torpedoLaunchFxConfig?: TorpedoLaunchFxConfig;
@@ -237,7 +243,10 @@ export class GameRenderer implements Disposable {
     this.#lighting = options.lighting ?? DEFAULT_LIGHTING_PRESET;
 
     const profile = getQualityProfile(this.#quality);
-    const lighting = getLightingConfig(this.#lighting);
+    const lighting =
+      options.atlanticFogDensity !== undefined && this.#lighting === 'night'
+        ? atlanticNight(options.atlanticFogDensity)
+        : getLightingConfig(this.#lighting);
 
     const scene = new Scene(engine);
     scene.skipPointerMovePicking = true;
@@ -245,7 +254,19 @@ export class GameRenderer implements Disposable {
     scene.skipPointerUpPicking = true;
     this.scene = scene;
 
-    this.#ocean = new Ocean(scene, profile, lighting);
+    this.#ocean = new Ocean(
+      scene,
+      profile,
+      lighting,
+      lighting.blackout ? { ...DEFAULT_OCEAN_OPTIONS, sizeM: 22000 } : DEFAULT_OCEAN_OPTIONS,
+    );
+    if (lighting.blackout)
+      this.#ocean.setOpticalOverrides({
+        underwaterAmbientIntensity: 0.91,
+        causticsIntensity: 0.09,
+        sunRayIntensity: 0.085,
+        particleDensity: 0.55,
+      });
     this.#seabed = new SeabedRenderer(
       scene,
       profile,
@@ -324,6 +345,12 @@ export class GameRenderer implements Disposable {
     this.#periscopeOptics = new PeriscopeOpticsPass(this.#cameraRig.station.camera, {
       quality: this.#quality,
     });
+    if (lighting.blackout) {
+      // Open over the quarter looking through the boat towards the moonlit approach.
+      this.#cameraRig.camera.alpha =
+        Math.atan2(lighting.sunDirection.z, lighting.sunDirection.x) - 0.31;
+      this.#cameraRig.camera.beta = 1.39;
+    }
     this.#environment = new Environment(scene, this.#cameraRig.camera.maxZ * 0.8, lighting);
   }
 
@@ -389,7 +416,7 @@ export class GameRenderer implements Disposable {
     this.#ocean.setOpticalOverrides(overrides);
     this.#underwaterPass.syncFromOptics(
       this.#ocean.optics,
-      getLightingConfig(this.#lighting),
+      this.#environment.lighting,
       this.#ocean.opticalConfig,
     );
   }
@@ -918,7 +945,7 @@ export class GameRenderer implements Disposable {
     this.#ocean.setQuality(profile);
     this.#underwaterPass.syncFromOptics(
       this.#ocean.optics,
-      getLightingConfig(this.#lighting),
+      this.#environment.lighting,
       this.#ocean.opticalConfig,
     );
     this.#cameraWetnessPass.setQuality(profile);
@@ -1095,6 +1122,7 @@ export class GameRenderer implements Disposable {
       previous.ships,
       alpha,
       this.#cameraRig.activePosition,
+      this.#cameraRig.mode === 'deckGun' ? this.deckGunMagnification : this.opticMagnification,
     );
     this.#colliderSync.sync(this.#submarine, this.#fleet);
     this.#cameraRig.resolveCollisions(current.paused ? 0 : frameDtS);

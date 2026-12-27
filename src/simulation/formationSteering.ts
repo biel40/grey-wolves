@@ -28,6 +28,7 @@ export interface FormationGuidance {
   readonly groupId: string;
   readonly role: NavalGroupMemberRole;
   readonly alerted?: boolean;
+  readonly holdScreen?: boolean;
   /** World position of the member's station this tick, m. */
   readonly stationM: Vec2;
   /** Formation course, deg [0, 360). */
@@ -43,9 +44,13 @@ const STATION_KEEPING_ESCORT_STATES: ReadonlySet<VesselAiState> = new Set<Vessel
 ]);
 
 /** True when the member should follow its station instead of its own tactical orders. */
-export function keepsStation(role: NavalGroupMemberRole, state: VesselAiState): boolean {
+export function keepsStation(
+  role: NavalGroupMemberRole,
+  state: VesselAiState,
+  holdScreen = false,
+): boolean {
   if (state === 'DISABLED' || state === 'SINKING' || state === 'DESTROYED') return false;
-  return role === 'merchant' || STATION_KEEPING_ESCORT_STATES.has(state);
+  return holdScreen || role === 'merchant' || STATION_KEEPING_ESCORT_STATES.has(state);
 }
 
 /**
@@ -136,9 +141,8 @@ export function computeAvoidance(
     const dx = other.positionM.x - self.positionM.x;
     const dz = other.positionM.z - self.positionM.z;
     const clearanceM = (self.hull.halfLengthM + other.hull.halfLengthM) * config.clearanceFactor;
-    const rangeM = Math.hypot(dx, dz);
     const reachM = clearanceM + (self.speedMps + other.speedMps) * config.lookaheadS;
-    if (rangeM > reachM) continue;
+    if (dx * dx + dz * dz > reachM * reachM) continue;
 
     const oRad = other.headingDeg * DEG_TO_RAD;
     // Relative velocity of the other vessel seen from this one.
@@ -146,8 +150,11 @@ export function computeAvoidance(
     const rvz = Math.cos(oRad) * other.speedMps - svz;
     const rv2 = rvx * rvx + rvz * rvz;
     const tca = rv2 > 1e-6 ? clamp(-(dx * rvx + dz * rvz) / rv2, 0, config.lookaheadS) : 0;
-    const cpaM = Math.hypot(dx + rvx * tca, dz + rvz * tca);
-    if (cpaM >= clearanceM) continue;
+    const cx = dx + rvx * tca,
+      cz = dz + rvz * tca;
+    const cpa2 = cx * cx + cz * cz;
+    if (cpa2 >= clearanceM * clearanceM) continue;
+    const cpaM = Math.sqrt(cpa2);
 
     const urgency = 1 - tca / config.lookaheadS;
     const threat = (1 - cpaM / clearanceM) * (0.35 + 0.65 * urgency);

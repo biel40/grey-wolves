@@ -92,6 +92,7 @@ export interface PanelContext {
   readonly trigger: (action: InputAction) => void;
   readonly log: CommsLog;
   readonly scenarioTitle: string;
+  readonly startTimeS?: number | undefined;
   readonly scenarioSummary: string;
   readonly missionOrders?: string;
   readonly initialBow: number;
@@ -1445,7 +1446,7 @@ export class LogPanel implements StationPanel {
           ...entries.map((e) => {
             const li = document.createElement('li');
             const time = document.createElement('span');
-            time.textContent = formatClock(e.timeS);
+            time.textContent = formatClock(e.timeS, this.#ctx.startTimeS);
             const s = document.createElement('span');
             s.textContent = e.source;
             const m = document.createElement('span');

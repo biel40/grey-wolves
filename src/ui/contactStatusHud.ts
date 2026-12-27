@@ -44,6 +44,7 @@ function formatPhysicalCues(status: NavalContactStatus): string {
     return t('contact.cue.sunk');
   }
   const parts: string[] = [];
+  if (status.convoyType === 'flower') parts.push(t('contact.flower'));
   const absList = Math.abs(status.listDeg);
   if (absList >= 3) {
     const side = status.listDeg >= 0 ? t('deckGun.stbd') : t('deckGun.port');
@@ -90,8 +91,10 @@ export class NavalContactHud {
   #lastSnapshot: SimulationSnapshot | null = null;
   #lastKey = '';
   #lastVisible = false;
+  readonly #maxRangeM: number | undefined;
 
-  constructor(signal: AbortSignal) {
+  constructor(signal: AbortSignal, maxRangeM?: number) {
+    this.#maxRangeM = maxRangeM;
     const root = document.createElement('aside');
     root.className = 'contact-status hud-plate';
     root.dataset['hud'] = 'contact-status';
@@ -130,6 +133,7 @@ export class NavalContactHud {
           this.#lastSnapshot.ships,
           this.#lastSnapshot.submarine,
           this.#pinnedShipId,
+          this.#maxRangeM,
         );
       },
       { signal },
@@ -162,7 +166,11 @@ export class NavalContactHud {
 
   update(snapshot: SimulationSnapshot, view: HudView, overlayOpen: boolean): void {
     this.#lastSnapshot = snapshot;
-    if (overlayOpen || view.cinematic) {
+    const submerged =
+      this.#maxRangeM !== undefined &&
+      snapshot.diveState !== 'surfaced' &&
+      periscopeOptics(snapshot) !== 'up';
+    if (overlayOpen || view.cinematic || submerged) {
       this.#setVisible(false);
       return;
     }
@@ -177,6 +185,7 @@ export class NavalContactHud {
       magnification:
         view.station === 'deckGun' ? (view.deckGunMagnification ?? 1) : view.magnification,
       pinnedShipId: this.#pinnedShipId,
+      maxRangeM: this.#maxRangeM,
     });
 
     if (!status) {

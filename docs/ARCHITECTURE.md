@@ -91,6 +91,8 @@ Simulation.step(dtSeconds, commands) -> SimulationSnapshot  // { tick, timeS, pa
 - Naval groups (`navalGroups.ts`, `formationSteering.ts`) coordinate shared routes, moving
   formation slots, pairwise CPA collision avoidance and abstract non-omniscient group alerts
   without overriding individual vessels' lifecycles, visual views or AI FSMs.
+- Torpedoes and their `ImpactEvent`s carry the `ownerId` of the boat that fired them, so scoring
+  never assumes that every hit belongs to the player.
 - Gameplay domain events (`gameplayEvents.ts`) are derived inside `Simulation.step` by comparing
   the previous and next ships, so each change fires once (`shipFoundering` on entering
   `heavilyDamaged`/`sunk`); a bounded log lives in `SimulationSnapshot.gameplayEvents`.
@@ -153,6 +155,8 @@ Simulation.step(dtSeconds, commands) -> SimulationSnapshot  // { tick, timeS, pa
   `keyBindings.ts`, label in `src/app/controls.ts`, and a button in `src/ui/touchHelm.ts` if touch needs it.
 - **New scenario:** a `Scenario` data object (see `src/gameplay/trainingScenario.ts`) passed to
   `GameApp` via its `scenario` option; `GameSession` runs it.
+- **New mission:** a config block plus an entry in `MISSIONS` (`src/gameplay/missions.ts`), its texts
+  and a thumbnail. See [missions](MISSIONS.md#contract).
 - **New tunable:** add it to the relevant config object with a doc comment and units; never inline it.
 - **New naval vessel class:** add the `ShipClass` id to `src/simulation/types.ts`, register its hull,
   manoeuvring, damage and `VesselFsmConfig` in `VESSEL_CLASS_REGISTRY` (`vesselClasses.ts`), map

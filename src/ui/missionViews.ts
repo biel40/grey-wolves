@@ -22,10 +22,29 @@ export const tonnage = (value: number) => formatInteger(value) + ' ' + t('unit.g
 const bestText = (score: MissionScore) => tonnage(score.grt) + ' · ' + formatClock(score.durationS);
 
 export function orders(mission: MissionDefinition): string[] {
-  const { merchantGrt, optionalGrt } = mission.objectives;
+  const goal = mission.objectives;
+  if ('merchantCount' in goal)
+    return [
+      t('mission.locate'),
+      t('mission.sinkCount', { count: goal.merchantCount }),
+      t('mission.evade', {
+        seconds: goal.clearTimeS,
+        distance: formatInteger(goal.withdrawM),
+        radius: formatInteger(goal.exitRadiusM),
+      }),
+      t('mission.bonus') + ' · ' + secondaryOrders(goal.exceedGrt).join(' · '),
+    ];
+  const { merchantGrt, optionalGrt } = goal;
   const lines = [t('mission.goal', { grt: tonnage(merchantGrt) }), t('mission.survive')];
   if (optionalGrt) lines.push(t('mission.optionalGoal', { grt: tonnage(optionalGrt) }));
   return lines;
+}
+function secondaryOrders(grt: number) {
+  return [
+    t('mission.sinkTanker'),
+    t('mission.exceed', { grt: tonnage(grt) }),
+    t('mission.surviveIntact'),
+  ] as const;
 }
 
 /** Comms log source and text for a mission notice; reports give bearing and range from `boat`. */
@@ -61,7 +80,11 @@ export function missionSelection(): HTMLElement {
   const section = fromTemplate<HTMLElement>(
     `<section class="mission-selection" data-panel="missions" data-i18n-aria-label="menu.missions"></section>`,
   );
-  for (const [index, mission] of MISSIONS.entries()) {
+  const nav = document.createElement('nav');
+  nav.className = 'mission-tabs';
+  const missions: readonly MissionDefinition[] = MISSIONS;
+  if (missions.length > 1) section.append(nav);
+  for (const [index, mission] of missions.entries()) {
     const sheet = fromTemplate<HTMLElement>(`
 <article class="mission-sheet">
 <header class="mission-cover">
@@ -78,18 +101,36 @@ export function missionSelection(): HTMLElement {
 <footer><button type="button" data-action="back" data-i18n="common.back"></button>
 <button type="button" data-action="deploy" data-i18n="mission.deploy"></button></footer>
 </article>`);
+    sheet.hidden = index !== 0;
+    const tab = document.createElement('button');
+    tab.type = 'button';
+    tab.value = mission.id;
+    tab.textContent = String(index + 1).padStart(2, '0') + '  ·  ' + t(mission.title);
+    tab.setAttribute('aria-pressed', String(!sheet.hidden));
+    tab.addEventListener('click', () => {
+      for (const button of nav.children)
+        button.setAttribute('aria-pressed', String(button === tab));
+      for (const article of section.querySelectorAll('article')) article.hidden = article !== sheet;
+      section.scrollTop = 0;
+    });
+    nav.append(tab);
     sheet.querySelector('img')!.src = import.meta.env.BASE_URL + mission.thumbnail;
     sheet.querySelector('small')!.textContent = t('mission.number', {
       number: String(index + 1).padStart(2, '0'),
     });
     sheet.querySelector('h2')!.textContent = t(mission.title);
-    sheet.querySelector('p')!.textContent = t(mission.location);
+    sheet.querySelector('p')!.textContent =
+      (mission.subtitle ? t(mission.subtitle) + ' · ' : '') + t(mission.location);
+    if (mission.conditions)
+      sheet.querySelector('.mission-status span')!.textContent = t(mission.conditions);
     const date = sheet.querySelector('time')!;
     date.dateTime = mission.date;
     date.textContent = new Date(mission.date + 'T12:00:00Z').toLocaleDateString(localeTag(), {
       dateStyle: 'long',
       timeZone: 'UTC',
     });
+    if (mission.startTimeS !== undefined)
+      date.textContent += ' · ' + formatClock(mission.startTimeS).slice(0, 5);
     sheet.querySelector('.mission-meta span')!.textContent = t(mission.difficulty);
     sheet.querySelector('.mission-meta span:last-child')!.textContent = t('mission.duration', {
       min: mission.durationMin[0],
@@ -119,7 +160,37 @@ export class MissionWatch {
   readonly #progress = this.element.querySelector('span')!;
   #distance = -1;
   #grt = -1;
+  #seconds = -1;
+  #sighted = false;
   update(run: MissionRun, x: number): void {
+    const goal = run.definition.objectives;
+    if ('merchantCount' in goal) {
+      const m = Math.ceil(run.remainingM),
+        seconds = Math.ceil(run.clearInS);
+      if (
+        this.#distance === m &&
+        this.#seconds === seconds &&
+        this.#grt === run.grt &&
+        this.#sighted === run.sighted
+      )
+        return;
+      this.#distance = m;
+      this.#seconds = seconds;
+      this.#sighted = run.sighted;
+      this.#grt = run.grt;
+      this.#objective.textContent = run.withdrawing
+        ? t('mission.disengage', { distance: formatInteger(m), seconds })
+        : run.sighted
+          ? t('mission.sinkCount', { count: goal.merchantCount })
+          : t('mission.locate');
+      this.#progress.textContent = t('mission.merchantProgress', {
+        count: run.merchants,
+        quota: goal.merchantCount,
+        grt: tonnage(run.grt),
+      });
+      this.element.dataset['withdrawing'] = String(run.withdrawing);
+      return;
+    }
     const distance = Math.ceil(run.distanceWestM(x));
     if (this.#distance !== distance || this.#grt !== run.grt) {
       this.#distance = distance;
@@ -130,8 +201,7 @@ export class MissionWatch {
     }
     if (this.#grt === run.grt) return;
     this.#grt = run.grt;
-    this.#progress.textContent =
-      formatInteger(run.grt) + ' / ' + tonnage(run.definition.objectives.merchantGrt);
+    this.#progress.textContent = formatInteger(run.grt) + ' / ' + tonnage(goal.merchantGrt);
   }
 }
 
@@ -157,29 +227,42 @@ export function showMissionReport(
 <button type="button" data-mission="retry" data-i18n="mission.retry"></button></footer>
 </dialog>`);
   dialog.querySelector('img')!.src = import.meta.env.BASE_URL + mission.thumbnail;
-  dialog.querySelector('h2')!.textContent = t(('mission.' + result.outcome) as MessageKey);
+  dialog.querySelector('h2')!.textContent = t(
+    result.secondary && result.outcome === 'impossible'
+      ? 'mission.noTargets'
+      : (('mission.' + result.outcome) as MessageKey),
+  );
   dialog.querySelector('p')!.textContent = t(mission.title) + ' · ' + t(mission.location);
   const stats = dialog.querySelector('dl')!;
-  function row(label: MessageKey, value: string | number) {
+  function row(label: string, value: string | number) {
     const term = document.createElement('dt');
-    term.textContent = t(label);
+    term.textContent = label;
     const detail = document.createElement('dd');
     detail.textContent = String(value);
     stats.append(term, detail);
   }
-  row('mission.merchants', result.merchants);
-  row('gameover.tonnage', tonnage(result.grt));
-  row('mission.escorts', result.escorts);
+  row(t('mission.merchants'), result.merchants);
+  row(t('gameover.tonnage'), tonnage(result.grt));
+  row(t('mission.escorts'), result.escorts);
   row(
-    'mission.torpedoes',
+    t('mission.torpedoes'),
     result.launched +
       ' · ' +
       (result.launched ? Math.round((100 * result.hits) / result.launched) + '%' : '—'),
   );
-  row('mission.damage', Math.round(100 * result.damage) + '%');
-  row('gameover.duration', formatClock(result.durationS));
-  row('mission.ammo', t('mission.stock', { torpedoes: result.remaining, shells: result.shells }));
-  if (previous) row('mission.best', bestText(previous));
+  row(t('mission.damage'), Math.round(100 * result.damage) + '%');
+  row(t('gameover.duration'), formatClock(result.durationS));
+  row(
+    t('mission.ammo'),
+    t('mission.stock', { torpedoes: result.remaining, shells: result.shells }),
+  );
+  if (result.secondary && 'exceedGrt' in mission.objectives) {
+    const { tanker, tonnage: exceeded, unscathed } = result.secondary;
+    const labels = secondaryOrders(mission.objectives.exceedGrt);
+    for (const [i, ok] of [tanker, exceeded, unscathed].entries())
+      row(labels[i]!, t(ok ? 'mission.met' : 'mission.notMet'));
+  }
+  if (previous) row(t('mission.best'), bestText(previous));
   bag.listen(dialog.querySelector<HTMLButtonElement>('[data-mission="retry"]')!, 'click', retry);
   bag.listen(
     dialog.querySelector<HTMLButtonElement>('[data-mission="selection"]')!,

@@ -456,7 +456,7 @@ export class MainMenu implements Disposable {
       const selection = missionSelection();
       this.element.append(selection);
       selection
-        .querySelector<HTMLButtonElement>('[data-action="deploy"]')
+        .querySelector<HTMLButtonElement>('.mission-tabs button, [data-action="deploy"]')
         ?.focus({ preventScroll: true });
     } else if (panel === 'options') {
       this.#nav.inert = true;

@@ -42,6 +42,8 @@ import {
 } from '../naval/sinkingController.ts';
 import type { Ocean } from '../ocean.ts';
 import type { QualityProfile } from '../quality.ts';
+import { DEFAULT_UBOAT_WAKE_CONFIG, SurfaceWake } from '../wake.ts';
+import { convoyLoad } from './convoyLod.ts';
 import { attachUnderwaterOptics } from '../underwaterOpticsPlugin.ts';
 import { box, MeshBuilder, type MeshData } from '../uboat/meshBuilder.ts';
 import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight, type WaveComponent } from '../waves.ts';
@@ -53,6 +55,7 @@ import {
 } from './hullFracture.ts';
 import {
   buildMerchantModel,
+  MERCHANT_DIMENSIONS,
   MERCHANT_BREAK_Z,
   MERCHANT_HATCH_Z,
   MERCHANT_INTERIOR_SPEC,
@@ -160,6 +163,7 @@ export interface NavalEntityView {
     cameraPos?: Vector3,
     previousMotion?: NavalShipState['hullMotion'],
     alpha?: number,
+    zoom?: number,
   ): void;
   /** Hull hit: jagged breach, fire/smoke source, 3D debris and shudder. Never resets sinking. */
   registerImpact(localX: number, localZ: number, depthM: number, power?: number): void;
@@ -187,6 +191,7 @@ export interface NavalEntityView {
 
 /** Shared GPU PBR materials for merchant cargo ships in one Babylon Scene. */
 export class MerchantMaterialSet {
+  readonly curtainedWindow: StandardMaterial;
   readonly bySlot: Readonly<Record<MerchantMaterialSlot, PBRMaterial>>;
   readonly scorchMaterial: StandardMaterial;
   readonly emberMaterial: StandardMaterial;
@@ -196,6 +201,9 @@ export class MerchantMaterialSet {
   #disposed = false;
 
   constructor(scene: Scene, profile: QualityProfile, isHeadless: boolean, ocean: Ocean) {
+    this.curtainedWindow = new StandardMaterial('curtainedWindow', scene);
+    this.curtainedWindow.disableLighting = true;
+    this.curtainedWindow.emissiveColor.set(0.46, 0.29, 0.12);
     const texSize = isHeadless ? 64 : profile.id === 'low' ? 512 : 1024;
     const bundle = getMerchantTextures(texSize);
 
@@ -325,6 +333,7 @@ export class MerchantMaterialSet {
     this.#disposed = true;
     for (const mat of Object.values(this.bySlot)) mat.dispose(false, false);
     this.scorchMaterial.dispose(false, false);
+    this.curtainedWindow.dispose();
     this.emberMaterial.dispose(false, false);
     this.interiorMaterial.dispose(false, false);
     for (const tex of this.#textures) tex.dispose();
@@ -462,6 +471,10 @@ export class MerchantShip implements NavalEntityView {
   readonly #scene: Scene;
   readonly #materials: MerchantMaterialSet;
   readonly #distant?: Mesh;
+  readonly #load?: ReturnType<typeof convoyLoad>;
+  readonly #wearSeed: number;
+  readonly #wake?: SurfaceWake;
+  readonly #wakePose = { x: 0, z: 0, headingRad: 0, speedMps: 0 };
   #detailM = MERCHANT_DETAIL_M;
   #far = false;
   #shortMasts = false;
@@ -557,6 +570,7 @@ export class MerchantShip implements NavalEntityView {
     meshName = 'merchantShip',
     waves: readonly WaveComponent[] = DEFAULT_WAVE_COMPONENTS,
     debris: ShipDebrisPool | null = null,
+    quality?: QualityProfile,
   ) {
     this.id = state.id;
     this.#scene = scene;
@@ -566,6 +580,26 @@ export class MerchantShip implements NavalEntityView {
     this.#waves = waves;
     this.#profile = profile;
     const seed = hashSeed(state.id);
+    this.#wearSeed = seed;
+    if (state.convoyType) {
+      this.#load = convoyLoad(state.convoyType, seed);
+      if (quality)
+        this.#wake = new SurfaceWake(scene, quality, lighting, waves, {
+          ...DEFAULT_UBOAT_WAKE_CONFIG,
+          namePrefix: state.id,
+          sternWakeOffsetM: -55,
+          bowStartZ: 58,
+          bowEndZ: 18,
+          bowHalfBeamM: 8.25,
+          bowBandWidthM: 3,
+          sternStartHalfW: 5,
+          sternEndHalfW: 15,
+          wakeNodeSpacingM: 6,
+          fullEffectSpeedMps: 4.8,
+          wakeDecayPerS: 0.025,
+          washFullRpm: 0,
+        });
+    }
     const cls = getVesselClassConfig(state.shipClass);
     this.#maxSpeedMps = cls.navigation.maxSpeedMps;
     this.#dynamics = cls.structure ? new HullSinkingView(cls.structure) : null;
@@ -597,6 +631,37 @@ export class MerchantShip implements NavalEntityView {
     this.#bodies = [aftBody, foreBody];
 
     this.#buildModularParts(meshName, aftBody);
+    if (this.#load && state.convoyType) {
+      root.scaling.y = this.#load.height;
+      const type = state.convoyType;
+      if (type !== 'tanker') {
+        for (const [i, id] of (['hatch1', 'hatch4'] as const).entries()) {
+          const passenger = type === 'transport' || type === 'rescue';
+          if (!passenger && type !== 'heavy' && ((seed >> i) & 1) === 0) continue;
+          const h = passenger ? 3.5 : type === 'heavy' ? 2.6 : 1.55;
+          const cargo = CreateBox(
+            state.id + '_load' + i,
+            { width: passenger ? 9 : 5.8, height: h, depth: passenger ? 11 : 6.4 },
+            scene,
+          );
+          cargo.material = passenger ? materials.bySlot.superstructure : materials.bySlot.deck;
+          cargo.parent = this.#partNodes.get(id)!;
+          cargo.position.y = h * 0.5 + 0.35;
+          cargo.isPickable = false;
+        }
+      }
+      if (seed % 4 === 0) {
+        const slit = CreateBox(
+          state.id + '_curtain',
+          { width: 0.72, height: 0.095, depth: 0.03 },
+          scene,
+        );
+        slit.material = materials.curtainedWindow;
+        slit.parent = this.#partNodes.get('midships')!;
+        slit.position.set(1.34, MERCHANT_DIMENSIONS.midshipsFreeboardM + 7.5, 11.56);
+        slit.isPickable = false;
+      }
+    }
     if (state.variant) {
       const variant = state.variant;
       this.#shortMasts = variant !== 'freighter';
@@ -635,7 +700,7 @@ export class MerchantShip implements NavalEntityView {
       materials.interiorMaterial,
       this.#interiorPlacement,
     );
-    this.#buildNavLights();
+    if (!lighting.blackout) this.#buildNavLights();
     this.#buildBreaches();
     this.applyLighting(lighting);
     this.update(state, 0, 0);
@@ -681,6 +746,7 @@ export class MerchantShip implements NavalEntityView {
   }
 
   applyLighting(lighting: LightingConfig): void {
+    this.#wake?.applyLighting(lighting);
     this.#navLightsLit = lighting.navLightIntensity > 0.01;
     const s = lighting.navLightIntensity;
     this.#navLightMats[0]?.emissiveColor.set(0.15 * s, 0.92 * s, 0.32 * s); // starboard green
@@ -691,6 +757,7 @@ export class MerchantShip implements NavalEntityView {
 
   setQuality(profile: QualityProfile): void {
     this.#detailM = MERCHANT_DETAIL_M * profile.lodDistanceScale;
+    this.#wake?.setQuality(profile);
   }
 
   registerImpact(localX: number, localZ: number, depthM: number, power = 1): void {
@@ -1005,7 +1072,7 @@ export class MerchantShip implements NavalEntityView {
     }
     const hull = meshes.get('hull');
     if (hull) {
-      if (shell) applyMeshData(hull, shell);
+      if (shell) this.#paintHull(hull, shell);
       hull.setEnabled(shell !== null);
     }
     const merged = damage.length > 1 ? mergeMeshData(damage) : damage[0];
@@ -1017,6 +1084,24 @@ export class MerchantShip implements NavalEntityView {
     else torn?.setEnabled(false);
   }
 
+  #paintHull(mesh: Mesh, data: MeshData) {
+    if (!this.#load) {
+      applyMeshData(mesh, data);
+      return;
+    }
+    // Keep the shared PBR textures and geometry cache immutable. Vary oxide streaks by station.
+    const colors = data.colors.slice();
+    const tint = 0.76 + (0.36 * ((this.#wearSeed >>> 16) & 255)) / 255;
+    for (let i = 0; i < colors.length / 4; i++) {
+      const z = data.positions[3 * i + 2]!;
+      const rust = Math.max(0, Math.sin(0.73 * z + (this.#wearSeed % 31)) - 0.6) * 0.85;
+      colors[i * 4] = colors[i * 4]! * (tint + rust);
+      colors[i * 4 + 1] = colors[i * 4 + 1]! * (tint - rust * 0.44);
+      colors[i * 4 + 2] = colors[i * 4 + 2]! * (tint - rust * 0.85);
+    }
+    applyMeshData(mesh, { ...data, colors });
+  }
+
   #createPartMesh(
     part: MerchantPartId,
     slot: MerchantMaterialSlot,
@@ -1024,7 +1109,8 @@ export class MerchantShip implements NavalEntityView {
     parent: TransformNode,
   ): Mesh {
     const mesh = new Mesh(`${this.root.name}_${part}_${slot}`, this.#scene);
-    applyMeshData(mesh, data);
+    if (slot === 'hull') this.#paintHull(mesh, data);
+    else applyMeshData(mesh, data);
     mesh.material = this.#materials.bySlot[slot];
     mesh.parent = parent;
     mesh.isPickable = false;
@@ -1063,6 +1149,7 @@ export class MerchantShip implements NavalEntityView {
     cameraPos?: Vector3,
     previousMotion?: HullMotionState,
     alpha = 1,
+    zoom = 1,
   ): void {
     if (this.#disposed) return;
     if (this.#distant) {
@@ -1070,7 +1157,7 @@ export class MerchantShip implements NavalEntityView {
         ? Math.hypot(cameraPos.x - state.positionM.x, cameraPos.z - state.positionM.z, cameraPos.y)
         : 0;
       const far =
-        distance > this.#detailM * (this.#far ? 0.9 : 1) &&
+        distance > this.#detailM * zoom * (this.#far ? 0.9 : 1) &&
         state.damageState === 'intact' &&
         !this.#preview;
       if (far !== this.#far) {
@@ -1273,6 +1360,15 @@ export class MerchantShip implements NavalEntityView {
       this.#bodies[0].rotation.setAll(0);
     }
 
+    if (this.#load) this.root.position.y -= this.#load.draft * coupling;
+    if (this.#wake) {
+      const pose = this.#wakePose;
+      pose.x = x;
+      pose.z = z;
+      pose.speedMps = state.speedMps;
+      pose.headingRad = headingRad;
+      this.#wake.update(pose, coupling, timeS, dt);
+    }
     // Apply modular hull section, funnel & mast transforms before refreshing world matrices.
     this.#applyBreakupPoses();
     this.root.computeWorldMatrix(true);
@@ -1374,10 +1470,11 @@ export class MerchantShip implements NavalEntityView {
       e.funnelExhaust[0] =
         alive && !drowned && propulsion >= 0.12
           ? (funnelCfg.idleExhaust + (1 - funnelCfg.idleExhaust) * speedFrac) *
-            (0.25 + 0.75 * propulsion)
+            (0.25 + 0.75 * propulsion) *
+            (this.#load?.exhaust ?? 1)
           : 0;
       const machFire = Math.max(boilerSec?.fire ?? 0, engineSec?.fire ?? 0);
-      e.funnelSoot[0] = clamp(0.14 + 0.2 * speedFrac + machFire * 0.9, 0, 1);
+      e.funnelSoot[0] = clamp((this.#load ? 0.6 : 0.14) + 0.2 * speedFrac + machFire * 0.9, 0, 1);
       e.funnelBody[0] = this.#splitSeam === 'aft' ? 1 : 0;
       e.velX = sinH * state.speedMps;
       e.velZ = cosH * state.speedMps;
@@ -1389,6 +1486,7 @@ export class MerchantShip implements NavalEntityView {
     if (this.#disposed) return;
     this.#disposed = true;
     if (this.#naval && this.#emitter) this.#naval.releaseShipEmitter(this.#emitter);
+    this.#wake?.dispose();
     // Explicitly dispose detached world-space nodes so unparented hatches/lifeboats never leak.
     for (const dp of this.#detachedParts) {
       if (dp.active) {

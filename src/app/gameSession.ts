@@ -265,6 +265,10 @@ export class GameSession implements Disposable {
           bathymetry,
           ...(deps.quality ? { quality: deps.quality } : {}),
           ...(deps.lighting ? { lighting: deps.lighting } : {}),
+          ...(deps.scenario.mission?.environment === 'atlanticNight' &&
+          deps.scenario.mission.fogDensityAir !== undefined
+            ? { atlanticFogDensity: deps.scenario.mission.fogDensityAir }
+            : {}),
         }),
       );
       this.#renderer.setCameraMotionScale(this.#prefs.value.reducedCameraMotion ? 0.25 : 1);
@@ -278,7 +282,13 @@ export class GameSession implements Disposable {
           scenarioTitle: deps.scenario.title,
           scenarioSummary: deps.scenario.summary,
           ...(deps.scenario.mission
-            ? { missionOrders: orders(deps.scenario.mission).join(' ') }
+            ? {
+                missionOrders: orders(deps.scenario.mission).join(' '),
+                startTimeS: deps.scenario.mission.startTimeS,
+                ...(deps.scenario.mission.environment === 'atlanticNight'
+                  ? { identificationRangeM: deps.scenario.mission.sightingRangeM }
+                  : {}),
+              }
             : {}),
           config,
           totalTorpedoes:

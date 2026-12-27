@@ -76,7 +76,7 @@ import {
   applySubmarineNearMiss,
   applySubmarineShellHit,
 } from './submarineDamage.ts';
-import { withWeaponBlockReasons } from './targetingSystem.ts';
+import { TARGET_SUBMARINE_ENTITY_ID, withWeaponBlockReasons } from './targetingSystem.ts';
 import {
   createLaunchedTorpedo,
   evaluateTorpedoLaunch,
@@ -937,6 +937,7 @@ export class Simulation {
               submarine,
               this.config,
               location,
+              TARGET_SUBMARINE_ENTITY_ID,
             );
             submarine = launched.submarine;
             if (!mutableTorpedoes) {

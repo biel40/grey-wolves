@@ -405,6 +405,7 @@ export function sanitizeShip(ship: NavalShipState): NavalShipState {
     name: ship.name,
     shipClass: ship.shipClass,
     ...(ship.variant ? { variant: ship.variant } : {}),
+    ...(ship.convoyType ? { convoyType: ship.convoyType } : {}),
     faction,
     affiliation,
     role,
@@ -968,14 +969,20 @@ export function stepShips(
       );
       // Group members keep station while their own FSM allows it; everyone avoids collisions.
       let orders = aiStep.orders;
-      if (guidance && groupConfig && keepsStation(guidance.role, aiStep.ai.state)) {
+      if (
+        guidance &&
+        groupConfig &&
+        keepsStation(guidance.role, aiStep.ai.state, guidance.holdScreen)
+      ) {
         const damagedFactor = ship.damageState === 'damaged' ? groupConfig.damagedSpeedFactor : 1;
         orders = stationKeepingOrders(
           ship.positionM,
           guidance,
           cls.navigation,
           groupConfig.steering,
-          guidance.alerted && guidance.role === 'merchant' && ship.damageState === 'damaged'
+          (guidance.alerted || groupConfig.leaveStragglers) &&
+            guidance.role === 'merchant' &&
+            ship.damageState === 'damaged'
             ? Math.min(guidance.speedMps, cls.navigation.maxSpeedMps) * damagedFactor
             : cls.navigation.maxSpeedMps * damagedFactor,
           aiStep.ai.state === 'RETURNING_TO_PATROL',

@@ -111,6 +111,31 @@ export const ca: Messages = {
   'menu.begin': 'Inicia la patrulla',
   'menu.missions': 'Missions',
   'mission.happy.title': 'Happy Times',
+  'mission.wolfpack.title': 'Wolfpack',
+  'mission.wolfpack.subtitle': 'La nit dels llops',
+  'mission.wolfpack.location': 'Atlàntic Nord',
+  'mission.wolfpack.briefing':
+    'Atlàntic Nord, març de 1943.\n\nL’alt comandament ha localitzat dos grans combois aliats que transporten subministraments essencials cap a la Gran Bretanya.\n\nNombrosos submarins alemanys han rebut ordres de convergir sobre les seves posicions.\n\nAprofita la foscor de la nit, localitza el comboi enemic i ataca abans que arribi la cobertura aèria aliada.\n\nAquesta nit, els llops cacen en grup.',
+  'mission.wolfpack.conditions':
+    'Tipus VII-C · En superfície · Mar moderada · Nit parcialment ennuvolada',
+  'mission.high': 'Dificultat alta',
+  'mission.localTime': 'Hora de bord',
+  'mission.locate': 'Localitza el comboi enemic.',
+  'mission.sinkCount': 'Enfonsa almenys {count} mercants.',
+  'mission.evade':
+    'Trenca el contacte durant {seconds} s i surt de la zona. Allunya’t {distance} m del punt de retirada i {radius} m del centre del comboi.',
+  'mission.bonus': 'Objectius secundaris',
+  'mission.sinkTanker': 'Enfonsar un petrolier',
+  'mission.exceed': 'Superar {grt}',
+  'mission.surviveIntact': 'Sobreviure sense danys crítics',
+  'mission.breakContact': 'Quota assolida. Trenca el contacte i abandona la zona.',
+  'mission.tanker': 'Objectiu assolit · Petrolier enfonsat',
+  'mission.tonnage': 'Objectiu de tonatge superat.',
+  'mission.merchantProgress': 'Mercants {count}/{quota} · {grt}',
+  'mission.disengage': 'Retirada · {distance} m · Evasió {seconds} s',
+  'mission.noTargets': 'Missió fallida · Objectiu inassolible',
+  'mission.notMet': 'No assolit',
+  'mission.met': 'Assolit',
   'mission.happy.location': 'Atlàntic Nord · Banc de Rockall',
   'mission.happy.briefing':
     'El BdU informa d’un comboi britànic, l’HX 114, que navega cap al nord a l’est-sud-est de la nostra posició: quatre mercants lleugers, quatre vaixells de càrrega i dos petroliers escortats per dos destructors britànics. La seva situació és marcada a la carta. Es pon el sol: avança’t al comboi i ataca a l’empara de la nit. S’esperen reforços.',
@@ -1043,6 +1068,7 @@ export const ca: Messages = {
 
   // --- Contextual naval contact survival indicator ---
   'contact.region': 'Estat del contacte naval',
+  'contact.flower': 'Corbeta de classe Flower',
   'contact.cycleTip': 'Canviar al següent contacte visible',
   'contact.status.operational': 'Operatiu',
   'contact.status.damaged': 'Danyat',
