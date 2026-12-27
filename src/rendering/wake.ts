@@ -92,7 +92,13 @@ export function wakeHalfWidth(ageS: number, cfg: SurfaceWakeConfig): number {
   return cfg.sternStartHalfW + Math.min(cfg.sternEndHalfW, Math.max(0, ageS) * cfg.wakeSpreadMps);
 }
 
+/** Keep the foam anchored to its trail section while the two edges drift independently. */
+export function wakeFoamV(side: number, ageS: number, phase: number): number {
+  return phase - ageS * 0.055 + 0.095 * Math.sin(phase * 3.1 + ageS * 1.35 + side * 2.4);
+}
+
 interface TrailNode {
+  phase: number;
   x: number;
   z: number;
   rightX: number;
@@ -128,6 +134,7 @@ export class SurfaceWake {
   #lastRecordX = 0;
   #lastRecordZ = 0;
   #uvScroll = 0;
+  #trailPhase = 0;
   #disposed = false;
 
   constructor(
@@ -192,6 +199,7 @@ export class SurfaceWake {
       z: 0,
       rightX: 1,
       rightZ: 0,
+      phase: 0,
       strength: 0,
       ageS: 0,
     }));
@@ -273,6 +281,7 @@ export class SurfaceWake {
 
     if (!this.#initialized) {
       this.#initialized = true;
+      this.#trailPhase = 0;
       this.#lastRecordX = sternX;
       this.#lastRecordZ = sternZ;
       for (let i = 0; i < WAKE_NODES; i++) {
@@ -284,6 +293,7 @@ export class SurfaceWake {
         node.rightZ = rightZ;
         node.strength = 0;
         node.ageS = i;
+        node.phase = i * 0.27;
       }
     }
 
@@ -301,6 +311,14 @@ export class SurfaceWake {
 
     const moved = Math.hypot(sternX - this.#lastRecordX, sternZ - this.#lastRecordZ);
     if (moved >= cfg.wakeNodeSpacingM) {
+      // Leave the previous sample at the last recorded position, not one frame behind.
+      const previous = this.#trail[this.#headIndex];
+      if (previous) {
+        previous.x = this.#lastRecordX;
+        previous.z = this.#lastRecordZ;
+        previous.phase = this.#trailPhase;
+      }
+      this.#trailPhase -= (0.27 * moved) / cfg.wakeNodeSpacingM;
       this.#headIndex = (this.#headIndex + WAKE_NODES - 1) % WAKE_NODES;
       this.#lastRecordX = sternX;
       this.#lastRecordZ = sternZ;
@@ -313,6 +331,9 @@ export class SurfaceWake {
       head.rightZ = rightZ;
       head.strength = sternIntensity;
       head.ageS = 0;
+      head.phase =
+        this.#trailPhase -
+        (moved < cfg.wakeNodeSpacingM ? (0.27 * moved) / cfg.wakeNodeSpacingM : 0);
       if (sternIntensity > 0.01) anyWakeVisible = true;
     }
 
@@ -376,7 +397,11 @@ export class SurfaceWake {
 
           const uo = v * 2;
           uvs[uo] = edge;
-          uvs[uo + 1] = t * 4.0 - this.#uvScroll;
+          uvs[uo + 1] =
+            t * 4.0 -
+            this.#uvScroll +
+            sideIdx * 0.43 +
+            edge * 0.14 * Math.sin(t * 12 - timeS * 2.4 + side);
 
           const co = v * 4;
           cols[co] = 1;
@@ -420,7 +445,7 @@ export class SurfaceWake {
 
         const uo = v * 2;
         uvs[uo] = side;
-        uvs[uo + 1] = t * 9.0 - this.#uvScroll * 0.65;
+        uvs[uo + 1] = wakeFoamV(side, node.ageS, node.phase);
 
         const co = v * 4;
         cols[co] = 1;
@@ -512,8 +537,11 @@ export function createFoamTexture(scene: Scene, name = 'wakeFoamTexture'): RawTe
       const u = (x + 0.5) / size;
       // Lateral feather so ribbon edges never look hard-cut.
       const lateral = Math.sin(u * Math.PI);
-      const n = (coarse[y * size + x] ?? 0) * 0.55 + (fine[y * size + x] ?? 0) * 0.45;
-      const foam = clamp((n - 0.25) / 0.65, 0, 1) * Math.pow(lateral, 0.75);
+      const drift = coarse[y * size + x] ?? 0.5;
+      const warpedX = (x + size + Math.round((drift - 0.5) * size * 0.18)) % size;
+      const grain = fine[y * size + warpedX] ?? 0.5;
+      const n = drift * 0.58 + grain * 0.42;
+      const foam = clamp((n - 0.34) / 0.42, 0, 1) * Math.pow(lateral, 0.75);
       const v = Math.round(foam * 255);
       const i = (y * size + x) * 4;
       data[i] = 255;

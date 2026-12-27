@@ -17,6 +17,7 @@ import {
 import { setText } from './dom.ts';
 import { formatHeading, formatSpeed, speedDisplayUnits } from './format.ts';
 import type { PanelContext, StationPanel } from './stationPanels.ts';
+import { attachTooltips } from './tooltipLayer.ts';
 
 const NM_M = 1852;
 /** Smallest chart side (px) trusted for fitting a report into view. */
@@ -553,6 +554,7 @@ export class ChartStation implements StationPanel {
 
     body.append(s, rose, tools, legend, apBar, notice, menu);
     root.append(head, body);
+    attachTooltips(root, ctx.signal);
     this.element = root;
     this.setTool('pan');
     this.#bindPointer(ctx.signal);

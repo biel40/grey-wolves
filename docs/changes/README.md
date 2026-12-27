@@ -99,3 +99,7 @@ Template:
 - [2026-12-25 Naval artillery audio & visual overhaul](2026-12-25-naval-artillery-audiovisual-overhaul.md)
 - [2026-12-26 G and Tribal destroyer models](2026-12-26-destroyer-models.md)
 - [2026-12-26 Wolfpack mission, phase 1](2026-12-26-wolfpack-mission.md)
+- [2026-12-27 Screw wash and surface foam](2026-12-27-water-motion.md)
+- [2026-12-27 Frame stability](2026-12-27-frame-stability.md)
+- [2026-12-27 Diesel exhaust smoke](2026-12-27-diesel-exhaust.md)
+- [2026-12-27 Navigation chart tooltips no longer clipped](2026-12-27-chart-tooltips.md)

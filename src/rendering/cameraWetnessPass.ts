@@ -381,10 +381,10 @@ export class CameraWetnessPass implements Disposable {
         ['uWetParams', 'uLensParams', 'uViewParams', 'uSunColor', 'uWaterTint'],
         null,
         1.0,
-        camera,
+        null,
         Constants.TEXTURE_BILINEAR_SAMPLINGMODE,
         camera.getEngine(),
-        true,
+        false,
       );
       pp.onApplyObservable.add((effect) => {
         effect.setVector4('uWetParams', this.#wetParams);
@@ -394,10 +394,9 @@ export class CameraWetnessPass implements Disposable {
         effect.setColor3('uWaterTint', this.#waterTint);
       });
       this.#postProcess = pp;
-      // Constructor appends to the camera's chain; re-insert at `insertIndex` so we stay
-      // right after `UnderwaterAtmospherePass` and strictly before `PeriscopeOpticsPass`.
-      camera.detachPostProcess(pp);
     }
+    // A compiling final pass would redirect the scene into a texture without drawing it back.
+    if (!this.#postProcess.isReady()) return;
     camera.attachPostProcess(this.#postProcess, insertIndex);
     this.#attached = true;
   }

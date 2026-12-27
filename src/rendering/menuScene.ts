@@ -183,23 +183,6 @@ function easeInOutQuad(t: number): number {
 }
 
 /**
- * Deterministic distant storm/horizon flash intensity in [0, 1] at `timeS`.
- * Fires briefly inside ~11.5 s windows with a natural secondary flicker so tension
- * builds organically without strobing.
- */
-export function stormFlashIntensity(timeS: number): number {
-  const bucketS = 11.5;
-  const k = Math.floor(timeS / bucketS);
-  const startS = k * bucketS + 2.2 + hash01(k * 7 + 13) * 5.8;
-  const age = timeS - startS;
-  if (age < 0 || age > 1.6) return 0;
-  const strength = 0.5 + 0.5 * hash01(k * 11 + 5);
-  const primary = Math.exp(-age * 5.2);
-  const secondary = age > 0.19 ? 0.62 * Math.exp(-(age - 0.19) * 8.5) : 0;
-  return clamp(strength * (primary + secondary), 0, 1);
-}
-
-/**
  * Computes the Type VIIC's live 3D alarm-dive kinematics as `departProgress` runs 0 -> 1.
  * At 0 she rides in surface trim; by 1 she plunges bow-first beneath the waves.
  */
@@ -607,7 +590,6 @@ export class MenuScene implements Disposable {
   readonly #reducedMotion: boolean;
   readonly #isHeadless: boolean;
   readonly #environment: Environment;
-  readonly #stormLight: DirectionalLight;
   readonly #ocean: Ocean;
   readonly #uboat: Uboat;
   readonly #wake: SurfaceWake;
@@ -697,16 +679,6 @@ export class MenuScene implements Disposable {
     hullFill.diffuse = new Color3(0.22, 0.38, 0.56);
     hullFill.specular = new Color3(0.25, 0.39, 0.51);
     hullFill.intensity = 0.34;
-
-    // Restrained distant North Atlantic weather horizon flash (subtle atmospheric accent).
-    this.#stormLight = new DirectionalLight(
-      'menuStormFlash',
-      new Vector3(-0.62, -0.22, 0.75).normalize(),
-      scene,
-    );
-    this.#stormLight.diffuse = new Color3(0.84, 0.9, 0.96);
-    this.#stormLight.specular = new Color3(0.9, 0.94, 1.0);
-    this.#stormLight.intensity = 0;
 
     this.#ocean = new Ocean(scene, profile, MENU_LIGHTING, undefined, MENU_WAVE_COMPONENTS);
     this.#uboat = new Uboat(
@@ -964,6 +936,7 @@ export class MenuScene implements Disposable {
   }
 
   #updateFrame(dtS: number): void {
+    this.#engine.beginFrame();
     this.#timeS += dtS;
     const t = this.#timeS;
     this.#environment.setSkyTime(t);
@@ -975,6 +948,7 @@ export class MenuScene implements Disposable {
     if (aspect !== this.#moonAspect) this.#alignMoon(aspect);
 
     if (this.#isPeriscopeView()) {
+      this.#periscopeOptics.setActive(true);
       const headingRad = this.#config.merchantHeadingDeg * DEG_TO_RAD;
       const dist = this.#config.merchantSpeedMps * dtS;
       this.#merchantPos.x += Math.sin(headingRad) * dist;
@@ -1002,8 +976,6 @@ export class MenuScene implements Disposable {
       this.#target.set(frame.targetX, frame.targetY, frame.targetZ);
       this.#camera.setTarget(this.#target);
 
-      this.#stormLight.intensity = 0;
-      this.#ocean.setNavalFlash(0, 0, 0, 0);
       // Center high-detail Gerstner waves near the merchant so hull-waterline interaction is crisp.
       this.#ocean.update(
         this.#merchantPos.x,
@@ -1060,15 +1032,6 @@ export class MenuScene implements Disposable {
 
     this.#uboat.update(this.#pose, t, dtS, this.#camera.position);
 
-    // Restrained distant flashes leave the moon as the dominant light.
-    const flash = this.#reducedMotion ? 0 : stormFlashIntensity(t);
-    this.#stormLight.intensity = flash * 0.14;
-    if (flash > 0.01) {
-      this.#ocean.setNavalFlash(135, 36, subZ - 145, flash * 0.28);
-    } else {
-      this.#ocean.setNavalFlash(0, 0, 0, 0);
-    }
-
     this.#ocean.update(0, subZ, t, this.#camera.position, 0);
     this.#wake.update(this.#pose, this.#uboat.surfaceFactor, t, dtS);
 
@@ -1077,7 +1040,6 @@ export class MenuScene implements Disposable {
   }
 
   #renderScene(): void {
-    this.#engine.beginFrame();
     this.scene.render();
     this.#engine.endFrame();
   }
@@ -1117,6 +1079,8 @@ export class MenuScene implements Disposable {
 
   readonly #onResize = (): void => {
     if (this.#disposed) return;
+    // Reduced motion has no continuous frames to consume a deferred resize.
+    this.#engine.resize();
     this.#updateFrame(0);
     this.#renderScene();
   };

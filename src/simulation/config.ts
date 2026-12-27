@@ -1097,12 +1097,32 @@ export interface FormationSteeringConfig {
 
 /** Game-oriented collision avoidance between surface vessels (not a seamanship model). */
 export interface VesselAvoidanceConfig {
-  /** Prediction horizon for the closest point of approach, s. */
+  /** Shortest prediction horizon for the closest point of approach, s. */
   readonly lookaheadS: number;
+  /** Longest horizon, for ships that need long to turn, s. */
+  readonly maxLookaheadS: number;
+  /** Horizon as a multiple of the time the ship needs to turn 45 degrees. */
+  readonly manoeuvreMargin: number;
+  /** Extra separation from ships that cannot manoeuvre (disabled, sinking). */
+  readonly adriftClearanceFactor: number;
+  /** Seconds the watch needs to recognise a risk before acting. */
+  readonly reactionS: number;
+  /** Rates at which the helm and engine orders change while avoiding, deg/s and 1/s. */
+  readonly turnOrderRateDegPerS: number;
+  readonly speedOrderRatePerS: number;
+  /** Time to contact below which a ship on a touching course backs its engines down, s. */
+  readonly emergencyS: number;
+  readonly emergencySpeedFactor: number;
+  /** Range at which merchant lookouts see a surfaced boat as an obstacle, m. */
+  readonly boatSightingM: number;
   /** Required separation as a multiple of the two hulls' half-lengths. */
   readonly clearanceFactor: number;
   /** Largest heading offset avoidance may add to the ordered course, deg. */
   readonly maxTurnDeg: number;
+  /** Close aboard, the ordered course is bent until the other hull bears at least this far off. */
+  readonly passingBearingDeg: number;
+  /** Largest offset of that bend, deg. */
+  readonly maxBendDeg: number;
   /** Lowest speed fraction avoidance may order when a vessel is close ahead. */
   readonly minSpeedFactor: number;
 }
@@ -1169,8 +1189,19 @@ export const DEFAULT_NAVAL_GROUP_CONFIG: NavalGroupConfig = Object.freeze({
   }),
   avoidance: Object.freeze({
     lookaheadS: 45,
+    maxLookaheadS: 90,
+    manoeuvreMargin: 1.8,
+    adriftClearanceFactor: 1.2,
+    reactionS: 2.5,
+    turnOrderRateDegPerS: 6,
+    speedOrderRatePerS: 0.12,
+    emergencyS: 14,
+    emergencySpeedFactor: 0.1,
+    boatSightingM: 450,
     clearanceFactor: 1.25,
     maxTurnDeg: 55,
+    passingBearingDeg: 85,
+    maxBendDeg: 130,
     minSpeedFactor: 0.35,
   }),
   speedMarginFraction: 0.82,

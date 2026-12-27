@@ -89,7 +89,7 @@ fallback; defaults in `src/core/input/keyBindings.ts`). Player-facing table: [RE
   `?depthtest`). Two-shot moonlit North Atlantic 3D sequence in one preloaded scene
   (`PERISCOPE_IDLE` → `CINEMATIC_TRANSITION` → `SUBMARINE_REVEAL` → `MAIN_MENU_IDLE`) framing
   the merchant and Type VIIC under a drifting cloud deck (`nightSky.ts`); moon, hull light and
-  ocean reflection share a direction. 2D Canvas fallback (`src/ui/titleBackdrop.ts`) on `low`
+  ocean reflection share a direction, with steady lighting throughout the idle scene. 2D Canvas fallback (`src/ui/titleBackdrop.ts`) on `low`
   quality or 3D failure; respects `prefers-reduced-motion`.
 - Gate & transition: black fade-in (`TITLE_TIMING.introFadeInS`) onto the shared periscope
   viewport (`PeriscopeOpticsView` + `PeriscopeOpticsPass`) tracking the merchant while
@@ -125,6 +125,7 @@ Naval command interface (Silent Hunter III art direction, SH IV ergonomics; orig
 - Stations: periscope/bridge optics (mask, reticle, bearing ring, notepad, firing panel), chart
   (track, route/ETA, selectable convoys with contextual menu & dashed autopilot, ruler, notes), weapons,
   crew & damage, hydrophone (shell), log (orders, journal, patrol summary, radio), help (`F1`).
+- Chart tooltips (`tooltipLayer.ts`): below the button or flipped; touch long press only explains.
 - Weapons station blueprint (`typeVIICBlueprint.ts`): Type VII C elevation and compartment
   section with a live layer for loaded/reloading tubes, outer doors, disabled tubes and the eight
   bow reserves ([sources](TYPE_VIIC_REFERENCE.md#weapons-station-blueprint)).
@@ -167,13 +168,12 @@ Dive visuals (`diveVisuals.ts` tuning, `diveEffects.ts` pools) follow only the s
 
 - Heave/pitch/roll in the sea are damped oscillators driven by the ocean field sampled along the
   hull (`stepSubmarineSeaMotion`); below the surface each wave decays as exp(-k·depth).
-- Vent spray while flooding near the surface; waterline foam where casing or tower cut it;
-  bubbles only with an air source (venting, blowing, screw cavitation at high rpm in shallow
-  water); spray where the stem slams into a sea; runoff after surfacing. Scales with quality.
-- The stern wake stays where it was laid, spreads and fades; way or screw wash raise it (`wake.ts`).
-  Wake and bow foam fade out as casing and tower go under; hydroplanes and rudders show
-  the simulated actuator angles; screws turn at the simulated shaft rpm (outward, reversed astern)
-  with a per-frame step cap and a local blur disc (off on low quality) against strobing.
+- Vent spray, waterline foam, bow spray and runoff scale with quality. Only vents, blown air
+  or shallow high-rpm cavitation release bubbles. Screw wash reverses with thrust.
+- Way or propeller wash raises a persistent, spreading stern wake with drifting edges (`wake.ts`).
+  Bow foam and wake fade with submergence. Hydroplanes and rudders follow the actuators.
+  Screws turn outward ahead and reverse astern, with capped steps and local blur (except on low)
+  to avoid strobing. Diesels smoke with load from both hull outlets, never awash (`dieselExhaust.ts`).
 - Air/underwater transitions follow the dynamic local wave height at the camera without collapsing
   global scene lighting; every submerged surface attenuates by its own water-column depth.
 

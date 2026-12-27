@@ -8,10 +8,14 @@ import {
 import {
   applyAvoidance,
   computeAvoidance,
+  handlingHorizonS,
+  stepAvoidance,
   keepsStation,
   stationKeepingOrders,
   type FormationGuidance,
+  type SeaObstacle,
 } from './formationSteering.ts';
+import { FleetIndex } from './fleetIndex.ts';
 import { stepHullMotion } from './hullSinkingDynamics.ts';
 import { DEG_TO_RAD, clamp, normalizeHeadingDeg } from './math.ts';
 import { intersectShipStructure } from './shipHitGeometry.ts';
@@ -131,7 +135,13 @@ export interface StepShipsOptions {
   readonly formation?: ReadonlyMap<string, FormationGuidance>;
   /** Enables station keeping and collision avoidance between autonomous vessels. */
   readonly groupConfig?: NavalGroupConfig;
+  /** The player's boat while it shows on the surface: merchants steer clear of it. */
+  readonly surfacedBoat?: SeaObstacle;
 }
+
+const fleetIndex = new FleetIndex();
+const nearby: number[] = [];
+const obstacles: SeaObstacle[] = [];
 
 /** Generic data-driven factory for any surface naval vessel registered in `VESSEL_CLASS_REGISTRY`. */
 export function createNavalVessel(init: NavalVesselInit): NavalShipState {
@@ -920,6 +930,17 @@ export function stepShips(
   const callbacks = options?.callbacks;
   const formation = options?.formation;
   const groupConfig = options?.groupConfig;
+  const surfacedBoat = options?.surfacedBoat;
+  let topSpeedMps = 0;
+  if (groupConfig) {
+    fleetIndex.begin(ships.length);
+    for (let i = 0; i < ships.length; i++) {
+      const s = ships[i]!;
+      fleetIndex.set(i, s.positionM.x, s.positionM.z, s.hull.halfLengthM);
+      if (s.speedMps > topSpeedMps) topSpeedMps = s.speedMps;
+    }
+    fleetIndex.sort();
+  }
 
   return ships.map((ship) => {
     let next = ship;
@@ -988,8 +1009,39 @@ export function stepShips(
           aiStep.ai.state === 'RETURNING_TO_PATROL',
         );
       }
+      let avoidance = ship.avoidance;
       if (groupConfig) {
-        orders = applyAvoidance(orders, computeAvoidance(ship, ships, groupConfig.avoidance));
+        const cfg = groupConfig.avoidance;
+        const horizonS = handlingHorizonS(cls.navigation, cfg);
+        const count = fleetIndex.query(
+          ship.positionM.x,
+          ship.positionM.z,
+          ship.hull.halfLengthM * 4 + (ship.speedMps + topSpeedMps) * horizonS,
+          nearby,
+        );
+        obstacles.length = 0;
+        for (let i = 0; i < count; i++) obstacles.push(ships[nearby[i]!]!);
+        if (
+          surfacedBoat &&
+          guidance?.role !== 'escort' &&
+          ship.role === 'merchant' &&
+          Math.hypot(
+            surfacedBoat.positionM.x - ship.positionM.x,
+            surfacedBoat.positionM.z - ship.positionM.z,
+          ) <= cfg.boatSightingM
+        ) {
+          obstacles.push(surfacedBoat);
+        }
+        const risk = computeAvoidance(
+          ship,
+          obstacles,
+          cfg,
+          horizonS,
+          avoidance,
+          orders.targetHeadingDeg,
+        );
+        avoidance = stepAvoidance(avoidance, risk, dtS, cfg);
+        if (avoidance) orders = applyAvoidance(orders, avoidance);
       }
       const kin = stepVesselNavigation(
         {
@@ -1012,6 +1064,7 @@ export function stepShips(
         rudderAngle: kin.rudderAngle,
         turnHeelDeg: kin.turnHeelDeg,
         yawRateDegPerS: kin.yawRateDegPerS,
+        ...(avoidance || ship.avoidance ? { avoidance } : {}),
         targetHeadingDeg: orders.targetHeadingDeg,
         targetSpeedMps: orders.targetSpeedMps,
         ai:

@@ -36,6 +36,14 @@ import {
   type EncounterDefinition,
 } from './encounters.ts';
 import { appendGameplayEvents, detectShipFounderingEvents } from './gameplayEvents.ts';
+import type { SeaObstacle } from './formationSteering.ts';
+import type { NavalCollisionConfig } from './collisionConfig.ts';
+import { TYPE_VIIC } from './typeVIIC.ts';
+import {
+  NO_COLLISION_CONTACTS,
+  NO_COLLISION_EVENTS,
+  NavalCollisionSystem,
+} from './navalCollisions.ts';
 import { DEG_TO_RAD, clamp } from './math.ts';
 import {
   DEFAULT_DEPTH_CHARGE_CONFIG,
@@ -133,6 +141,8 @@ export interface SimulationOptions {
   readonly aiConfig?: NavalAiSystemConfig;
   /** Optional scenario visual LOS obstacles (islands, rocks, harbour moles). */
   readonly obstacles?: readonly VisualObstacle[];
+  /** Hull contact physics and damage tuning. */
+  readonly collisionConfig?: NavalCollisionConfig;
 }
 
 /**
@@ -155,6 +165,8 @@ export class Simulation {
   readonly #impactConfig: ArtilleryImpactConfig | undefined;
   readonly #aiConfig: NavalAiSystemConfig;
   readonly #obstacles: readonly VisualObstacle[] | undefined;
+  /** Hull contacts of the whole scenario. */
+  readonly collisions: NavalCollisionSystem;
   #perceptionConfig: VesselPerceptionConfig;
   #stimuli: WorldStimuliState = EMPTY_WORLD_STIMULI;
   #snapshot: SimulationSnapshot;
@@ -187,6 +199,7 @@ export class Simulation {
     this.#impactConfig = options?.impactConfig;
     this.#aiConfig = options?.aiConfig ?? DEFAULT_NAVAL_AI_CONFIG;
     this.#obstacles = options?.obstacles;
+    this.collisions = new NavalCollisionSystem(options?.collisionConfig);
     const submarine = sanitizeState(initialState, config, this.bathymetry, this.vesselSeed);
     const ships = initialShips.map(sanitizeShip);
     const initialGroups = options?.groups ?? [];
@@ -232,6 +245,9 @@ export class Simulation {
       depthCharges: [],
       depthChargeEvents: [],
       torpedoEvents: EMPTY_TORPEDO_EVENTS,
+      collisionEvents: NO_COLLISION_EVENTS,
+      collisionContacts: NO_COLLISION_CONTACTS,
+      collisionWarning: null,
     };
   }
 
@@ -271,6 +287,9 @@ export class Simulation {
       addedTorpedoEvents ??= [];
       addedTorpedoEvents.push(Object.freeze({ id: this.#nextTorpedoEventId++, ...ev }));
     };
+    let collisionEvents = previous.collisionEvents ?? NO_COLLISION_EVENTS;
+    let collisionContacts = previous.collisionContacts ?? NO_COLLISION_CONTACTS;
+    let collisionWarning = previous.collisionWarning ?? null;
     let artilleryFire: ArtilleryDebugCommand[] | null = null;
     let deckGunFireRequested = false;
 
@@ -1153,7 +1172,24 @@ export class Simulation {
         ...(this.#vesselFsmCallbacks ? { callbacks: this.#vesselFsmCallbacks } : {}),
         formation: plan.guidance,
         groupConfig: this.#groupConfig,
+        ...(submarine.depthM < this.config.periscopeDepthMinM && !submarine.pressure?.imploded
+          ? { surfacedBoat: boatObstacle(submarine) }
+          : {}),
       });
+      const collided = this.collisions.step({
+        ships,
+        previousShips: previous.ships,
+        submarine,
+        previousSubmarine: previous.submarine,
+        surfacedDraughtM: this.config.dive.surfacedDraughtM,
+        timeS: nextTimeS,
+        dtS,
+      });
+      ships = collided.ships;
+      submarine = collided.submarine;
+      collisionEvents = collided.events;
+      collisionContacts = collided.contacts;
+      collisionWarning = collided.warning;
       const torpedoResult = stepTorpedoes(
         torpedoes,
         ships,
@@ -1407,7 +1443,22 @@ export class Simulation {
         addedTorpedoEvents ?? EMPTY_TORPEDO_EVENTS,
         nextTimeS,
       ),
+      collisionEvents,
+      collisionContacts,
+      collisionWarning,
     };
     return this.#snapshot;
   }
+}
+
+/** The boat as other ships' lookouts see it. */
+function boatObstacle(submarine: SubmarineState): SeaObstacle {
+  return {
+    id: TARGET_SUBMARINE_ENTITY_ID,
+    positionM: submarine.positionM,
+    headingDeg: submarine.headingDeg,
+    speedMps: submarine.speedMps,
+    hull: { halfBeamM: TYPE_VIIC.beamOverallM / 2, halfLengthM: TYPE_VIIC.lengthOverallM / 2 },
+    damageState: 'intact',
+  };
 }

@@ -497,7 +497,7 @@ export function applyStructuralHit(
 }
 
 /** After a break, the two sections either side of the failed joint are open to the sea. */
-function openBrokenEnds(
+export function openBrokenEnds(
   state: ShipStructureState,
   config: StructuralDamageConfig,
 ): ShipStructureState {

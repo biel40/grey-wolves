@@ -1,5 +1,5 @@
 import { clamp } from '../simulation/math.ts';
-import type { InterpolatedPose } from './coordinates.ts';
+import type { InterpolatedPose, MutableVec3 } from './coordinates.ts';
 import { BRIDGE_TOP_Y, KEEL_Y, PROPELLERS, smoothstep } from './uboat/typeVIIC.ts';
 
 /**
@@ -263,4 +263,23 @@ export function computeUnderwaterBlend(
     (1 - cfg.minUnderwaterLight) * Math.exp(-depth / cfg.underwaterLightDepthM);
   out.deep = clamp(depth / cfg.abyssalDepthM, 0, 1);
   return out;
+}
+
+/** Signed screw load, with a tangential component from the outward-turning blades. */
+export function screwWashVelocity(
+  side: number,
+  load: number,
+  cos: number,
+  sin: number,
+  out: MutableVec3,
+): void {
+  const swirl = side * load * 0.62;
+  out.x = sin * swirl;
+  out.y = -cos * swirl;
+  out.z = -load * 3.4;
+}
+
+export function softDisc(u: number, v: number): number {
+  const falloff = Math.max(0, 1 - Math.hypot(u, v));
+  return falloff * falloff * 1.6;
 }

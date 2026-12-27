@@ -34,7 +34,16 @@ export class RenderEngine implements Disposable {
   #maxPixelRatio: number;
   #renderScale: number;
   readonly #resizeObserver: ResizeObserver | null;
-  readonly #onWindowResize = (): void => this.resize();
+  #resizeAfterMs = 0;
+  #width = 0;
+  #height = 0;
+  readonly #onWindowResize = (): void => {
+    // Embedded previews can briefly switch viewport size while capturing a frame.
+    this.#resizeAfterMs = performance.now() + 80;
+  };
+  readonly #flushResize = (): void => {
+    if (this.#resizeAfterMs && performance.now() >= this.#resizeAfterMs) this.resize();
+  };
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -60,8 +69,10 @@ export class RenderEngine implements Disposable {
       throw new WebGLUnavailableError(error);
     }
 
+    // Changing the backing store clears WebGL. Only do it in a frame that will redraw it.
+    this.engine.onBeginFrameObservable.add(this.#flushResize);
     if (typeof ResizeObserver === 'function') {
-      this.#resizeObserver = new ResizeObserver(() => this.resize());
+      this.#resizeObserver = new ResizeObserver(this.#onWindowResize);
       this.#resizeObserver.observe(canvas);
     } else {
       this.#resizeObserver = null;
@@ -100,13 +111,20 @@ export class RenderEngine implements Disposable {
 
   /** Re-applies the capped pixel ratio and render scale, then resizes the drawing buffer. */
   resize(): void {
+    this.#resizeAfterMs = 0;
+    const width = this.#canvas.clientWidth;
+    const height = this.#canvas.clientHeight;
+    if (!width || !height) return;
     const dpr = Math.max(1, window.devicePixelRatio || 1);
     const ratio = Math.max(0.5, Math.min(dpr, this.#maxPixelRatio) * this.#renderScale);
     const scaling = 1 / ratio;
     if (this.engine.getHardwareScalingLevel() !== scaling) {
       this.engine.setHardwareScalingLevel(scaling);
+    } else if (width !== this.#width || height !== this.#height) {
+      this.engine.resize();
     }
-    if (this.#canvas.clientWidth > 0 && this.#canvas.clientHeight > 0) this.engine.resize();
+    this.#width = width;
+    this.#height = height;
   }
 
   dispose(): void {

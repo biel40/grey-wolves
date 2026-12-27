@@ -60,6 +60,12 @@ describe('enemy naval class registry & vessel factories', () => {
   });
 });
 
+/** Boat well clear of the vessels under test: hulls cannot share a position. */
+const DISTANT_BOAT = {
+  ...TRAINING_SCENARIO.initialSubmarine,
+  positionM: { x: -5000, z: -5000 },
+};
+
 describe('autonomous surface vessel navigation', () => {
   it('accelerates smoothly, turns gradually without instant snaps, and reaches waypoints', () => {
     const dd = createGClassDestroyer({
@@ -73,7 +79,7 @@ describe('autonomous surface vessel navigation', () => {
       loopPatrol: false,
     });
 
-    const sim = new Simulation(TRAINING_SCENARIO.initialSubmarine, DEFAULT_SUBMARINE_CONFIG, [dd]);
+    const sim = new Simulation(DISTANT_BOAT, DEFAULT_SUBMARINE_CONFIG, [dd]);
     let prevHeading = dd.headingDeg;
     let prevSpeed = dd.speedMps;
     let maxHeadingStepDeg = 0;
@@ -137,12 +143,8 @@ describe('autonomous surface vessel navigation', () => {
         loopPatrol: false,
       });
 
-    const coarse = new Simulation(TRAINING_SCENARIO.initialSubmarine, DEFAULT_SUBMARINE_CONFIG, [
-      make(),
-    ]);
-    const fine = new Simulation(TRAINING_SCENARIO.initialSubmarine, DEFAULT_SUBMARINE_CONFIG, [
-      make(),
-    ]);
+    const coarse = new Simulation(DISTANT_BOAT, DEFAULT_SUBMARINE_CONFIG, [make()]);
+    const fine = new Simulation(DISTANT_BOAT, DEFAULT_SUBMARINE_CONFIG, [make()]);
     runSim(coarse, 25, 1 / 30);
     runSim(fine, 25, 1 / 60);
 

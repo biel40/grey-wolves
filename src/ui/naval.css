@@ -347,6 +347,42 @@
   }
 }
 
+/* The chart clips its body, so it uses the floating note from tooltipLayer.ts instead. */
+.chart-panel [data-tip]:hover::after,
+.chart-panel [data-tip]:focus-visible::after {
+  content: none;
+}
+
+.ui-tooltip.paper {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: max-content;
+  max-width: min(17rem, calc(100vw - 16px));
+  overflow: visible;
+  padding: 0.45rem 0.65rem;
+  font: 500 0.8rem/1.35 var(--font-type);
+  text-align: left;
+  overflow-wrap: break-word;
+  box-shadow: 0 3px 8px rgb(0 0 0 / 0.35);
+  pointer-events: none;
+  opacity: 0;
+  transition:
+    opacity 130ms ease,
+    display 130ms allow-discrete,
+    overlay 130ms allow-discrete;
+}
+
+.ui-tooltip.paper:popover-open {
+  opacity: 1;
+}
+
+@starting-style {
+  .ui-tooltip.paper:popover-open {
+    opacity: 0;
+  }
+}
+
 /* ---------- HUD root and modes ---------- */
 
 .hud {

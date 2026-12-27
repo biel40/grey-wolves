@@ -491,7 +491,7 @@ export function explosionPhaseWeights(
 export function navalLodScale(
   distanceM: number,
   lodDistanceScale = 1,
-  cfg: NavalFxConfig = NAVAL_FX_CONFIG,
+  cfg: Readonly<Record<'lodNearM' | 'lodFarM' | 'lodMinScale', number>> = NAVAL_FX_CONFIG,
   opticMagnification = 1,
 ): number {
   const effectiveDist = distanceM / Math.max(1, opticMagnification);

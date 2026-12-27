@@ -187,7 +187,9 @@ export class PeriscopeOpticsPass implements Disposable {
 
   /** Enables or disables optical rendering on the bound camera without leaking to other views. */
   setActive(active: boolean): void {
-    if (this.#disposed || this.#active === active) return;
+    if (this.#disposed) return;
+    const pending = active && this.#postProcess && !this.#attached;
+    if (this.#active === active && !pending) return;
     this.#active = active;
     this.#syncAttachment();
   }
@@ -244,7 +246,8 @@ export class PeriscopeOpticsPass implements Disposable {
 
     if (!this.#postProcess) {
       this.#createPostProcess();
-    } else if (!this.#attached) {
+    }
+    if (!this.#attached && this.#postProcess?.isReady()) {
       this.#camera.attachPostProcess(this.#postProcess);
       this.#attached = true;
     }
@@ -268,14 +271,13 @@ export class PeriscopeOpticsPass implements Disposable {
       ],
       null,
       1.0,
-      this.#camera,
+      null,
       Constants.TEXTURE_BILINEAR_SAMPLINGMODE,
       this.#camera.getEngine(),
       false,
     );
     pp.onApply = this.#applyUniforms;
     this.#postProcess = pp;
-    this.#attached = true;
   }
 
   #destroyPostProcess(): void {

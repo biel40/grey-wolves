@@ -10,6 +10,7 @@ import { ParticleSystem } from '@babylonjs/core/Particles/particleSystem';
 import '@babylonjs/core/Particles/particleSystemComponent';
 import type { Scene } from '@babylonjs/core/scene';
 import type { Disposable } from '../core/lifecycle.ts';
+import { atlasToTexture, createUnderwaterBubbleClusterAtlas } from './bubbleTextures.ts';
 import type { InterpolatedPose } from './coordinates.ts';
 import {
   bowSprayLevel,
@@ -18,6 +19,8 @@ import {
   DEFAULT_DIVE_VISUAL_CONFIG,
   hullSubmergenceM,
   stepCasingWater,
+  screwWashVelocity,
+  softDisc,
   type DiveEffectLevels,
   type DiveVisualConfig,
   wakeFactor,
@@ -40,7 +43,7 @@ const CAPACITY = Object.freeze({ foam: 700, bubbles: 600, spray: 420, runoff: 52
 /** Stem waterline point watched for slamming (model space), m. */
 const STEM_Z = BOW_TIP_Z - 1.5;
 /** Cavitation bubbles are a faint share of the bubble budget. */
-const CAVITATION_SHARE = 0.35;
+const CAVITATION_SHARE = 0.72;
 const HULL_STATION_STEP_M = 1.4;
 const HULL_FORE_Z = 31;
 const HULL_AFT_Z = -30;
@@ -79,6 +82,7 @@ export class DiveEffects implements Disposable {
   #casingWater = 0;
   /** Share of new bubbles that come from the screws (cavitation) rather than the vents. */
   #screwBubbleShare = 0;
+  #washLoad = 0;
   #stemFreeboardM = Number.NaN;
   #stemTimeS = 0;
   #disposed = false;
@@ -98,7 +102,12 @@ export class DiveEffects implements Disposable {
     this.#vents = buildVentPoints();
 
     const disc = this.#texture(scene, 'diveSoftDisc', softDisc);
-    const ring = this.#texture(scene, 'diveBubbleRing', bubbleRing);
+    const clusters = atlasToTexture(
+      'diveBubbleClusters',
+      createUnderwaterBubbleClusterAtlas(64, 4411),
+      scene,
+    );
+    this.#textures.push(clusters);
 
     this.#foam = this.#system(scene, 'diveFoam', CAPACITY.foam, emitter, disc);
     this.#foam.minLifeTime = 1.6;
@@ -109,11 +118,22 @@ export class DiveEffects implements Disposable {
     this.#foam.addSizeGradient(1, 1.4);
     this.#foam.startPositionFunction = this.#spawnFoam;
 
-    this.#bubbles = this.#system(scene, 'diveBubbles', CAPACITY.bubbles, emitter, ring);
+    this.#bubbles = this.#system(scene, 'diveBubbles', CAPACITY.bubbles, emitter, clusters);
+    this.#bubbles.isAnimationSheetEnabled = true;
+    this.#bubbles.spriteCellWidth = 64;
+    this.#bubbles.spriteCellHeight = 64;
+    // Skip the single air pockets. Each cluster keeps its shape throughout its life.
+    this.#bubbles.startSpriteCellID = 3;
+    this.#bubbles.endSpriteCellID = 15;
+    this.#bubbles.spriteRandomStartCell = true;
+    this.#bubbles.spriteCellChangeSpeed = 0;
+    this.#bubbles.maxInitialRotation = Math.PI * 2;
+    this.#bubbles.minAngularSpeed = -1.4;
+    this.#bubbles.maxAngularSpeed = 1.4;
     this.#bubbles.minLifeTime = 2;
     this.#bubbles.maxLifeTime = 9;
-    this.#bubbles.minSize = 0.1;
-    this.#bubbles.maxSize = 0.42;
+    this.#bubbles.minSize = 0.065;
+    this.#bubbles.maxSize = 0.26;
     this.#bubbles.startPositionFunction = this.#spawnBubble;
 
     this.#spray = this.#system(scene, 'diveVentSpray', CAPACITY.spray, emitter, disc);
@@ -199,6 +219,7 @@ export class DiveEffects implements Disposable {
     levels.bowSpray = this.#stemSlam(pose, timeS);
     const scale = simDtS > 0 ? this.#scale : 0;
     const cavitation = levels.cavitation * CAVITATION_SHARE;
+    this.#washLoad = Math.sign(pose.shaftRpm) * (0.5 + 0.5 * levels.cavitation);
     const bubbleLevel = levels.bubbles + cavitation;
     this.#screwBubbleShare = bubbleLevel > 0 ? cavitation / bubbleLevel : 0;
     this.#foam.emitRate = this.#cfg.foamRatePerS * levels.foam * scale;
@@ -292,7 +313,7 @@ export class DiveEffects implements Disposable {
     particle.direction.set((Math.random() - 0.5) * 0.25, rise, (Math.random() - 0.5) * 0.25);
   };
 
-  /** Small cavitation bubbles shed from a screw's blade tips, carried aft in its race. */
+  /** Small cavitation bubbles shed from a screw's blade tips, carried along the rotating jet. */
   #spawnScrewBubble(world: Matrix, out: Vector3, particle: Particle): void {
     const side = Math.random() < 0.5 ? -1 : 1;
     const a = Math.random() * Math.PI * 2;
@@ -300,22 +321,25 @@ export class DiveEffects implements Disposable {
     Vector3.TransformCoordinatesFromFloatsToRef(
       side * PROPELLERS.x + Math.cos(a) * r,
       PROPELLERS.y + Math.sin(a) * r,
-      PROPELLERS.z - 0.2,
+      PROPELLERS.z - Math.sign(this.#washLoad) * 0.2,
       world,
       out,
     );
     const surface = sampleWaveHeight(out.x, out.z, this.#timeS, this.#waves);
-    if (surface - out.y < 0.2) particle.lifeTime = 0;
-    else particle.lifeTime = Math.min(particle.lifeTime, 1.6);
-    particle.size *= 0.45;
-    Vector3.TransformNormalFromFloatsToRef(
-      (Math.random() - 0.5) * 0.3,
-      0.15 + Math.random() * 0.2,
-      -(1.2 + Math.random() * 1.2),
-      world,
-      this.#tmp,
+    const jet = particle.direction;
+    screwWashVelocity(
+      side,
+      this.#washLoad * (0.65 + 0.35 * Math.random()),
+      Math.cos(a),
+      Math.sin(a),
+      jet,
     );
-    particle.direction.copyFrom(this.#tmp);
+    Vector3.TransformNormalFromFloatsToRef(jet.x, jet.y, jet.z, world, this.#tmp);
+    jet.copyFrom(this.#tmp);
+    jet.y += 0.18 + Math.random() * 0.22;
+    const depth = surface - out.y;
+    particle.lifeTime =
+      depth < 0.2 ? 0 : Math.min(0.65 + Math.random() * 1.1, depth / Math.max(0.01, jet.y));
   }
 
   /** Sea thrown up and outward from the stem as it slams into a wave. */
@@ -470,18 +494,6 @@ function setFade(system: ParticleSystem, r: number, g: number, b: number, alpha:
   system.addColorGradient(0, new Color4(r, g, b, 0));
   system.addColorGradient(0.15, new Color4(r, g, b, alpha));
   system.addColorGradient(1, new Color4(r, g, b, 0));
-}
-
-function softDisc(u: number, v: number): number {
-  const r = Math.hypot(u, v);
-  return (1 - r) * (1 - r) * 1.6;
-}
-
-function bubbleRing(u: number, v: number): number {
-  const r = Math.hypot(u, v);
-  const rim = Math.exp(-((r - 0.72) ** 2) / 0.012);
-  const glint = Math.exp(-((u + 0.3) ** 2 + (v - 0.3) ** 2) / 0.02);
-  return r > 1 ? 0 : rim * 0.9 + glint * 0.8 + 0.08;
 }
 
 function buildHullStations(): Float32Array {

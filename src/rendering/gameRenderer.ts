@@ -77,6 +77,7 @@ import { Uboat } from './uboat/uboat.ts';
 import { projectScarToUboatSurface, SubmarineDamageEffects } from './uboat/submarineDamageFx.ts';
 import { UnderwaterAtmospherePass } from './underwaterAtmospherePass.ts';
 import { NavigationGizmos } from './debug/navigationGizmos.ts';
+import { DieselExhaustSystem } from './dieselExhaustSystem.ts';
 import { DiveEffects } from './diveEffects.ts';
 import {
   computeUnderwaterBlend,
@@ -155,6 +156,7 @@ export class GameRenderer implements Disposable {
   readonly #submarineDamageFx: SubmarineDamageEffects;
   readonly #wake: SurfaceWake;
   readonly #diveEffects: DiveEffects;
+  readonly #dieselExhaust: DieselExhaustSystem;
   readonly #navigationGizmos: NavigationGizmos;
   readonly #underwaterParticles: UnderwaterParticles;
   readonly #underwaterPass: UnderwaterAtmospherePass;
@@ -292,6 +294,12 @@ export class GameRenderer implements Disposable {
     );
     this.#wake = new SurfaceWake(scene, profile, lighting);
     this.#diveEffects = new DiveEffects(scene, this.#submarine.mesh, profile, lighting);
+    this.#dieselExhaust = new DieselExhaustSystem(
+      scene,
+      this.#submarine.visualRoot,
+      profile,
+      lighting,
+    );
     this.#navigationGizmos = new NavigationGizmos(scene);
     this.#underwaterParticles = new UnderwaterParticles(scene, profile, lighting);
     this.#underwaterPass = new UnderwaterAtmospherePass(this.#isHeadless);
@@ -385,6 +393,11 @@ export class GameRenderer implements Disposable {
     return this.#diveEffects;
   }
 
+  /** Diesel exhaust smoke (diagnostics and tests). */
+  get dieselExhaust(): DieselExhaustSystem {
+    return this.#dieselExhaust;
+  }
+
   /** True while the active camera sees the underwater atmosphere. */
   get cameraUnderwater(): boolean {
     return this.#environment.underwater;
@@ -465,6 +478,7 @@ export class GameRenderer implements Disposable {
       this.#artillery.activeParticles +
       this.#depthCharges.activeParticles +
       this.#diveEffects.activeParticles +
+      this.#dieselExhaust.activeParticles +
       this.#underwaterParticles.activeParticles
     );
   }
@@ -952,6 +966,7 @@ export class GameRenderer implements Disposable {
     this.#seabed.setQuality(profile);
     this.#wake.setQuality(profile);
     this.#diveEffects.setQuality(profile);
+    this.#dieselExhaust.setQuality(profile);
     this.#underwaterParticles.setQuality(profile);
     this.#implosionFx.setQuality(profile);
     this.#naval.setQuality(profile);
@@ -986,6 +1001,7 @@ export class GameRenderer implements Disposable {
     this.#submarineDamageFx.applyLighting(lighting);
     this.#wake.applyLighting(lighting);
     this.#diveEffects.applyLighting(lighting);
+    this.#dieselExhaust.applyLighting(lighting);
     this.#underwaterParticles.applyLighting(lighting);
     this.#implosionFx.applyLighting(lighting);
     this.#naval.applyLighting(lighting);
@@ -1005,6 +1021,7 @@ export class GameRenderer implements Disposable {
     timeScale = 1,
   ): void {
     if (this.#disposed) return;
+    this.#engine.beginFrame();
     const pose = interpolatePose(
       previous.submarine,
       current.submarine,
@@ -1191,6 +1208,13 @@ export class GameRenderer implements Disposable {
     this.#seabed.update(focusX, focusZ, timeS, camPos, depthLight.scalar);
     this.#wake.update(pose, this.#submarine.surfaceFactor, timeS, simDt);
     this.#diveEffects.update(pose, timeS, simDt);
+    this.#dieselExhaust.update(
+      current.submarine.propulsion,
+      timeS,
+      simDt,
+      camPos,
+      this.#cameraRig.mode === 'deckGun' ? this.deckGunMagnification : this.opticMagnification,
+    );
     this.#navigationGizmos.update(pose, current.submarine, timeS);
     this.#underwaterParticles.update(
       camPos,
@@ -1399,7 +1423,6 @@ export class GameRenderer implements Disposable {
     listener.forwardY = this.#forward.y;
     listener.forwardZ = this.#forward.z;
 
-    this.#engine.beginFrame();
     this.scene.render(false);
     this.#engine.endFrame();
     this.#updateSubmarineProjection(pose.depthM);
@@ -1564,6 +1587,7 @@ export class GameRenderer implements Disposable {
     this.#underwaterPass.dispose();
     this.#underwaterParticles.dispose();
     this.#diveEffects.dispose();
+    this.#dieselExhaust.dispose();
     this.#navigationGizmos.dispose();
     this.#torpedoes.dispose();
     this.#fleet.dispose();

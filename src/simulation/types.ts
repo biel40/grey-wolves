@@ -3,6 +3,7 @@ import type { ArtilleryMountState } from './artilleryMount.ts';
 import type { BallisticShellState } from './artilleryProjectiles.ts';
 import type { BathymetryConfig } from './bathymetry.ts';
 import type { SubmarineBlastDynamicsState } from './blastHydrodynamics.ts';
+import type { ShipContactMotion } from './collisionDynamics.ts';
 import type { ConvoyAutopilotState } from './convoyAutopilot.ts';
 import type { ConvoyContactRecord } from './convoyContacts.ts';
 import type {
@@ -11,6 +12,7 @@ import type {
   ShipDepthChargeRackState,
 } from './depthCharges.ts';
 import type { EncounterState } from './encounters.ts';
+import type { AvoidanceState } from './formationSteering.ts';
 import type { GameplayEvent } from './gameplayEvents.ts';
 import type { HullMotionState } from './hullSinkingDynamics.ts';
 import type { WeatherConditionId } from './navalAiConfig.ts';
@@ -20,6 +22,7 @@ import type {
   ShellState,
   ShipArtilleryState,
 } from './navalArtillery.ts';
+import type { CollisionContact, CollisionEvent, CollisionWarning } from './navalCollisions.ts';
 import type { NavalContact } from './navalContacts.ts';
 import type { AsdicPingEvent } from './navalDetection.ts';
 import type { NavalGroupState } from './navalGroups.ts';
@@ -266,6 +269,10 @@ export interface NavalShipState {
   readonly hullMotion?: HullMotionState | undefined;
   /** Flooding trim, degrees (positive = bow down); set by the structural model. */
   readonly damageTrimDeg?: number;
+  /** Drift, swing and tilt left by a hull contact, on top of the ship's own navigation. */
+  readonly contactMotion?: ShipContactMotion | undefined;
+  /** Collision avoidance the watch is carrying out (absent on a clear course). */
+  readonly avoidance?: AvoidanceState | undefined;
 }
 
 /** Sunk vessel removed from `SimulationSnapshot.ships`, kept for tallies and reports. */
@@ -562,4 +569,10 @@ export interface SimulationSnapshot {
   readonly asdicPings?: readonly AsdicPingEvent[];
   /** Recent torpedo launch, reload and block feedback events (retained for audio/UI). */
   readonly torpedoEvents?: readonly TorpedoEvent[];
+  /** Recent hull-to-hull blows and scrapes, oldest first (`navalCollisions.ts`). */
+  readonly collisionEvents?: readonly CollisionEvent[];
+  /** Hulls touching on this tick. */
+  readonly collisionContacts?: readonly CollisionContact[];
+  /** Set while the boat is on course to strike a hull. */
+  readonly collisionWarning?: CollisionWarning | null;
 }

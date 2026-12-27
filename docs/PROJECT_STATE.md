@@ -104,7 +104,7 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   responding to underwater lighting, plus 10 preloaded PD / CC BY 4.0 spatial audio clips.
   See [navigation](GAME_SYSTEMS.md#navigation) and [ASSETS](ASSETS.md#torpedo-tube--launch-audio-manifest).
 - Displaced ocean shader sharing the wave spectrum with vessel buoyancy (heave, pitch, roll),
-  dynamic bow foam collar, curved stern wake and clear-coat hull wetness.
+  dynamic bow foam collar, curved stern wake, clear-coat hull wetness and diesel exhaust smoke.
 - Four lighting presets (moonlit `night` by default in the sandbox, `day`, `overcast`, `sunset`) with PBR IBL
   and dusk/night vessel navigation lights; three graphics quality profiles (`low`, `medium`, `high`)
   switchable live in the pause menu or via `?quality=` / `?lighting=`.

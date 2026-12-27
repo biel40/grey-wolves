@@ -9,7 +9,6 @@ import {
   DEFAULT_MENU_SCENE_CONFIG,
   MENU_LIGHTING,
   MenuScene,
-  stormFlashIntensity,
 } from '../../src/rendering/menuScene.ts';
 import { FakeScheduler } from '../helpers/fakeScheduler.ts';
 
@@ -73,21 +72,17 @@ describe('menu 3D scene framing and lifecycle', () => {
     expect(diving.planeAngle).toBe(1);
   });
 
-  it('emits sparse deterministic distant storm flashes without strobing', () => {
-    expect(stormFlashIntensity(12.5)).toBe(stormFlashIntensity(12.5));
-    let active = 0;
-    let peak = 0;
-    const samples = 4000;
-    for (let i = 0; i < samples; i++) {
-      const v = stormFlashIntensity(i * 0.025);
-      expect(v).toBeGreaterThanOrEqual(0);
-      expect(v).toBeLessThanOrEqual(1);
-      if (v > 0.1) active++;
-      peak = Math.max(peak, v);
+  it('keeps menu lighting steady through multiple weather cycles', () => {
+    engine = new NullEngine();
+    const menu = new MenuScene(engine, { quality: 'medium', scheduler: new FakeScheduler() });
+    menu.setCinematicState('MAIN_MENU_IDLE');
+    const lights = menu.scene.lights;
+    const initial = lights.map((light) => light.intensity);
+    for (let i = 0; i < 48; i++) {
+      menu.stepAndRender(0.5);
+      expect(lights.map((light) => light.intensity)).toEqual(initial);
     }
-    expect(peak).toBeGreaterThan(0.4);
-    expect(active).toBeGreaterThan(0);
-    expect(active / samples).toBeLessThan(0.1);
+    menu.dispose();
   });
 
   it('freezes camera drift under reduced motion', () => {

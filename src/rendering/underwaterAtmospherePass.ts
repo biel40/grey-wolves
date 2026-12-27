@@ -331,10 +331,10 @@ export class UnderwaterAtmospherePass implements Disposable {
         ],
         null,
         1.0,
-        camera,
+        null,
         Constants.TEXTURE_BILINEAR_SAMPLINGMODE,
         camera.getEngine(),
-        true,
+        false,
       );
       pp.onApplyObservable.add((effect) => {
         effect.setVector3('uCamPos', this.#camPos);
@@ -349,9 +349,9 @@ export class UnderwaterAtmospherePass implements Disposable {
         effect.setVector4('uBlastParams', this.#blastParams);
       });
       this.#postProcess = pp;
-      this.#attached = true;
-      return;
     }
+    // A compiling final pass would redirect the scene into a texture without drawing it back.
+    if (!this.#postProcess.isReady()) return;
     camera.attachPostProcess(this.#postProcess, 0);
     this.#attached = true;
   }

@@ -192,7 +192,7 @@ export function getSubmarineSubsystems(
   });
 }
 
-function buildDamageState(
+export function buildDamageState(
   prev: SubmarineCombatDamageState,
   nextHealth: Record<SubmarineSubsystemId, number>,
   divingHealth: number,
@@ -253,7 +253,7 @@ function buildDamageState(
   });
 }
 
-function cloneSubsystemHealth(
+export function cloneSubsystemHealth(
   damage: SubmarineCombatDamageState,
   pressure: SubmarinePressureState | undefined,
   cfg: SubmarineCombatDamageConfig,

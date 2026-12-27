@@ -3,6 +3,7 @@ import {
   DEG_TO_RAD,
   RAD_TO_DEG,
   clamp,
+  moveToward,
   normalizeHeadingDeg,
   shortestHeadingDeltaDeg,
 } from './math.ts';
@@ -102,6 +103,17 @@ export function stationKeepingOrders(
   };
 }
 
+/** What the watch needs to know of another hull to keep clear of it. */
+export interface SeaObstacle {
+  readonly id: string;
+  readonly positionM: Vec2;
+  readonly headingDeg: number;
+  readonly speedMps: number;
+  readonly hull: { readonly halfBeamM: number; readonly halfLengthM: number };
+  readonly damageState: NavalShipState['damageState'];
+  readonly operationalState?: NavalShipState['operationalState'];
+}
+
 /** Collision-avoidance adjustment for one vessel (heading offset and speed scale). */
 export interface AvoidanceAdjustment {
   readonly headingOffsetDeg: number;
@@ -110,21 +122,44 @@ export interface AvoidanceAdjustment {
   readonly threatId: string | null;
 }
 
+/** Avoidance under way: the orders follow the risk gradually and keep the side they chose. */
+export interface AvoidanceState extends AvoidanceAdjustment {
+  /** Seconds since the watch noticed the present threat. */
+  readonly awareS: number;
+}
+
 const NO_AVOIDANCE: AvoidanceAdjustment = Object.freeze({
   headingOffsetDeg: 0,
   speedFactor: 1,
   threatId: null,
 });
 
+/** How far ahead a ship has to look, given how long it takes to answer its helm. */
+export function handlingHorizonS(
+  nav: VesselNavigationConfig,
+  config: VesselAvoidanceConfig,
+): number {
+  const turnS = 45 / Math.max(0.2, nav.maxTurnRateDegPerS) + 2 * (nav.yawInertiaS ?? 0);
+  return clamp(turnS * config.manoeuvreMargin, config.lookaheadS, config.maxLookaheadS);
+}
+
+function isAdrift(other: SeaObstacle): boolean {
+  return other.damageState === 'heavilyDamaged' || other.operationalState === 'DISABLED';
+}
+
 /**
- * Predicts the closest point of approach to every other afloat vessel and turns away from
- * the most threatening one (head-on threats turn to starboard), slowing when it is ahead.
- * Uses the pre-tick positions of `fleet` only, so the result is order-independent.
+ * Predicts the closest point of approach to the given hulls and turns away from the most
+ * threatening one (head-on threats turn to starboard), slowing when it is ahead and backing
+ * down when contact is close. Next to another hull, the ordered course is also bent until it
+ * no longer leads into it. Uses pre-tick positions only, so the result is order-independent.
  */
 export function computeAvoidance(
   self: NavalShipState,
-  fleet: readonly NavalShipState[],
+  others: readonly SeaObstacle[],
   config: VesselAvoidanceConfig,
+  horizonS: number = config.lookaheadS,
+  current?: AvoidanceState,
+  orderedHeadingDeg: number = self.headingDeg,
 ): AvoidanceAdjustment {
   if (self.damageState === 'sunk') return NO_AVOIDANCE;
   const selfRad = self.headingDeg * DEG_TO_RAD;
@@ -133,15 +168,20 @@ export function computeAvoidance(
 
   let worstThreat = 0;
   let worstRelBearing = 0;
+  let worstProximity = 0;
   let worstId: string | null = null;
+  let emergency = false;
 
-  for (let i = 0; i < fleet.length; i++) {
-    const other = fleet[i];
+  for (let i = 0; i < others.length; i++) {
+    const other = others[i];
     if (!other || other.id === self.id || other.damageState === 'sunk') continue;
     const dx = other.positionM.x - self.positionM.x;
     const dz = other.positionM.z - self.positionM.z;
-    const clearanceM = (self.hull.halfLengthM + other.hull.halfLengthM) * config.clearanceFactor;
-    const reachM = clearanceM + (self.speedMps + other.speedMps) * config.lookaheadS;
+    const clearanceM =
+      (self.hull.halfLengthM + other.hull.halfLengthM) *
+      config.clearanceFactor *
+      (isAdrift(other) ? config.adriftClearanceFactor : 1);
+    const reachM = clearanceM + (self.speedMps + Math.abs(other.speedMps)) * horizonS;
     if (dx * dx + dz * dz > reachM * reachM) continue;
 
     const oRad = other.headingDeg * DEG_TO_RAD;
@@ -149,14 +189,18 @@ export function computeAvoidance(
     const rvx = Math.sin(oRad) * other.speedMps - svx;
     const rvz = Math.cos(oRad) * other.speedMps - svz;
     const rv2 = rvx * rvx + rvz * rvz;
-    const tca = rv2 > 1e-6 ? clamp(-(dx * rvx + dz * rvz) / rv2, 0, config.lookaheadS) : 0;
-    const cx = dx + rvx * tca,
-      cz = dz + rvz * tca;
+    const tca = rv2 > 1e-6 ? clamp(-(dx * rvx + dz * rvz) / rv2, 0, horizonS) : 0;
+    const cx = dx + rvx * tca;
+    const cz = dz + rvz * tca;
     const cpa2 = cx * cx + cz * cz;
     if (cpa2 >= clearanceM * clearanceM) continue;
     const cpaM = Math.sqrt(cpa2);
+    const bearing = shortestHeadingDeltaDeg(
+      self.headingDeg,
+      normalizeHeadingDeg(Math.atan2(dx, dz) * RAD_TO_DEG),
+    );
 
-    const urgency = 1 - tca / config.lookaheadS;
+    const urgency = 1 - tca / horizonS;
     const threat = (1 - cpaM / clearanceM) * (0.35 + 0.65 * urgency);
     if (
       threat > worstThreat ||
@@ -164,23 +208,75 @@ export function computeAvoidance(
     ) {
       worstThreat = threat;
       worstId = other.id;
-      worstRelBearing = shortestHeadingDeltaDeg(
-        self.headingDeg,
-        normalizeHeadingDeg(Math.atan2(dx, dz) * RAD_TO_DEG),
-      );
+      worstRelBearing = bearing;
+      worstProximity = clamp(2 - Math.hypot(dx, dz) / clearanceM, 0, 1);
+      // Hulls would touch, soon, and the other one is still ahead.
+      const touchingM = self.hull.halfBeamM + other.hull.halfLengthM * 0.6;
+      emergency = tca > 0 && tca < config.emergencyS && cpaM < touchingM && Math.abs(bearing) < 75;
     }
   }
 
   if (worstId === null) return NO_AVOIDANCE;
   const threat = clamp(worstThreat, 0, 1);
   // Turn away from the threat's side; a threat (nearly) dead ahead always turns to starboard.
-  const turnSign = Math.abs(worstRelBearing) < 12 ? 1 : worstRelBearing > 0 ? -1 : 1;
+  // A turn already under way keeps its side while the threat stays ahead. Close aboard, what
+  // counts is where the ordered course leads.
+  const orderedBearing = shortestHeadingDeltaDeg(
+    orderedHeadingDeg,
+    self.headingDeg + worstRelBearing,
+  );
+  const sideBearing = worstProximity > 0 ? orderedBearing : worstRelBearing;
+  const committed =
+    current?.threatId === worstId && current.headingOffsetDeg !== 0 && Math.abs(sideBearing) < 60
+      ? Math.sign(current.headingOffsetDeg)
+      : 0;
+  const turnSign = committed || (Math.abs(sideBearing) < 12 ? 1 : sideBearing > 0 ? -1 : 1);
+  const bendDeg =
+    worstProximity * Math.max(0, config.passingBearingDeg - turnSign * -orderedBearing);
   const ahead = Math.abs(worstRelBearing) < 90;
   return {
-    headingOffsetDeg: turnSign * config.maxTurnDeg * threat,
-    speedFactor: ahead ? 1 - (1 - config.minSpeedFactor) * threat : 1,
+    headingOffsetDeg:
+      turnSign * Math.min(Math.max(config.maxTurnDeg * threat, bendDeg), config.maxBendDeg),
+    speedFactor: emergency
+      ? config.emergencySpeedFactor
+      : ahead
+        ? 1 - (1 - config.minSpeedFactor) * threat
+        : 1,
     threatId: worstId,
   };
+}
+
+/**
+ * Carries the avoidance orders forward: a new risk is acted on after the reaction time, and
+ * helm and engine orders then change at a bounded rate. Undefined once back on the clear course.
+ */
+export function stepAvoidance(
+  current: AvoidanceState | undefined,
+  risk: AvoidanceAdjustment,
+  dtS: number,
+  config: VesselAvoidanceConfig,
+): AvoidanceState | undefined {
+  if (!current && risk.threatId === null) return undefined;
+  const alerted = (current?.awareS ?? 0) >= config.reactionS;
+  const awareS =
+    risk.threatId === null
+      ? 0
+      : risk.threatId === current?.threatId || alerted
+        ? (current?.awareS ?? 0) + dtS
+        : dtS;
+  const acting = awareS >= config.reactionS;
+  const headingOffsetDeg = moveToward(
+    current?.headingOffsetDeg ?? 0,
+    acting ? risk.headingOffsetDeg : 0,
+    config.turnOrderRateDegPerS * dtS,
+  );
+  const speedFactor = moveToward(
+    current?.speedFactor ?? 1,
+    acting ? risk.speedFactor : 1,
+    config.speedOrderRatePerS * dtS,
+  );
+  if (risk.threatId === null && headingOffsetDeg === 0 && speedFactor === 1) return undefined;
+  return { headingOffsetDeg, speedFactor, threatId: risk.threatId, awareS };
 }
 
 /** Applies an avoidance adjustment to helm orders. */
@@ -188,7 +284,12 @@ export function applyAvoidance(
   orders: VesselNavigationOrders,
   adjustment: AvoidanceAdjustment,
 ): VesselNavigationOrders {
-  if (adjustment.threatId === null || !orders.steeringEnabled) return orders;
+  if (
+    !orders.steeringEnabled ||
+    (adjustment.headingOffsetDeg === 0 && adjustment.speedFactor === 1)
+  ) {
+    return orders;
+  }
   return {
     targetHeadingDeg: normalizeHeadingDeg(orders.targetHeadingDeg + adjustment.headingOffsetDeg),
     targetSpeedMps: orders.targetSpeedMps * adjustment.speedFactor,
