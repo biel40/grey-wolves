@@ -256,7 +256,6 @@ void main(void) {
 
   vec3 N = normalize(vec3(vNormal.x + bump.x, max(0.15, vNormal.y), vNormal.z + bump.y));
 
-  // Natural North Atlantic seabed palette: muted sand, dark silt/mud, cold basalt rock.
   float sandW = vSubstrate.r;
   float mudW = vSubstrate.g;
   float rockW = vSubstrate.b;
@@ -427,7 +426,6 @@ export class SeabedRenderer implements Disposable {
     return this.#active.size;
   }
 
-  /** Total pooled (inactive + active) seabed chunk meshes. */
   get totalChunkMeshes(): number {
     return (
       this.#active.size + this.#pools[0].length + this.#pools[1].length + this.#pools[2].length

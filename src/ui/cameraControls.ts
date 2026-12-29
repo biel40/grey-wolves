@@ -65,7 +65,6 @@ export class CameraControlsBar {
     divider.className = 'camera-toolbar-divider';
     divider.setAttribute('aria-hidden', 'true');
 
-    // Contextual actions
     const actions = document.createElement('div');
     actions.className = 'camera-actions';
 

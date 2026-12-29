@@ -16,17 +16,14 @@ export type VesselRole = 'merchant' | 'destroyer' | 'corvette' | 'frigate' | 'pa
 
 /** Configurable manoeuvring & propulsion characteristics (SI units: m, s, deg). */
 export interface VesselNavigationConfig {
-  /** Top ahead speed, m/s. */
   readonly maxSpeedMps: number;
   /** Default autonomous patrol cruise speed, m/s. */
   readonly cruiseSpeedMps: number;
-  /** Longitudinal acceleration rate, m/s^2. */
   readonly accelerationMps2: number;
   /** Longitudinal deceleration / water-drag braking rate, m/s^2. */
   readonly decelerationMps2: number;
   /** Maximum steady turn rate at or above `fullRudderSpeedMps`, deg/s. */
   readonly maxTurnRateDegPerS: number;
-  /** Forward speed at which full rudder authority is available, m/s. */
   readonly fullRudderSpeedMps: number;
   /** Minimum fraction of rudder authority at very low speed (prevents stalls). */
   readonly minTurnFactor: number;
@@ -34,7 +31,6 @@ export interface VesselNavigationConfig {
   readonly headingGainPerS: number;
   /** Minimum turn rate while a course error remains, deg/s. */
   readonly minTurnRateDegPerS: number;
-  /** Distance threshold at which a patrol waypoint counts as reached, m. */
   readonly waypointArrivalRadiusM: number;
   /** Heading error above which patrol navigation trims speed into the turn, deg. */
   readonly turnSlowdownThresholdDeg: number;
@@ -123,7 +119,6 @@ export interface ArtilleryLayout {
   readonly trunnionHeightM: number;
   /** Default barrel length from trunnion to muzzle, m. */
   readonly barrelLengthM: number;
-  /** Optional class-level reload multiplier. */
   readonly reloadScale?: number;
   /** Optional class-level mount training rate multiplier. */
   readonly trainRateScale?: number;

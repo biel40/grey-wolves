@@ -14,15 +14,11 @@ export interface SubmarineIndicatorConfig {
   readonly deactivateDepthM: number;
   /** Depth (m) at which depth-based opacity reaches 1.0 (smooth fade ramp from deactivateDepthM). */
   readonly fullOpacityDepthM: number;
-  /** Opacity fade-in speed (opacity units per second). */
   readonly fadeInPerS: number;
-  /** Opacity fade-out speed (opacity units per second). */
   readonly fadeOutPerS: number;
   /** Minimum opacity considered visible before snapping to hidden. */
   readonly minVisibleOpacity: number;
-  /** Safe margin from the left and right viewport edges (CSS px). */
   readonly marginHorizontalPx: number;
-  /** Safe margin from the top viewport edge (CSS px). */
   readonly marginTopPx: number;
   /** Additional safe clearance above the bottom HUD command strip (CSS px). */
   readonly marginBottomPx: number;

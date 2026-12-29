@@ -634,17 +634,14 @@ export class GameSession implements Disposable {
     this.loop.start();
   }
 
-  /** True once the Game Over modal screen has been displayed. */
   get isGameOver(): boolean {
     return this.#gameOverShown;
   }
 
-  /** Live naval explosions (diagnostics and tests). */
   get navalExplosions(): number {
     return this.#renderer.navalExplosions;
   }
 
-  /** Sinking presentation phase of a ship (null if unknown). */
   shipPhase(id: string): SinkingPhase | null {
     return this.#renderer.shipPhase(id);
   }
@@ -700,7 +697,6 @@ export class GameSession implements Disposable {
     this.#pending.push({ type: 'pause', paused });
   }
 
-  /** Active station (command room, bridge, periscope, chart...). */
   get station(): StationId {
     return this.#station;
   }

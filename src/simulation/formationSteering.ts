@@ -32,7 +32,6 @@ export interface FormationGuidance {
   readonly holdScreen?: boolean;
   /** World position of the member's station this tick, m. */
   readonly stationM: Vec2;
-  /** Formation course, deg [0, 360). */
   readonly headingDeg: number;
   /** Formation speed, m/s (0 when the group has arrived). */
   readonly speedMps: number;
@@ -114,7 +113,6 @@ export interface SeaObstacle {
   readonly operationalState?: NavalShipState['operationalState'];
 }
 
-/** Collision-avoidance adjustment for one vessel (heading offset and speed scale). */
 export interface AvoidanceAdjustment {
   readonly headingOffsetDeg: number;
   readonly speedFactor: number;

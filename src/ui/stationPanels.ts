@@ -113,10 +113,6 @@ export interface StationPanel {
   update(snapshot: SimulationSnapshot, view: HudView): void;
 }
 
-// ---------------------------------------------------------------------------
-// Shared helpers
-// ---------------------------------------------------------------------------
-
 function panelShell(
   ctx: PanelContext,
   id: StationId,
@@ -600,10 +596,6 @@ export class OpticsOverlay implements StationPanel {
     svg('path', { d: `M${cx - 14} ${cy}h28M${cx} ${cy - 8}v16` }, this.#bridgeReticle);
   }
 }
-
-// ---------------------------------------------------------------------------
-// Weapons management
-// ---------------------------------------------------------------------------
 
 export class WeaponsPanel implements StationPanel {
   readonly element: HTMLElement;
@@ -1483,10 +1475,6 @@ export class LogPanel implements StationPanel {
     }
   }
 }
-
-// ---------------------------------------------------------------------------
-// Help (F1)
-// ---------------------------------------------------------------------------
 
 export class HelpPanel implements StationPanel {
   readonly element: HTMLElement;

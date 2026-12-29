@@ -18,7 +18,6 @@ export type SubmarineLossCause =
 
 /** Physical constants for hydrostatic pressure calculations (SI units). */
 export interface PressurePhysicsConfig {
-  /** Mean atmospheric pressure at sea level, Pa (~101,325 Pa = 1 atm). */
   readonly atmosphericPressurePa: number;
   /** Mean seawater density (North Atlantic), kg/m^3. */
   readonly waterDensityKgM3: number;
@@ -45,11 +44,9 @@ export interface PressureHullConfig {
   readonly normalOperatingDepthM: number;
   /** Structural stress and warning onset depth, m. */
   readonly warningDepthM: number;
-  /** Dangerous overdepth onset, m. */
   readonly dangerDepthM: number;
   /** Critical structural failure onset, m. */
   readonly criticalDepthM: number;
-  /** Extreme collapse risk threshold, m. */
   readonly extremeCollapseDepthM: number;
   /** Baseline nominal collapse depth for an intact hull before vessel tolerance & fatigue, m. */
   readonly nominalCollapseDepthM: number;
@@ -161,7 +158,6 @@ export function computePressureDifferentialPa(
   return Math.max(0, computeExternalPressurePa(depthM, physics) - physics.internalHullPressurePa);
 }
 
-/** Converts a depth threshold (m) to its corresponding pressure differential (Pa). */
 export function depthToPressureDifferentialPa(
   depthM: number,
   physics: PressurePhysicsConfig = DEFAULT_PRESSURE_PHYSICS,

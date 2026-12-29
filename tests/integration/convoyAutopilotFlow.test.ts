@@ -59,7 +59,6 @@ describe('convoy autopilot end-to-end flow (NullEngine)', () => {
       expect(session().snapshot.convoyContacts).toHaveLength(1);
       expect(session().snapshot.convoyContacts?.[0]?.name).toBe(mission.convoy.name);
 
-      // Open nautical chart (F5).
       tap('F5');
       expect(session().station).toBe('chart');
 
@@ -141,7 +140,6 @@ describe('convoy autopilot end-to-end flow (NullEngine)', () => {
     expect(session().snapshot.convoyContacts).toHaveLength(1);
     expect(session().snapshot.convoyContacts?.[0]?.status).toBe('detected');
 
-    // Open chart and engage autopilot via the contextual menu.
     tap('F5');
     const contactEl = document.querySelector<SVGGElement>('.convoy-contact')!;
     expect(contactEl).not.toBeNull();

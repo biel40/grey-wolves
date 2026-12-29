@@ -408,7 +408,6 @@ function bakeMetallicAsdicBuffer(context: AudioContext, withHullEcho: boolean): 
       sample += hullRing * eEnv;
     }
 
-    // Soft-clip headroom safety.
     data[i] = Math.tanh(sample * 0.72);
   }
   return buffer;

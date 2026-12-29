@@ -60,7 +60,6 @@ export interface DiveVisualConfig {
   readonly minUnderwaterLight: number;
   /** Extra underwater fog density per metre of camera depth (capped to keep boat readable). */
   readonly underwaterFogPerM: number;
-  /** Maximum extra underwater fog density added at abyssal depths. */
   readonly maxExtraUnderwaterFog: number;
   /** Depth (m) at which colour saturation and sunlight reach deep-abyss minimum. */
   readonly abyssalDepthM: number;

@@ -77,7 +77,6 @@ export class DebugOverlay implements Disposable {
     return this.#mode;
   }
 
-  /** Advances to the next mode and returns it. */
   toggle(): DebugMode {
     this.#mode = NEXT_MODE[this.#mode];
     this.element.hidden = this.#mode === 'off';

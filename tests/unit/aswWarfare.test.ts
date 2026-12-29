@@ -475,7 +475,6 @@ describe('Phase 3 & 4 — Continuous radial damage, selective faults, deduplicat
     expect(shallow.jetCount).toBeGreaterThanOrEqual(2);
     expect(shallow.vaporSkirtScale).toBeGreaterThan(0.5);
 
-    // Medium has longer rise delay & shorter column than shallow.
     expect(medium.surfaceDelayS).toBeGreaterThan(shallow.surfaceDelayS);
     expect(medium.columnApexM).toBeLessThan(shallow.columnApexM);
 

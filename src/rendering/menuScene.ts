@@ -122,7 +122,6 @@ export const DEFAULT_MENU_SCENE_CONFIG: MenuSceneConfig = Object.freeze({
 
 /** World-space origin offset isolating the periscope hunt corridor from the U-boat corridor. */
 const PERISCOPE_CORRIDOR_X = 1800;
-/** Merchant funnel top in local ship space (derived from `MERCHANT_DIMENSIONS.funnelTopY`). */
 const MERCHANT_FUNNEL_LOCAL = Object.freeze({ x: 0, y: MERCHANT_DIMENSIONS.funnelTopY, z: -6.15 });
 
 /** Slightly heavier North Atlantic storm swell derived from the shared wave spectrum. */

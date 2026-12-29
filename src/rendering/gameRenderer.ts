@@ -375,7 +375,6 @@ export class GameRenderer implements Disposable {
     return this.#cameraCollision;
   }
 
-  /** Latest per-frame camera collision diagnostics. */
   get cameraCollisionDiagnostics(): Readonly<CameraCollisionDiagnostics> {
     return this.#cameraCollision.diagnostics;
   }
@@ -469,7 +468,6 @@ export class GameRenderer implements Disposable {
     return this.#artillery;
   }
 
-  /** Live naval explosions (diagnostics and tests). */
   get navalExplosions(): number {
     return this.#naval.activeExplosions;
   }
@@ -691,7 +689,6 @@ export class GameRenderer implements Disposable {
     this.#fleet.setDebugMarkersVisible(visible);
   }
 
-  /** Sinking presentation phase of a ship (null if unknown). */
   shipPhase(id: string): SinkingPhase | null {
     return this.#fleet.phaseOf(id);
   }

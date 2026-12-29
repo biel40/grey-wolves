@@ -80,7 +80,6 @@ export interface ImpactAudioCategoryConfig {
   readonly maxConcurrent: number;
   /** Minimum seconds before the same category can re-trigger at virtually the same spot. */
   readonly dedupeWindowS: number;
-  /** Default low-pass frequency ceiling, Hz. */
   readonly baseCutoffHz: number;
   /** True when the sound is conducted directly through the player submarine hull. */
   readonly hullConducted?: boolean;
@@ -540,7 +539,6 @@ export interface NavalImpactProfile {
   readonly cameraShake: number;
   /** Persistent hull scorch/breach radius scale (0 for water/underwater events). */
   readonly damageMarkScale: number;
-  /** Multi-layer audio cues triggered by this profile. */
   readonly audioLayers: readonly ImpactProfileAudioLayer[];
 }
 
@@ -1013,9 +1011,7 @@ export const IMPACT_PROFILES: Readonly<Record<ImpactProfileId, NavalImpactProfil
 
 /** Centralized tuning parameters for impact performance budgets and LOD. */
 export const IMPACT_PERFORMANCE_CONFIG = Object.freeze({
-  /** Maximum concurrent direct impact sequences in the pool. */
   maxSurfaceImpacts: 6,
-  /** Maximum concurrent shell water-column impacts in the pool. */
   maxWaterColumns: 8,
   /** Maximum concurrent underwater explosion sequences in the pool (covers full 4-6 charge stick). */
   maxUnderwaterExplosions: 6,
@@ -1033,7 +1029,6 @@ export const IMPACT_PERFORMANCE_CONFIG = Object.freeze({
     underwaterTurbulence: 360,
     underwaterSediment: 260,
   }),
-  /** Global maximum simultaneous voices across all impact audio categories. */
   maxImpactAudioVoices: 14,
 });
 

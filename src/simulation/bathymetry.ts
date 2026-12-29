@@ -13,11 +13,8 @@ export type BathymetryPresetId = 'shallow' | 'continentalShelf' | 'deep';
 export interface BathymetryPreset {
   readonly id: BathymetryPresetId;
   readonly label: string;
-  /** Nominal minimum floor depth, metres. */
   readonly minDepthM: number;
-  /** Baseline mean floor depth, metres. */
   readonly baseDepthM: number;
-  /** Nominal maximum floor depth, metres. */
   readonly maxDepthM: number;
   /** Large-scale basins, plains and continental slope amplitude, metres. */
   readonly macroAmpM: number;

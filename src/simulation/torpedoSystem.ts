@@ -60,7 +60,6 @@ export interface TorpedoArmamentState {
   readonly loadedCount: number;
   /** Number of bow tubes currently actively RELOADING (already deducted from `reserveAmmo`). */
   readonly reloadingCount: number;
-  /** Total bow torpedoes launched during this patrol. */
   readonly launchedCount: number;
   /** Total initial bow torpedoes at patrol start (loaded + reserve). */
   readonly initialTotal: number;

@@ -40,7 +40,6 @@ export const TITLE_TIMING = Object.freeze({
   transitionS,
   /** Unscored gate -> menu duration. A playing theme can stretch the shutter close. */
   revealS: transitionS + Math.round(MENU_SCORE.pullbackS * 1000) / 1000,
-  /** Shorter reveal when returning from a patrol (`skipGate: true`). */
   skipGateRevealS: 0.9,
   /** "Begin patrol" -> live 3D alarm dive & blackout complete before patrol creation. */
   departS: 6,

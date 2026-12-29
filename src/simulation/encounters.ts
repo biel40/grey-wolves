@@ -31,7 +31,6 @@ export interface EncounterDefinition {
   readonly id: string;
   readonly trigger: EncounterTrigger;
   readonly responderIds: readonly string[];
-  /** Per-encounter overrides of `DEFAULT_ENCOUNTER_TUNING`. */
   readonly tuning?: Partial<EncounterTuning>;
 }
 
@@ -55,7 +54,6 @@ export interface EncounterState {
   readonly dispatchAtS: number | null;
   /** True position of the incident, m (debug only; never sent to responders). */
   readonly incidentM: Vec2 | null;
-  /** Imprecise datum sent to responders, m. */
   readonly reportedDatumM: Vec2 | null;
   readonly responders: readonly EncounterResponderState[];
   /** Matching triggers received after activation and ignored (single-activation proof). */

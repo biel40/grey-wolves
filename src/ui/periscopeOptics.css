@@ -19,7 +19,6 @@
   contain: layout style;
 }
 
-/* Circular exit-pupil optical aperture seated in pure deep black. */
 .periscope-aperture {
   position: absolute;
   left: var(--po-cx, 50%);
@@ -37,7 +36,6 @@
     inset 0 0 2.6vmin 0.65vmin rgb(0 0 0 / 0.94);
 }
 
-/* Natural optical peripheral light falloff & soft exit-pupil rim feathering. */
 .periscope-lens-falloff {
   position: absolute;
   inset: -1px;
@@ -54,7 +52,6 @@
   transition: opacity 0.24s ease;
 }
 
-/* Subtle cold North Atlantic Zeiss optical glass tint & restrained upper meniscus sheen. */
 .periscope-lens-glass {
   position: absolute;
   inset: 0;
@@ -185,8 +182,6 @@
   filter: drop-shadow(0 0 0.7px rgb(192 84 68 / 0.36));
 }
 
-/* ---------- Optical shutter (gameplay mast state & cinematic blackout peak) ---------- */
-
 .periscope-shutter {
   position: absolute;
   inset: -4px;
@@ -256,8 +251,6 @@
 .periscope-optics[data-iris='hidden'] {
   display: none;
 }
-
-/* ---------- Reduced motion ---------- */
 
 .periscope-optics.is-reduced-motion *,
 .periscope-optics.is-reduced-motion {

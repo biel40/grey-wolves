@@ -616,7 +616,6 @@ export class Uboat {
       this.#impactSettled = !this.#impactResponse.active;
     }
 
-    // 2. Distance-based LOD selection.
     if (cameraPos) {
       const dx = cameraPos.x - this.mesh.position.x;
       const dy = cameraPos.y - this.mesh.position.y;

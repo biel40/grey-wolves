@@ -402,7 +402,6 @@ void main(void) {
   float billow = ridge1 * 0.52 + ridge2 * 0.3 + n3 * 0.18;
   float dispAmp = 0.66 + 0.44 * billow + 0.16 * n1;
 
-  // Budding upper crown lobe that rises upward toward the sea surface as buoyancy builds.
   float crownMask = smoothstep(0.28, 0.94, dir.y);
   float crownCap = crownMask * (0.16 + 0.48 * buoyStretch) * (0.55 + 0.45 * n1);
 
@@ -475,25 +474,20 @@ void main(void) {
   float erosion = clamp(prog * 0.78 - 0.08, 0.0, 0.86);
   float breakup = smoothstep(erosion - 0.14, erosion + 0.26, froth + 0.24 * vLump);
 
-  // Soft luminous cavitation mist halo hugging the silhouette rim + solid frothy cloud body.
   float bodyEdge = smoothstep(0.05, 0.44, facing);
   float mistHalo = pow(max(0.0, 1.0 - facing), 2.35) * smoothstep(0.02, 0.22, facing) * (1.0 - prog * 0.68);
   float alpha = clamp(baseAlpha * (bodyEdge * breakup * 0.92 + mistHalo * 0.42), 0.0, 0.92);
   if (alpha <= 0.004) discard;
 
-  // Underwater subsurface-scattered palette:
-  // deep ocean teal crevices -> vivid cyan-turquoise interior -> bright frosted aqua-white sunlit billows.
   float lightScale = clamp(0.28 + 0.78 * depthLight, 0.22, 1.15);
   float topLight = clamp(N.y * 0.52 + 0.56 + vCrown * 0.18, 0.18, 1.0);
   vec3 creviceCol = mix(uUnderwaterFog * 0.85, vec3(0.02, 0.28, 0.35), 0.55) * lightScale;
   vec3 cyanCore = mix(uGasTint * 0.72, vec3(0.08, 0.64, 0.72), 0.58) * lightScale;
   vec3 brightFoam = mix(uGasTint * 1.25, vec3(0.84, 0.96, 0.98), 0.65) * lightScale;
 
-  // Interior folds glow turquoise-cyan while sunlit outer billow ridges read bright frothy aqua-white.
   float foamHighlight = clamp(vLump * 0.58 + froth * 0.38 + topLight * 0.34 - vCrevice * 0.48, 0.0, 1.0);
   vec3 cloudCol = mix(creviceCol, cyanCore, smoothstep(0.12, 0.62, 1.0 - vCrevice * 0.75));
   cloudCol = mix(cloudCol, brightFoam, smoothstep(0.46, 0.92, foamHighlight));
-  // Subtle luminous cavitation halo tint around grazing silhouette.
   cloudCol = mix(cloudCol, brightFoam * 1.08, clamp(mistHalo * 0.65, 0.0, 0.55));
   // Brief cool hydro-luminescent core detonation flash (<= 0.16 s, zero orange fireball).
   vec3 coreFlash = vec3(0.72, 0.96, 1.0) * flash * (0.48 + 0.52 * facing);
@@ -1731,8 +1725,6 @@ export class ImpactEffects implements Disposable {
     this.#waterSlots.length = 0;
     this.#underwaterSlots.length = 0;
   }
-
-  // --- per-frame updaters ------------------------------------------------------------------
 
   #updateSurfaceImpacts(dtS: number): void {
     let flashCount = 0;
@@ -3049,8 +3041,6 @@ export class ImpactEffects implements Disposable {
     this.#uwSediment.minScaleX = this.#uwSediment.maxScaleX = sc;
     this.#uwSediment.minScaleY = this.#uwSediment.maxScaleY = sc;
   };
-
-  // --- setup helpers -----------------------------------------------------------------------
 
   #dist(x: number, y: number, z: number): number {
     return Math.hypot(x - this.#cameraX, y - this.#cameraY, z - this.#cameraZ);

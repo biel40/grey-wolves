@@ -31,7 +31,6 @@ describe('TorpedoTubeController deterministic visual state machine', () => {
     expect(ctrl.getTube(1).innerDoorAngleRad).toBe(0);
     expect(ctrl.getTube(1).loaded).toBe(true);
 
-    // CLOSED -> OPENING -> OPEN
     expect(ctrl.openTube(1)).toBe(true);
     expect(ctrl.getTube(1).state).toBe('OPENING');
     stepFor(ctrl, DEFAULT_TORPEDO_TUBE_ANIM_CONFIG.openDurationS + 0.1, 60, events);
@@ -55,7 +54,6 @@ describe('TorpedoTubeController deterministic visual state machine', () => {
     ]);
     events.length = 0;
 
-    // OPEN -> FIRING -> EMPTY_OPEN
     expect(ctrl.fireTube(1)).toBe(true);
     expect(ctrl.getTube(1).state).toBe('FIRING');
     expect(ctrl.getTube(1).loaded).toBe(false);
@@ -90,7 +88,6 @@ describe('TorpedoTubeController deterministic visual state machine', () => {
     const ctrl = new TorpedoTubeController();
     const events: TorpedoTubeEvent[] = [];
 
-    // Cannot fire or close while CLOSED.
     expect(ctrl.fireTube(2)).toBe(false);
     expect(ctrl.closeTube(2)).toBe(false);
 

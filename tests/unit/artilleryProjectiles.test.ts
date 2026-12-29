@@ -171,7 +171,6 @@ describe('ArtilleryProjectileSystem ballistics and continuous collisions', () =>
       loop.start();
       scheduler.frame(0);
       const frameMs = 1000 / fps;
-      // Simulate 16 seconds of wall time at the requested display framerate.
       scheduler.frames(Math.round(fps * 16), frameMs);
       loop.stop();
       return impact;

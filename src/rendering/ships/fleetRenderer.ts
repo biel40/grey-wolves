@@ -146,7 +146,6 @@ export class NavalFleetRenderer {
     for (const rec of this.#views.values()) rec.view.setDebugMarkers?.(visible);
   }
 
-  /** Returns the rendered view for an entity id (diagnostics, tests). */
   viewOf(id: string): NavalEntityView | null {
     return this.#views.get(id)?.view ?? null;
   }
@@ -384,7 +383,6 @@ export class NavalFleetRenderer {
     this.#debris.update(timeS, dtS);
     this.#distant?.prune(this.#seenIds);
 
-    // Dispose views for any ships removed from the simulation.
     for (const [id, rec] of this.#views) {
       if (!this.#seenIds.has(id)) {
         rec.view.dispose();

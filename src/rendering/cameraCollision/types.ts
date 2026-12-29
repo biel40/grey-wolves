@@ -12,7 +12,6 @@ export type CameraCollisionDomain = 'exterior' | 'interior';
 /** Collision resolution strategy assigned per camera mode. */
 export type CameraCollisionPolicy = 'none' | 'orbit' | 'freeRoam' | 'interiorWalk';
 
-/** Per-mode collision policy specification. */
 export interface CameraCollisionPolicySpec {
   readonly policy: CameraCollisionPolicy;
   readonly domain: CameraCollisionDomain;
@@ -145,7 +144,6 @@ export interface InteriorAccessPoint {
   readonly interiorLocalX: number;
   readonly interiorLocalY: number;
   readonly interiorLocalZ: number;
-  /** Activation proximity radius (m). */
   readonly radiusM: number;
   /** Target compartment identifier once interior exploration is implemented. */
   readonly compartmentId: string;

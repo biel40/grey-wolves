@@ -70,7 +70,6 @@ export interface NavalGroupState {
   readonly referenceM: Vec2;
   /** Current formation reference heading, deg [0, 360). */
   readonly headingDeg: number;
-  /** Current formation reference speed, m/s. */
   readonly speedMps: number;
   /** Requested convoy cruise speed ceiling (capped by slowest member margin), m/s. */
   readonly cruiseSpeedMps: number;
@@ -78,9 +77,7 @@ export interface NavalGroupState {
   readonly route: VesselPatrolRoute;
   /** Active (non-sunk) vessels currently sailing in this group. */
   readonly members: readonly NavalGroupMember[];
-  /** Elapsed time spent in `forming` status, s. */
   readonly formingTimeS: number;
-  /** Remaining duration of the current abstract group alert, s. */
   readonly alertRemainingS: number;
   /** Active bounded uncertain datum associated with the current group alert. */
   readonly alertDatumM: Vec2 | null;

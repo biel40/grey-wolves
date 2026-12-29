@@ -58,7 +58,6 @@ export function wrapAngle(angle: number): number {
   return a;
 }
 
-/** Eye height of the attack periscope for a mast extension in [0, 1]. */
 export function periscopeEyeY(extension: number, config: StationOpticsConfig): number {
   const e = Math.min(1, Math.max(0, extension));
   return config.periscopeHeadLoweredY + e * PERISCOPE_TRAVEL_M.attack;

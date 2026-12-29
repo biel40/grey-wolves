@@ -77,10 +77,8 @@ export interface VesselAiStateData {
   readonly aswStateTimeS?: number;
   /** Locked compass heading during a committed depth-charge attack run (prevents 180° flip over datum). */
   readonly attackRunHeadingDeg?: number | null;
-  /** Seconds spent in the current AI state. */
   readonly stateTimeS: number;
   readonly patrol?: VesselPatrolRoute;
-  /** Desired compass heading issued to the navigation layer, deg [0, 360). */
   readonly targetHeadingDeg: number;
   /** Desired forward speed issued to the navigation layer, m/s. */
   readonly targetSpeedMps: number;

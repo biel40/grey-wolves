@@ -874,7 +874,6 @@ export class NavalEffects implements Disposable {
     this.#impacts.applyLighting(lighting);
   }
 
-  /** Registers a ship for persistent effects. */
   createShipEmitter(profile: ShipClassProfile): ShipEffectsEmitter {
     const emitter = new ShipEffectsEmitter(profile);
     if (this.#ships.length < 255) this.#ships.push(emitter);
@@ -1315,8 +1314,6 @@ export class NavalEffects implements Disposable {
     this.#oceanFires.fill(0);
     this.#ships.length = 0;
   }
-
-  // --- emission ---------------------------------------------------------------------------
 
   #emitExplosion(ex: Explosion, index: number): void {
     const cfg = this.#cfg;

@@ -187,7 +187,6 @@ export class PerceptionDebugVisualizer implements Disposable {
         ship.ai.state !== 'SINKING' &&
         ship.ai.state !== 'DESTROYED';
 
-      // 1. Visual & acoustic effective envelope rings.
       const showVis = alive && p.effectiveVisualRangeM > 5;
       rig.visualRing.setEnabled(showVis);
       if (showVis) {
@@ -257,7 +256,6 @@ export class PerceptionDebugVisualizer implements Disposable {
         );
       }
 
-      // 3. Active SEARCHING leg target ring.
       const search = ship.ai.state === 'SEARCHING' ? ship.ai.search : undefined;
       const searchWp = search?.waypoints[search.legIndex];
       const showSearch = alive && searchWp !== undefined;

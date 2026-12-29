@@ -32,8 +32,6 @@
   background: #0d171e;
 }
 
-/* ---------- Backdrop, atmospheric scrim, film grain & periscope iris ---------- */
-
 .title-backdrop,
 .title-scrim,
 .title-grain {
@@ -142,8 +140,6 @@
   display: none;
 }
 
-/* ---------- Responsive layout shell ---------- */
-
 .title-shell {
   position: relative;
   z-index: 4;
@@ -160,8 +156,6 @@
   padding-right: max(clamp(1.35rem, 6.2vw, 6.25rem), calc(env(safe-area-inset-right) + 1.25rem));
   pointer-events: none;
 }
-
-/* ---------- Title typography ---------- */
 
 .title-brand {
   flex: none;
@@ -259,7 +253,6 @@
   }
 }
 
-/* Fine engraved divider below the wordmark. */
 .title-rule {
   position: relative;
   width: 97%;
@@ -301,8 +294,6 @@
     opacity: 1;
   }
 }
-
-/* ---------- Gate & navigation footer ---------- */
 
 .title-footer {
   position: relative;
@@ -394,8 +385,6 @@
   transform: translateY(6px);
   pointer-events: none;
 }
-
-/* ---------- Navigation ---------- */
 
 .title-nav {
   justify-self: start;
@@ -611,8 +600,6 @@
   margin-top: 0.5rem;
 }
 
-/* ---------- Cinematic opening fade-in & departure blackout ---------- */
-
 .title-intro-fade {
   position: absolute;
   inset: 0;
@@ -741,8 +728,6 @@
   transition: opacity calc(var(--title-lift) * 0.45) ease calc(var(--title-lift-hold) * 0.6);
 }
 
-/* ---------- Responsive adjustments ---------- */
-
 @media (max-width: 820px) {
   .title-scrim {
     background:
@@ -816,8 +801,6 @@
     color: CanvasText;
   }
 }
-
-/* ---------- Reduced motion ---------- */
 
 .title-screen.is-reduced-motion *,
 .title-screen.is-reduced-motion *::before {

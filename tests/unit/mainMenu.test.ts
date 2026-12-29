@@ -108,7 +108,6 @@ describe('main menu', () => {
     expect(menu.element.dataset['cinematic']).toBe('reveal');
     expect(menu.periscopeOptics.irisState).toBe('expanding');
 
-    // The menu ignores clicks until the reveal completes.
     button(menu, '[data-action="start"]').click();
     expect(opts.onDepart).not.toHaveBeenCalled();
     vi.advanceTimersByTime(revealMs - transitionMs);
@@ -288,7 +287,6 @@ describe('main menu', () => {
     expect(applied.audio.muted).toBe(true);
     expect(applied.graphics.quality).toBe('high');
 
-    // Switch language to Spanish and verify live title screen translation.
     button(menu, '[data-category="general"]').click();
     button(menu, '[data-setting="language"] [data-value="es"]').click();
     button(menu, '[data-settings-action="apply"]').click();

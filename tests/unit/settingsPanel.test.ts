@@ -297,7 +297,6 @@ describe('SettingsPanel', () => {
       cb?.(now);
     };
 
-    // Each RB press (button 5) moves on one category: general -> gameplay -> graphics -> audio.
     for (const [i, category] of (['gameplay', 'graphics', 'audio'] as const).entries()) {
       buttons[5]!.pressed = true;
       step(100 + i * 10);

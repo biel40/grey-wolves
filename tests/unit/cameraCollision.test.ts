@@ -124,7 +124,6 @@ describe('CameraCollision analytical math', () => {
     expect(sweep.t).toBeCloseTo(0.4885, 3);
     expect(sweep.nx).toBeCloseTo(-1, 4);
 
-    // Capsule overlap check
     const overlap: OverlapResult = { hit: false, depth: 0, nx: 0, ny: 0, nz: 0 };
     expect(sphereVsCapsule(0.8, 10, 0, 0.65, cap, overlap)).toBe(true);
     expect(overlap.depth).toBeCloseTo(0.35, 4);
@@ -416,7 +415,6 @@ describe('CameraCollisionSolver behaviors', () => {
 
   it('isolates exterior and future interior collision domains cleanly', () => {
     const solver = new CameraCollisionSolver();
-    // Exterior submarine hull envelope
     solver.registerGroup(makeBoxGroup('submarine', 0, 0, 0, 3, 2, 30, 'exterior', 'submarine'));
     // Future interior bulkhead inside the pressure hull
     solver.registerGroup(
@@ -449,7 +447,6 @@ describe('CameraCollisionSolver behaviors', () => {
     expect(out.z).toBeLessThanOrEqual(3.7 - DEFAULT_CAMERA_COLLISION_CONFIG.cameraRadiusM + 0.05);
     expect(solver.isPointInsideAnyVessel(out.x, out.y, out.z, 0.65, 'interior')).toBe(false);
 
-    // Transition back to exterior cleanly.
     expect(solver.transitionDomain('exterior')).toBe(true);
     expect(solver.domainState.activeDomain).toBe('exterior');
     expect(solver.domainState.activeCompartmentId).toBeNull();

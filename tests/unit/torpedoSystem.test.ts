@@ -109,7 +109,6 @@ describe('Type VII-C torpedo tube armament, finite inventory & sequential reload
   it('reloads strictly one tube at a time in exactly 35 s of simulation time while other READY tubes can still fire', () => {
     const sim = new Simulation(openSub(), CFG);
 
-    // Fire Tube I.
     sim.step(DT, [{ type: 'launchTorpedo' }]);
     expect(sim.snapshot.submarine.torpedoSystem!.bowTubes[0]!.state).toBe('FIRING');
     expect(sim.snapshot.submarine.torpedoSystem!.reserveAmmo).toBe(8);
@@ -247,7 +246,6 @@ describe('Type VII-C torpedo tube armament, finite inventory & sequential reload
     expect(beforeDmg.bowTubes[0]!.state).toBe('RELOADING');
     const remBeforeDmg = beforeDmg.bowTubes[0]!.reloadRemainingS;
 
-    // Destroy torpedoTubes subsystem.
     sim.step(DT, [
       { type: 'debugSubmarineDamage', action: 'subsystem', subsystem: 'torpedoTubes', delta: 0.95 },
     ]);
@@ -299,7 +297,6 @@ describe('Type VII-C torpedo tube armament, finite inventory & sequential reload
       gen.observe(sim.snapshot, (r) => reports.push(r));
     };
 
-    // Fire Tube I.
     observeStep([{ type: 'launchTorpedo' }]);
     expect(reports.some((r) => r.message.includes('Tube I fired!'))).toBe(true);
 

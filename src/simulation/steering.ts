@@ -13,7 +13,6 @@ export type SteeringMode = 'heading' | 'manual';
 
 export interface SteeringConfig {
   readonly maxRudderDeg: number;
-  /** Steering gear slew rate, degrees per second. */
   readonly rudderRateDegPerS: number;
   /**
    * Turning circle at full rudder from way alone (diameter), surfaced and fully submerged, m.
@@ -38,7 +37,6 @@ export interface SteeringConfig {
   readonly autopilotHeadingGainPerS: number;
   /** Share of the available yaw deceleration the helmsman plans with (prevents overshoot). */
   readonly autopilotBrakeFraction: number;
-  /** Yaw-rate correction gain, 1/s. */
   readonly autopilotRateGainPerS: number;
 }
 

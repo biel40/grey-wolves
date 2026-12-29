@@ -183,7 +183,6 @@ export function stepWorldStimuli(input: StepWorldStimuliInput): WorldStimuliStat
     );
   }
 
-  // 2. Keep unexpired explosion stimuli.
   const activeExplosions: NavalExplosionStimulus[] = [];
   for (let i = 0; i < current.explosions.length; i++) {
     const exp = current.explosions[i];

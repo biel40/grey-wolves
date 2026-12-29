@@ -105,12 +105,10 @@ export class ArtilleryAudioController {
     this.#banks = banks;
   }
 
-  /** Total active individual layer voices currently scheduled or playing. */
   get activeVoices(): number {
     return this.#totalVoices;
   }
 
-  /** Number of active multi-layer artillery shots currently occupying budget. */
   get activeShots(): number {
     return this.#shots.size;
   }
@@ -271,7 +269,6 @@ export class ArtilleryAudioController {
       }
     }
 
-    // 2. Audibility & distance prioritization check.
     const distance = Math.hypot(x - listener.x, y - listener.y, z - listener.z);
     if (distance > atten.maxDistanceM) return 0;
 
@@ -490,8 +487,6 @@ export class ArtilleryAudioController {
     this.#failed.clear();
     this.#context = null;
   }
-
-  // --- internals ----------------------------------------------------------------------------
 
   #layerRegimeGain(slot: ArtilleryLayerSlotConfig, perception: ArtilleryPerceptionState): number {
     const w = perception.submersionBlend;

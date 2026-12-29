@@ -37,7 +37,6 @@ describe('ArtilleryImpactResolver localized ship damage', () => {
     expect(superHit.ship.artilleryDamage!.floodingRateMps).toBe(0);
     expect(superHit.integrityLoss).toBeLessThan(waterHit.integrityLoss);
 
-    // Machinery hit degrades propulsion speed factor.
     const machHit = resolveShipShellImpact(base, 7.9, 3.8, 0, 'hull', 1, 10);
     expect(machHit.zone).toBe('machinery');
     expect(machHit.ship.artilleryDamage!.propulsionFactor).toBeLessThan(0.85);

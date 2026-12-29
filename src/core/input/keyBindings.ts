@@ -25,7 +25,6 @@ export const DEFAULT_KEY_BINDINGS: KeyBindings = Object.freeze({
   KeyD: 'turnStarboard',
   KeyQ: 'depthUp',
   KeyE: 'depthDown',
-  // Depth orders
   'Shift+KeyS': 'orderSurface',
   'Shift+KeyD': 'orderDive',
   'Shift+KeyP': 'orderPeriscopeDepth',
@@ -34,7 +33,6 @@ export const DEFAULT_KEY_BINDINGS: KeyBindings = Object.freeze({
   Comma: 'rudderPort',
   Period: 'rudderStarboard',
   KeyZ: 'rudderAmidships',
-  // Engine telegraph
   Digit0: 'engineStop',
   Digit1: 'engineAheadSlow',
   Digit2: 'engineAheadHalf',
@@ -55,12 +53,10 @@ export const DEFAULT_KEY_BINDINGS: KeyBindings = Object.freeze({
   Numpad7: 'engineAsternHalf',
   Numpad8: 'engineAsternStandard',
   Numpad9: 'engineAsternFull',
-  // Boat
   KeyP: 'togglePeriscope',
   KeyG: 'toggleTorpedoDoor',
   KeyT: 'launchTorpedo',
   KeyR: 'launchSternTorpedo',
-  // Stations
   F1: 'help',
   'Shift+Slash': 'help',
   F2: 'stationCommand',
@@ -79,7 +75,6 @@ export const DEFAULT_KEY_BINDINGS: KeyBindings = Object.freeze({
   KeyK: 'stationLog',
   KeyC: 'toggleFreeRoam',
   KeyV: 'cycleCamera',
-  // Optics & deck gun
   KeyB: 'binoculars',
   Tab: 'opticZoom',
   Space: 'fireDeckGun',
@@ -92,7 +87,6 @@ export const DEFAULT_KEY_BINDINGS: KeyBindings = Object.freeze({
   ShiftRight: 'cameraBoost',
   ControlLeft: 'cameraPrecision',
   ControlRight: 'cameraPrecision',
-  // Time and interface
   Equal: 'timeFaster',
   NumpadAdd: 'timeFaster',
   Minus: 'timeSlower',
@@ -139,7 +133,6 @@ export function describeKeyCode(code: string): string {
   return code;
 }
 
-/** Inverse lookup: first key bound to an action. */
 export function keyForAction(bindings: KeyBindings, action: InputAction): string | undefined {
   for (const [code, bound] of Object.entries(bindings)) {
     if (bound === action) return code;

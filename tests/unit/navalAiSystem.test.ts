@@ -305,7 +305,6 @@ describe('Logical smoke stimuli & independent Contact Registry', () => {
       impliesHostile: true,
     });
 
-    // 1. Weak clue
     contacts = updateContactRegistry(
       contacts,
       [subObs(0.18, 0.95, { x: 100, z: 100 })],
@@ -315,7 +314,6 @@ describe('Logical smoke stimuli & independent Contact Registry', () => {
     );
     expect(contacts[0]?.status).toBe('clue');
 
-    // 2. Suspicious
     contacts = updateContactRegistry(
       contacts,
       [subObs(0.22, 0.95, { x: 105, z: 102 })],
@@ -325,7 +323,6 @@ describe('Logical smoke stimuli & independent Contact Registry', () => {
     );
     expect(contacts[0]?.status).toBe('suspicious');
 
-    // 3. Identified
     contacts = updateContactRegistry(
       contacts,
       [subObs(0.24, 0.95, { x: 110, z: 104 })],
@@ -336,7 +333,6 @@ describe('Logical smoke stimuli & independent Contact Registry', () => {
     expect(contacts[0]?.status).toBe('identified');
     expect(contacts[0]?.entityId).toBe(TARGET_SUBMARINE_ENTITY_ID);
 
-    // 4. Hostile
     contacts = updateContactRegistry(
       contacts,
       [subObs(0.25, 0.95, { x: 115, z: 108 })],

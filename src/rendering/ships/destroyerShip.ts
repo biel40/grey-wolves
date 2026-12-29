@@ -1101,8 +1101,6 @@ export class DestroyerShip implements NavalEntityView {
     this.root.dispose(false, false);
   }
 
-  // --- model setup -------------------------------------------------------------------------
-
   #buildLods(meshName: string): void {
     const body = this.#bodies[0];
     const model = this.#archetype.buildModel();
@@ -1287,8 +1285,6 @@ export class DestroyerShip implements NavalEntityView {
       }
     }
   }
-
-  // --- structural damage presentation ------------------------------------------------------
 
   /** Structure snapshots change every flooding tick; the meshes change only at damage transitions. */
   #syncDamageGeometry(structure: ShipStructureState | undefined, joint = -1, breakZ = 0): void {

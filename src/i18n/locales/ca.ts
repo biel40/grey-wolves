@@ -2,7 +2,6 @@ import type { Messages } from './es.ts';
 
 /** Catalan. Keys and `{placeholders}` mirror the Spanish source catalog. */
 export const ca: Messages = {
-  // --- Common ---
   'common.close': 'Tanca',
   'common.back': 'Torna',
   'common.cancel': 'Cancel·la',
@@ -10,7 +9,6 @@ export const ca: Messages = {
   'common.returnToCommand': 'Torna a la sala de comandament',
   'common.notSimulated': 'no simulat',
 
-  // --- Units and directions ---
   'unit.nm': 'mn',
   'unit.grt': 'TRB',
   'dir.n': 'N',
@@ -18,7 +16,6 @@ export const ca: Messages = {
   'dir.s': 'S',
   'dir.w': 'O',
 
-  // --- Boot, fatal errors, PWA ---
   'boot.loading': 'Carregant l’escenari d’entrenament…',
   'boot.canvasLabel': 'Vista 3D del submarí a l’Atlàntic Nord',
   'fatal.webgl':
@@ -29,7 +26,6 @@ export const ca: Messages = {
   'pwa.offlineReady': 'A punt per jugar sense connexió.',
   'pwa.ok': 'D’acord',
 
-  // --- Settings shared by the title screen and the pause menu ---
   'settings.title': 'Configuració',
   'settings.navLabel': 'Categories de configuració',
   'settings.close': 'Tanca la configuració',
@@ -120,7 +116,6 @@ export const ca: Messages = {
   'illumination.standard': 'Estàndard',
   'illumination.night': 'Vermell nocturn',
 
-  // --- Title screen ---
   'menu.pressAnyKey': 'Prem qualsevol tecla',
   'menu.navLabel': 'Menú principal',
   'menu.begin': 'Inicia la patrulla',
@@ -204,7 +199,6 @@ export const ca: Messages = {
   'credits.engine': 'Motor',
   'credits.engineValue': 'Babylon.js (Apache-2.0)',
 
-  // --- Pause menu ---
   'pause.title': 'En pausa',
   'pause.navLabel': 'Menú de pausa',
   'pause.resume': 'Reprèn la partida',
@@ -228,7 +222,6 @@ export const ca: Messages = {
   'pause.controlsNote':
     'Càmera exterior: arrossega per orbitar, roda / pinça per fer zoom. Càmera lliure: fes clic a la vista per bloquejar el punter (o arrossega); la roda ajusta la velocitat.',
 
-  // --- Scenario configuration ---
   'scenarioConfig.title': 'Configuració de l’escenari',
   'scenarioConfig.desc':
     'Ajustos específics de l’escenari actual. No modifiquen les teves preferències globals de jugador.',
@@ -236,7 +229,6 @@ export const ca: Messages = {
   'scenarioConfig.lightingDesc':
     'Canvia l’hora del dia i l’ambient atmosfèric del mar (independent de la il·luminació vermella dels instruments).',
 
-  // --- Game over ---
   'gameover.title': 'SUBMARÍ PERDUT',
   'gameover.reportLabel': 'Informe de patrulla',
   'gameover.finalReport': 'Informe final de patrulla',
@@ -255,12 +247,10 @@ export const ca: Messages = {
   'gameover.cause.gunfire': 'Buc perforat pel foc d’artilleria en superfície.',
   'gameover.cause.depthCharge': 'Buc de pressió destrossat per càrregues de profunditat enemigues.',
 
-  // --- Scenarios ---
   'scenario.training.title': 'Entorn naval de proves — Atlàntic Nord',
   'scenario.training.summary':
     'Navegació lliure i entorn de proves navals. Inspecciona el Tipus VIIC, el carguer mercant i el destructor que patrulla a l’horitzó amb la càmera lliure (C), obre les comportes exteriors (G) i dispara torpedes de prova de proa (T) o el tub de popa V (R).',
 
-  // --- Stations ---
   'station.command.label': 'Sala de comandament',
   'station.command.short': 'Comandament',
   'station.command.mark': 'COM',
@@ -305,14 +295,12 @@ export const ca: Messages = {
   'station.bridgeClosed': 'Pont desallotjat: el submarí no és en superfície',
   'station.periscopeDamaged': 'Periscopi inoperatiu per avaria',
 
-  // --- Camera modes ---
   'camera.orbit': 'Exterior · òrbita',
   'camera.chase': 'Exterior · persecució',
   'camera.freeRoam': 'Càmera lliure',
   'camera.bridge': 'Guàrdia de pont',
   'camera.periscope': 'Periscopi d’atac',
 
-  // --- Dive, periscope and tube-door states ---
   'dive.surfaced': 'En superfície',
   'dive.preparingDive': 'Preparant la immersió',
   'dive.diving': 'Submergint-se',
@@ -345,7 +333,6 @@ export const ca: Messages = {
   'torpedo.depthLimit':
     'S’ha superat la profunditat operativa màxima dels torpedes. Ascendeix per sobre de {depth} metres.',
 
-  // --- Orders (help, presets, touch) ---
   'order.surface': 'Emergeix',
   'order.periscopeDepth': 'Cota periscòpica',
   'order.hold': 'Mantén la profunditat actual',
@@ -357,7 +344,6 @@ export const ca: Messages = {
   'preset.dive': 'Imm',
   'preset.crashDive': 'Alarma',
 
-  // --- Engine telegraph ---
   'engine.engineAsternFull': 'Enrere emergència',
   'engine.engineAsternStandard': 'Enrere normal',
   'engine.engineAsternHalf': 'Enrere 1/3',
@@ -379,7 +365,6 @@ export const ca: Messages = {
   'engineMark.engineAheadFull': 'TOTA',
   'engineMark.engineAheadFlank': 'MÀX',
 
-  // --- Instruments ---
   'instr.course': 'Rumb',
   'instr.coursePlate': 'KURS',
   'instr.courseModeLabel': 'Brúixola / Timó',
@@ -442,7 +427,6 @@ export const ca: Messages = {
   'instr.switchToCompass': 'Canvia a brúixola giroscòpica',
   'instr.diveControls': 'Controls d’immersió',
 
-  // --- HUD ---
   'hud.paused': 'En pausa',
   'hud.menu': 'Menú',
   'hud.menuAria': 'Posa en pausa i mostra el menú',
@@ -557,7 +541,6 @@ export const ca: Messages = {
   'hud.ctx.cinematic': 'Cinemàtica',
   'hud.ctx.cinematicTip': 'Amaga tota la interfície',
 
-  // --- Communications log ---
   'comms.label': 'Registre de comunicacions',
   'comms.title': 'Comunicacions',
   'comms.toggle': 'Comms',
@@ -571,7 +554,6 @@ export const ca: Messages = {
   'comms.history': 'Hist',
   'comms.historyTip': 'Revisa els missatges anteriors',
 
-  // --- Crew reports: sources ---
   'source.bridge': 'Pont',
   'air.spotted': 'Avió albirat!',
   'air.enemy': 'Avió enemic!',
@@ -606,7 +588,6 @@ export const ca: Messages = {
   'source.torpedoRoom': 'Sala de torpedes',
   'source.soundRoom': 'Sala d’escolta',
 
-  // --- Crew reports: messages ---
   'report.preparingDive': 'Desallotgeu el pont! Dièsel desembragats, preparant la immersió.',
   'report.diving': 'Inundant el llast principal. Timons de profunditat a immersió.',
   'report.crashDiving': 'ALARMA! Immersió d’emergència: tothom a proa!',
@@ -681,7 +662,6 @@ export const ca: Messages = {
   'report.bridgeCleared': 'Pont desallotjat: guàrdia avall.',
   'report.timeCancelled': 'Compressió de temps cancel·lada.',
 
-  // --- Torpedo tubes ---
   'tube.ready': 'A punt',
   'tube.firing': 'Llançant',
   'tube.reloading': 'Recarregant',
@@ -698,7 +678,6 @@ export const ca: Messages = {
   'tube.bowName': 'Proa {tube} · {count}',
   'tube.sternName': 'Popa V · {count}',
 
-  // --- Optics (bridge and periscope) ---
   'optics.observation': 'Observació',
   'optics.relBearing': 'Demora rel.',
   'optics.trueBearing': 'Demora vertadera',
@@ -722,7 +701,6 @@ export const ca: Messages = {
   'optics.binoculars': 'Prismàtics',
   'optics.nakedEye': 'A ull nu',
 
-  // --- Weapons station ---
   'weapons.title': 'Gestió de torpedes',
   'weapons.sub': 'Tubs de proa I–IV · tub de popa V',
   'weapons.schematic': 'Esquema dels tubs llançatorpedes',
@@ -755,7 +733,6 @@ export const ca: Messages = {
   'weapons.lockedDepth': 'bloquejades (profunditat)',
   'weapons.clear': 'lliure',
 
-  // --- Crew and damage control ---
   'crew.title': 'Tripulació i control de danys',
   'crew.sub': 'Compartiments del Tipus VIIC',
   'crew.tabDamage': 'Control de danys',
@@ -829,7 +806,6 @@ export const ca: Messages = {
   'stress.critical': 'crític',
   'stress.imploded': 'implosionat',
 
-  // --- Hydrophone ---
   'hydrophone.sub': 'Equip d’escolta GHG',
   'hydrophone.dial': 'Dial de demora de l’hidròfon, sense contactes',
   'hydrophone.operator': 'Operador',
@@ -839,7 +815,6 @@ export const ca: Messages = {
   'hydrophone.manned': 'en servei — sense dades',
   'hydrophone.surfaced': 'en superfície — limitat',
 
-  // --- Captain's log ---
   'log.sub': 'Kriegstagebuch · ordres de missió',
   'log.tabOrders': 'Ordres',
   'log.tabJournal': 'Diari',
@@ -862,7 +837,6 @@ export const ca: Messages = {
   'log.noRadio':
     'No s’ha rebut trànsit de ràdio. Les comunicacions per ràdio no se simulen en aquesta versió.',
 
-  // --- Navigation chart ---
   'chart.sub': 'Zona d’entrenament de l’Atlàntic Nord · quadrícula en milles nàutiques',
   'chart.aria': 'Carta: arrossega per desplaçar, roda per fer zoom',
   'chart.pan': 'Mou',
@@ -925,7 +899,6 @@ export const ca: Messages = {
   'chart.waypointMark': 'PR{n}',
   'chart.notePlaceholder': 'Nota a llapis, Retorn per traçar-la',
 
-  // --- Controls reference and hints ---
   'help.title': 'Referència de controls',
   'help.sub': 'Totes les tecles tenen equivalent en pantalla',
   'help.short': 'Ajuda',
@@ -975,7 +948,6 @@ export const ca: Messages = {
   'hint.cinematic': 'Cinemàtica',
   'hint.exitFreeRoam': 'Surt de la càmera lliure',
 
-  // --- Touch helm ---
   'touch.label': 'Controls de timó',
   'touch.speedDown': 'Redueix la velocitat',
   'touch.speedUp': 'Augmenta la velocitat',
@@ -1057,7 +1029,6 @@ export const ca: Messages = {
   'deckGun.reason.damaged': 'Mecanisme danyat — cadència reduïda',
   'deckGun.reason.destroyed': 'Canó de coberta destruït',
 
-  // --- Submarine combat damage reports & system status ---
   'report.shellHitFlooding': 'Via d’aigua per impacte! Inundació en curs, casc al {integrity}%!',
   'report.shellHitFire': 'Impacte directe! Incendi a coberta, casc al {integrity}%!',
   'report.shellHitEngines': 'Avaria a màquines per foc enemic! Potència reduïda al {pct}%.',
@@ -1069,7 +1040,6 @@ export const ca: Messages = {
   'value.fireActive': 'Actiu ({pct}%)',
   'value.noFire': 'Sense foc',
 
-  // --- Tactical combat & subsystem damage notifications ---
   'alert.region': 'Alertes de combat i danys',
   'alert.hullDamage': 'DANYS AL CASC',
   'alert.criticalHull': 'INTEGRITAT DEL CASC CRÍTICA',
@@ -1107,7 +1077,6 @@ export const ca: Messages = {
   'alert.subsystem.electricalSystems.critical': 'AVARIA ELÈCTRICA CRÍTICA',
   'alert.subsystem.electricalSystems.inoperative': 'FALLADA ELÈCTRICA TOTAL',
 
-  // --- Subsystem labels & statuses ---
   'subsystems.cardTitle': 'Subsistemes del submarí',
   'subsystem.pressureHull': 'Casc resistent',
   'subsystem.watertightness': 'Estanquitat',
@@ -1124,7 +1093,6 @@ export const ca: Messages = {
   'subsystemStatus.critical': 'Crític ({pct}%)',
   'subsystemStatus.inoperative': 'Inoperatiu',
 
-  // --- Contextual naval contact survival indicator ---
   'contact.region': 'Estat del contacte naval',
   'contact.flower': 'Corbeta de classe Flower',
   'contact.cycleTip': 'Canviar al següent contacte visible',

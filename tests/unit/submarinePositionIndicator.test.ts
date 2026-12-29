@@ -223,7 +223,6 @@ describe('SubmarineIndicatorController (pure visibility, hysteresis & projection
     const ctrl = new SubmarineIndicatorController();
     const cfg = DEFAULT_SUBMARINE_INDICATOR_CONFIG;
 
-    // Behind and to the right (clipX > 0, clipY = 0, inFront = false)
     const behindRight = stepFrames(
       ctrl,
       makeInput({
@@ -239,7 +238,6 @@ describe('SubmarineIndicatorController (pure visibility, hysteresis & projection
     expect(behindRight.xPx).toBeCloseTo(1280 - cfg.marginHorizontalPx, 2);
     expect(behindRight.arrowAngleDeg).toBeCloseTo(0, 1);
 
-    // Behind and to the left (clipX < 0, clipY = 0, inFront = false)
     const behindLeft = stepFrames(
       ctrl,
       makeInput({

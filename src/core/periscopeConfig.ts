@@ -35,9 +35,7 @@ export interface PeriscopeOpticsConfig {
   readonly chromaticFringe: number;
   /** Cold North Atlantic WWII optical glass RGB tint multiplier. */
   readonly glassTint: readonly [number, number, number];
-  /** Restrained maritime silhouette contrast boost around mid-grey. */
   readonly contrast: number;
-  /** Cold desaturated Atlantic color saturation multiplier. */
   readonly saturation: number;
   /** Exposure compensation keeping dark ship silhouettes legible. */
   readonly exposure: number;
@@ -46,7 +44,6 @@ export interface PeriscopeOpticsConfig {
 }
 
 export interface PeriscopeReticleConfig {
-  /** Dark engraved Strichplatte ink color. */
   readonly inkColor: string;
   /** Ultra-subtle contrast halo so hairlines stay readable over dark hulls without glowing. */
   readonly haloColor: string;
@@ -134,7 +131,6 @@ export const DEFAULT_PERISCOPE_CONFIG: PeriscopeOpticalConfig = Object.freeze({
 /** Resolved per-quality optical effect budget derived from the shared config. */
 export interface PeriscopeOpticalQualitySettings {
   readonly quality: GraphicsQuality;
-  /** Whether the WebGL optical PostProcess pass is active on this quality level. */
   readonly usePostProcess: boolean;
   readonly barrelDistortion: number;
   readonly edgeSoftness: number;

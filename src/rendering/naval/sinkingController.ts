@@ -36,7 +36,6 @@ export interface SinkingInput {
 
 /** Tunables shared by every profile (profile values scale per class). */
 export const SINKING_TUNING = Object.freeze({
-  /** Largest integration step, seconds. */
   maxStepS: 1 / 60,
   /** UNSTABLE: extra list and sinkage gained while stability is lost (fractions). */
   unstableListGain: 0.45,
@@ -47,7 +46,6 @@ export const SINKING_TUNING = Object.freeze({
   wobbleDeg: 1.8,
   /** Share of sinkage driven by the final plunge curve. */
   plungeWeight: 0.45,
-  /** End trim of a horizontal sinking, degrees. */
   horizontalTrimDeg: 3,
   /** Extra list a bow/stern-first sinking gains, fraction of the starting list. */
   trimmedListGain: 0.25,
@@ -179,7 +177,6 @@ export class SinkingController {
   #overrunS = 0;
   /** Presentation time multiplier that lands the plunge on the gameplay deadline. */
   #pace = 1;
-  /** Paced seconds spent UNSTABLE. */
   #unstableClockS = 0;
   #timeS = 0;
   #rng: () => number;
@@ -193,7 +190,6 @@ export class SinkingController {
   readonly #wobblePhase: number;
   readonly #wobbleOmega: number;
 
-  // Pose springs.
   readonly #sink: Spring = { x: 0, v: 0 };
   readonly #pitch: Spring = { x: 0, v: 0 };
   readonly #roll: Spring = { x: 0, v: 0 };

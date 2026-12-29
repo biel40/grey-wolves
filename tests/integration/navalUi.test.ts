@@ -89,7 +89,6 @@ describe('naval command interface (NullEngine)', () => {
   });
 
   it('toggles station menus and views closed when pressing their shortcut key a second time', () => {
-    // Hydrophone (H)
     tap('KeyH');
     expect(session().station).toBe('hydrophone');
     expect(document.querySelector('.panel-hydrophone')).not.toBeNull();
@@ -340,7 +339,6 @@ describe('naval command interface (NullEngine)', () => {
     scheduler.frames(2, FRAME_MS);
     expect(hudRoot.dataset['mode']).toBe('minimal');
 
-    // Click Exit camera button -> returns to command room and hides camera toolbar.
     camBar.querySelector<HTMLButtonElement>('[data-camera-action="exit"]')!.click();
     scheduler.frames(2, FRAME_MS);
     expect(session().station).toBe('command');
@@ -353,14 +351,12 @@ describe('naval command interface (NullEngine)', () => {
     const headingGauge = document.querySelector<HTMLElement>('[data-gauge="heading"]')!;
     const depthGauge = document.querySelector<HTMLElement>('[data-gauge="depth"]')!;
 
-    // 1. Telegraph <-> Speedometer
     expect(speedGauge.dataset['mode']).toBe('telegraph');
     speedGauge.querySelector<HTMLButtonElement>('[data-hud="mode-toggle"]')!.click();
     expect(speedGauge.dataset['mode']).toBe('speedometer');
     speedGauge.querySelector<HTMLButtonElement>('[data-hud="mode-toggle"]')!.click();
     expect(speedGauge.dataset['mode']).toBe('telegraph');
 
-    // 2. Compass <-> Rudder and direct amidships control
     expect(headingGauge.dataset['mode']).toBe('compass');
     headingGauge.querySelector<HTMLButtonElement>('[data-hud="mode-toggle"]')!.click();
     expect(headingGauge.dataset['mode']).toBe('rudder');

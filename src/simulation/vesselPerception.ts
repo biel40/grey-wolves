@@ -200,9 +200,7 @@ export interface VesselPerceptionState {
   readonly sonarSignal: number;
   readonly activeChannel: PerceptionChannel;
   readonly certainty: number;
-  /** Current effective fictional visual detection envelope radius, m (for debug viz). */
   readonly effectiveVisualRangeM: number;
-  /** Current effective fictional acoustic detection envelope radius, m (for debug viz). */
   readonly effectiveAcousticRangeM: number;
   /** Current effective simulated active sonar envelope radius, m (for debug viz). */
   readonly effectiveSonarRangeM: number;
@@ -218,7 +216,6 @@ export interface VesselPerceptionState {
   /** Latched state tracking whether contactLost / allClear has been sent after an alert. */
   readonly alertEmitted: boolean;
   readonly contactLostEmitted: boolean;
-  /** Simulation time of the most recent staggered sensor evaluation, s. */
   readonly lastEvalTimeS?: number;
   /** Simulation time of the most recent active ASDIC sonar ping, s. */
   readonly lastSonarPingS?: number;

@@ -53,7 +53,6 @@ export function resolveAction(
   return action !== undefined && isActionEnabled(context, action) ? action : undefined;
 }
 
-/** Translates keyboard events into semantic actions on an ActionState. */
 export class KeyboardInput implements Disposable {
   readonly #bag = new DisposableBag();
   readonly #actions: ActionState;

@@ -105,7 +105,6 @@ describe('convoy contacts (non-omniscient player detection)', () => {
     );
     expect(deepContacts).toHaveLength(0);
 
-    // Periscope depth with raised periscope: sees the convoy.
     const scopeSub = makeSub({ depthM: 13, periscopeRaised: true, periscopeExtension: 1 });
     const scopeContacts = stepConvoyContacts(
       {

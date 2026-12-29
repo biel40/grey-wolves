@@ -146,11 +146,8 @@ export interface NavalSmokeConfig {
   readonly fireHeightM: number;
   readonly damageHeightM: number;
   readonly explosionHeightM: number;
-  /** Persistence duration of post-explosion smoke columns, s. */
   readonly explosionSmokeDurationS: number;
-  /** Minimum surface ship speed emitting detectable funnel smoke, m/s. */
   readonly funnelMinSpeedMps: number;
-  /** Minimum surfaced submarine speed emitting noticeable diesel exhaust, m/s. */
   readonly subDieselSmokeMinSpeedMps: number;
   /** Hard confidence ceiling for smoke-only cues (never identifies submarine as hostile). */
   readonly maxConfidenceFromSmoke: number;
@@ -222,7 +219,6 @@ export interface NavalSonarConfig {
   readonly minRangeM: number;
   /** Forward active sonar sweep half-angle from bow, deg (stern wake creates blind baffles). */
   readonly coneHalfAngleDeg: number;
-  /** Ping cadence during calm PATROL, s. */
   readonly patrolPingIntervalS: number;
   /** Ping cadence while SUSPICIOUS / INVESTIGATING / ENGAGING / SEARCHING, s. */
   readonly activePingIntervalS: number;
@@ -234,7 +230,6 @@ export interface NavalSonarConfig {
   readonly thermalLayerAttenuation: number;
   /** Escort speed above which hull flow noise degrades sonar range, m/s. */
   readonly maxQuietSpeedMps: number;
-  /** Bounded depth estimation error for sonar returns, m. */
   readonly depthEstimateErrorM: number;
   /** Base positional uncertainty radius of a sonar fix, m. */
   readonly baseUncertaintyM: number;
@@ -324,13 +319,11 @@ export interface TargetingSystemConfig {
   readonly targetHoldGraceS: number;
   /** Score bonus granted to the currently locked target to avoid flapping. */
   readonly currentTargetStickiness: number;
-  /** Maximum engagement distance for surface gunfire, m. */
   readonly maxGunEngageRangeM: number;
   /** Minimum safe firing distance for main deck guns, m. */
   readonly minGunRangeM: number;
   /** Deepest keel depth considered a valid surface gun target, m. */
   readonly maxGunTargetDepthM: number;
-  /** Maximum distance to initiate a submerged depth-charge run, m. */
   readonly maxDepthChargeEngageRangeM: number;
 }
 
@@ -353,7 +346,6 @@ export interface SubmarineBlastResponseConfig {
   readonly maxRollRateKickDegPerS: number;
   /** Maximum transient blast roll angle excursion (heavy-mass clamp), deg. */
   readonly maxRollDeg: number;
-  /** Maximum transient blast roll angular rate, deg/s. */
   readonly maxRollRateDegPerS: number;
   /** Natural angular frequency of heavy-hull roll recovery oscillation, rad/s. */
   readonly rollNaturalFreqRadPerS: number;
@@ -365,7 +357,6 @@ export interface SubmarineBlastResponseConfig {
   readonly maxPitchRateKickDegPerS: number;
   /** Maximum transient blast pitch angle excursion (heavy-mass clamp), deg. */
   readonly maxPitchDeg: number;
-  /** Maximum transient blast pitch angular rate, deg/s. */
   readonly maxPitchRateDegPerS: number;
   /** Natural angular frequency of heavy-hull pitch recovery oscillation, rad/s. */
   readonly pitchNaturalFreqRadPerS: number;
@@ -375,15 +366,12 @@ export interface SubmarineBlastResponseConfig {
   /** Vertical heave drift velocity kick at full physical shock, m/s. */
   readonly verticalSpeedGainMps: number;
   readonly maxVerticalKickMps: number;
-  /** Maximum total transient vertical drift velocity, m/s. */
   readonly maxTotalVerticalMps: number;
   /** Vertical water drag decay rate on blast heave drift, 1/s. */
   readonly heaveDragPerS: number;
   /** Coupled vertical buoyant oscillation kick at full physical shock, m/s. */
   readonly heaveOscGainMps: number;
-  /** Natural angular frequency of vertical heave oscillation, rad/s. */
   readonly heaveNaturalFreqRadPerS: number;
-  /** Viscous damping ratio for vertical heave oscillation. */
   readonly heaveDampingRatio: number;
   /** Maximum transient vertical heave oscillation amplitude, m. */
   readonly maxHeaveOscM: number;
@@ -391,7 +379,6 @@ export interface SubmarineBlastResponseConfig {
   /** Smooth yaw angular velocity impulse fed into hydrodynamic yaw inertia, deg/s. */
   readonly yawRateGainDegPerS: number;
   readonly maxYawRateKickDegPerS: number;
-  /** Maximum total transient blast yaw rate, deg/s. */
   readonly maxYawRateDegPerS: number;
   /** Hydrodynamic rotational drag decay rate on transient blast yaw, 1/s. */
   readonly yawDragPerS: number;
@@ -399,7 +386,6 @@ export interface SubmarineBlastResponseConfig {
   /** Lateral hydrodynamic sway impulse, m/s. */
   readonly swayGainMps: number;
   readonly maxSwayKickMps: number;
-  /** Maximum total transient blast lateral velocity, m/s. */
   readonly maxTotalSwayMps: number;
   /** Broadside hydrodynamic drag decay rate on transient blast sway, 1/s. */
   readonly swayDragPerS: number;
@@ -407,7 +393,6 @@ export interface SubmarineBlastResponseConfig {
   /** Longitudinal (fore/aft) surge impulse, m/s. */
   readonly surgeGainMps: number;
   readonly maxSurgeKickMps: number;
-  /** Maximum total transient blast longitudinal surge velocity, m/s. */
   readonly maxTotalSurgeMps: number;
   /** Streamlined longitudinal hydrodynamic drag decay rate on blast surge, 1/s. */
   readonly surgeDragPerS: number;
@@ -440,9 +425,7 @@ export interface DepthChargeConfig {
   readonly armingDepthM: number;
   /** Stern rail release height above mean sea level (`DEPLOYED` initial altitude), m. */
   readonly launchHeightM: number;
-  /** Lateral ejection speed for K-gun side throwers, m/s. */
   readonly throwerLateralSpeedMps: number;
-  /** Upward ejection speed for K-gun side throwers, m/s. */
   readonly throwerUpwardSpeedMps: number;
   /** Underwater horizontal drag decay rate, 1/s. */
   readonly waterDragPerS: number;
@@ -484,7 +467,6 @@ export interface DepthChargeConfig {
   readonly dropIntervalS: number;
   /** Cooldown between full drop patterns while re-attacking, s. */
   readonly salvoCooldownS: number;
-  /** Vertical depth spread between charges in a stick, m. */
   readonly depthSpreadM: number;
   /** Maximum simultaneously sinking charges in the simulation. */
   readonly maxActiveCharges: number;

@@ -1577,7 +1577,6 @@ export class ChartStation implements StationPanel {
     this.#rulerText.textContent = `${formatRange(distanceM(a, b))} · ${formatHeading(Math.round(bearingDeg(a, b)) % 360)}`;
   }
 
-  /** Heading of the boat (degrees); exposed for tests. */
   get boatHeadingDeg(): number {
     return this.#boatHeading;
   }

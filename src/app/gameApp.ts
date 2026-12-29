@@ -147,7 +147,6 @@ export class GameApp implements Disposable {
     return this.#menuScene;
   }
 
-  /** Number of sessions created so far (diagnostics/tests). */
   get sessionCount(): number {
     return this.#sessionCount;
   }

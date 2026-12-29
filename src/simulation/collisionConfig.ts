@@ -43,7 +43,6 @@ export interface CollisionProfile {
   readonly heaveMassFactor: number;
   /** Yaw and pitch radius of gyration (entrained water included), m. */
   readonly yawGyradiusM: number;
-  /** Roll radius of gyration, m. */
   readonly rollGyradiusM: number;
   /** Natural roll and pitch frequencies of the recovery after a blow, rad/s. */
   readonly rollRadPerS: number;

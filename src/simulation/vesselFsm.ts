@@ -194,7 +194,6 @@ export interface VesselFsmStepInput {
   readonly patrolCompleted: boolean;
   readonly searchCompleted: boolean;
   readonly returnPointReached: boolean;
-  /** Optional targeting-system confirmation (true when a valid hostile target is locked). */
   readonly hasValidHostileTarget?: boolean;
   /** Optional signal that the previously locked target was destroyed. */
   readonly targetDestroyed?: boolean;
@@ -268,7 +267,6 @@ function investigationTransitDone(
   return Math.hypot(datum.x - positionM.x, datum.z - positionM.z) <= config.alertArrivalRadiusM;
 }
 
-/** Creates an initial clean FSM state snapshot. */
 export function createInitialFsmSnapshot(initialState: VesselAiState): VesselFsmStateSnapshot {
   return Object.freeze({
     state: initialState,

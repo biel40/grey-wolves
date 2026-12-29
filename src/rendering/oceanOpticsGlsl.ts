@@ -174,12 +174,10 @@ vec3 opticsShallowCaustics(vec3 worldPos, vec3 worldNormal, float objDepth, floa
     * exp(-(objDepth * (0.7 + 0.3 * turb)) / 10.5)
     * (1.0 - smoothstep(20.0, 36.0, objDepth));
 
-  // Cool sunlit tint attenuated by shallow spectral absorption.
   vec3 tint = uOpticsSunColor * vec3(0.72, 0.96, 1.0) * min(1.3, sunInt);
   return tint * (pattern * depthFade * distFade * mask * intensity * 0.55);
 }
 
-// North Atlantic directional volume in-scattering colour for underwater optical paths.
 vec3 opticsInScatterColor(float effDepth, vec3 rayDir) {
   float turbidity = uOpticsParamsA.x;
   float minFloor = uOpticsParamsB.x;
@@ -197,7 +195,6 @@ vec3 opticsInScatterColor(float effDepth, vec3 rayDir) {
   float upFrac = clamp(rayDir.y * 0.5 + 0.5, 0.0, 1.0);
   float verticalGrad = 0.48 + 0.84 * pow(upFrac, 1.35);
 
-  // Subtle forward scattering lobe when looking toward the refracted solar direction.
   vec3 toSun = normalize(-uOpticsSunDir);
   float fwd = pow(max(dot(rayDir, toSun), 0.0), 4.0) * 0.28 * sunDrive * min(1.2, sunInt);
 

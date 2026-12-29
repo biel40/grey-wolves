@@ -52,11 +52,8 @@ export interface ShipDepthChargeRackState {
   readonly maxAmmo: number;
   /** Remaining charges to release in the current active attack-run stick. */
   readonly patternRemaining: number;
-  /** Seconds until the next charge in an active stick drops. */
   readonly nextDropS: number;
-  /** Cooldown between complete sticks, s. */
   readonly salvoCooldownS: number;
-  /** Base target depth preset for the active stick, m. */
   readonly activePresetDepthM: number;
   readonly totalDropped: number;
   readonly lastDropAtS: number | null;
@@ -141,7 +138,6 @@ export interface DepthChargeEvent {
   readonly physicalImpulse?: number;
   /** Normalized audiovisual shock intensity in (0, 1] (detonation only). */
   readonly audiovisualIntensity?: number;
-  /** Submarine subsystems affected by this detonation. */
   readonly affectedSubsystems?: readonly SubmarineSubsystemId[];
 }
 
@@ -732,7 +728,6 @@ export function stepDepthCharges(
       patternRemaining = 0;
       fireBlockReason = 'depthChargeOutOfAmmo';
     } else if (patternRemaining > 0) {
-      // Continue releasing charges in the active drop stick.
       if (nextDropS <= 0 && remainingCharges.length < config.maxActiveCharges) {
         const stickCount = Math.min(
           config.patternCount,

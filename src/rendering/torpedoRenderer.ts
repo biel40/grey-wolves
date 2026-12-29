@@ -69,7 +69,6 @@ export interface TorpedoLaunchFxConfig {
   readonly launchBubbleBurst: number;
   /** Initial lingering micro-bubble fizz burst emitted around the muzzle. */
   readonly launchMicroBubbleBurst: number;
-  /** Bubble emission rate per actively moving torpedo tube shutter (particles/s). */
   readonly doorBubbleRatePerTube: number;
   /** Cavitation bubble emission rate per running G7a torpedo tail screw (particles/s). */
   readonly propBubbleRate: number;
@@ -869,7 +868,6 @@ export class TorpedoRenderer {
       }
     }
 
-    // 3. Clean up expired or impacted torpedo entities immediately.
     for (const [id, vis] of this.#torpedoes) {
       if (!this.#activeIds.has(id)) {
         this.#disposeTorpedoVisual(vis);

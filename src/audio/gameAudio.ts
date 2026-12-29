@@ -438,7 +438,6 @@ export class GameAudio implements Disposable {
     const subY = -(sub.depthM ?? 0) + 2.0;
     const subZ = sub.positionM?.z ?? 0;
 
-    // 1. Spatial depth-charge deployment & water-entry audio events.
     const dcEvents = snapshot.depthChargeEvents;
     if (dcEvents && dcEvents.length > 0) {
       if (!this.#primedDepthChargeAudio) {
@@ -494,7 +493,6 @@ export class GameAudio implements Disposable {
       this.#primedDepthChargeAudio = true;
     }
 
-    // 1b. Spatial active ASDIC sonar pings on dedicated sub-bus.
     this.#asdicAudio?.syncPings(
       snapshot.asdicPings,
       {
@@ -2220,7 +2218,6 @@ export class GameAudio implements Disposable {
   }
 }
 
-/** Recorded clips decoded into `#impactBuffers`. */
 type RecordedNavalClip = NavalImpactAudioCue | NavalDestructionAudioClip | NavalGunfireAudioClip;
 
 /** Paths already preloaded by GameAudio (pushed via `registerBuffer` to avoid duplicate XHRs). */

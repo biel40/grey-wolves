@@ -186,21 +186,17 @@ export interface ArtilleryEvent {
   readonly normalX?: number;
   readonly normalY?: number;
   readonly normalZ?: number;
-  /** Functional ship zone struck (shipHit). */
   readonly damageZone?: ShipDamageZone;
-  /** Functional submarine zone struck (submarineHit). */
   readonly subHitZone?: SubmarineHitZone;
   /** Direct hull vs superficial external element hit (submarineHit). */
   readonly subSurfaceKind?: SubmarineHitSurfaceKind;
   /** Primary submarine system fault triggered by this hit (submarineHit). */
   readonly subFaultKind?: 'none' | 'engines' | 'steering' | 'diving' | 'periscope';
-  /** Specific submarine subsystems affected by this impact or near-miss. */
   readonly affectedSubsystems?: readonly SubmarineSubsystemId[];
   /** True when a water impact detonated within near-miss blast range of the submarine. */
   readonly nearMiss?: boolean;
   /** Normalized shock intensity in (0, 1] for a near-miss water blast. */
   readonly nearMissIntensity?: number;
-  /** True if the impact ignited a new or intensified fire on the target. */
   readonly fireIgnited?: boolean;
   /** True if the impact opened a waterline / hull flooding breach. */
   readonly floodingAdded?: boolean;
@@ -224,8 +220,6 @@ export interface ArtilleryDebugCommand {
 }
 
 export const SUBMARINE_TARGET_ID = 'submarine';
-
-// ---------------------------------------------------------------------------------------------
 
 export function artilleryLayoutFor(ship: NavalShipState): ArtilleryLayout | undefined {
   return getVesselClassConfig(ship.shipClass).artillery;
@@ -442,8 +436,6 @@ export function submarineExposed(
   return !submarine.pressure?.imploded && submarine.depthM <= config.maxHittableKeelDepthM;
 }
 
-// ---------------------------------------------------------------------------------------------
-
 /** Mode/disable/repair commands apply immediately (also while paused); `fire` waits for a step. */
 export function applyArtilleryControl(
   batteries: readonly ShipArtilleryState[],
@@ -486,7 +478,6 @@ export interface ArtilleryStepInput {
   readonly encounters: readonly EncounterState[];
   /** Torpedo impacts; those stamped `timeS` disable nearby mounts. */
   readonly impacts: readonly ImpactEvent[];
-  /** Queued `fire` debug commands. */
   readonly fireCommands: readonly ArtilleryDebugCommand[];
   /** True when the player issued a fire command for the submarine deck gun this tick. */
   readonly deckGunFireRequested?: boolean;
@@ -523,7 +514,6 @@ export interface ArtilleryStepResult {
   readonly submarineFloodingAdded: number;
   /** Structural stress jump added by direct shell hits this tick. */
   readonly submarineStressAdded: number;
-  /** Updated submarine combat damage state (faults, fires, leaks, scars). */
   readonly submarineCombatDamage: SubmarineCombatDamageState | undefined;
   readonly nextShellId: number;
   readonly nextEventId: number;

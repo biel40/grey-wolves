@@ -323,7 +323,6 @@ function hullRakeZ(z: number, y: number): number {
   return 0;
 }
 
-/** Half-breadth of the merchant hull at station z and height y. */
 export function merchantHalfWidth(z: number, y: number): number {
   const zc = Math.min(BOW_Z, Math.max(STERN_Z, z));
   const wMax = beamAt(zc);
@@ -408,10 +407,6 @@ class PartBuilders {
       : { id, parent, pivot: localPivot, worldPivot, meshes };
   }
 }
-
-// ---------------------------------------------------------------------------
-// Shared hull section & railing helpers.
-// ---------------------------------------------------------------------------
 
 function buildHullStations(): number[] {
   const stations: number[] = [];
@@ -844,7 +839,6 @@ function addGooseneckVentilator(
   heightM: number,
   yawRad: number,
 ): void {
-  // Base deck flange collar.
   const collar = cylinder(b, 0.44, vBaseY, vBaseY + 0.26, 12);
   b.place({ x: vx, z: vz }, collar);
   paintSwatch(b, collar, 'darkSteel');
@@ -1915,10 +1909,6 @@ function buildSteelDebrisMesh(): MeshData {
   boxWorldUv(b, plateB, 2.5);
   return b.toMeshData();
 }
-
-// ---------------------------------------------------------------------------
-// Cached modular + intact model assembly.
-// ---------------------------------------------------------------------------
 
 let cachedMerchantModel: MerchantModelData | null = null;
 

@@ -17,7 +17,6 @@ export const SANDBOX_DESTROYER_ID = 'destroyer-1';
 export const SANDBOX_ENCOUNTER_ID = 'sandbox-merchant-loss';
 
 export interface SandboxEncounterConfig {
-  /** Range from the submarine's start position to the centre of the destroyer patrol, m. */
   readonly destroyerRangeM: number;
   /** Compass bearing from the submarine's start position to the patrol centre, deg. */
   readonly destroyerBearingDeg: number;
@@ -25,7 +24,6 @@ export interface SandboxEncounterConfig {
   readonly patrolLegM: number;
   /** Separation of the two racetrack legs, away from the submarine, m. */
   readonly patrolWidthM: number;
-  /** Routine patrol speed, m/s. */
   readonly patrolSpeedMps: number;
   /** Behaviour profile once alerted (merged over the G-class FSM tuning). */
   readonly responderFsm: Partial<VesselFsmConfig>;

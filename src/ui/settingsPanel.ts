@@ -210,7 +210,6 @@ export class SettingsPanel implements Disposable {
   readonly #applyBtn: HTMLButtonElement;
   readonly #statusEl: HTMLElement;
 
-  // Controls
   #languageControl!: SegmentedControlHandle<Locale>;
   #masterVolume!: SliderControlHandle;
   #musicVolume!: SliderControlHandle;

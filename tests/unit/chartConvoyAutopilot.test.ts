@@ -138,7 +138,6 @@ describe('chart convoy selection, context menu and autopilot visualization', () 
     expect(infoBox.textContent).toContain('Detected');
     expect(infoBox.textContent).toContain('nm');
 
-    // Clicking Navigate issues engageConvoyAutopilot.
     navBtn.click();
     expect(issued).toContainEqual({ type: 'engageConvoyAutopilot', contactId: 'hx-14' });
 
@@ -251,7 +250,6 @@ describe('chart convoy selection, context menu and autopilot visualization', () 
     menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(menu.hidden).toBe(true);
 
-    // Pressing Enter on the focused convoy marker opens the menu.
     const marker3 = svg.querySelector<SVGGElement>('.convoy-contact[data-contact-id="hx-14"]')!;
     marker3.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     expect(menu.hidden).toBe(false);

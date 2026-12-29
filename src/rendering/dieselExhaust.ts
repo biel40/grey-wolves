@@ -48,7 +48,6 @@ export const DIESEL_EXHAUST_CONFIG = Object.freeze({
   accelerationFullShare: 0.3,
   accelerationAttackS: 0.7,
   accelerationReleaseS: 2.6,
-  /** Smoothing of the engine load, seconds. */
   loadSmoothingS: 1.1,
   /** Irregular pulsation: share of the emission that comes in puffs, their decay and spacing. */
   pulseDepth: 0.3,

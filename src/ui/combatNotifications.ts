@@ -24,7 +24,6 @@ const STATUS_SEVERITY: Readonly<Record<SubsystemStatus, number>> = Object.freeze
 });
 
 export interface CombatAlertConfig {
-  /** Maximum tactical notifications displayed simultaneously on the HUD. */
   readonly maxVisible: number;
   /** Default lifetime of a tactical notification in simulated seconds. */
   readonly durationS: number;
@@ -182,7 +181,6 @@ export class CombatNotificationQueue {
       }
     }
 
-    // 2. Depth-charge detonations near the submarine.
     for (const ev of snapshot.depthChargeEvents ?? []) {
       if (ev.id <= this.#lastDepthChargeEventId) continue;
       this.#lastDepthChargeEventId = ev.id;

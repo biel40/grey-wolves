@@ -72,7 +72,6 @@ export class SubmarineStatusHud {
   readonly #zones: DepthGaugeZones;
   readonly #bindings: KeyBindings;
 
-  // Module 1: Structural & navigation safety
   readonly #structuralModule: HTMLElement;
   readonly #hullBlock: HTMLElement;
   readonly #hullOutput: HTMLOutputElement;
@@ -85,7 +84,6 @@ export class SubmarineStatusHud {
   readonly #ukcOutput: HTMLOutputElement;
   readonly #ukcWarnIcon: SVGSVGElement;
 
-  // Module 2: Operational systems
   readonly #propulsionRow: HTMLElement;
   readonly #propulsionOutput: HTMLOutputElement;
   readonly #propulsionIcons: Readonly<Record<PropulsionMode, SVGSVGElement>>;
@@ -98,7 +96,6 @@ export class SubmarineStatusHud {
   readonly #helmRow: HTMLElement;
   readonly #helmOutput: HTMLOutputElement;
 
-  // Module 3: Equipment & torpedo status
   readonly #periscopeButton: HTMLButtonElement;
   readonly #periscopeName: HTMLElement;
   readonly #periscopeState: HTMLElement;
@@ -112,7 +109,6 @@ export class SubmarineStatusHud {
   readonly #reserveRow: HTMLElement;
   readonly #reserveCount: HTMLOutputElement;
 
-  // Dirty-check caches
   #lastHullKey = '';
   #lastStressKey = '';
   #lastSoundingKey = '';
@@ -140,7 +136,6 @@ export class SubmarineStatusHud {
     const topGrid = document.createElement('div');
     topGrid.className = 'status-hud-top';
 
-    // --- Module 1: Structural integrity & navigation safety ---
     const structural = document.createElement('section');
     structural.className = 'status-module status-module-structural';
     structural.dataset['hudModule'] = 'structural';
@@ -227,7 +222,6 @@ export class SubmarineStatusHud {
     this.#soundingBlock.append(seabedCell, ukcCell);
     structural.append(structHead, this.#hullBlock, this.#soundingBlock);
 
-    // --- Module 2: Operational systems ---
     const systems = document.createElement('section');
     systems.className = 'status-module status-module-systems';
     systems.dataset['hudModule'] = 'systems';
@@ -242,7 +236,6 @@ export class SubmarineStatusHud {
     const sysList = document.createElement('div');
     sysList.className = 'systems-list';
 
-    // Propulsion
     this.#propulsionRow = document.createElement('div');
     this.#propulsionRow.className = 'sys-row sys-drive';
     this.#propulsionRow.dataset['hud'] = 'propulsion';
@@ -270,7 +263,6 @@ export class SubmarineStatusHud {
     driveBadge.append(this.#propulsionOutput);
     this.#propulsionRow.append(driveLabel, driveBadge);
 
-    // Ballast
     this.#ballastRow = document.createElement('div');
     this.#ballastRow.className = 'sys-row sys-ballast';
     this.#ballastRow.dataset['hud'] = 'ballast';
@@ -293,7 +285,6 @@ export class SubmarineStatusHud {
     ballastMeter.append(ballastBar, this.#ballastOutput);
     this.#ballastRow.append(ballastLabel, ballastMeter);
 
-    // Trim
     this.#trimRow = document.createElement('div');
     this.#trimRow.className = 'sys-row sys-trim';
     this.#trimRow.dataset['hud'] = 'trim';
@@ -334,7 +325,6 @@ export class SubmarineStatusHud {
 
     topGrid.append(structural, systems);
 
-    // --- Module 3: Equipment & torpedo status ---
     const equipment = document.createElement('section');
     equipment.className = 'status-module status-module-equipment';
     equipment.dataset['hudModule'] = 'equipment';
@@ -343,7 +333,6 @@ export class SubmarineStatusHud {
     const equipControls = document.createElement('div');
     equipControls.className = 'equip-controls';
 
-    // Periscope toggle control
     this.#periscopeButton = document.createElement('button');
     this.#periscopeButton.type = 'button';
     this.#periscopeButton.className = 'equip-btn';
@@ -374,7 +363,6 @@ export class SubmarineStatusHud {
     this.#periscopeButton.append(scopeIconBox, scopeCopy);
     this.#periscopeButton.addEventListener('click', options.onTogglePeriscope, { signal });
 
-    // Torpedo tube door control (with depth-lock state & icon)
     this.#torpedoDoorButton = document.createElement('button');
     this.#torpedoDoorButton.type = 'button';
     this.#torpedoDoorButton.className = 'equip-btn';
@@ -493,7 +481,6 @@ export class SubmarineStatusHud {
     const pressure = sub.pressure;
     const seabed = sub.seabedContact;
 
-    // 1. Hull integrity
     const hullPct = pressure ? Math.round(pressure.hullIntegrity * 100) : 100;
     const hullTone: StatusTone = hullPct <= 45 ? 'alert' : hullPct < 80 ? 'warn' : 'ok';
     const hullKey = `${hullPct}|${hullTone}`;
@@ -504,7 +491,6 @@ export class SubmarineStatusHud {
       this.#hullBarFill.style.setProperty('--fill', `${Math.max(0, Math.min(100, hullPct))}%`);
     }
 
-    // 2. Hull stress
     const stressLevel = pressure?.stressLevel ?? 'none';
     const ratio = sub.depthM / this.#config.maxDepthM;
     const baseStressTone: StatusTone = pressure
@@ -547,7 +533,6 @@ export class SubmarineStatusHud {
       setText(this.#stressOutput, stressText);
     }
 
-    // 3. Seabed depth & under-keel clearance (distinct values)
     const waterDepth = seabed ? Math.round(seabed.waterDepthM) : -1;
     const ukc = seabed ? Math.round(seabed.underKeelClearanceM) : -1;
     const grounded = Boolean(seabed?.grounded);
@@ -603,7 +588,6 @@ export class SubmarineStatusHud {
       }
     }
 
-    // 5. Ballast (fill bar + percentage bound directly to sub.dive.ballast)
     const ballastPct = Math.max(0, Math.min(100, Math.round(sub.dive.ballast * 100)));
     if (ballastPct !== this.#lastBallast) {
       this.#lastBallast = ballastPct;
@@ -658,7 +642,6 @@ export class SubmarineStatusHud {
       );
     }
 
-    // 7. Periscope equipment control
     const scopeStatus = getPeriscopeStatus(sub.periscopeRaised, sub.periscopeExtension);
     if (scopeStatus !== this.#lastPeriscopeStatus) {
       this.#lastPeriscopeStatus = scopeStatus;
@@ -669,7 +652,6 @@ export class SubmarineStatusHud {
       setPressed(this.#periscopeButton, sub.periscopeRaised);
     }
 
-    // 8. Torpedo tube door control + depth lock restriction
     const torpedoDepthLocked = isTorpedoDepthExceeded(sub.depthM, this.#config);
     if (
       sub.torpedoDoorState !== this.#lastTorpedoDoor ||
@@ -704,7 +686,6 @@ export class SubmarineStatusHud {
       );
     }
 
-    // 9. Independent bow torpedo tubes (T I–T IV) and finite reserve counter
     const armament =
       sub.torpedoSystem ??
       createTorpedoArmamentState(this.#config, sub.torpedoesRemaining, sub.damage);

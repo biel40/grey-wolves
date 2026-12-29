@@ -37,10 +37,6 @@ import { knotsToMps, mpsToKnots } from './units.ts';
  * Orders always flow through callbacks into the existing simulation; no state is duplicated.
  */
 
-// ---------------------------------------------------------------------------
-// Shared mechanical needle dynamics & shell helpers
-// ---------------------------------------------------------------------------
-
 /** Depth-gauge fallback warning bands as fractions of `maxDepthM` (provisional, configurable). */
 export interface DepthGaugeZones {
   readonly warnFrom: number;
@@ -747,7 +743,6 @@ export class TelegraphInstrument {
     this.#speedNeedleRot = new Rotator(speedNeedle);
     createPivotHub(secondaryLayer, 5.2);
 
-    // Mount readout before footer
     this.#readout = createReadout(tr('instr.speedTag'));
     this.element.insertBefore(this.#readout.root, this.element.lastElementChild);
 
@@ -959,7 +954,6 @@ export function rudderAngleToDialDeg(rudderDeg: number, maxRudderDeg: number): n
   return (clamp(rudderDeg, -limit, limit) / limit) * RUDDER_SWEEP_DEG;
 }
 
-/** Converts a pointer angle on the rudder dial to a snapped rudder order in degrees. */
 export function rudderDegFromDialAngle(angleDeg: number, maxRudderDeg: number): number {
   const signed = angleDeg > 180 ? angleDeg - 360 : angleDeg;
   const clamped = clamp(signed, -RUDDER_SWEEP_DEG, RUDDER_SWEEP_DEG);
@@ -969,7 +963,6 @@ export function rudderDegFromDialAngle(angleDeg: number, maxRudderDeg: number): 
   return clamp(snapped, -maxRudderDeg, maxRudderDeg);
 }
 
-/** Rudder angle display units: half degrees. */
 export function rudderDisplayUnits(deg: number): number {
   return Math.round(deg * 2) / 2 || 0;
 }
@@ -992,7 +985,6 @@ export class CompassInstrument {
   readonly #headingDamper = new NeedleDamper(16, 0.02);
   readonly #headingOrderDamper = new NeedleDamper(24, 0.02);
 
-  // Rudder layer
   readonly #rudderGroup: SVGGElement;
   readonly #rudderNeedleRot: Rotator;
   readonly #rudderOrderRot: Rotator;
@@ -1146,7 +1138,6 @@ export class CompassInstrument {
     svg('circle', { r: 50.6, class: 'dial-ring' }, secondaryLayer);
     svg('circle', { r: 44.2, class: 'dial-ring-fine' }, secondaryLayer);
 
-    // Rudder graduations every 5° respecting maxRudderDeg
     const maxStep = Math.floor(maxRudderDeg / 5) * 5;
     for (let deg = -maxStep; deg <= maxStep; deg += 5) {
       const dialAngle = rudderAngleToDialDeg(deg, maxRudderDeg);
@@ -1232,7 +1223,6 @@ export class CompassInstrument {
     this.#rudderNeedleRot = new Rotator(rudderNeedle);
     createPivotHub(secondaryLayer, 5.2);
 
-    // Mount readout before footer
     this.#readout = createReadout(tr('instr.courseTag'));
     this.element.insertBefore(this.#readout.root, this.element.lastElementChild);
 
@@ -1602,7 +1592,6 @@ export class DepthGaugeInstrument {
     this.#oorButton = oor;
     well.append(oor);
 
-    // Mount readout before footer
     this.#readout = createReadout(tr('instr.depthTag'));
     this.element.insertBefore(this.#readout.root, this.element.lastElementChild);
 
@@ -1682,7 +1671,6 @@ export class DepthGaugeInstrument {
       );
     };
 
-    // Periscope depth reference band
     zoneArc(config.periscopeDepthMinM, config.periscopeDepthMaxM, 'zone-ok', 4.4);
 
     // Real hydrostatic pressure-hull thresholds from simulation config (never hard-coded)

@@ -113,7 +113,6 @@ describe('torpedo door state machine', () => {
     expect(sim.snapshot.submarine.torpedoDoorState).toBe('CLOSED');
     expect(sim.snapshot.submarine.torpedoDoorProgress).toBe(0);
 
-    // Start opening.
     const opening = sim.step(DT, [{ type: 'toggleTorpedoDoor' }]);
     expect(opening.submarine.torpedoDoorState).toBe('OPENING');
     expect(opening.submarine.torpedoDoorProgress).toBeGreaterThan(0);
@@ -132,12 +131,10 @@ describe('torpedo door state machine', () => {
     expect(snap.submarine.torpedoDoorState).toBe('OPEN');
     expect(snap.submarine.torpedoDoorProgress).toBe(1);
 
-    // Start closing.
     const closing = sim.step(DT, [{ type: 'toggleTorpedoDoor' }]);
     expect(closing.submarine.torpedoDoorState).toBe('CLOSING');
     expect(closing.submarine.torpedoDoorProgress).toBeLessThan(1);
 
-    // Toggle requests while CLOSING are ignored.
     const ignoredDuringClose = sim.step(DT, [{ type: 'toggleTorpedoDoor' }]);
     expect(ignoredDuringClose.submarine.torpedoDoorState).toBe('CLOSING');
     expect(ignoredDuringClose.submarine.torpedoDoorProgress).toBeLessThan(
@@ -292,7 +289,6 @@ describe('torpedo movement, collision, ship damage and expiration', () => {
     expect(hit).not.toBeNull();
     expect(hit!.worldX).toBeCloseTo(100 - ship.hull.halfBeamM - 0.27, 4);
 
-    // Passing well beneath the keel misses cleanly.
     expect(testSegmentShipCollision(80, 0, 120, 0, 20.0, 0.27, ship)).toBeNull();
     // Passing ahead of the bow misses cleanly.
     expect(testSegmentShipCollision(80, 90, 120, 90, 3.0, 0.27, ship)).toBeNull();
@@ -316,7 +312,6 @@ describe('torpedo movement, collision, ship damage and expiration', () => {
     expect(sim.snapshot.torpedoes.length).toBe(0);
     expect(sim.snapshot.submarine.sternTorpedoesRemaining).toBe(CFG.initialSternTorpedoes);
 
-    // Open outer doors.
     sim.step(DT, [{ type: 'toggleTorpedoDoor' }]);
     for (let i = 0; i < 100; i++) sim.step(DT);
     expect(sim.snapshot.submarine.torpedoDoorState).toBe('OPEN');

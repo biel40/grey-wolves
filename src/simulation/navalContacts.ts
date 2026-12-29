@@ -61,9 +61,7 @@ export interface NavalContact {
   readonly lastKnownPositionM: Vec2;
   /** Estimated depth for submerged contacts (0 for surface contacts), m. */
   readonly estimatedDepthM: number;
-  /** Positional uncertainty radius around the contact fix, m. */
   readonly uncertaintyRadiusM: number;
-  /** Progressive contact confidence in [0, 1]. */
   readonly confidence: number;
   /** Lifecycle classification status. */
   readonly status: ContactStatus;

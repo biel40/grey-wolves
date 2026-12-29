@@ -68,7 +68,6 @@ export interface BallisticShellState {
   readonly positionM: Vec3Point;
   /** Position at the start of the latest tick (for smooth render interpolation). */
   readonly prevPositionM: Vec3Point;
-  /** Current 3D world velocity, m/s. */
   readonly velocityMps: Vec3Point;
   readonly firedAtS: number;
   readonly ageS: number;
@@ -562,7 +561,6 @@ export function stepBallisticProjectiles(
       let bestT = Number.POSITIVE_INFINITY;
       let bestImpact: ProjectileImpact | null = null;
 
-      // 1. Surface ships
       for (let j = 0; j < ships.length; j++) {
         const ship = ships[j];
         if (!ship || ship.id === shell.ownerId || ship.damageState === 'sunk') continue;
@@ -596,7 +594,6 @@ export function stepBallisticProjectiles(
         }
       }
 
-      // 2. Surfaced submarine (only when fired by another vessel)
       if (shell.ownerId !== 'submarine') {
         const subHit = testSubmarineCollision(px, py, pz, nx, ny, nz, submarine, config);
         if (subHit && subHit.hit.t < bestT) {
@@ -628,7 +625,6 @@ export function stepBallisticProjectiles(
         }
       }
 
-      // 3. Dynamic ocean wave surface
       const waterHit = testOceanCollision(px, py, pz, nx, ny, nz, t0, t1, config, waves, maxCrestM);
       if (waterHit && waterHit.t < bestT) {
         bestT = waterHit.t;

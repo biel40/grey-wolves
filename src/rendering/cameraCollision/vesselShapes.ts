@@ -70,7 +70,6 @@ export const UBOAT_EXTERIOR_COLLIDERS: readonly LocalColliderSpec[] = Object.fre
   obb('uboat_foreHull', -1.78, 1.78, -4.55, 1.98, 16.0, 26.5),
   // Fine bow stem & torpedo shutter nose.
   obb('uboat_bowStem', -1.02, 1.02, -3.65, 2.75, 26.5, 32.65),
-  // Tapered aft hull section.
   obb('uboat_aftHull', -1.74, 1.74, -4.3, 1.15, -27.0, -18.0),
   // Stern tail, screws, planes & rudder assembly.
   obb('uboat_sternTail', -1.25, 1.25, -3.55, 1.08, -33.4, -27.0),

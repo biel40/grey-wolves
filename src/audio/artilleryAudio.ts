@@ -32,7 +32,6 @@ export interface ArtilleryAudioLayer {
   readonly gain: number;
   /** Playback-rate range for subtle organic shot-to-shot variation. */
   readonly rate: readonly [number, number];
-  /** Low-pass frequency ceiling for this layer, Hz. */
   readonly cutoffHz: number;
   /** Optional refDistance override (metres) for local mechanical layers like breech recoil. */
   readonly refDistanceM?: number;

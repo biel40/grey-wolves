@@ -4,7 +4,6 @@
  * `{name}` placeholders must appear unchanged in every translation.
  */
 export const es = {
-  // --- Common ---
   'common.close': 'Cerrar',
   'common.back': 'Volver',
   'common.cancel': 'Cancelar',
@@ -12,7 +11,6 @@ export const es = {
   'common.returnToCommand': 'Volver a la sala de mando',
   'common.notSimulated': 'no simulado',
 
-  // --- Units and directions ---
   'unit.nm': 'mn',
   'unit.grt': 'TRB',
   'dir.n': 'N',
@@ -20,7 +18,6 @@ export const es = {
   'dir.s': 'S',
   'dir.w': 'O',
 
-  // --- Boot, fatal errors, PWA ---
   'boot.loading': 'Cargando escenario…',
   'boot.canvasLabel': 'Vista 3D del submarino en el Atlántico Norte',
   'fatal.webgl':
@@ -31,7 +28,6 @@ export const es = {
   'pwa.offlineReady': 'Listo para jugar sin conexión.',
   'pwa.ok': 'Aceptar',
 
-  // --- Settings shared by the title screen and the pause menu ---
   'settings.title': 'Configuración',
   'settings.navLabel': 'Categorías de configuración',
   'settings.close': 'Cerrar configuración',
@@ -122,7 +118,6 @@ export const es = {
   'illumination.standard': 'Estándar',
   'illumination.night': 'Rojo nocturno',
 
-  // --- Title screen ---
   'menu.pressAnyKey': 'Pulsa cualquier tecla',
   'menu.navLabel': 'Menú principal',
   'menu.begin': 'Iniciar patrulla',
@@ -206,7 +201,6 @@ export const es = {
   'credits.engine': 'Motor',
   'credits.engineValue': 'Babylon.js (Apache-2.0)',
 
-  // --- Pause menu ---
   'pause.title': 'En pausa',
   'pause.navLabel': 'Menú de pausa',
   'pause.resume': 'Reanudar partida',
@@ -230,7 +224,6 @@ export const es = {
   'pause.controlsNote':
     'Cámara exterior: arrastra para orbitar, rueda / pellizco para hacer zoom. Cámara libre: haz clic en la vista para bloquear el puntero (o arrastra); la rueda ajusta la velocidad.',
 
-  // --- Scenario configuration ---
   'scenarioConfig.title': 'Configuración del escenario',
   'scenarioConfig.desc':
     'Ajustes específicos del escenario actual. No modifican tus preferencias globales de jugador.',
@@ -238,7 +231,6 @@ export const es = {
   'scenarioConfig.lightingDesc':
     'Cambia la hora del día y el ambiente atmosférico del mar (independiente de la iluminación roja de los instrumentos).',
 
-  // --- Game over ---
   'gameover.title': 'SUBMARINO PERDIDO',
   'gameover.reportLabel': 'Informe de patrulla',
   'gameover.finalReport': 'Informe final de patrulla',
@@ -257,12 +249,10 @@ export const es = {
   'gameover.cause.gunfire': 'Casco perforado por el fuego de artillería en superficie.',
   'gameover.cause.depthCharge': 'Casco destrozado por cargas de profundidad enemigas.',
 
-  // --- Scenarios ---
   'scenario.training.title': 'Entorno naval de pruebas — Atlántico Norte',
   'scenario.training.summary':
     'Navegación libre y entorno de pruebas navales. Inspecciona el Tipo VIIC, el carguero mercante y el destructor que patrulla en el horizonte con la cámara libre (C), abre las compuertas exteriores (G) y dispara torpedos de prueba de proa (T) o el tubo de popa V (R).',
 
-  // --- Stations ---
   'station.command.label': 'Sala de mando',
   'station.command.short': 'Mando',
   'station.command.mark': 'MND',
@@ -307,14 +297,12 @@ export const es = {
   'station.bridgeClosed': 'Puente despejado: el submarino no está en superficie',
   'station.periscopeDamaged': 'Periscopio inoperativo por avería',
 
-  // --- Camera modes ---
   'camera.orbit': 'Exterior · órbita',
   'camera.chase': 'Exterior · persecución',
   'camera.freeRoam': 'Cámara libre',
   'camera.bridge': 'Guardia de puente',
   'camera.periscope': 'Periscopio de ataque',
 
-  // --- Dive, periscope and tube-door states ---
   'dive.surfaced': 'En superficie',
   'dive.preparingDive': 'Preparando inmersión',
   'dive.diving': 'Sumergiéndose',
@@ -347,7 +335,6 @@ export const es = {
   'torpedo.depthLimit':
     'Superada la profundidad operativa máxima de los torpedos. Asciende por encima de {depth} metros.',
 
-  // --- Orders (help, presets, touch) ---
   'order.surface': 'Emerger',
   'order.periscopeDepth': 'Cota periscópica',
   'order.hold': 'Mantener la profundidad actual',
@@ -359,7 +346,6 @@ export const es = {
   'preset.dive': 'Inm',
   'preset.crashDive': 'Alarma',
 
-  // --- Engine telegraph ---
   'engine.engineAsternFull': 'Atrás emergencia',
   'engine.engineAsternStandard': 'Atrás normal',
   'engine.engineAsternHalf': 'Atrás 1/3',
@@ -381,7 +367,6 @@ export const es = {
   'engineMark.engineAheadFull': 'TODA',
   'engineMark.engineAheadFlank': 'MÁX',
 
-  // --- Instruments ---
   'instr.course': 'Rumbo',
   'instr.coursePlate': 'KURS',
   'instr.courseModeLabel': 'Compás / Timón',
@@ -445,7 +430,6 @@ export const es = {
   'instr.switchToCompass': 'Cambiar a compás giroscópico',
   'instr.diveControls': 'Controles de inmersión',
 
-  // --- HUD ---
   'hud.paused': 'En pausa',
   'hud.menu': 'Menú',
   'hud.menuAria': 'Pausar y mostrar el menú',
@@ -559,7 +543,6 @@ export const es = {
   'hud.ctx.cinematic': 'Cinemática',
   'hud.ctx.cinematicTip': 'Ocultar toda la interfaz',
 
-  // --- Communications log ---
   'comms.label': 'Registro de comunicaciones',
   'comms.title': 'Comunicaciones',
   'comms.toggle': 'Comms',
@@ -573,7 +556,6 @@ export const es = {
   'comms.history': 'Hist',
   'comms.historyTip': 'Revisar mensajes anteriores',
 
-  // --- Crew reports: sources ---
   'source.bridge': 'Puente',
   'air.spotted': '¡Avión avistado!',
   'air.enemy': '¡Avión enemigo!',
@@ -608,7 +590,6 @@ export const es = {
   'source.torpedoRoom': 'Sala de torpedos',
   'source.soundRoom': 'Sala de escucha',
 
-  // --- Crew reports: messages ---
   'report.preparingDive': '¡Despejen el puente! Diésel desembragados, preparando la inmersión.',
   'report.diving': 'Inundando lastre principal. Timones de profundidad a inmersión.',
   'report.crashDiving': '¡ALARMA! Inmersión de emergencia: ¡todos a proa!',
@@ -684,7 +665,6 @@ export const es = {
   'report.bridgeCleared': 'Puente despejado: guardia abajo.',
   'report.timeCancelled': 'Compresión de tiempo cancelada.',
 
-  // --- Torpedo tubes ---
   'tube.ready': 'Listo',
   'tube.firing': 'Lanzando',
   'tube.reloading': 'Recargando',
@@ -701,7 +681,6 @@ export const es = {
   'tube.bowName': 'Proa {tube} · {count}',
   'tube.sternName': 'Popa V · {count}',
 
-  // --- Optics (bridge and periscope) ---
   'optics.observation': 'Observación',
   'optics.relBearing': 'Demora rel.',
   'optics.trueBearing': 'Demora verdadera',
@@ -724,7 +703,6 @@ export const es = {
   'optics.binoculars': 'Prismáticos',
   'optics.nakedEye': 'A simple vista',
 
-  // --- Weapons station ---
   'weapons.title': 'Gestión de torpedos',
   'weapons.sub': 'Tubos de proa I–IV · tubo de popa V',
   'weapons.schematic': 'Esquema de los tubos lanzatorpedos',
@@ -757,7 +735,6 @@ export const es = {
   'weapons.lockedDepth': 'bloqueadas (profundidad)',
   'weapons.clear': 'libre',
 
-  // --- Crew and damage control ---
   'crew.title': 'Tripulación y control de daños',
   'crew.sub': 'Compartimentos del Tipo VIIC',
   'crew.tabDamage': 'Control de daños',
@@ -831,7 +808,6 @@ export const es = {
   'stress.critical': 'crítico',
   'stress.imploded': 'implosionado',
 
-  // --- Hydrophone ---
   'hydrophone.sub': 'Equipo de escucha GHG',
   'hydrophone.dial': 'Dial de demora del hidrófono, sin contactos',
   'hydrophone.operator': 'Operador',
@@ -841,7 +817,6 @@ export const es = {
   'hydrophone.manned': 'en servicio — sin datos',
   'hydrophone.surfaced': 'en superficie — limitado',
 
-  // --- Captain's log ---
   'log.sub': 'Kriegstagebuch · órdenes de misión',
   'log.tabOrders': 'Órdenes',
   'log.tabJournal': 'Diario',
@@ -864,7 +839,6 @@ export const es = {
   'log.noRadio':
     'No se ha recibido tráfico de radio. Las comunicaciones por radio no se simulan en esta versión.',
 
-  // --- Navigation chart ---
   'chart.sub': 'Zona de entrenamiento del Atlántico Norte · cuadrícula en millas náuticas',
   'chart.aria': 'Carta: arrastra para desplazar, rueda para hacer zoom',
   'chart.pan': 'Mover',
@@ -927,7 +901,6 @@ export const es = {
   'chart.waypointMark': 'PR{n}',
   'chart.notePlaceholder': 'Nota a lápiz, Intro para trazarla',
 
-  // --- Controls reference and hints ---
   'help.title': 'Referencia de controles',
   'help.sub': 'Todas las teclas tienen equivalente en pantalla',
   'help.short': 'Ayuda',
@@ -977,7 +950,6 @@ export const es = {
   'hint.cinematic': 'Cinemática',
   'hint.exitFreeRoam': 'Salir de cámara libre',
 
-  // --- Touch helm ---
   'touch.label': 'Controles de timón',
   'touch.speedDown': 'Reducir velocidad',
   'touch.speedUp': 'Aumentar velocidad',
@@ -1059,7 +1031,6 @@ export const es = {
   'deckGun.reason.damaged': 'Mecanismo dañado — cadencia reducida',
   'deckGun.reason.destroyed': 'Cañón de cubierta destruido',
 
-  // --- Submarine combat damage reports & system status ---
   'report.shellHitFlooding':
     '¡Vía de agua por impacto! ¡Inundación en marcha, casco al {integrity}%!',
   'report.shellHitFire': '¡Impacto directo! ¡Fuego en cubierta, casco al {integrity}%!',
@@ -1072,7 +1043,6 @@ export const es = {
   'value.fireActive': 'Activo ({pct}%)',
   'value.noFire': 'Sin fuego',
 
-  // --- Tactical combat & subsystem damage notifications ---
   'alert.region': 'Alertas de combate y daños',
   'alert.hullDamage': 'DAÑOS EN EL CASCO',
   'alert.criticalHull': 'INTEGRIDAD DEL CASCO CRÍTICA',
@@ -1110,7 +1080,6 @@ export const es = {
   'alert.subsystem.electricalSystems.critical': 'AVERÍA ELÉCTRICA CRÍTICA',
   'alert.subsystem.electricalSystems.inoperative': 'FALLO ELÉCTRICO TOTAL',
 
-  // --- Subsystem labels & statuses ---
   'subsystems.cardTitle': 'Subsistemas del submarino',
   'subsystem.pressureHull': 'Casco resistente',
   'subsystem.watertightness': 'Estanqueidad',
@@ -1127,7 +1096,6 @@ export const es = {
   'subsystemStatus.critical': 'Crítico ({pct}%)',
   'subsystemStatus.inoperative': 'Inoperativo',
 
-  // --- Contextual naval contact survival indicator ---
   'contact.region': 'Estado del contacto naval',
   'contact.flower': 'Corbeta clase Flower',
   'contact.cycleTip': 'Cambiar al siguiente contacto visible',

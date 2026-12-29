@@ -316,10 +316,6 @@ function noise(): { low: Float32Array; mid: Float32Array; fine: Float32Array } {
   return noiseCache;
 }
 
-// ---------------------------------------------------------------------------
-// Paint atlas.
-// ---------------------------------------------------------------------------
-
 interface Streak {
   readonly z: number;
   readonly top: number;
@@ -872,7 +868,6 @@ function paintHullBand(c: Canvas, side: Side, region: AtlasRegion, seed: number)
         const t = streakWeight(s, zc, y, nMid, mid);
         if (t > 0) c.weather(i, s.w, t);
       }
-      // Under the deck edge: occlusion.
       if (y > deckY - 0.08) c.ao[i] = Math.min(c.ao[i]!, 0.85);
       // Dirt settles where water and air do not scour: seams, slot bevels, under the deck edge.
       const occluded = 1 - c.ao[i]!;
@@ -1213,10 +1208,6 @@ function buildWood(size: number): TextureSet {
   c.mask.fill(WOOD_POROSITY);
   return c.toSet(size / 256);
 }
-
-// ---------------------------------------------------------------------------
-// Fittings palette and paint micro detail.
-// ---------------------------------------------------------------------------
 
 function buildPalette(size: number): TextureSet {
   const c = new Canvas(size);

@@ -183,7 +183,6 @@ export interface StructuralMetrics {
   readonly trimDeg: number;
   /** Positive = starboard down, degrees. */
   readonly listDeg: number;
-  /** Projected equilibrium list angle, degrees. */
   readonly projectedListDeg: number;
   /** Remaining hydrostatic transverse stability in [0, 1] (0 = capsizing). */
   readonly stabilityFactor: number;
@@ -191,7 +190,6 @@ export interface StructuralMetrics {
   readonly totalFloodRate: number;
   /** Number of compartments with significant accumulated water (>= 15%). */
   readonly floodedCompartments: number;
-  /** Total open hull breaches across all sections. */
   readonly openBreaches: number;
   /** Strongest active fire across all sections in [0, 1]. */
   readonly maxFire: number;
@@ -218,7 +216,6 @@ export interface StructuralMetrics {
 const sumShares = (layout: HullStructureLayout): number =>
   layout.sections.reduce((acc, s) => acc + s.buoyancyShare, 0) || 1;
 
-/** Fresh, undamaged structure for a layout. */
 export function createShipStructure(layout: HullStructureLayout): ShipStructureState {
   return Object.freeze({
     sections: Object.freeze(
@@ -260,7 +257,6 @@ export function jointZ(layout: HullStructureLayout, j: number): number {
   return layout.sections[j]?.zMaxM ?? 0;
 }
 
-/** Status of a component from its health. */
 export function componentStatus(
   health: number,
   config: StructuralDamageConfig = DEFAULT_STRUCTURAL_DAMAGE_CONFIG,

@@ -105,7 +105,6 @@ void main(void) {
   float g = uGravity;
   float v0 = sqrt(2.0 * g * apex);
 
-  // Irregular multi-lobe radial asymmetry + fluted spires so no two plumes look cylindrical or identical.
   float azim = atan(dir.y, dir.x);
   float lobeShape =
     1.0 +
@@ -156,7 +155,6 @@ void main(void) {
   r *= 1.0 + isCurtain * (0.18 + 0.26 * v + 0.16 * falling);
   r = mix(r, rVapor, isVapor);
 
-  // Multi-scale cauliflower & vertical-streak volumetric displacement.
   float n1 = plumeNoise(vec3(dir * 2.6 + seed, v * 8.8 - age * 1.15 + seed));
   float n2 = plumeNoise(vec3(dir * 5.8 - seed * 1.3, v * 19.5 + age * 0.72));
   float n3 = plumeNoise(vec3(dir * 11.2 + seed * 0.4, v * 34.0 - age * 1.55));
@@ -165,13 +163,11 @@ void main(void) {
   float vaporRough = 0.82 + 0.28 * n1 + 0.14 * n2;
   r *= mix(mix(rough, domeRough, isDome), vaporRough, isVapor);
 
-  // Crown lip curls slightly downward at the very top so the apex reads heavy, not pointed.
   float crownDroop = overhang * apex * 0.065 * smoothstep(0.84, 1.0, v);
   y = mix(y + (n1 - 0.48) * apex * mix(0.08, 0.04, isDome) * v - crownDroop, yVapor + (n1 - 0.5) * apex * 0.22, isVapor);
   y = max(y, 0.0);
   vLump = clamp(n1 * 0.52 + n2 * 0.33 + n3 * 0.15, 0.0, 1.0);
 
-  // Branching jets curve outward smoothly with travel time; core leans subtly away from hull.
   float leanCurve = isJet > 0.5 ? (y + 1.45 * t * t) : y;
   vec2 leanOff = vec2(plumeB.z, plumeB.w) * leanCurve * (1.0 - isVapor);
   float sinkBase = mix(mix(-1.15, -0.60, isDome), -0.35, isVapor);
@@ -295,7 +291,6 @@ void main(void) {
   vec3 albedo = mix(uDeepWaterColor, uWaterColor, foaminess);
   vec3 col = albedo * (uAmbient * 1.06 + uSunColor * (wrap * 0.94 + back + rimLight));
 
-  // Heavy internal self-shadowing gives cauliflower mass & volume from all angles.
   float verticalAO = 0.60 + 0.40 * smoothstep(0.0, 0.46, vHeightFrac);
   float lumpAO = 0.58 + 0.52 * density * (0.50 + 0.50 * vLump);
   col *= verticalAO * lumpAO;
@@ -306,7 +301,6 @@ void main(void) {
   float whiteCore = pow(flashPow, 1.8) * (1.0 - smoothstep(0.0, 0.34, vHeightFrac));
   col += uFlashColor * flashPow * baseGlow * 2.55 + vec3(1.0, 0.94, 0.78) * whiteCore * 1.65;
 
-  // Blend vertices below the wave trough smoothly into underwater aerated seawater.
   if (submersion > 0.001) {
     col = mix(col, uUnderwaterFog * 1.15, submersion * 0.78);
     alpha *= 1.0 - submersion * 0.48;

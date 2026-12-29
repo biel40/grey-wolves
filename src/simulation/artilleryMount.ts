@@ -86,9 +86,7 @@ export interface ArtilleryMountConfig {
   readonly firingStateDurationS: number;
   /** Base reload time between shots, s (scaled up when DAMAGED). */
   readonly reloadDurationS: number;
-  /** Reload penalty multiplier while in DAMAGED state. */
   readonly damagedReloadMultiplier: number;
-  /** Slew rate multiplier while in DAMAGED state. */
   readonly damagedSlewMultiplier: number;
   /** Condition threshold at or below which mount enters DAMAGED state (0..1). */
   readonly damagedThreshold: number;
@@ -96,7 +94,6 @@ export interface ArtilleryMountConfig {
   readonly maxAmmo: number;
   /** Muzzle velocity of projectile, m/s (8.8 cm SK C/35 ~700 m/s; tuned for light-sim visibility). */
   readonly muzzleVelocityMps: number;
-  /** Projectile mass, kg. */
   readonly shellMassKg: number;
   /** Simplified quadratic aerodynamic drag factor (1/m): a_drag = -dragCoeff * |v| * v. */
   readonly dragCoeffPerM: number;
@@ -212,7 +209,6 @@ export function mountAzimuth(deg: number, config: ArtilleryMountConfig) {
 export interface ArtilleryMountState {
   readonly id: string;
   readonly state: ArtilleryMountStateId;
-  /** Time spent in the current FSM state, s. */
   readonly stateTimeS: number;
   /** Current relative azimuth from rest facing, deg (positive = clockwise / starboard). */
   readonly azimuthDeg: number;
@@ -220,14 +216,11 @@ export interface ArtilleryMountState {
   readonly targetAzimuthDeg: number;
   /** Current barrel elevation relative to deck plane, deg (positive = up). */
   readonly elevationDeg: number;
-  /** Ordered target barrel elevation, deg. */
   readonly targetElevationDeg: number;
   /** Current ammunition remaining in ready lockers. */
   readonly ammoRemaining: number;
   readonly maxAmmo: number;
-  /** Remaining reload countdown, s (0 when loaded). */
   readonly reloadRemainingS: number;
-  /** Total duration of the active reload cycle, s. */
   readonly reloadDurationS: number;
   /** Normalized reload progress in [0, 1] (1 = loaded / ready). */
   readonly reloadProgress: number;
@@ -305,8 +298,6 @@ export interface MountStepResult {
   /** True on the tick deployment begins. */
   readonly deployStarted: boolean;
 }
-
-// ---------------------------------------------------------------------------------------------
 
 export function createArtilleryMount(
   config: ArtilleryMountConfig = DEFAULT_DECK_GUN_CONFIG,
@@ -472,7 +463,6 @@ export function stepArtilleryMount(input: MountStepInput): MountStepResult {
     }
   };
 
-  // 1. Permanent destroyed state.
   if (prev.condition <= 0 || state === 'DESTROYED') {
     state = 'DESTROYED';
     manned = false;

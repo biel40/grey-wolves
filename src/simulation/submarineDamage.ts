@@ -77,7 +77,6 @@ export interface SubmarineHitScar {
   readonly timeS: number;
 }
 
-/** Persistent combat damage & 10-subsystem fault state attached to `SubmarineState`. */
 export interface SubmarineCombatDamageState {
   /** Authoritative per-subsystem health [0, 1] and operational status. */
   readonly subsystems: SubmarineSubsystemMap;
@@ -97,7 +96,6 @@ export interface SubmarineCombatDamageState {
   readonly leakRatePerS: number;
   /** Total direct enemy shell hits suffered during this patrol. */
   readonly hitCount: number;
-  /** Total damaging depth-charge shock hits suffered during this patrol. */
   readonly depthChargeHitCount: number;
   /** Total close shell near-miss shocks suffered during this patrol. */
   readonly nearMissCount: number;
@@ -1036,7 +1034,6 @@ export function isPeriscopeOperational(
   return getSubmarineSubsystems(damage, cfg).periscopes.status !== 'inoperative';
 }
 
-/** Periscope mast slew rate multiplier in [0, 1]. */
 export function submarinePeriscopeRateScale(
   damage: SubmarineCombatDamageState | undefined,
   cfg: SubmarineCombatDamageConfig = DEFAULT_SUBMARINE_COMBAT_DAMAGE_CONFIG,

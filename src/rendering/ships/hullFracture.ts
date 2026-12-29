@@ -204,7 +204,6 @@ export const HULL_BREACH_STYLE = Object.freeze({
   petalShare: 0.48,
   toothShare: 0.28,
   hangingStripShare: 0.2,
-  /** Tooth reach into the opening, m. */
   toothReachM: [0.22, 0.85] as const,
   /** Maximum inward blast buckling of surrounding hull plating around torpedo breaches, m. */
   rimDentM: 0.36,

@@ -79,7 +79,6 @@ export interface ArtilleryLayerSlotConfig {
   readonly refDistanceM?: number;
   /** Maximum distance (m) beyond which this layer is culled (saves voices at long range). */
   readonly maxDistanceM: number;
-  /** Layer low-pass ceiling, Hz. */
   readonly cutoffHz: number;
   /** Optional high-pass filter frequency (Hz) to keep transient crack clean & prevent mud. */
   readonly highpassHz?: number;
@@ -100,18 +99,14 @@ export interface ArtilleryLayerSlotConfig {
 export interface ArtilleryAttenuationConfig {
   /** Inverse-distance reference distance, m. */
   readonly refDistanceM: number;
-  /** Maximum audible distance in air/water, m. */
   readonly maxDistanceM: number;
-  /** Inverse-distance rolloff factor. */
   readonly rolloff: number;
   /** Distance constant (m) for progressive exponential high-frequency air absorption. */
   readonly airAbsorptionM: number;
   /** Ceiling and floor low-pass cutoffs for open-air distance absorption, Hz. */
   readonly maxCutoffHz: number;
   readonly minCutoffHz: number;
-  /** Enable physically realistic flash-to-sound arrival delay. */
   readonly propagationDelayEnabled: boolean;
-  /** Speed of sound in air and seawater, m/s. */
   readonly airSoundSpeedMps: number;
   readonly waterSoundSpeedMps: number;
   /** Maximum propagation delay clamp (s) so extreme range shots do not hold voices indefinitely. */
@@ -141,11 +136,9 @@ export interface ArtilleryRecoilProfile {
 export interface ArtilleryFlashProfile {
   /** Total flash visibility duration, seconds (design range: 0.08 - 0.15 s). */
   readonly durationS: number;
-  /** Visual brightness multiplier. */
   readonly intensity: number;
   /** Forward irregular flame plume length along the bore, metres. */
   readonly lengthM: number;
-  /** Flame plume lateral width, metres. */
   readonly widthM: number;
   /** Incandescent muzzle throat core size, metres. */
   readonly coreSizeM: number;
@@ -178,14 +171,11 @@ export interface ArtillerySmokeProfile {
   readonly shipVelocityInherit: number;
   /** Peak opacity of cordite smoke puffs in [0, 1]. */
   readonly opacity: number;
-  /** Overall scale multiplier for smoke cloud size. */
   readonly scale: number;
 }
 
 export interface ArtilleryLightProfile {
-  /** Dynamic PointLight peak intensity in daylight. */
   readonly intensityDay: number;
-  /** Dynamic PointLight peak intensity at sunset / overcast dusk. */
   readonly intensityDusk: number;
   /** Dynamic PointLight peak intensity at night (local turret/deck/superstructure illumination). */
   readonly intensityNight: number;
@@ -208,7 +198,6 @@ export interface ArtilleryClassProfile {
 
 /** Voice-budget, salvo anti-clipping and LOD thresholds shared across audio and rendering. */
 export const ARTILLERY_SYSTEM_LIMITS = Object.freeze({
-  /** Maximum simultaneous multi-layer artillery shot groups in Web Audio. */
   maxConcurrentShots: 8,
   /** Hard ceiling on total active Web Audio layer voices owned by ArtilleryAudioController. */
   maxTotalVoices: 28,
@@ -220,7 +209,6 @@ export const ARTILLERY_SYSTEM_LIMITS = Object.freeze({
   fxLodNearM: 320,
   /** Distance (m) where secondary fine particles reach minimum LOD scale. */
   fxLodFarM: 2400,
-  /** Maximum active PointLights dedicated to artillery flashes per quality tier. */
   maxLightsByQuality: Object.freeze({
     low: 1,
     medium: 2,
@@ -850,7 +838,6 @@ const FLAK_PROFILE: ArtilleryClassProfile = Object.freeze({
   recoil: { recoilM: 0.065, recoilKickS: 0.018, recoilDampS: 0.02, recoilReturnS: 0.13 },
 });
 
-/** Resolves the configured artillery profile for a vessel class and optional mount caliber. */
 export function resolveArtilleryClassProfile(
   shipClass: ShipClass | 'uboatDeckGun' | undefined,
   caliberMm?: number,
@@ -911,7 +898,6 @@ export function artilleryLayerDistanceMix(
   return curve.near + (curve.far - curve.near) * s;
 }
 
-/** Progressive high-frequency air absorption cutoff (Hz) at `distanceM`. */
 export function artilleryAirAbsorptionHz(
   distanceM: number,
   attenuation: ArtilleryAttenuationConfig,

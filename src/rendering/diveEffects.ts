@@ -173,7 +173,6 @@ export class DiveEffects implements Disposable {
     return this.#levels;
   }
 
-  /** Live particles across all dive systems. */
   get activeParticles(): number {
     let count = 0;
     for (const system of this.#systems) count += system.getActiveCount();

@@ -28,9 +28,7 @@ export interface ConvoyContactConfig {
   readonly minVisibilityFactor: number;
   /** Minimum periscope extension fraction required for optical sighting. */
   readonly minPeriscopeExtension: number;
-  /** Base position uncertainty radius while actively observing a convoy visually, m. */
   readonly visualBaseUncertaintyM: number;
-  /** Base position uncertainty radius of a fresh BdU radio report, m. */
   readonly radioBaseUncertaintyM: number;
   /** Initial uncertainty radius right when active visual contact is lost, m. */
   readonly lostBaseUncertaintyM: number;
@@ -61,9 +59,7 @@ export interface ConvoyContactRecord {
   readonly source: ConvoyContactSource;
   /** Last confirmed visual observation or radio datum (world XZ, m). Never updated while `lost`. */
   readonly lastKnownPositionM: Vec2;
-  /** Estimated convoy course in degrees [0, 360), or null if unavailable. */
   readonly estimatedCourseDeg: number | null;
-  /** Estimated convoy speed in m/s, or null if unavailable. */
   readonly estimatedSpeedMps: number | null;
   /** Simulated time of the last direct sighting or radio report, s. */
   readonly lastDetectedTimeS: number;
@@ -319,7 +315,6 @@ export function stepConvoyContacts(
   const nextContacts: ConvoyContactRecord[] = [];
   const handledIds = new Set<string>();
 
-  // 1. Update existing known contacts.
   for (let i = 0; i < contacts.length; i++) {
     const prev = contacts[i]!;
     handledIds.add(prev.id);
@@ -391,7 +386,6 @@ export function stepConvoyContacts(
     );
   }
 
-  // 2. Register newly sighted convoy groups not previously in `contacts`.
   for (let i = 0; i < groups.length; i++) {
     const group = groups[i]!;
     if (handledIds.has(group.id) || group.status === 'dissolved') continue;

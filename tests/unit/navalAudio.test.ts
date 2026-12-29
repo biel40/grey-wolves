@@ -670,7 +670,6 @@ describe('GameAudio naval gunfire clip', () => {
     const { audio, context } = await start(/\.mp3$/);
     audio.setListenerPose(0, 2, 0, 1, 0, 0);
 
-    // Pause blocks new gunfire voices and suspends AudioContext.
     audio.pause();
     expect(context.suspend).toHaveBeenCalled();
     const whilePausedBefore = context.sources.length;

@@ -84,7 +84,6 @@ describe('Ocean & Underwater Rendering Overhaul integration (NullEngine)', () =>
     const btn = (id: string): HTMLButtonElement =>
       document.querySelector<HTMLButtonElement>(`[data-oceantest="${id}"]`)!;
 
-    // 1. Exterior above surface.
     btn('view-above').click();
     scheduler.frames(2, FRAME_MS);
     expect(scene.activeCamera!.position.y).toBeGreaterThan(10);
@@ -92,7 +91,6 @@ describe('Ocean & Underwater Rendering Overhaul integration (NullEngine)', () =>
     const skyAbove = skylight.intensity;
     const envAbove = scene.environmentIntensity;
 
-    // 2. Immediately below surface.
     btn('view-justBelow').click();
     scheduler.frames(2, FRAME_MS);
     expect(scene.activeCamera!.position.y).toBeLessThan(-0.5);
@@ -100,7 +98,6 @@ describe('Ocean & Underwater Rendering Overhaul integration (NullEngine)', () =>
     expect(skylight.intensity).toBeCloseTo(skyAbove, 5);
     expect(scene.environmentIntensity).toBeCloseTo(envAbove, 5);
 
-    // 3. Underwater close & far viewpoints around the cargo ship.
     btn('view-underClose').click();
     scheduler.frames(2, FRAME_MS);
     expect(scene.activeCamera!.position.y).toBeLessThan(-5);
@@ -123,7 +120,6 @@ describe('Ocean & Underwater Rendering Overhaul integration (NullEngine)', () =>
     const qualSel = document.querySelector<HTMLSelectElement>('[data-oceantest="quality"]')!;
     const turbSlider = document.querySelector<HTMLInputElement>('[data-oceantest="turbidity"]')!;
 
-    // Trigger hit & sinking sequence on SS Northwood.
     btn('hit').click();
     btn('sink').click();
     btn('scale-10').click();

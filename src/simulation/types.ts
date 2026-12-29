@@ -97,7 +97,6 @@ export interface SubmarineState {
   readonly periscopeRaised: boolean;
   /** Current periscope mast extension in [0, 1] (0 = retracted, 1 = fully raised). */
   readonly periscopeExtension: number;
-  /** Current outer torpedo shutter state. */
   readonly torpedoDoorState: TorpedoDoorState;
   /** Torpedo shutter opening progress in [0, 1] (0 = closed, 1 = fully open). */
   readonly torpedoDoorProgress: number;
@@ -151,7 +150,6 @@ export type DiveState =
 /** Authoritative vertical state shared by rendering, cameras, HUD, audio and gameplay. */
 export interface DiveDynamics {
   readonly phase: DiveState;
-  /** Seconds spent in the current phase. */
   readonly phaseTimeS: number;
   /** Alarm (crash) dive in progress; cleared once the boat settles or surfaces. */
   readonly emergency: boolean;
@@ -189,7 +187,6 @@ export interface ShipCollisionHull {
   readonly halfLengthM: number;
   /** Underwater keel depth below waterline (positive downward), metres. */
   readonly draughtM: number;
-  /** Freeboard above waterline, metres. */
   readonly freeboardM: number;
   /** Superstructure height above hull freeboard for shell ballistics/LOS, metres. */
   readonly superstructureHeightM?: number;
@@ -379,7 +376,6 @@ export type Command =
       readonly speedMps: number;
       readonly timeS: number;
     }
-  /** Engages automatic navigation toward a detected/known convoy contact. */
   | { readonly type: 'engageConvoyAutopilot'; readonly contactId: string }
   /** Cancels active convoy automatic navigation and holds the present course. */
   | { readonly type: 'cancelConvoyAutopilot' }
@@ -519,7 +515,6 @@ export type CommandType = Command['type'];
 export interface PatrolStats {
   /** Deepest keel depth reached during the patrol, metres. */
   readonly maxDepthReachedM: number;
-  /** Total horizontal distance travelled, metres. */
   readonly distanceTravelledM: number;
 }
 
@@ -565,7 +560,6 @@ export interface SimulationSnapshot {
   readonly smokePlumes?: readonly NavalSmokeStimulus[];
   /** Active logical explosion/gunfire flash stimuli perceptible by NavalDetectionSystem. */
   readonly explosionStimuli?: readonly NavalExplosionStimulus[];
-  /** Per-escort stern depth-charge racks (`depthCharges.ts`). */
   readonly depthChargeRacks?: readonly ShipDepthChargeRackState[];
   /** Active sinking depth charges in the water. */
   readonly depthCharges?: readonly DepthChargeState[];

@@ -59,7 +59,6 @@ void main(void) {
   vec2 pDist = p * (1.0 + k * r2) / (1.0 + k * 0.72);
   vec2 sampleUV = clamp(uCenter + (pDist * rad) / aspectScale, vec2(0.001), vec2(0.999));
 
-  // Transient optical prism vibration during nearby underwater detonations.
   float shockAmp = uOpticalShock.x;
   if (shockAmp > 0.004) {
     float ph = uOpticalShock.y;
@@ -102,14 +101,12 @@ void main(void) {
     col = texture2D(textureSampler, sampleUV).rgb;
   }
 
-  // Cold North Atlantic optical glass grading: restrained contrast, muted saturation, crisp silhouettes.
   col *= uGradingParams.z;
   float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
   col = mix(vec3(luma), col, uGradingParams.y);
   col = (col - 0.48) * uGradingParams.x + 0.48;
   col *= uGlassTint;
 
-  // Smooth natural peripheral optical light falloff + soft exit-pupil aperture feathering.
   float vig = smoothstep(uVignetteParams.x, uVignetteParams.y, r);
   float falloff = 1.0 - vig * vig * uVignetteParams.z;
   float feather = max(0.005, uGradingParams.w);

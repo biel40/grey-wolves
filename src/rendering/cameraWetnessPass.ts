@@ -73,7 +73,6 @@ vec3 dropletLayer(
   float life = smoothstep(rnd.z * 0.52, rnd.z * 0.52 + 0.36, wetness);
   if (life < 0.001) return vec3(0.0);
 
-  // Organic lateral wiggle along the glass surface.
   float wigglePhase = p.y * 8.5 + rnd.x * 6.28318 + colRnd * 5.0;
   float wiggle = sin(wigglePhase) * 0.085 + sin(wigglePhase * 2.1 + 1.3) * 0.035;
   float dropX = clamp((rnd.x - 0.5) * 0.44 + wiggle, -0.32, 0.32);
@@ -84,7 +83,6 @@ vec3 dropletLayer(
   float cellRatio = grid.x / grid.y;
   vec2 dCircle = vec2(d.x, d.y * cellRatio);
 
-  // Subtle gravity teardrop elongation: slightly fuller at bottom, tapered upward.
   float radius = (0.145 + 0.115 * rnd.z) * (0.48 + 0.52 * life);
   vec2 dTear = dCircle;
   dTear.y *= (dTear.y > 0.0) ? 0.76 : 1.08;
@@ -102,7 +100,6 @@ vec3 dropletLayer(
     float trailW = radius * (0.34 - 0.24 * tAlong);
     float xTrail = abs(d.x);
     float tBand = smoothstep(trailW, trailW * 0.2, xTrail) * (1.0 - tAlong) * (1.0 - tAlong);
-    // Tiny clinging micro-beads left in the drop's wake.
     float beadCell = fract(d.y * 7.5 + rnd.y * 3.0) - 0.5;
     float beadDist = length(vec2(d.x, beadCell * 0.14));
     float bead = smoothstep(radius * 0.24, radius * 0.06, beadDist) * (1.0 - tAlong * 0.85);
@@ -141,9 +138,6 @@ void main(void) {
   float blurAmount = 0.0;
   float waterTintMix = 0.0;
 
-  // -------------------------------------------------------------------------
-  // 1. Water -> Air exit: draining water sheet & refractive lens droplets
-  // -------------------------------------------------------------------------
   if (sheet > 0.001) {
     // Organic wavy top edge of the water curtain sliding downward from top (1) to bottom (0).
     float edgeWave =
@@ -221,7 +215,6 @@ void main(void) {
       }
     }
 
-    // Refract background through convex droplets (inverted normal bends light inward).
     refractOffset -= totalNorm * (0.45 + 0.55 * droplets);
 
     // Optical glass-bead rim lighting: subtle dark upper internal edge, bright lower sky glint.
@@ -233,9 +226,6 @@ void main(void) {
     blurAmount += totalMask * 0.24 * droplets + normLen * 0.12 * droplets;
   }
 
-  // -------------------------------------------------------------------------
-  // 2. Composite refracted scene + optional lightweight wet-film softening
-  // -------------------------------------------------------------------------
   vec2 sampleUV = clamp(vUV + refractOffset, vec2(0.001), vec2(0.999));
   vec3 col = texture2D(textureSampler, sampleUV).rgb;
 
@@ -253,11 +243,9 @@ void main(void) {
     col = mix(col, soft, clampedBlur * 0.52);
   }
 
-  // Subtle North Atlantic water-film tint & lighting-scaled droplet rim/specular.
   col = mix(col, uWaterTint * 1.15, clamp(waterTintMix, 0.0, 0.32));
   col *= 1.0 - clamp(rimDark, 0.0, 0.24);
 
-  // Specular highlights scale gracefully across day, overcast, sunset and night presets.
   float specGain = 0.08 + 0.34 * clamp(lightInt, 0.0, 1.2);
   vec3 highlightCol = mix(uWaterTint * 1.85 + vec3(0.22, 0.28, 0.32), uSunColor, 0.45);
   col += highlightCol * clamp(specMask, 0.0, 0.9) * specGain;

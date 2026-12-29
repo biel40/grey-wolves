@@ -37,7 +37,6 @@ export class DepthTestPanel implements Disposable {
     title.textContent = 'DEV · Depth & Seabed Test';
     panel.append(title);
 
-    // Preset selector
     const presetSelect = document.createElement('select');
     presetSelect.style.cssText =
       'width:100%;background:#1e2321;color:var(--text);border:1px solid #0a0c0b;padding:0.2rem;';
@@ -64,7 +63,6 @@ export class DepthTestPanel implements Disposable {
       'width:100%;background:#1e2321;color:var(--text);border:1px solid #0a0c0b;padding:0.2rem;';
     panel.append(field('Seabed depth override (m)', seabedInput));
 
-    // Starting depth
     const depthInput = document.createElement('input');
     depthInput.type = 'number';
     depthInput.min = '5';

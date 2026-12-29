@@ -11,7 +11,6 @@ import { clamp } from '../../simulation/math.ts';
 export interface HullImpactResponseConfig {
   /** Maximum steel shudder translational displacement, m (clamped to keep heavy-mass realism). */
   readonly maxShudderM: number;
-  /** Maximum transient visual heave kick, m. */
   readonly maxHeaveM: number;
   /** Maximum transient visual roll oscillation, rad (~1.25 deg). */
   readonly maxRollRad: number;

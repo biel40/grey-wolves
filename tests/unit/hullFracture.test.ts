@@ -218,7 +218,6 @@ describe('hull fracture split', () => {
         expect(face.interior.indices.length).toBeGreaterThan(30);
         expect(face.plating.indices.length).toBeGreaterThan(12);
       }
-      // The aft face is recessed into the aft half, the fore face into the fore half.
       expect(zRange(model.aftFace.interior)[0]).toBeLessThan(breakZ - 1);
       expect(zRange(model.foreFace.interior)[1]).toBeGreaterThan(breakZ + 1);
     }

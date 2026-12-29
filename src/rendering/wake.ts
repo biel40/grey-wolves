@@ -179,7 +179,6 @@ export class SurfaceWake {
       buildBowIndices(bowRows),
     );
 
-    // Stern wake: WAKE_NODES x 2 vertices.
     const sternVerts = WAKE_NODES * 2;
     this.#sternPositions = new Float32Array(sternVerts * 3);
     this.#sternUvs = new Float32Array(sternVerts * 2);
@@ -337,14 +336,12 @@ export class SurfaceWake {
       if (sternIntensity > 0.01) anyWakeVisible = true;
     }
 
-    // 1. Update bow foam collar.
     const showBow = intensity > 0.02;
     this.bowMesh.setEnabled(showBow);
     if (showBow) {
       this.#updateBowFoam(pose.x, pose.z, sinH, cosH, rightX, rightZ, intensity, timeS);
     }
 
-    // 2. Update curved stern wake.
     this.sternMesh.setEnabled(anyWakeVisible);
     if (anyWakeVisible) {
       this.#updateSternWake(timeS);

@@ -12,13 +12,11 @@ export function headingDisplayUnits(headingDeg: number): number {
   return rounded >= 360 ? rounded - 360 : rounded;
 }
 
-/** Tenths of a knot. */
 export function speedDisplayUnits(speedMps: number): number {
   const tenths = Math.round(mpsToKnots(speedMps) * 10);
   return tenths === 0 ? 0 : tenths; // avoid "-0.0"
 }
 
-/** Whole metres. */
 export function depthDisplayUnits(depthM: number): number {
   const rounded = Math.round(depthM);
   return rounded === 0 ? 0 : rounded;

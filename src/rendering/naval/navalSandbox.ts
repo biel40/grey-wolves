@@ -52,7 +52,6 @@ export class NavalSandbox {
     return this.#fleet.testVessel?.phase ?? null;
   }
 
-  /** Sinking progress of the test vessel in [0, 1]. */
   get progress(): number {
     return this.#fleet.testVessel?.presentation.progress ?? 0;
   }

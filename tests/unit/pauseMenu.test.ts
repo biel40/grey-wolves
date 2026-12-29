@@ -68,7 +68,6 @@ describe('redesigned compact pause menu', () => {
     ].map((b) => b.dataset['pauseAction']);
     expect(actions).toEqual(['resume', 'settings', 'controls', 'scenario', 'restart', 'main-menu']);
 
-    // Resume closes and notifies 'resume'.
     menu.element.querySelector<HTMLButtonElement>('[data-pause-action="resume"]')!.click();
     expect(menu.isOpen).toBe(false);
     expect(onClose).toHaveBeenCalledExactlyOnceWith('resume');
@@ -99,7 +98,6 @@ describe('redesigned compact pause menu', () => {
     expect(menu.isOpen).toBe(true);
     expect(onClose).not.toHaveBeenCalled();
 
-    // Edit audio volume and apply.
     menu.settingsPanel!.selectCategory('audio');
     const master =
       menu.settingsPanel!.element.querySelector<HTMLInputElement>('#settings-master-volume')!;
@@ -163,7 +161,6 @@ describe('redesigned compact pause menu', () => {
     expect(onLightingChange).toHaveBeenCalledExactlyOnceWith('sunset');
     expect(liveLighting).toBe('sunset');
 
-    // Escape closes scenario config and restores pause menu.
     menu.scenarioConfigPanel!.element.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
     );
@@ -196,7 +193,6 @@ describe('redesigned compact pause menu', () => {
     const confirmDialog = document.querySelector<HTMLDialogElement>('.pause-confirm')!;
     expect(confirmDialog.open).toBe(false);
 
-    // Restart -> Cancel keeps pause menu open.
     menu.element.querySelector<HTMLButtonElement>('[data-pause-action="restart"]')!.click();
     expect(confirmDialog.open).toBe(true);
     confirmDialog.querySelector<HTMLButtonElement>('[data-confirm="cancel"]')!.click();
@@ -212,7 +208,6 @@ describe('redesigned compact pause menu', () => {
     expect(menu.isOpen).toBe(true);
     expect(onClose).not.toHaveBeenCalled();
 
-    // Main menu -> Confirm closes with 'menu'.
     menu.element.querySelector<HTMLButtonElement>('[data-menu="main-menu"]')!.click();
     confirmDialog.querySelector<HTMLButtonElement>('[data-confirm="confirm"]')!.click();
     expect(confirmDialog.open).toBe(false);

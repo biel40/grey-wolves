@@ -130,7 +130,6 @@ export function maxRpm(mode: PropulsionMode, cfg: PropulsionConfig): number {
   return mode === 'diesel' ? cfg.dieselMaxRpm : hullModel(cfg).electricMaxRpm;
 }
 
-/** Steady speed an order is set up for in a propulsion mode, m/s. */
 export function orderSpeedMps(
   order: EngineOrderId,
   mode: PropulsionMode,
@@ -179,7 +178,6 @@ export function rpmForSteadySpeed(
     : -Math.sqrt(-resistance / (kt * cfg.asternThrustFactor));
 }
 
-/** Speed the current order is expected to settle at in `mode`, m/s. */
 export function estimatedTargetSpeedMps(
   engineOrder: EngineOrderId | null,
   orderedSpeedMps: number,

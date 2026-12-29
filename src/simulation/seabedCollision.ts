@@ -268,7 +268,6 @@ export function resolveSeabedInteraction(
     };
   }
 
-  // Sample terrain normal and softness at the deepest contact point.
   const sample = sampleSeabedAtToRef(deepestX, deepestZ, bathymetry, SCRATCH_SAMPLE);
 
   // 1. Lift hull out of penetration so no contact point clips through terrain.

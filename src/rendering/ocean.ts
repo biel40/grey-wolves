@@ -318,10 +318,8 @@ void main(void) {
   bool isUnderside = !gl_FrontFacing;
 
   if (isUnderside) {
-    // =========================================================================
     // UNDERSIDE OF OCEAN SURFACE (LOOKING UP FROM UNDERWATER)
     // Snell's window refraction + Total Internal Reflection + Beer-Lambert path
-    // =========================================================================
     vec3 Nu = -N;
     float NdotV = max(dot(Nu, V), 0.001);
 
@@ -335,10 +333,8 @@ void main(void) {
     float fresnelUnder = 0.02 + 0.98 * pow(1.0 - cosAir, 4.0);
     float snellTrans = clamp((1.0 - fresnelUnder) * snellEdge, 0.0, 0.96);
 
-    // Refracted sky + solar glow visible through Snell's window.
     vec3 refrDir = normalize(vec3(-V.x * 1.333, max(0.08, cosAir), -V.z * 1.333) + N * 0.32);
     vec3 skyThru = sampleSkyDome(refrDir, L, sunInt);
-    // Subtle wave-focused surface transmission glint near the solar refracted cone.
     float sunFocus = pow(max(dot(refrDir, L), 0.0), 22.0) * sunInt * 0.55;
     vec3 windowCol = skyThru * vec3(0.78, 0.94, 0.97) + uSunColor * vec3(0.82, 0.98, 1.0) * sunFocus;
 
@@ -362,12 +358,10 @@ void main(void) {
 
     vec3 surfaceCol = mix(tirCol, windowCol, snellTrans);
 
-    // Aerated whitecaps and explosion churn read from beneath as soft bright-teal bubbly patches.
     float underFoam = clamp(foamMask * 0.45 + navalMask * 0.65, 0.0, 0.78);
     vec3 foamUnderCol = uFoamColor * vec3(0.55, 0.78, 0.82) * clamp(0.45 + 0.55 * sunInt, 0.25, 1.15);
     surfaceCol = mix(surfaceCol, foamUnderCol, underFoam);
 
-    // Explosion flash glow transmitted softly through Snell's window from overhead detonations.
     if (uNavalFlash.w > 0.005) {
       vec3 toFlashU = uNavalFlash.xyz - vWorldPos;
       float flashAttenU = uNavalFlash.w / (1.0 + dot(toFlashU, toFlashU) / 2600.0);
@@ -397,19 +391,15 @@ void main(void) {
     return;
   }
 
-  // ===========================================================================
   // ABOVE-WATER OCEAN SURFACE (LOOKING FROM AIR)
   // Fresnel sky reflection + wave-distorted underwater refraction + North Atlantic body
-  // ===========================================================================
   float NdotV = max(dot(N, V), 0.001);
   // Physical Schlick Fresnel for air-to-water (F0 = 0.02).
   float fresnel = 0.02 + 0.98 * pow(1.0 - NdotV, 5.0);
 
-  // Three-band sky reflection + atmospheric solar halo.
   vec3 R = reflect(-V, N);
   vec3 skyRefl = sampleSkyDome(vec3(R.x, max(0.0, R.y), R.z), L, sunInt);
 
-  // North Atlantic water body colour with crest subsurface scattering and aerated churn.
   float NdotL = max(dot(N, L), 0.0);
   float sss = pow(max(dot(V, -L + N * 0.5), 0.0), 3.2) * vCrest * 0.42;
   float bodyMix = clamp(0.16 + vCrest * 0.48 + navalTurb * 0.42 + (1.0 - NdotV) * 0.10, 0.0, 1.0);
@@ -458,13 +448,10 @@ void main(void) {
   #endif
   #endif
 
-  // Organic lacy whitecaps on steep breaking crests.
   color = mix(color, uFoamColor, foamMask);
 
-  // Aerated naval foam & turbulence from torpedo impacts / sinking hull boil.
   color = mix(color, uFoamColor * 0.96, navalMask * 0.92);
 
-  // Intense white-gold -> orange explosion flash reflected across displaced wave facets.
   if (uNavalFlash.w > 0.004) {
     vec3 toFlash = uNavalFlash.xyz - vWorldPos;
     float flashDist2 = dot(toFlash, toFlash);
@@ -477,7 +464,6 @@ void main(void) {
     color += flashTint * uNavalFlash.w * falloffF * (diffF * 1.45 + specF * (1.2 + 0.8 * fresnel));
   }
 
-  // Brief localized naval artillery muzzle-flash reflections on water surrounding the firing ship.
   for (int i = 0; i < ${ARTILLERY_FLASH_LIGHTS}; i++) {
     vec4 af = uArtilleryFlash[i];
     if (af.w <= 0.004) continue;
@@ -493,7 +479,6 @@ void main(void) {
     color += afTint * af.w * uFireReflectBoost * falloffAf * (diffAf * 1.25 + specAf * (1.1 + 0.85 * fresnel));
   }
 
-  // Flickering wave-normal-modulated fire reflections from burning hulls (dramatic at night/dusk).
   for (int i = 0; i < ${NAVAL_FIRE_LIGHTS}; i++) {
     vec4 nf = uNavalFire[i];
     if (nf.w <= 0.005) continue;
@@ -503,7 +488,6 @@ void main(void) {
     vec3 Lfire = toFire * inversesqrt(max(d2, 0.5));
     vec3 Hfire = normalize(Lfire + V);
     float ndh = max(dot(N, Hfire), 0.0);
-    // Broad warm glow on near waves + wavering broken glitter trail toward the viewer.
     float specTrail = pow(ndh, 34.0) * 1.65 + pow(ndh, 140.0) * 2.2 * midFade;
     float localGlow = (0.32 + 0.68 * max(dot(N, Lfire), 0.0)) / (1.0 + d2 / 1450.0);
     float trailFalloff = 1.0 / (1.0 + d2 / 24000.0);
@@ -748,7 +732,6 @@ export class Ocean {
     this.#syncRefractionTarget();
   }
 
-  /** Active resolved optical configuration. */
   get opticalConfig(): OceanOpticalConfig {
     return this.optics.config;
   }

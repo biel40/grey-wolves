@@ -27,7 +27,6 @@ const MAX_RPM = DEFAULT_PROPULSION_CONFIG.dieselMaxRpm;
 const diesel = (rpm: number, targetRpm = rpm): DieselDrive => ({ mode: 'diesel', rpm, targetRpm });
 const STOPPED = diesel(0);
 
-/** Runs the model and returns the puffs of each outlet. */
 function run(model: DieselExhaustModel, drive: DieselDrive, seconds: number, dt = 1 / 60) {
   const puffs = model.outlets.map(() => 0);
   for (let i = 0; i < Math.round(seconds / dt); i++) {

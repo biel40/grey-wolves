@@ -82,7 +82,6 @@ export const BREAKUP_CONFIG = Object.freeze({
   maxHingePitchDeg: [13, 19] as Range,
   /** Additional pitch gained by the detached flooded half during its plunge, degrees. */
   brokenExtraPitchDeg: [28, 44] as Range,
-  /** Independent roll drift of the detached half, degrees. */
   brokenRollDeg: [10, 24] as Range,
   /** Longitudinal drift separation between the two halves, metres. */
   separationZRange: [13, 22] as Range,
@@ -226,12 +225,10 @@ export class BreakupController {
   #riggingIntact = true;
   #boilerSteamFired = false;
 
-  // Impact history bias.
   #impactCount = 0;
   #impactZSum = 0;
   #impactSideBias = 0;
 
-  // Component runtimes.
   readonly #funnel: FunnelRuntime = {
     state: 'intact',
     tilt: 0,

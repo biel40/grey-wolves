@@ -258,7 +258,6 @@ export interface DepthChargePlumeConfig {
   readonly maxFoamScale: number;
   /** Underwater Fresnel shock shell base radius, m. */
   readonly shockShellRadiusM: number;
-  /** Underwater brief localized cool flash intensity. */
   readonly underwaterFlashIntensity: number;
 }
 

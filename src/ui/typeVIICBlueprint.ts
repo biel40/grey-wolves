@@ -720,10 +720,6 @@ function drawSection(g: Parent, hatchId: string, clipId: string): void {
   art(g, rect(v, 15.15, 22.65, 0.62, 1.22) + rect(v, -23.1, -15.6, 0.44, 1.0), 'bp-fine');
 }
 
-// ---------------------------------------------------------------------------
-// Live indicators
-// ---------------------------------------------------------------------------
-
 interface TubeIndicator {
   readonly group: SVGGElement;
   readonly load: SVGPathElement;

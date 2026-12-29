@@ -216,7 +216,6 @@ describe('convoy autopilot integrated in Simulation', () => {
     // Convoy is within visual periscope range -> detected!
     expect(sim.snapshot.convoyContacts?.some((c) => c.id === 'any-mission-convoy')).toBe(true);
 
-    // Engage convoy autopilot.
     sim.step(DT, [{ type: 'engageConvoyAutopilot', contactId: 'any-mission-convoy' }]);
     expect(sim.snapshot.submarine.convoyAutopilot?.status).toBe('active');
 
@@ -283,7 +282,6 @@ describe('convoy autopilot integrated in Simulation', () => {
     ]);
     expect(sim.snapshot.submarine.convoyAutopilot?.status).toBe('active');
 
-    // Manual course change cancels autopilot immediately.
     sim.step(DT, [{ type: 'setHeading', headingDeg: 215 }]);
     expect(sim.snapshot.submarine.convoyAutopilot?.status).toBe('cancelled');
     expect(sim.snapshot.submarine.targetHeadingDeg).toBe(215);
@@ -295,7 +293,6 @@ describe('convoy autopilot integrated in Simulation', () => {
     expect(sim.snapshot.submarine.convoyAutopilot?.status).toBe('cancelled');
     expect(sim.snapshot.submarine.steering?.mode).toBe('manual');
 
-    // Ignores attempts to engage autopilot on an unknown / undetected convoy id.
     sim.step(DT, [{ type: 'engageConvoyAutopilot', contactId: 'secret-hidden-convoy' }]);
     expect(sim.snapshot.submarine.convoyAutopilot?.status).toBe('cancelled');
   });

@@ -1507,8 +1507,6 @@ export class MerchantShip implements NavalEntityView {
     this.root.dispose(false, false);
   }
 
-  // --- modular setup -----------------------------------------------------------------------
-
   #buildModularParts(meshName: string, bodyRoot: TransformNode): void {
     const model = buildMerchantModel();
     // Pass 1: create TransformNodes for every structural part.

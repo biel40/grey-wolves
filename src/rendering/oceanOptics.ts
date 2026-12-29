@@ -165,7 +165,6 @@ const QUALITY_OPTICS: Readonly<
   }),
 });
 
-/** Returns GPU feature flags for a water quality preset. */
 export function getOceanOpticalQualityFlags(preset: WaterQualityPreset): OceanOpticalQualityFlags {
   return QUALITY_OPTICS[preset].flags;
 }
@@ -229,7 +228,6 @@ export interface OpticalPathLengths {
   objectDepthM: number;
   /** Total Euclidean distance between camera and observed point (m). */
   totalDistanceM: number;
-  /** Length of the ray segment travelling through air (m). */
   airPathM: number;
   /** Length of the ray segment travelling through water (m). */
   underwaterPathM: number;

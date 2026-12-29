@@ -26,6 +26,9 @@ only for disputes). Priority: the owner's latest instructions > confirmed brief 
 10. **Every player-facing text is translated: Spanish (default), English and Catalan.** Add new
     literals as keys in `src/i18n/locales/es.ts`, then `en.ts` and `ca.ts` in the same change, and
     read them with `t()` or `data-i18n`; never hard-code UI text ([translations](docs/I18N.md)).
+11. Omit comments that restate clear names, types, or control flow. Keep comments brief and reserve
+    them for information the code cannot convey on its own, such as the reason for a decision, an
+    invariant, a workaround, or a non-obvious convention.
 
 ## Reading routes
 

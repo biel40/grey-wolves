@@ -196,7 +196,6 @@ describe('torpedo emergence kinematics, propeller animation & wake profiles', ()
   it('keeps 4-blade propeller rotation fast and strictly below 60 Hz Nyquist aliasing', () => {
     expect(torpedoPropellerAngularSpeedRadPerS(18, 0)).toBe(0);
     const cruiseOmega = torpedoPropellerAngularSpeedRadPerS(18, 1);
-    // 4-blade symmetry repeats every pi/2 rad; stay safely below pi/4 rad/frame at 60 Hz.
     const radPerFrame60 = cruiseOmega / 60;
     expect(radPerFrame60).toBeGreaterThan(0.25);
     expect(radPerFrame60).toBeLessThan(Math.PI / 4);

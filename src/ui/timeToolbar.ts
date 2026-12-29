@@ -175,7 +175,6 @@ export class TimeToolbar {
     }
   }
 
-  /** Updates availability of slower/faster compression buttons. */
   setLimits(canSlower: boolean, canFaster: boolean): void {
     setDisabled(this.#slowerButton, !canSlower);
     setDisabled(this.#fasterButton, !canFaster);

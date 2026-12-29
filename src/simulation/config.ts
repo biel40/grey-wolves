@@ -68,9 +68,7 @@ export interface SubmarineConfig {
 
   /** Shared open/close rate of the torpedo shutters (fraction of travel per second, legacy fallback). */
   readonly torpedoDoorRatePerS: number;
-  /** Configurable outer torpedo door opening duration, seconds (~2–3 s gameplay tuning). */
   readonly torpedoDoorOpenDurationS: number;
-  /** Configurable outer torpedo door closing duration, seconds. */
   readonly torpedoDoorCloseDurationS: number;
   /**
    * Maximum keel depth (metres) at which external torpedo tube doors may be opened and
@@ -101,9 +99,7 @@ export interface SubmarineConfig {
   readonly torpedoDepthRateMps: number;
   /** Configurable hydrodynamic ejection, curved depth-transition and pitch tuning. */
   readonly torpedoTrajectory: TorpedoTrajectoryConfig;
-  /** Maximum travel distance before a test torpedo expires, metres. */
   readonly torpedoMaxRangeM: number;
-  /** Maximum lifetime before a test torpedo expires, seconds. */
   readonly torpedoMaxLifetimeS: number;
   /** Collision radius of a 533 mm torpedo, metres. */
   readonly torpedoRadiusM: number;
@@ -147,9 +143,7 @@ export interface DiveConfig {
   readonly buoyancyAccelMps2: number;
   /** Heave damping while the hull is in the surface zone (wave radiation), 1/s. */
   readonly surfaceHeaveDampingPerS: number;
-  /** Linear vertical hull drag, 1/s. */
   readonly linearDragPerS: number;
-  /** Quadratic vertical hull drag, 1/m. */
   readonly quadraticDragPerM: number;
 
   /** Diesels declutched, hatches shut, crew at diving stations before vents open (normal dive). */
@@ -381,7 +375,6 @@ export interface TorpedoArmamentConfig {
   readonly initialLoadedBow: number;
   /** Additional bow torpedoes stored in forward reserve racks at patrol start. */
   readonly initialBowReserve: number;
-  /** Global minimum interval between consecutive torpedo launches, seconds. */
   readonly minLaunchIntervalS: number;
   /** Duration a firing tube remains in `FIRING` state while the torpedo clears the bore, seconds. */
   readonly firingDurationS: number;
@@ -403,7 +396,6 @@ export interface TorpedoTrajectoryConfig {
   readonly minSafeDepthM: number;
   /** Depth margin below `minSafeDepthM` across which upward pitch is smoothly suppressed (m). */
   readonly surfaceSafetyBufferM: number;
-  /** Maximum bow-up hydrodynamic pitch angle during depth ascent, degrees. */
   readonly maxAscentPitchDeg: number;
   /** Maximum bow-down hydrodynamic pitch angle during depth descent, degrees. */
   readonly maxDivePitchDeg: number;
@@ -558,7 +550,6 @@ export interface StructuralDamageConfig {
   readonly torpedoFloodRatePerS: number;
   /** Flooding rate of a shell waterline hole. */
   readonly shellFloodRatePerS: number;
-  /** Highest flooding rate a section can reach, 1/s. */
   readonly maxFloodRatePerS: number;
   /** Damage control: flooding-rate decay per second, scaled by the section's remaining integrity. */
   readonly shoringPerS: number;
@@ -594,7 +585,6 @@ export interface StructuralDamageConfig {
   readonly deckFloodRatePerS: number;
   /** Depth of a deck opening below the surface for full downflooding, m. */
   readonly deckFloodDepthM: number;
-  /** Maximum persistent model-space impact scars per section. */
   readonly maxBreachSitesPerSection: number;
   /** Nearby impacts on the same side share one scar within this longitudinal distance, m. */
   readonly breachMergeDistanceM: number;
@@ -635,7 +625,6 @@ export interface StructuralDamageConfig {
   /** Peak trim and list from flooding (before capsizing), degrees. */
   readonly maxTrimDeg: number;
   readonly maxListDeg: number;
-  /** List at which the ship capsizes (loss of stability), degrees. */
   readonly capsizeListDeg: number;
   /** Below this buoyancy margin, list grows (free surface, loss of stability). */
   readonly stabilityLossMargin: number;
@@ -797,9 +786,7 @@ export interface NavalCombatAccuracyConfig {
   readonly baseSigmaVerticalM: number;
   /** Base 1-sigma lateral dispersion at close range before modifiers, m. */
   readonly baseSigmaLateralM: number;
-  /** Additional 1-sigma vertical dispersion per km of range, m/km. */
   readonly verticalSigmaPerKmM: number;
-  /** Additional 1-sigma lateral dispersion per km of range, m/km. */
   readonly lateralSigmaPerKmM: number;
   /** Dispersion multiplier on initial contact (first salvos bracket wider). */
   readonly initialContactSpreadMult: number;
@@ -816,7 +803,6 @@ export interface NavalCombatAccuracyConfig {
   readonly minVisibilityFactor: number;
   /** Maximum sea-state spread penalty in rough weather/squalls. */
   readonly maxSeaStatePenalty: number;
-  /** Maximum penalty for high target forward speed. */
   readonly maxTargetSpeedPenalty: number;
   /** Maximum penalty for active evasive turning / acceleration. */
   readonly maxTargetManeuverPenalty: number;
@@ -873,9 +859,7 @@ export const DEFAULT_NAVAL_COMBAT_ACCURACY_CONFIG: NavalCombatAccuracyConfig = O
 
 /** Configurable consequences of direct enemy gunfire, near-misses and depth charges on the submarine. */
 export interface SubmarineCombatDamageConfig {
-  /** Health threshold below which a subsystem enters `damaged` state. */
   readonly damagedThreshold: number;
-  /** Health threshold below which a subsystem enters `critical` state. */
   readonly criticalThreshold: number;
   /** Health threshold at or below which a subsystem enters `inoperative` state. */
   readonly inoperativeThreshold: number;
@@ -885,7 +869,6 @@ export interface SubmarineCombatDamageConfig {
   readonly waterlineFloodingMult: number;
   /** Persistent leak rate added per hull breach, flooding fraction / s. */
   readonly breachLeakRatePerS: number;
-  /** Extra leak rate multiplier on waterline breaches. */
   readonly waterlineLeakMult: number;
   /** Maximum total leak rate from cumulative breaches, flooding fraction / s. */
   readonly maxLeakRatePerS: number;
@@ -929,7 +912,6 @@ export interface SubmarineCombatDamageConfig {
   readonly fireHullDrainPerS: number;
   /** Minimum propulsion power floor when engines are damaged (drops to 0 when inoperative). */
   readonly minEnginePowerFloor: number;
-  /** Minimum steering authority floor when rudders are damaged. */
   readonly minSteeringAuthorityFloor: number;
   /** Emergency hand-steering authority when rudders are inoperative. */
   readonly inoperativeSteeringFloor: number;
@@ -992,11 +974,8 @@ export interface NavalArtilleryConfig {
   readonly dragCoeffPerM: number;
   /** Relative shell impact power (1.0 = standard 4.7-inch HE shell). */
   readonly shellPower: number;
-  /** Mount training (traverse) rate, deg/s. */
   readonly trainRateDegPerS: number;
-  /** Barrel elevation rate, deg/s. */
   readonly elevationRateDegPerS: number;
-  /** Maximum barrel elevation, deg. */
   readonly maxElevationDeg: number;
   /** A mount fires only once trained within this error, deg. */
   readonly aimToleranceDeg: number;
@@ -1042,7 +1021,6 @@ export interface NavalArtilleryConfig {
   readonly maxEvents: number;
   /** Dynamic accuracy & progressive target acquisition balance. */
   readonly accuracy: NavalCombatAccuracyConfig;
-  /** Submarine combat damage & system fault consequences. */
   readonly submarineDamage: SubmarineCombatDamageConfig;
 }
 

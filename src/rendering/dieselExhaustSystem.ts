@@ -52,7 +52,6 @@ export interface DieselExhaustOptions {
   readonly outlets?: readonly ExhaustOutlet[];
   readonly config?: DieselExhaustConfig;
   readonly waves?: readonly WaveComponent[];
-  /** Sea-level wind, m/s (world X/Z). */
   readonly windXMps?: number;
   readonly windZMps?: number;
 }

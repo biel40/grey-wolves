@@ -402,7 +402,6 @@ export function evaluateDynamicAccuracy(
   const exposureNorm = clamp(acquisition.exposureTimeS / Math.max(1, cfg.exposureFullBonusS), 0, 1);
   const exposureFactor = 1 + exposureNorm * cfg.exposureMaxBonus;
 
-  // 8. Difficulty factor.
   const diffSpread = cfg.difficultySpreadScale[diffId];
   const difficultyFactor = clamp(1 / diffSpread, 0.5, 1.4);
 

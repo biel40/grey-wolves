@@ -55,7 +55,6 @@ export interface CameraRigOptions {
   readonly freeRoamConfig?: FreeRoamConfig;
   /** Playable U-boat view (enables the articulated 8.8 cm Deck Gun station camera). */
   readonly uboat?: Uboat;
-  /** Optional centralized camera collision solver. */
   readonly collisionSolver?: CameraCollisionSolver;
 }
 
@@ -240,7 +239,6 @@ export class CameraRig {
     return this.#mode;
   }
 
-  /** Attaches or replaces the centralized camera collision solver. */
   setCollisionSolver(solver: CameraCollisionSolver | null): void {
     this.#collisionSolver = solver;
   }

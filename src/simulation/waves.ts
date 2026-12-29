@@ -11,7 +11,6 @@ export interface WaveComponent {
   /** Normalized propagation direction in XZ. */
   readonly dirX: number;
   readonly dirZ: number;
-  /** Wavelength in metres. */
   readonly wavelengthM: number;
   /** Wave amplitude (half peak-to-trough) in metres. */
   readonly amplitudeM: number;

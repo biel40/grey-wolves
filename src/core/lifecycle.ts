@@ -62,7 +62,6 @@ export class DisposableBag implements Disposable {
     this.#callbacks.push(callback);
   }
 
-  /** Registers a disposable resource and returns it. */
   use<T extends Disposable>(resource: T): T {
     this.add(() => resource.dispose());
     return resource;

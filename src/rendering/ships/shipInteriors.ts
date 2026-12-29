@@ -108,7 +108,6 @@ interface Section {
   readonly floorY: number;
   readonly ceilY: number;
   readonly tweenY: number;
-  /** Liner half-width at height y. */
   halfWidth(y: number): number;
 }
 
@@ -162,8 +161,6 @@ export function compartmentIndexAt(
   }
   return -1;
 }
-
-// ---------------------------------------------------------------------------------------------
 
 function sectionAt(spec: ShipInteriorSpec, z: number): Section {
   const p = spec.profile;

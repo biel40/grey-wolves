@@ -4,7 +4,6 @@ import { UI_AUDIO_CUES } from './audioConfig.ts';
 export type UiSound = 'click' | 'relay' | 'rotary' | 'lever';
 
 interface Level {
-  /** Master volume and mute from the game audio settings. */
   readonly master: () => { readonly volume: number; readonly muted: boolean };
   /** UI sound volume in [0, 1]. */
   readonly ui: () => number;

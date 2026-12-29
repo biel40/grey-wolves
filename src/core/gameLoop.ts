@@ -19,7 +19,6 @@ export interface GameLoopOptions {
 }
 
 export interface GameLoopCallbacks {
-  /** One fixed simulation step. */
   tick(dtS: number): void;
   /**
    * Render callback, once per animation frame. `alpha` in [0, 1) is the fraction

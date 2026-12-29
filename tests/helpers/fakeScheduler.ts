@@ -31,7 +31,6 @@ export class FakeScheduler implements FrameScheduler {
     for (const callback of callbacks) callback(this.nowMs);
   }
 
-  /** Runs `count` frames of `deltaMs` each. */
   frames(count: number, deltaMs: number): void {
     for (let i = 0; i < count; i++) this.frame(deltaMs);
   }

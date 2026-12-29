@@ -44,7 +44,6 @@ export interface ReportSettings {
   readonly underFireRepeatS: number;
   /** A shell landing within this distance of the boat is reported as a near miss, m. */
   readonly nearMissM: number;
-  /** Minimum gap between near-miss reports, s. */
   readonly nearMissRepeatS: number;
   /** Quiet gap after which a scrape or a collision course is reported again, s. */
   readonly collisionRepeatS: number;

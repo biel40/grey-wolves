@@ -1786,10 +1786,6 @@ function deckHardware(detail: number, b: MaterialBuilders): void {
   swatch(b.palette, first, 'greyPaint');
 }
 
-// ---------------------------------------------------------------------------
-// Assembly.
-// ---------------------------------------------------------------------------
-
 export function buildFittings(
   lod: FittingsLod,
   bowTorpedoOpenings: readonly BowTorpedoOpening[],

@@ -86,7 +86,6 @@ describe('naval impact audiovisual overhaul integration', () => {
     const systemsPooled = renderer.scene.particleSystems.length;
     const lightsPooled = renderer.scene.lights.length;
 
-    // Trigger water column, near-miss and underwater explosion tests.
     renderer.triggerImpactTest('water');
     renderer.triggerImpactTest('nearMiss');
     renderer.triggerImpactTest('underwater');
@@ -109,7 +108,6 @@ describe('naval impact audiovisual overhaul integration', () => {
     expect(renderer.scene.particleSystems.length).toBe(systemsPooled);
     expect(renderer.scene.lights.length).toBe(lightsPooled);
 
-    // Clear resets preview scars and active impact slots cleanly.
     renderer.clearImpactTests();
     renderFrames(2);
     expect(renderer.impactDiagnostics.surfaceImpacts).toBe(0);

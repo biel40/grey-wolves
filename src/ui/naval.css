@@ -107,8 +107,6 @@
   border-color: rgb(166 70 55 / 0.72);
 }
 
-/* ---------- Plates: painted naval steel with screws (station dialogs & legacy panels) ---------- */
-
 .hud-plate {
   position: relative;
   background-color: var(--naval-grey);
@@ -165,8 +163,6 @@
   color: var(--text-dim);
   text-shadow: 0 1px 0 rgb(0 0 0 / 0.6);
 }
-
-/* ---------- Mechanical buttons ---------- */
 
 .mech {
   --mech-face: linear-gradient(#4b524d, #343a36);
@@ -233,7 +229,6 @@
   line-height: 1.3;
 }
 
-/* Indicator lamp (small bulb behind a bezel). */
 .lamp {
   display: inline-block;
   width: 0.55rem;
@@ -383,8 +378,6 @@
   }
 }
 
-/* ---------- HUD root and modes ---------- */
-
 .hud {
   position: absolute;
   inset: 0;
@@ -472,8 +465,6 @@
 .hud[data-mode='minimal'] .command-strip::before {
   display: none;
 }
-
-/* ---------- Top placards ---------- */
 
 .hud-placards {
   position: absolute;
@@ -628,8 +619,6 @@
   color: var(--gw-accent);
 }
 
-/* ---------- 1. Contextual camera controls toolbar ---------- */
-
 .camera-toolbar {
   display: inline-flex;
   flex-wrap: wrap;
@@ -725,8 +714,6 @@
   border-color: var(--gw-border);
 }
 
-/* ---------- Non-free-roam station contextual controls ---------- */
-
 .context-row {
   display: inline-flex;
   flex-wrap: wrap;
@@ -759,8 +746,6 @@
   color: var(--gw-text-muted);
   white-space: nowrap;
 }
-
-/* ---------- 2. Submarine station navigation ---------- */
 
 .station-nav {
   display: grid;
@@ -968,8 +953,6 @@
   pointer-events: none;
 }
 
-/* ---------- 3. Contextual keyboard shortcut hints ---------- */
-
 .hud-hints {
   display: inline-flex;
   flex-wrap: wrap;
@@ -1112,8 +1095,6 @@
   pointer-events: none;
 }
 
-/* ---------- Type VII-C Navigation Instruments ---------- */
-
 .instrument {
   display: grid;
   justify-items: center;
@@ -1121,7 +1102,6 @@
   min-width: 0;
 }
 
-/* Engraved dark metallic nameplate above each dial */
 .instrument-plate {
   width: 100%;
   display: grid;
@@ -1237,7 +1217,6 @@
   pointer-events: none;
 }
 
-/* Calibration rings, ticks & engraved typography */
 .dial .dial-ring {
   fill: none;
   stroke: var(--inst-ink);
@@ -1297,7 +1276,6 @@
   stroke-width: 0.5;
 }
 
-/* Engraved inner compass rose */
 .dial .compass-rose-main {
   fill: var(--inst-ink);
   opacity: 0.14;
@@ -1465,7 +1443,6 @@
   stroke-dasharray: 3 2;
 }
 
-/* Dial regime & pressure zones */
 .dial .zone {
   fill: none;
   stroke-linecap: butt;
@@ -1502,7 +1479,6 @@
   opacity: 0.94;
 }
 
-/* Interactive telegraph sectors & rudder center amidships plate */
 .dial .sector {
   fill: transparent;
   cursor: pointer;
@@ -1581,7 +1557,6 @@
   cursor: default;
 }
 
-/* Recessed mechanical readout strip below each dial */
 .readout {
   width: 100%;
   display: grid;
@@ -1634,7 +1609,6 @@
   color: var(--text-dim);
 }
 
-/* Footer caption + discrete machined mode/scale switcher */
 .instrument-footer {
   width: 100%;
   display: flex;
@@ -1696,8 +1670,6 @@
   line-height: 1;
   color: var(--brass-hi);
 }
-
-/* ---------- Physical Naval Console Dive Control Rail ---------- */
 
 .dive-controls {
   display: grid;
@@ -1860,8 +1832,6 @@
   color: var(--text);
   font-variant-numeric: tabular-nums;
 }
-
-/* ---------- Independent simulation time compression toolbar ---------- */
 
 .time-toolbar {
   display: grid;
@@ -2052,8 +2022,6 @@
   white-space: nowrap;
 }
 
-/* ---------- Submarine operational status HUD (bottom-right modules) ---------- */
-
 .status-hud {
   display: grid;
   gap: 0.36rem;
@@ -2151,7 +2119,6 @@
   stroke-linejoin: round;
 }
 
-/* Stress badge */
 .stress-badge {
   display: inline-flex;
   align-items: center;
@@ -2175,7 +2142,6 @@
   color: var(--gw-status-alert);
 }
 
-/* Hull integrity bar */
 .hull-block {
   display: grid;
   gap: 0.2rem;
@@ -2235,7 +2201,6 @@
   background: var(--gw-status-alert);
 }
 
-/* Seabed depth & UKC split readout */
 .seabed-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -2277,7 +2242,6 @@
   color: var(--gw-status-alert);
 }
 
-/* Module 2: Operational systems */
 .systems-list {
   display: grid;
   gap: 0.3rem;
@@ -2395,7 +2359,6 @@
   color: var(--gw-status-warn);
 }
 
-/* Module 3: Equipment controls & torpedo availability */
 .status-module-equipment {
   display: flex;
   align-items: center;
@@ -2770,8 +2733,6 @@
   color: var(--gw-status-alert);
 }
 
-/* ---------- Communications log ---------- */
-
 .comms {
   --comms-opacity: 0.88;
   position: absolute;
@@ -2993,8 +2954,6 @@
   color: var(--text-dim);
 }
 
-/* ---------- Station layer and panels ---------- */
-
 /* Full-screen panels take the log's place; the captain's journal keeps every entry. */
 .hud:is(
     [data-station='chart'],
@@ -3154,7 +3113,6 @@
   border-bottom: 1px dotted rgb(31 28 22 / 0.25);
 }
 
-/* Weapons, crew and damage schematics */
 .schematic {
   width: 100%;
   max-height: 15rem;
@@ -3574,7 +3532,6 @@
   transform: rotate(45deg);
 }
 
-/* Hydrophone */
 .hydrophone-face {
   width: min(22rem, 70vw);
   margin: 0 auto;
@@ -3596,8 +3553,6 @@
   text-anchor: middle;
   dominant-baseline: central;
 }
-
-/* ---------- Navigation chart ---------- */
 
 .chart-panel .panel-body {
   position: relative;
@@ -3908,7 +3863,6 @@
   fill: #4a1c14;
 }
 
-/* Active convoy autopilot route (clearly distinguished from manual route & ship track) */
 .chart-svg .convoy-route-line {
   fill: none;
   stroke: #8f2818;
@@ -3961,7 +3915,6 @@
   fill: #6a1d11;
 }
 
-/* Contextual WWII cartographic menu for selected convoy */
 .chart-contact-menu {
   position: absolute;
   z-index: 6;
@@ -4113,7 +4066,6 @@
   color: #1f1a14;
 }
 
-/* Chart bottom-left autopilot status strip */
 .chart-autopilot-bar {
   position: absolute;
   left: 0.6rem;
@@ -4147,7 +4099,6 @@
   color: #241c15;
 }
 
-/* Discrete in-chart arrival / lost-contact notification */
 .chart-notice {
   position: absolute;
   top: 0.7rem;
@@ -4170,8 +4121,6 @@
   border-color: #7d3318;
   color: #5b1d0f;
 }
-
-/* ---------- Discrete HUD convoy autopilot pill (exterior / bridge / periscope) ---------- */
 
 .hud-autopilot {
   position: absolute;
@@ -4259,8 +4208,6 @@
   }
 }
 
-/* ---------- Optics overlays (periscope and bridge) ---------- */
-
 .optics {
   position: absolute;
   inset: 0;
@@ -4310,8 +4257,6 @@
   color: var(--text-dim);
   text-align: center;
 }
-
-/* ---------- Deck Gun station HUD (8.8 cm SK C/35) ---------- */
 
 .deck-gun-hud {
   position: absolute;
@@ -4779,8 +4724,6 @@
   min-height: 1.9rem;
 }
 
-/* ---------- Help panel ---------- */
-
 .help-columns {
   columns: 3 16rem;
   column-gap: 1.5rem;
@@ -4857,8 +4800,6 @@
   --mech-face: linear-gradient(#82362e, #5b241e);
 }
 
-/* ---------- Orientation guidance (narrow portrait) ---------- */
-
 .orientation-hint {
   display: none;
 }
@@ -4876,8 +4817,6 @@
     pointer-events: none;
   }
 }
-
-/* ---------- Responsive layouts ---------- */
 
 /* Medium laptops: stack equipment controls and torpedo reserve to avoid crowding center dials. */
 @media (max-width: 74rem) {
@@ -5165,8 +5104,6 @@
   }
 }
 
-/* ---------- Game Over (Submarine Lost) ---------- */
-
 .gameover-layer {
   position: fixed;
   inset: 0;
@@ -5270,8 +5207,6 @@
   padding-top: 0.2rem;
 }
 
-/* ---------- Torpedo operational depth lock ---------- */
-
 .depth-lock-notice {
   margin: 0.35rem 0 0;
   padding: 0.38rem 0.55rem;
@@ -5356,8 +5291,6 @@
   border-color: rgb(224 160 142 / 0.28);
   background: rgb(24 16 16 / 0.68);
 }
-
-/* ---------- Tactical combat & damage alerts (priority-grouped banner) ---------- */
 
 .combat-alerts {
   position: fixed;

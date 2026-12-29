@@ -6,7 +6,6 @@
  */
 
 :root {
-  /* Palette (design tokens) */
   --steel-dark: #1b201f;
   --steel-deep: #121615;
   --naval-grey: #373d39;
@@ -141,8 +140,6 @@ kbd {
   outline-offset: 2px;
 }
 
-/* ---------- Layout ---------- */
-
 .game {
   position: fixed;
   inset: 0;
@@ -269,8 +266,6 @@ kbd {
     display: none;
   }
 }
-
-/* ---------- Debug overlay & toast ---------- */
 
 .debug-overlay {
   position: absolute;

@@ -69,7 +69,6 @@ describe('Depth, seabed, implosion and Game Over integration (NullEngine)', () =
     expect(hull).toBe('85%');
     expect(stress).toBe('normal');
 
-    // Verify procedural seabed chunks are active in the scene.
     expect(app.session!.scene.meshes.some((m) => m.name.startsWith('seabedChunk_'))).toBe(true);
     expect(onFatalError).not.toHaveBeenCalled();
   });

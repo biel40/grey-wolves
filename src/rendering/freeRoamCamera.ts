@@ -13,9 +13,7 @@ import { clamp } from '../simulation/math.ts';
 export interface FreeRoamConfig {
   /** Default cruise translation speed, m/s. */
   readonly baseSpeedMps: number;
-  /** Minimum adjustable base speed via mouse wheel, m/s. */
   readonly minSpeedMps: number;
-  /** Maximum adjustable base speed via mouse wheel, m/s. */
   readonly maxSpeedMps: number;
   /** Multiplicative speed step per mouse-wheel notch. */
   readonly wheelSpeedFactor: number;

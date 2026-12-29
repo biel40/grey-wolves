@@ -606,10 +606,6 @@ function signedArea(outline: readonly (readonly [number, number])[]): number {
   return a / 2;
 }
 
-// ---------------------------------------------------------------------------
-// Small vector helpers.
-// ---------------------------------------------------------------------------
-
 export const sub = (a: Vec3, b: Vec3): Vec3 => vec3(a.x - b.x, a.y - b.y, a.z - b.z);
 export const add = (a: Vec3, b: Vec3): Vec3 => vec3(a.x + b.x, a.y + b.y, a.z + b.z);
 export const scale = (a: Vec3, s: number): Vec3 => vec3(a.x * s, a.y * s, a.z * s);

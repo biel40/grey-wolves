@@ -55,7 +55,6 @@ export interface ConvoyAutopilotState {
   readonly remainingDistanceM: number;
   /** Estimated time of arrival at present speed, s (null when not making way). */
   readonly etaS: number | null;
-  /** Simulated time of the last route recalculation, s. */
   readonly lastRecalcTimeS: number;
   /** Last `ConvoyContactRecord.intelVersion` incorporated into the route. */
   readonly lastIntelVersion: number;

@@ -321,7 +321,6 @@ describe('destroyer funnel smoke, structural damage visuals and break-in-two', (
     expect(overlay.textContent).toContain('girder BROKEN');
     expect(scene.meshes.some((m) => m.name.includes('_split'))).toBe(true);
 
-    // Reset the destroyer in place.
     q<HTMLButtonElement>('structure-reset').click();
     scheduler.frames(6, 50);
     expect(ship().structure?.brokenJoint).toBe(-1);

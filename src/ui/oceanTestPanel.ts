@@ -95,7 +95,6 @@ export class OceanTestPanel implements Disposable {
     topRow.append(field('Lighting', lightSel), field('Quality', qualSel));
     panel.append(topRow);
 
-    // Cargo ship sinking controls
     const shipTitle = sectionLabel('Sinking Cargo Ship (SS Northwood)');
     panel.append(shipTitle);
     const shipRow = document.createElement('div');
@@ -141,7 +140,6 @@ export class OceanTestPanel implements Disposable {
     }
     panel.append(depthGrid);
 
-    // Optical parameter sliders
     panel.append(sectionLabel('Optical Parameters'));
     const initial = controls.opticalState();
     panel.append(

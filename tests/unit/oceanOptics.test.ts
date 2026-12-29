@@ -70,7 +70,6 @@ describe('oceanOptics — Beer-Lambert transmittance and optical path decomposit
     expect(out.airPathM).toBeCloseTo(50, 6);
     expect(out.underwaterPathM).toBe(0);
 
-    // Both underwater -> 100% underwater path.
     computeOpticalPathLengths(-10, -25, 0, 40, out);
     expect(out.airPathM).toBe(0);
     expect(out.underwaterPathM).toBeCloseTo(40, 6);

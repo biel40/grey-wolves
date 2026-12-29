@@ -42,7 +42,6 @@ export interface LocalBlastDirection {
   readonly z: number;
 }
 
-/** Authoritative transient hydrodynamic blast state attached to `SubmarineState`. */
 export interface SubmarineBlastDynamicsState {
   readonly phase: BlastRecoveryPhase;
   /** Transient longitudinal surge velocity in submarine-local frame (+Z bow), m/s. */
@@ -68,7 +67,6 @@ export interface SubmarineBlastDynamicsState {
   readonly headingSuppression: number;
   /** Temporary depth-keeping planesman suppression in [0, 1] (prevents instant cancellation of heave). */
   readonly depthSuppression: number;
-  /** Cumulative 3D displacement accumulated during the current disturbance episode, m. */
   readonly episodeDisplacementM: number;
   /** Cumulative heading excursion integrated during the current disturbance episode, deg. */
   readonly episodeYawDeltaDeg: number;
@@ -116,7 +114,6 @@ export const IDLE_SUBMARINE_BLAST_DYNAMICS: SubmarineBlastDynamicsState = Object
 export interface BlastImpulseContext {
   /** Current flooding fraction in [0, 1] (higher flooding slightly reduces stability resistance). */
   readonly flooding?: number;
-  /** Current hull integrity in [0, 1]. */
   readonly hullIntegrity?: number;
 }
 
@@ -136,7 +133,6 @@ export interface StepBlastHydrodynamicsInput {
   readonly dtS: number;
   /** Flooding fraction [0, 1] (degrades damping recovery when heavily flooded). */
   readonly flooding?: number;
-  /** Pressure-hull integrity [0, 1]. */
   readonly hullIntegrity?: number;
   /** True when the pressure hull has imploded (disables elastic righting recovery). */
   readonly imploded?: boolean;

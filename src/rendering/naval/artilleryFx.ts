@@ -686,8 +686,6 @@ export class ArtilleryEffects implements Disposable {
     this.#tracers.length = 0;
   }
 
-  // --- events --------------------------------------------------------------------------------
-
   #onEvent(
     ev: ArtilleryEvent,
     timeS: number,
@@ -1289,8 +1287,6 @@ export class ArtilleryEffects implements Disposable {
     this.#soundCount = i + 1;
   }
 
-  // --- particles -----------------------------------------------------------------------------
-
   #pushSource(
     list: BlastSource[],
     len: number,
@@ -1501,8 +1497,6 @@ export class ArtilleryEffects implements Disposable {
     return s;
   }
 
-  // --- setup ---------------------------------------------------------------------------------
-
   #system(
     name: string,
     capacity: number,
@@ -1586,8 +1580,6 @@ export class ArtilleryEffects implements Disposable {
     return (this.#randSeed % 1000) / 1000;
   }
 }
-
-// --- pure geometry & procedural texture builders -------------------------------------------
 
 function createSource(): BlastSource {
   return {

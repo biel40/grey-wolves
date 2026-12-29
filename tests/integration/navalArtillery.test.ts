@@ -259,7 +259,6 @@ describe('naval artillery presentation', () => {
     );
     expect(meta.some((m) => m.kind === 'gunFire' && m.shipClass === 'gClassDestroyer')).toBe(true);
 
-    // Night dynamic flash light intensity exceeds daytime flash light intensity.
     const nightPeakIntensity = Math.max(
       ...scene.lights
         .filter((l) => l.name.startsWith('artilleryFlashLight'))

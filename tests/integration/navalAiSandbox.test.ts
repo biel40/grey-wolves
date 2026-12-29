@@ -329,7 +329,6 @@ describe('GREY WOLVES Sandbox Validation — all 10 Naval AI & Combat scenarios'
     scheduler.frames(4, 50);
     expect(panel?.textContent).toContain('HMS Griffin');
     expect(panel?.textContent).toContain('notFiring=');
-    // Verify 3D vector helper compiles cleanly (dummy sanity check).
     expect(new Vector3(0, 0, 0).length()).toBe(0);
     debugApp.dispose();
     expect(uiRoot.querySelector('[data-testid="naval-ai-debug-panel"]')).toBeNull();

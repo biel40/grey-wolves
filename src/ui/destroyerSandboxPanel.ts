@@ -332,7 +332,6 @@ export class DestroyerSandboxPanel implements Disposable {
     );
     panel.append(synthGrid);
 
-    // --- Direct FSM State & Helm Debug Overrides ---
     const overrideHeader = document.createElement('div');
     overrideHeader.style.cssText =
       'font-size:0.67rem;letter-spacing:0.06em;text-transform:uppercase;opacity:0.8;margin-top:0.2rem;';
@@ -689,7 +688,6 @@ export class DestroyerSandboxPanel implements Disposable {
       panel.append(markerRow);
     }
 
-    // --- Patrol Waypoints ---
     this.#presetSelect = makeSelect();
     for (const id of DESTROYER_ROUTE_PRESET_IDS) {
       const opt = document.createElement('option');

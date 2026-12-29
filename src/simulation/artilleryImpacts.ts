@@ -62,7 +62,6 @@ export interface ArtilleryImpactConfig {
   readonly zoneLocalWear: Readonly<Record<ShipDamageZone, number>>;
   /** Flooding rate added per hit (m/s equivalent) by zone. */
   readonly zoneFloodingAdd: Readonly<Record<ShipDamageZone, number>>;
-  /** Fire intensity added per hit by zone. */
   readonly zoneFireAdd: Readonly<Record<ShipDamageZone, number>>;
   /** Propulsion degradation per machinery hit. */
   readonly machinerySpeedPenalty: number;
@@ -72,7 +71,6 @@ export interface ArtilleryImpactConfig {
   readonly fireIntegrityDrainPerS: number;
   /** Continuous integrity drain per second per 0.05 m/s of flooding rate. */
   readonly floodingIntegrityDrainScale: number;
-  /** Maximum ongoing flooding rate, m/s. */
   readonly maxFloodingRateMps: number;
   /** Natural fire suppression / decay per second when no fresh hits land. */
   readonly fireDecayPerS: number;

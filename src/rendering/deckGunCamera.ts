@@ -37,9 +37,7 @@ export interface DeckGunCameraConfig {
   readonly rollCoupling: number;
   /** Brief vertical camera kick on firing, radians. */
   readonly recoilKickRad: number;
-  /** Recoil kick decay time constant, s. */
   readonly recoilKickDecayS: number;
-  /** Near clip in the gunner view, m. */
   readonly normalNearClipM: number;
   /** Near clip in the optical sight, m: past the muzzle so the gun's own parts never fill the glass. */
   readonly opticalNearClipM: number;

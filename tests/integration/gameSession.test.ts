@@ -205,7 +205,6 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
     const orderedDepthBefore = session.snapshot.submarine.targetDepthM;
     const subXBefore = session.snapshot.submarine.positionM.x;
 
-    // Enter Free Roam with C.
     tap('KeyC', scheduler);
     expect(session.cameraMode).toBe('freeRoam');
     expect(scene.activeCamera?.name).toBe('freeRoamCamera');
@@ -371,7 +370,6 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
     ).toBe('ready');
     expect(hudText('[data-hud="torpedo-reserve-count"]')).toBe('8');
 
-    // Open the torpedo doors with G and wait for animation to complete.
     tap('KeyG', scheduler);
     expect(session.snapshot.submarine.torpedoDoorState).toBe('OPENING');
     expect(hudText('[data-hud="torpedo-door"]')).toBe('Tube doors · opening');
@@ -550,7 +548,7 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
 
     for (let i = 0; i < 6; i++) tap('KeyW', scheduler);
     scheduler.frames(60 * 10, FRAME_MS);
-    expect(live('diveFoam')).toBe(0); // no dive, no dive foam
+    expect(live('diveFoam')).toBe(0);
 
     tap('KeyX', scheduler); // alarm dive to the default alarm depth
     expect(app!.session!.snapshot.diveState).toBe('crashDiving');

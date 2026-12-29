@@ -27,7 +27,6 @@ interface StudioView {
   readonly beta: number;
   readonly radius: number;
   readonly target: Vector3;
-  /** Orthographic half-width (m). */
   readonly halfWidth?: number;
 }
 

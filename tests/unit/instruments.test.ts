@@ -92,12 +92,10 @@ describe('TelegraphInstrument (MASCHINEN <-> FAHRTMESSER)', () => {
     expect(gauge.element.querySelector('[data-hud="value"]')?.textContent).toBe('0.0 kn');
     expect(gauge.element.querySelector<HTMLElement>('[data-hud="order"]')?.hidden).toBe(false);
 
-    // Clicking a sector emits the exact engine order
     const stopSector = gauge.element.querySelector<SVGPathElement>('.sector[data-index="4"]')!;
     stopSector.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     expect(onEngineOrder).toHaveBeenCalledWith(4);
 
-    // Toggle to analog speedometer mode
     expect(gauge.mode).toBe('telegraph');
     gauge.element.querySelector<HTMLButtonElement>('[data-hud="mode-toggle"]')!.click();
     expect(gauge.mode).toBe('speedometer');
@@ -170,7 +168,6 @@ describe('CompassInstrument (KURS <-> RUDER)', () => {
     expect(afterCcw).toBeGreaterThan(-2);
     expect(afterCcw).toBeLessThanOrEqual(2);
 
-    // Switch to rudder mode
     gauge.toggleMode();
     expect(gauge.mode).toBe('rudder');
     gauge.updateRudder(15, 20, CONFIG.steering.maxRudderDeg, 15, 20, 0);
@@ -341,14 +338,12 @@ describe('DiveControlsBar (physical naval console push-buttons)', () => {
       bar.element.querySelector('[data-dive-order="surface"]')?.getAttribute('aria-pressed'),
     ).toBe('true');
 
-    // Periscope depth order
     sim.step(1 / 30, [{ type: 'setDepth', depthM: 13 }]);
     bar.update(sim.snapshot);
     expect(
       bar.element.querySelector('[data-dive-order="periscope"]')?.getAttribute('aria-pressed'),
     ).toBe('true');
 
-    // Emergency alarm dive
     sim.step(1 / 30, [{ type: 'setDepth', depthM: 30, emergency: true }]);
     bar.update(sim.snapshot);
     expect(

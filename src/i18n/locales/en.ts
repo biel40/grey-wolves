@@ -2,7 +2,6 @@ import type { Messages } from './es.ts';
 
 /** English. Keys and `{placeholders}` mirror the Spanish source catalog. */
 export const en: Messages = {
-  // --- Common ---
   'common.close': 'Close',
   'common.back': 'Back',
   'common.cancel': 'Cancel',
@@ -10,7 +9,6 @@ export const en: Messages = {
   'common.returnToCommand': 'Return to the command room',
   'common.notSimulated': 'not simulated',
 
-  // --- Units and directions ---
   'unit.nm': 'nm',
   'unit.grt': 'GRT',
   'dir.n': 'N',
@@ -18,7 +16,6 @@ export const en: Messages = {
   'dir.s': 'S',
   'dir.w': 'W',
 
-  // --- Boot, fatal errors, PWA ---
   'boot.loading': 'Loading training scenario…',
   'boot.canvasLabel': '3D view of the submarine on the North Atlantic',
   'fatal.webgl': 'GREY WOLVES needs WebGL. Enable hardware acceleration or try another browser.',
@@ -28,7 +25,6 @@ export const en: Messages = {
   'pwa.offlineReady': 'Ready to play offline.',
   'pwa.ok': 'OK',
 
-  // --- Settings shared by the title screen and the pause menu ---
   'settings.title': 'Settings',
   'settings.navLabel': 'Settings categories',
   'settings.close': 'Close settings',
@@ -113,7 +109,6 @@ export const en: Messages = {
   'illumination.standard': 'Standard',
   'illumination.night': 'Night red',
 
-  // --- Title screen ---
   'menu.pressAnyKey': 'Press any key',
   'menu.navLabel': 'Main menu',
   'menu.begin': 'Begin patrol',
@@ -196,7 +191,6 @@ export const en: Messages = {
   'credits.engine': 'Engine',
   'credits.engineValue': 'Babylon.js (Apache-2.0)',
 
-  // --- Pause menu ---
   'pause.title': 'Paused',
   'pause.navLabel': 'Pause menu',
   'pause.resume': 'Resume game',
@@ -220,7 +214,6 @@ export const en: Messages = {
   'pause.controlsNote':
     'External camera: drag to orbit, wheel / pinch to zoom. Free Roam: click canvas for pointer-lock look (or drag), wheel adjusts speed.',
 
-  // --- Scenario configuration ---
   'scenarioConfig.title': 'Scenario configuration',
   'scenarioConfig.desc':
     'Settings specific to the current scenario. They do not change your persistent player preferences.',
@@ -228,7 +221,6 @@ export const en: Messages = {
   'scenarioConfig.lightingDesc':
     'Changes time of day and sea atmosphere for this scenario (separate from instrument panel illumination).',
 
-  // --- Game over ---
   'gameover.title': 'SUBMARINE LOST',
   'gameover.reportLabel': 'Patrol report',
   'gameover.finalReport': 'Final Patrol Report',
@@ -247,12 +239,10 @@ export const en: Messages = {
   'gameover.cause.gunfire': 'Hull holed by gunfire while surfaced.',
   'gameover.cause.depthCharge': 'Pressure hull crushed by enemy depth charges.',
 
-  // --- Scenarios ---
   'scenario.training.title': 'Naval Sandbox — North Atlantic',
   'scenario.training.summary':
     'Free navigation and naval testing sandbox. Inspect the Type VIIC, the merchant freighter and the destroyer patrolling on the horizon with Free Roam (C), open the outer torpedo doors (G), fire bow test torpedoes (T) or stern Tube V (R).',
 
-  // --- Stations ---
   'station.command.label': 'Command room',
   'station.command.short': 'Command',
   'station.command.mark': 'CMD',
@@ -296,14 +286,12 @@ export const en: Messages = {
   'station.bridgeClosed': 'Bridge cleared: the boat is not surfaced',
   'station.periscopeDamaged': 'Periscope inoperative due to battle damage',
 
-  // --- Camera modes ---
   'camera.orbit': 'External · orbit',
   'camera.chase': 'External · chase',
   'camera.freeRoam': 'Free Roam',
   'camera.bridge': 'Bridge watch',
   'camera.periscope': 'Attack periscope',
 
-  // --- Dive, periscope and tube-door states ---
   'dive.surfaced': 'Surfaced',
   'dive.preparingDive': 'Preparing to dive',
   'dive.diving': 'Diving',
@@ -335,7 +323,6 @@ export const en: Messages = {
   'torpedo.sternCount': 'Stern V · {remaining}/{total}',
   'torpedo.depthLimit': 'Maximum torpedo operational depth exceeded. Ascend above {depth} meters.',
 
-  // --- Orders (help, presets, touch) ---
   'order.surface': 'Surface',
   'order.periscopeDepth': 'Periscope depth',
   'order.hold': 'Hold the current depth',
@@ -347,7 +334,6 @@ export const en: Messages = {
   'preset.dive': 'Dive',
   'preset.crashDive': 'Alarm',
 
-  // --- Engine telegraph ---
   'engine.engineAsternFull': 'Back emergency',
   'engine.engineAsternStandard': 'Back standard',
   'engine.engineAsternHalf': 'Back 1/3',
@@ -369,7 +355,6 @@ export const en: Messages = {
   'engineMark.engineAheadFull': 'FULL',
   'engineMark.engineAheadFlank': 'FLANK',
 
-  // --- Instruments ---
   'instr.course': 'Course',
   'instr.coursePlate': 'KURS',
   'instr.courseModeLabel': 'Compass / Rudder',
@@ -432,7 +417,6 @@ export const en: Messages = {
   'instr.switchToCompass': 'Switch to gyro compass',
   'instr.diveControls': 'Diving controls',
 
-  // --- HUD ---
   'hud.paused': 'Paused',
   'hud.menu': 'Menu',
   'hud.menuAria': 'Pause and show menu',
@@ -544,7 +528,6 @@ export const en: Messages = {
   'hud.ctx.cinematic': 'Cinematic',
   'hud.ctx.cinematicTip': 'Hide the whole interface',
 
-  // --- Communications log ---
   'comms.label': 'Communications log',
   'comms.title': 'Communications',
   'comms.toggle': 'Comms',
@@ -558,7 +541,6 @@ export const en: Messages = {
   'comms.history': 'Hist',
   'comms.historyTip': 'Review previous messages',
 
-  // --- Crew reports: sources ---
   'source.bridge': 'Bridge',
   'air.spotted': 'Aircraft sighted!',
   'air.enemy': 'Enemy aircraft!',
@@ -591,7 +573,6 @@ export const en: Messages = {
   'source.torpedoRoom': 'Torpedo room',
   'source.soundRoom': 'Sound room',
 
-  // --- Crew reports: messages ---
   'report.preparingDive': 'Clear the bridge! Diesels declutched, preparing to dive.',
   'report.diving': 'Flooding main ballast. Planes to dive.',
   'report.crashDiving': 'ALARM! Crash dive — all hands forward!',
@@ -665,7 +646,6 @@ export const en: Messages = {
   'report.bridgeCleared': 'Bridge cleared — watch below.',
   'report.timeCancelled': 'Time compression cancelled.',
 
-  // --- Torpedo tubes ---
   'tube.ready': 'Ready',
   'tube.firing': 'Firing',
   'tube.reloading': 'Reloading',
@@ -682,7 +662,6 @@ export const en: Messages = {
   'tube.bowName': 'Bow {tube} · {count}',
   'tube.sternName': 'Stern V · {count}',
 
-  // --- Optics (bridge and periscope) ---
   'optics.observation': 'Observation',
   'optics.relBearing': 'Rel. bearing',
   'optics.trueBearing': 'True bearing',
@@ -705,7 +684,6 @@ export const en: Messages = {
   'optics.binoculars': 'Binoculars',
   'optics.nakedEye': 'Naked eye',
 
-  // --- Weapons station ---
   'weapons.title': 'Torpedo management',
   'weapons.sub': 'Bow tubes I–IV · stern tube V',
   'weapons.schematic': 'Torpedo tube schematic',
@@ -738,7 +716,6 @@ export const en: Messages = {
   'weapons.lockedDepth': 'locked (depth)',
   'weapons.clear': 'clear',
 
-  // --- Crew and damage control ---
   'crew.title': 'Crew & damage control',
   'crew.sub': 'Type VIIC compartments',
   'crew.tabDamage': 'Damage control',
@@ -811,7 +788,6 @@ export const en: Messages = {
   'stress.critical': 'critical',
   'stress.imploded': 'imploded',
 
-  // --- Hydrophone ---
   'hydrophone.sub': 'GHG group listening apparatus',
   'hydrophone.dial': 'Hydrophone bearing dial, no contacts',
   'hydrophone.operator': 'Operator',
@@ -820,7 +796,6 @@ export const en: Messages = {
   'hydrophone.manned': 'manned — no data',
   'hydrophone.surfaced': 'surfaced — limited',
 
-  // --- Captain's log ---
   'log.sub': 'Kriegstagebuch · mission orders',
   'log.tabOrders': 'Orders',
   'log.tabJournal': 'Journal',
@@ -842,7 +817,6 @@ export const en: Messages = {
   'log.wireless': 'Wireless room',
   'log.noRadio': 'No radio traffic received. Radio communications are not simulated in this build.',
 
-  // --- Navigation chart ---
   'chart.sub': 'North Atlantic training area · grid in nautical miles',
   'chart.aria': 'Chart: drag to pan, wheel to zoom',
   'chart.pan': 'Pan',
@@ -905,7 +879,6 @@ export const en: Messages = {
   'chart.waypointMark': 'WP{n}',
   'chart.notePlaceholder': 'Pencil note, Enter to plot',
 
-  // --- Controls reference and hints ---
   'help.title': 'Controls reference',
   'help.sub': 'All keys have on-screen equivalents',
   'help.short': 'Help',
@@ -955,7 +928,6 @@ export const en: Messages = {
   'hint.cinematic': 'Cinematic',
   'hint.exitFreeRoam': 'Exit Free Roam',
 
-  // --- Touch helm ---
   'touch.label': 'Helm controls',
   'touch.speedDown': 'Speed down',
   'touch.speedUp': 'Speed up',
@@ -1036,7 +1008,6 @@ export const en: Messages = {
   'deckGun.reason.damaged': 'Mount damaged — reduced traverse & reload',
   'deckGun.reason.destroyed': 'Deck gun destroyed',
 
-  // --- Submarine combat damage reports & system status ---
   'report.shellHitFlooding': 'Hull breach from shellfire! Taking on water — hull {integrity}%!',
   'report.shellHitFire': 'Direct hit! Fire on the casing — hull {integrity}%!',
   'report.shellHitEngines': 'Engine room hit by gunfire! Propulsion reduced to {pct}%.',
@@ -1048,7 +1019,6 @@ export const en: Messages = {
   'value.fireActive': 'Burning ({pct}%)',
   'value.noFire': 'Clear',
 
-  // --- Tactical combat & subsystem damage notifications ---
   'alert.region': 'Combat and damage alerts',
   'alert.hullDamage': 'HULL DAMAGE',
   'alert.criticalHull': 'CRITICAL HULL INTEGRITY',
@@ -1086,7 +1056,6 @@ export const en: Messages = {
   'alert.subsystem.electricalSystems.critical': 'ELECTRICAL SYSTEM FAILURE',
   'alert.subsystem.electricalSystems.inoperative': 'TOTAL ELECTRICAL FAILURE',
 
-  // --- Subsystem labels & statuses ---
   'subsystems.cardTitle': 'Submarine subsystems',
   'subsystem.pressureHull': 'Pressure hull',
   'subsystem.watertightness': 'Watertightness',
@@ -1103,7 +1072,6 @@ export const en: Messages = {
   'subsystemStatus.critical': 'Critical ({pct}%)',
   'subsystemStatus.inoperative': 'Inoperative',
 
-  // --- Contextual naval contact survival indicator ---
   'contact.region': 'Naval contact status',
   'contact.flower': 'Flower-class corvette',
   'contact.cycleTip': 'Cycle to next visible contact',

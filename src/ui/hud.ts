@@ -263,12 +263,10 @@ export class Hud implements Disposable {
     menu.dataset['hud'] = 'pause-button';
     placards.append(this.#paused, menu);
 
-    // --- Station layer (panels and optics) ---
     this.#stationLayer = document.createElement('div');
     this.#stationLayer.className = 'station-layer';
     this.#stationLayer.dataset['hud'] = 'station-layer';
 
-    // --- Command strip ---
     const strip = document.createElement('footer');
     strip.className = 'command-strip';
     strip.setAttribute('aria-label', t('hud.commandStrip'));

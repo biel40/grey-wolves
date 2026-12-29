@@ -108,7 +108,6 @@ describe('Tribal-class destroyer rendering, effects, breakup, camera collision &
     expect(cossackView).toBeInstanceOf(DestroyerShip);
     expect(griffinView).toBeInstanceOf(DestroyerShip);
 
-    // Distinct per-class GPU material sets (tribalHullMat vs destroyerHullMat).
     expect(scene.getMaterialByName('tribalHullMat')).not.toBeNull();
     expect(scene.getMaterialByName('destroyerHullMat')).not.toBeNull();
 

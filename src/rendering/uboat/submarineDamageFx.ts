@@ -244,7 +244,6 @@ export class SubmarineDamageEffects implements Disposable {
     this.#previewVersion++;
   }
 
-  /** Clears cosmetic preview scars (dev reset). */
   clearPreviewScars(): void {
     if (this.#previewScars.length === 0) return;
     this.#previewScars.length = 0;

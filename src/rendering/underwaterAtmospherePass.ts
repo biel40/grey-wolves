@@ -92,10 +92,8 @@ void main(void) {
     vec2 aspectCorrected = vec2(fromBlast.x * aspect, fromBlast.y);
     float rad = length(aspectCorrected);
     vec2 radialDir = fromBlast / max(length(fromBlast), 0.001);
-    // Expanding localized acoustic pressure ring radiating from the 3D detonation screen position.
     float ringWave = sin(rad * 24.0 - t * 21.0) * exp(-rad * 2.1);
     float secondWave = sin(rad * 42.0 - t * 31.0) * exp(-rad * 3.4) * 0.45;
-    // Swirling localized hydrodynamic turbulence shimmer when camera sits inside the blast cloud.
     float swirlX = sin(vUV.y * 19.0 + t * 4.2) * cos(vUV.x * 13.0 - t * 3.1);
     float swirlY = cos(vUV.x * 17.0 + t * 3.8) * sin(vUV.y * 15.0 + t * 2.9);
     vec2 offset =
@@ -119,7 +117,6 @@ void main(void) {
     col = mix(col, aeratedTint, veil);
   }
 
-  // Thin natural water-surface meniscus rim where the ocean plane slices the camera lens.
   if (meniscusBand > 0.001) {
     float coreDark = (1.0 - smoothstep(0.0, 0.018, meniscusDist)) * straddleZone;
     float edgeHighlight = smoothstep(0.01, 0.032, meniscusDist) * meniscusBand;

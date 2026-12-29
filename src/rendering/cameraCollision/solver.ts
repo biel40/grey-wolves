@@ -103,7 +103,6 @@ export class CameraCollisionSolver {
     return this.#diagnostics;
   }
 
-  /** Registers (or replaces) a vessel's collider group. */
   registerGroup(group: VesselColliderGroup): void {
     const existing = this.#groupsById.get(group.id);
     if (existing === group) return;
@@ -855,7 +854,6 @@ export class CameraCollisionSolver {
       return;
     }
 
-    // 4. Hard collision bounds [minSafeRadius, maxSafeRadius].
     const maxSafeRadius = Math.min(upperLimit, rExternalMax);
     let safeTargetRadius = desiredRadius;
     if (safeTargetRadius < minSafeRadius) {

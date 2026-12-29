@@ -70,8 +70,6 @@
   }
 }
 
-/* ---------- Header ---------- */
-
 .settings-header {
   display: flex;
   align-items: center;
@@ -137,8 +135,6 @@
   outline: 2px solid var(--set-accent);
   outline-offset: 2px;
 }
-
-/* ---------- Two-column body ---------- */
 
 .settings-body {
   display: grid;
@@ -226,8 +222,6 @@
   outline-offset: -2px;
 }
 
-/* ---------- Right content pane ---------- */
-
 .settings-content {
   padding: 1.35rem 1.75rem 1.6rem;
   overflow-y: auto;
@@ -290,8 +284,6 @@
   border: 0;
   background: var(--set-border-subtle);
 }
-
-/* ---------- Shared setting controls (Slider, Toggle, Segmented) ---------- */
 
 .gw-setting {
   display: grid;
@@ -434,8 +426,6 @@
   cursor: not-allowed;
 }
 
-/* Compact toggle switch */
-
 .gw-setting-toggle {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
@@ -510,8 +500,6 @@
   opacity: 0.45;
 }
 
-/* Segmented option group */
-
 .gw-setting-segmented {
   gap: 0.65rem;
 }
@@ -568,8 +556,6 @@
   cursor: not-allowed;
   color: var(--set-text-disabled, var(--text-dim));
 }
-
-/* ---------- Controls reference pane ---------- */
 
 .settings-note {
   margin: 0;
@@ -646,8 +632,6 @@
   font-weight: 600;
   text-align: center;
 }
-
-/* ---------- Footer ---------- */
 
 .settings-footer {
   display: flex;
@@ -755,8 +739,6 @@
   border-color: #a1493e;
   background: #722d24;
 }
-
-/* ---------- Compact pause menu & confirmation dialogs ---------- */
 
 .pause-menu,
 .pause-confirm {
@@ -946,8 +928,6 @@
   margin-top: 0.25rem;
 }
 
-/* ---------- Scenario configuration panel ---------- */
-
 .scenario-shell {
   width: min(34rem, 100%);
   height: auto;
@@ -966,8 +946,6 @@
 .scenario-footer {
   justify-content: flex-end;
 }
-
-/* ---------- Responsive: tablet & mobile ---------- */
 
 @media (max-width: 780px) {
   .settings-body {
@@ -1091,8 +1069,6 @@
     height: 2.25rem;
   }
 }
-
-/* ---------- Reduced motion ---------- */
 
 .is-reduced-motion .settings-shell,
 .is-reduced-motion .settings-pane,

@@ -51,7 +51,6 @@ export interface ShipClassProfile {
     readonly maxPitchDeg: Range;
     /** End list for horizontal sinkings, degrees. */
     readonly maxRollDeg: Range;
-    /** End roll for a lateral capsize, degrees. */
     readonly capsizeRollDeg: Range;
     /** Wreck settles this far below the point of full immersion, metres. */
     readonly restDepthM: number;
@@ -354,7 +353,6 @@ const CLASS_PROFILES: Readonly<Record<ShipClass, ShipProfileId>> = Object.freeze
   tribalClassDestroyer: 'tribalDestroyer',
 });
 
-/** Presentation profile for a gameplay ship class. */
 export function profileForShipClass(shipClass: ShipClass): ShipClassProfile {
   return SHIP_CLASS_PROFILES[CLASS_PROFILES[shipClass]];
 }

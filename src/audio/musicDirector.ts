@@ -71,7 +71,6 @@ export class MusicDirector {
 
     if (sub.pressure?.imploded) return 'lost';
 
-    // One-off events.
     if (phase === 'crashDiving' && previousPhase !== 'crashDiving') this.#trigger('crashDive');
     else if (
       (phase === 'preparingDive' || phase === 'diving') &&
@@ -120,7 +119,6 @@ export class MusicDirector {
     }
     this.#periscopeWasUp = periscopeUp;
 
-    // Sustained situations.
     const stress = sub.pressure?.stressLevel ?? 'none';
     if (stress !== 'none') this.#lastActiveS.hullDanger = now;
     if (snapshot.torpedoes.length > 0) this.#lastActiveS.attack = now;

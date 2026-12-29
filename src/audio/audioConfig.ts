@@ -199,7 +199,6 @@ export const MUSIC_DIRECTOR = {
   releaseS: { hullDanger: 12, destroyerCombat: 20, attack: 10, tension: 15, chase: 20 },
   /** A live ship seen through the raised periscope within this range is a contact. */
   contactRangeM: 6000,
-  /** Minimum time between two contact cues. */
   contactCooldownS: 180,
   /** Closing on a live ship within this range at this rate is a chase. */
   chaseRangeM: 8000,
@@ -367,7 +366,6 @@ export const TORPEDO_AUDIO_CONFIG = Object.freeze({
   dedupeWindowS: 0.12,
   /** Fade-out time (s) when stopping an interrupted door-movement or propulsion emitter. */
   emitterStopFadeS: 0.14,
-  /** Maximum concurrent tracked torpedo propulsion loops. */
   maxPropulsionEmitters: 6,
   /** Max audible range (m) for continuous torpedo propulsion tracking. */
   propulsionMaxDistanceM: 700,
@@ -810,7 +808,6 @@ export interface GunfireAudioLayer {
   readonly gain: number;
   /** Playback-rate range (pitch/size variation). */
   readonly rate: readonly [number, number];
-  /** Low-pass ceiling for this layer, Hz. */
   readonly cutoffHz: number;
 }
 
@@ -910,15 +907,12 @@ export const ASDIC_AUDIO_CONFIG = Object.freeze({
   refDistanceM: 185,
   /** Roll-off exponent for underwater ASDIC propagation. */
   rolloff: 0.92,
-  /** Maximum audible distance in seawater, m. */
   maxDistanceM: 2800,
   /** Maximum simultaneous spatial ASDIC ping voices across multiple escorts. */
   maxVoices: 4,
   /** Per-ping subtle playback-rate variation to prevent mechanical/artificial repetition. */
   pitchRange: [0.965, 1.035] as readonly [number, number],
-  /** Per-ping subtle volume variation multiplier. */
   volumeVariation: [0.9, 1.08] as readonly [number, number],
-  /** Water speed of sound for arrival-delay calculation, m/s. */
   waterSoundSpeedMps: 1480,
   /** Distance scale (m) for progressive underwater high-frequency absorption. */
   underwaterAbsorptionM: 1650,
@@ -936,7 +930,6 @@ export function navalDistanceGain(distanceM: number, refDistanceM: number): numb
   return refDistanceM / (refDistanceM + NAVAL_AUDIO.rolloff * (d - refDistanceM));
 }
 
-/** Air-absorption cutoff for a cue at `distanceM`. */
 export function navalAbsorptionHz(distanceM: number): number {
   const hz =
     NAVAL_AUDIO.maxCutoffHz * Math.exp(-Math.max(0, distanceM) / NAVAL_AUDIO.airAbsorptionM);

@@ -23,7 +23,6 @@ export interface PropellerVisualConfig {
   /** Blade-passing frequency where the blur starts / is full whatever the frame rate, Hz. */
   readonly blurStartBladeHz: number;
   readonly blurFullBladeHz: number;
-  /** Blur disc opacity at full blur. */
   readonly blurOpacity: number;
 }
 
