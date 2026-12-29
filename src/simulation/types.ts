@@ -1,4 +1,5 @@
 import type { ShipArtilleryDamageState } from './artilleryImpacts.ts';
+import type { Airspace } from './aviationTypes.ts';
 import type { ArtilleryMountState } from './artilleryMount.ts';
 import type { BallisticShellState } from './artilleryProjectiles.ts';
 import type { BathymetryConfig } from './bathymetry.ts';
@@ -118,6 +119,7 @@ export interface SubmarineState {
   readonly seaMotion?: SeaMotionState;
   /** Articulated 8.8 cm SK C/35 deck gun mount state (ammo, FSM, aim, condition). */
   readonly deckGun?: ArtilleryMountState;
+  readonly flak?: ArtilleryMountState;
   /** Engine order, shaft revolutions and surge forces (defaults from `sanitizeState`). */
   readonly propulsion?: PropulsionState;
   /** Rudder, yaw rate and sway (defaults from `sanitizeState`). */
@@ -394,6 +396,9 @@ export type Command =
       readonly elevationDeg: number;
     }
   | { readonly type: 'fireDeckGun' }
+  | { readonly type: 'setFlakManned'; readonly manned: boolean }
+  | { readonly type: 'setFlakAim'; readonly azimuthDeg: number; readonly elevationDeg: number }
+  | { readonly type: 'fireFlak' }
   | {
       readonly type: 'debugDeckGun';
       readonly condition?: number;
@@ -520,6 +525,7 @@ export interface PatrolStats {
 
 /** Immutable result of a simulation step. A new object is produced on every step. */
 export interface SimulationSnapshot {
+  readonly aviation?: Airspace;
   /** Number of `step()` calls processed (including paused steps). */
   readonly tick: number;
   /** Simulated time in seconds; does not advance while paused. */

@@ -15,6 +15,7 @@ export const STATION_IDS = [
   'command',
   'bridge',
   'deckGun',
+  'flak',
   'periscope',
   'chart',
   'hydrophone',
@@ -73,6 +74,7 @@ function station(
 export const STATIONS: Readonly<Record<StationId, StationInfo>> = Object.freeze({
   command: station('command', 'view', 'follow', 'stationCommand'),
   bridge: station('bridge', 'view', 'bridge', 'stationBridge'),
+  flak: station('flak', 'view', 'deckGun', 'stationFlak'),
   deckGun: station('deckGun', 'view', 'deckGun', 'stationDeckGun'),
   periscope: station('periscope', 'view', 'periscope', 'stationPeriscope'),
   chart: station('chart', 'panel', 'follow', 'stationChart'),
@@ -138,7 +140,7 @@ export function stationAvailability(
   if (station === 'periscope' && !isPeriscopeOperational(snapshot.submarine.damage)) {
     return PERISCOPE_DAMAGED;
   }
-  if (station === 'deckGun') {
+  if (station === 'deckGun' || station === 'flak') {
     const sub = snapshot.submarine;
     const isSurfaced =
       snapshot.diveState === 'surfaced' &&
@@ -150,8 +152,9 @@ export function stationAvailability(
       snapshot.diveState === 'diving' ||
       snapshot.diveState === 'crashDiving' ||
       sub.targetDepthM > 0;
-    if (sub.deckGun) {
-      const reason = evaluateMountOperability(sub.deckGun, {
+    const mount = sub[station];
+    if (mount) {
+      const reason = evaluateMountOperability(mount, {
         isSurfaced,
         isDiving,
         keelDepthM: sub.depthM,
@@ -194,6 +197,7 @@ export const STATION_FOR_ACTION: Readonly<Partial<Record<StationAction, StationI
     stationCommand: 'command',
     stationBridge: 'bridge',
     stationDeckGun: 'deckGun',
+    stationFlak: 'flak',
     stationPeriscope: 'periscope',
     stationChart: 'chart',
     stationHydrophone: 'hydrophone',

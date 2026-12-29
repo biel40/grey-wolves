@@ -1,8 +1,25 @@
 # Naval artillery
 
 Observable behaviour of the reusable naval artillery system and the Type VIIC 8.8 cm SK C/35 deck
-gun. Contracts: [ARCHITECTURE](ARCHITECTURE.md#contracts); current state:
+gun and 2 cm C/30. Contracts: [ARCHITECTURE](ARCHITECTURE.md#contracts); current state:
 [PROJECT_STATE](PROJECT_STATE.md).
+
+## Flak
+
+Select **Flak** or press `F` while surfaced. The station faces aft. Drag, use the arrows or
+capture the mouse with a click. Hold the left mouse button after capture, `Space` or the Fire
+button for a burst. `Tab`, wheel and the magnification button change zoom. Alarm (`X`) clears the
+platform and orders a crash dive. Leaving the station or pausing releases sustained fire.
+
+The small circle tracks the real barrel during traverse. Standard and assisted sights show the
+nearest sighted enemy, its bearing, approximate range and an amber lead diamond when in reach.
+The diamond assumes steady motion. Simulation mode omits the cue. A Condor can take friendly
+fire. Observed hits, friendly hits and kills go to the crew log.
+
+The counter shows the current magazine and reserve. Empty magazines reload automatically.
+The tower and masts block low forward shots. Naval gunfire can damage the mount. Light AA hits
+stop at ships without damaging hulls or batteries. Settings are in `DEFAULT_FLAK_CONFIG`.
+The 20 mm profile uses a lighter flash, smoke, recoil and a pitched mix of existing gun sounds.
 
 ## Reusable architecture
 

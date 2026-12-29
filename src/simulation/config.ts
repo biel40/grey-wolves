@@ -1,4 +1,9 @@
-import { DEFAULT_DECK_GUN_CONFIG, type ArtilleryMountConfig } from './artilleryMount.ts';
+import {
+  DEFAULT_DECK_GUN_CONFIG,
+  DEFAULT_FLAK_CONFIG,
+  type ArtilleryMountConfig,
+} from './artilleryMount.ts';
+import { AIR } from './aviationConfig.ts';
 import { DEFAULT_BATHYMETRY_CONFIG, type BathymetryConfig } from './bathymetry.ts';
 import type { ConvoyAutopilotConfig } from './convoyAutopilot.ts';
 import type { ConvoyContactConfig } from './convoyContacts.ts';
@@ -119,6 +124,7 @@ export interface SubmarineConfig {
   readonly seaWave: SubmarineWaveConfig;
   /** 8.8 cm SK C/35 deck gun mount configuration (ballistics, reload, limits, arcs). */
   readonly deckGun: ArtilleryMountConfig;
+  readonly flak: ArtilleryMountConfig;
 }
 
 /**
@@ -499,6 +505,7 @@ export const DEFAULT_SUBMARINE_CONFIG: SubmarineConfig = Object.freeze({
   impactRetentionS: 10,
   seaWave: DEFAULT_SUBMARINE_WAVE_CONFIG,
   deckGun: DEFAULT_DECK_GUN_CONFIG,
+  flak: DEFAULT_FLAK_CONFIG,
 });
 
 /** Abstract gameplay damage rules for surface ships (presentation lives in `src/rendering/naval`). */
@@ -1316,7 +1323,11 @@ export const WOLFPACK_CONFIG = {
   startTimeS: (23 * 60 + 15) * 60,
   durationMin: [35, 65],
   start: { positionM: { x: 0, z: 0 }, headingDeg: 184, speedMps: 5 * MPS_PER_KNOT },
-  lighting: [{ atS: 0, preset: 'night' }],
+  lighting: [
+    { atS: 0, preset: 'night' },
+    { atS: AIR.dawnAfterS, preset: 'night' },
+    { atS: AIR.dawnAfterS + AIR.twilightS, preset: 'overcast' },
+  ],
   environment: 'atlanticNight',
   fogDensityAir: 0.000145,
   perception: {

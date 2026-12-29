@@ -1,3 +1,4 @@
+import { resolveArtilleryClassProfile } from '../../core/navalArtilleryProfiles.ts';
 import { PBRMaterial } from '@babylonjs/core/Materials/PBR/pbrMaterial';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
@@ -8,8 +9,8 @@ import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
 import type { Scene } from '@babylonjs/core/scene';
-import type { ArtilleryMountState } from '../../simulation/artilleryMount.ts';
-import { DEG_TO_RAD, clamp } from '../../simulation/math.ts';
+import { DEFAULT_FLAK_CONFIG, type ArtilleryMountState } from '../../simulation/artilleryMount.ts';
+import { DEG_TO_RAD, clamp, shortestHeadingDeltaDeg } from '../../simulation/math.ts';
 import { depthToWorldY, type InterpolatedPose } from '../coordinates.ts';
 import {
   DEFAULT_DIVE_VISUAL_CONFIG,
@@ -400,16 +401,58 @@ export class Uboat {
     }
   }
 
+  applyFlak(
+    mount: ArtilleryMountState | undefined,
+    prev: ArtilleryMountState | undefined,
+    alpha: number,
+    timeS: number,
+  ) {
+    if (!mount) return;
+    const from = prev ?? mount;
+    const az =
+      (DEFAULT_FLAK_CONFIG.restFacingDeg +
+        from.azimuthDeg +
+        shortestHeadingDeltaDeg(from.azimuthDeg, mount.azimuthDeg) * alpha) *
+      DEG_TO_RAD;
+    const el = (from.elevationDeg + (mount.elevationDeg - from.elevationDeg) * alpha) * DEG_TO_RAD;
+    const recoil =
+      mount.lastFiredAtS === null
+        ? 0
+        : recoilOffsetM(
+            timeS - mount.lastFiredAtS,
+            resolveArtilleryClassProfile('uboatDeckGun', 20).recoil,
+          );
+    for (let i = 0; i < 2; i++) {
+      const parts = i ? this.#lod1Parts : this.#parts;
+      const trav = parts.get('flakTraverse'),
+        elev = parts.get('flakElevation');
+      if (trav) trav.rotation.y = az;
+      if (elev) {
+        elev.rotation.x = -el;
+        elev.position.z = -Math.cos(el) * recoil;
+        elev.position.y = DEFAULT_FLAK_CONFIG.trunnionHeightM - Math.sin(el) * recoil;
+      }
+    }
+  }
+
   /**
    * Copies the 8.8 cm deck gun's exact world muzzle tip position and unit bore axis into
    * `outPos` and `outDir` (follows submarine heave/pitch/roll + traverse + elevation + recoil).
    */
-  getDeckGunMuzzleWorld(outPos: Vector3, outDir: Vector3): boolean {
-    const rec = this.#parts.get('deckGunRecoil') ?? this.#parts.get('deckGunElevation');
+  getDeckGunMuzzleWorld(outPos: Vector3, outDir: Vector3, flak = false): boolean {
+    const rec = flak
+      ? this.#parts.get('flakElevation')
+      : (this.#parts.get('deckGunRecoil') ?? this.#parts.get('deckGunElevation'));
     if (!rec) return false;
     this.mesh.computeWorldMatrix(true);
     const world = rec.computeWorldMatrix(true);
-    Vector3.TransformCoordinatesFromFloatsToRef(0, 0, DECK_GUN_MUZZLE_Z, world, outPos);
+    Vector3.TransformCoordinatesFromFloatsToRef(
+      0,
+      flak ? DEFAULT_FLAK_CONFIG.boreHeightM : 0,
+      flak ? DEFAULT_FLAK_CONFIG.barrelLengthM : DECK_GUN_MUZZLE_Z,
+      world,
+      outPos,
+    );
     Vector3.TransformNormalFromFloatsToRef(0, 0, 1, world, outDir);
     outDir.normalize();
     return true;
@@ -429,23 +472,24 @@ export class Uboat {
     outForward: Vector3,
     outUp: Vector3,
     outBore: Vector3,
+    flak = false,
   ): boolean {
-    const trav = this.#parts.get('deckGunTraverse');
-    const elev = this.#parts.get('deckGunElevation');
+    const trav = this.#parts.get(flak ? 'flakTraverse' : 'deckGunTraverse');
+    const elev = this.#parts.get(flak ? 'flakElevation' : 'deckGunElevation');
     if (!trav || !elev) return false;
     this.mesh.computeWorldMatrix(true);
     const travWorld = trav.computeWorldMatrix(true);
     const elevWorld = elev.computeWorldMatrix(true);
     const eye = optical ? DECK_GUN_SIGHT_EYE_LOCAL : DECK_GUN_GUNNER_EYE_LOCAL;
     Vector3.TransformCoordinatesFromFloatsToRef(
-      eye.x,
-      eye.y,
-      eye.z,
-      optical ? elevWorld : travWorld,
+      flak ? 0.08 : eye.x,
+      flak ? 0.23 : eye.y,
+      flak ? -0.72 : eye.z,
+      optical || flak ? elevWorld : travWorld,
       outPos,
     );
     // Ordered bore in the traverse pivot's unrotated (hull) frame, same convention as `applyDeckGun`.
-    const az = orderedAzimuthDeg * DEG_TO_RAD;
+    const az = (orderedAzimuthDeg + (flak ? DEFAULT_FLAK_CONFIG.restFacingDeg : 0)) * DEG_TO_RAD;
     const el = orderedElevationDeg * DEG_TO_RAD;
     const hull = trav.parent ? trav.parent.getWorldMatrix() : this.mesh.getWorldMatrix();
     Vector3.TransformNormalFromFloatsToRef(

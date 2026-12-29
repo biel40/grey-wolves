@@ -126,7 +126,7 @@ export function resolveCrewCoherentListener(
     return out;
   }
 
-  if (station === 'bridge' || station === 'deckGun') {
+  if (station === 'bridge' || station === 'deckGun' || station === 'flak') {
     // Open topside stations on a surfaced boat.
     out.x = cameraPose.x;
     out.y = cameraPose.y;

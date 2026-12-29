@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { MISSIONS, createMissionScenario } from '../../src/gameplay/missions.ts';
 import { MissionRun } from '../../src/gameplay/missionRun.ts';
 import { convoyDetailRange } from '../../src/rendering/ships/convoyLod.ts';
-import { atlanticNight, LIGHTING_CONFIGS } from '../../src/rendering/lighting.ts';
+import { atlanticNight, LIGHTING_CONFIGS, LightingBlend } from '../../src/rendering/lighting.ts';
 import { MPS_PER_KNOT } from '../../src/simulation/math.ts';
 import { Simulation } from '../../src/simulation/simulation.ts';
 import { planNavalGroups, resolveNavalGroups } from '../../src/simulation/navalGroups.ts';
@@ -89,6 +89,11 @@ describe('Wolfpack', () => {
   });
   it('extends optical detail with zoom, uses hysteresis and keeps the blackout local to this mission', () => {
     const night = atlanticNight(0.000145);
+    const dawn = new LightingBlend(night);
+    expect(dawn.between('night', 'overcast', 0).sunIntensity).toBeCloseTo(night.sunIntensity);
+    expect(dawn.between('night', 'overcast', 1).fogDensityAir).toBeCloseTo(
+      LIGHTING_CONFIGS.overcast.fogDensityAir,
+    );
     expect(night.navLightIntensity).toBe(0);
     expect(night.sunIntensity).toBeLessThan(LIGHTING_CONFIGS.night.sunIntensity);
     expect(night.sunDirection.length()).toBeCloseTo(1);

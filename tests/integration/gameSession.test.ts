@@ -5,6 +5,10 @@ import { NullEngine } from '@babylonjs/core/Engines/nullEngine';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GameApp } from '../../src/app/gameApp.ts';
+import { TRAINING_SCENARIO } from '../../src/gameplay/trainingScenario.ts';
+import { createFlight } from '../../src/simulation/aviation.ts';
+import { PATROL_AIR } from '../../src/simulation/aviationConfig.ts';
+import { t } from '../../src/i18n/index.ts';
 import { FakeScheduler } from '../helpers/fakeScheduler.ts';
 import { ListenerTracker } from '../helpers/listenerTracker.ts';
 
@@ -73,6 +77,46 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
     );
     expect(scene.activeCamera?.name).toBe('externalCamera');
     expect(engine.scenes.length).toBe(1);
+  });
+
+  it('shows a live aircraft, warns the crew, freezes on pause and releases the flight on restart', () => {
+    app!.dispose();
+    const flight = createFlight(1, 'hudson', { x: 0, z: -480 }, 0, { x: 0, z: 0 });
+    app = new GameApp({
+      engine,
+      uiRoot,
+      focusTarget: canvas,
+      scheduler,
+      attachCameraControls: false,
+      onFatalError,
+      scenario: {
+        ...TRAINING_SCENARIO,
+        initialShips: [],
+        encounters: [],
+        aviation: { ...PATROL_AIR, initialFlights: [flight] },
+      },
+    });
+    scheduler.frame(0);
+    scheduler.frames(15, FRAME_MS);
+    const session = app.session!;
+    expect(session.snapshot.aviation?.contacts).toHaveLength(1);
+    expect(uiRoot.textContent).toContain(t('air.enemy'));
+    const mesh = session.scene.getMeshByName('hudson')!;
+    expect(mesh.isEnabled()).toBe(true);
+    const prop = mesh.getChildMeshes()[0]!;
+    const initial = prop.rotation.z;
+    scheduler.frames(8, FRAME_MS);
+    expect(prop.rotation.z).not.toEqual(initial);
+    tap('Escape', scheduler);
+    const paused = session.snapshot.aviation;
+    scheduler.frames(8, FRAME_MS);
+    expect(session.snapshot.aviation).toBe(paused);
+    app.restart();
+    expect(mesh.isDisposed()).toBe(true);
+    expect(prop.isDisposed()).toBe(true);
+    expect(app.session!.snapshot.aviation?.contacts).toHaveLength(0);
+    expect(engine.scenes).toHaveLength(1);
+    expect(onFatalError).not.toHaveBeenCalled();
   });
 
   it('AC-03: keyboard orders flow to the simulation and the HUD shows real and ordered values', () => {

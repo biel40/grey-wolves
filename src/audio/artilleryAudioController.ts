@@ -312,7 +312,8 @@ export class ArtilleryAudioController {
       const [volLo, volHi] = slot.volumeVariation;
       const volJitter = volLo + (volHi - volLo) * this.#nextRand();
       const [pitchLo, pitchHi] = slot.pitchRange;
-      const rate = clamp(pitchLo + (pitchHi - pitchLo) * this.#nextRand(), 0.45, 2.0);
+      const pitch = pitchLo + (pitchHi - pitchLo) * this.#nextRand();
+      const rate = clamp(options.caliberMm === 20 ? pitch * 1.65 : pitch, 0.45, 2.0);
       const refDist = slot.refDistanceM ?? atten.refDistanceM;
       const layerGain =
         bank.masterGain * slot.gain * distWeight * regimeGain * intensity * volJitter;

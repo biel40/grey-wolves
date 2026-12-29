@@ -160,7 +160,7 @@ const K_FUNNEL = 6;
 const MAX_BURSTS = 12;
 
 export type StructuralBurstKind =
-  'crack' | 'snap' | 'boilerSteam' | 'plumeMist' | 'kgunPuff' | 'hullContact';
+  'crack' | 'snap' | 'boilerSteam' | 'plumeMist' | 'kgunPuff' | 'hullContact' | 'engineSmoke';
 
 interface StructuralBurst {
   active: boolean;
@@ -1498,6 +1498,10 @@ export class NavalEffects implements Disposable {
         // Queued directly via `emitMist` callback during `#impacts.update`; clear next frame.
         continue;
       }
+      if (b.kind === 'engineSmoke') {
+        if (this.#layers.smoke) this.#queue(this.#oilSmoke).push(K_BURST, i, Math.max(1, 4 * q));
+        continue;
+      }
       if (b.kind === 'kgunPuff') {
         if (this.#layers.smoke) this.#queue(this.#funnelSmoke).push(K_BURST, i, Math.max(3, 9 * q));
         if (this.#layers.mist) this.#queue(this.#mist).push(K_BURST, i, Math.max(2, 6 * q));
@@ -2330,6 +2334,13 @@ export class NavalEffects implements Disposable {
       const b = this.#bursts[queue.index];
       if (!b) {
         kill(p, out);
+        return;
+      }
+      if (b.kind === 'engineSmoke') {
+        out.set(b.x, b.y, b.z);
+        p.direction.set(cfg.windXMps * wind, 1.3, cfg.windZMps * wind);
+        p.lifeTime = 2.2 + Math.random();
+        this.#scaleParticle(system, 2 + Math.random() * 1.8);
         return;
       }
       out.set(

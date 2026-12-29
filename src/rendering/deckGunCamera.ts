@@ -5,6 +5,8 @@ import type { ActionSource } from '../core/input/actions.ts';
 import { DisposableBag, type Disposable } from '../core/lifecycle.ts';
 import {
   DEFAULT_DECK_GUN_CONFIG,
+  DEFAULT_FLAK_CONFIG,
+  mountAzimuth,
   type ArtilleryMountConfig,
 } from '../simulation/artilleryMount.ts';
 import { clamp } from '../simulation/math.ts';
@@ -78,7 +80,13 @@ export class DeckGunCamera implements Disposable {
   readonly camera: FreeCamera;
   readonly #uboat: Uboat;
   readonly #config: DeckGunCameraConfig;
-  readonly #mountConfig: ArtilleryMountConfig;
+  readonly #deckConfig: ArtilleryMountConfig;
+  #mountConfig: ArtilleryMountConfig;
+  #flak = false;
+  #heldPointer: number | null = null;
+  get triggerHeld() {
+    return this.#heldPointer !== null;
+  }
   readonly #bag = new DisposableBag();
   readonly #pos = new Vector3();
   readonly #fwd = new Vector3();
@@ -119,6 +127,7 @@ export class DeckGunCamera implements Disposable {
   ) {
     this.#uboat = uboat;
     this.#config = config;
+    this.#deckConfig = mountConfig;
     this.#mountConfig = mountConfig;
 
     const camera = new FreeCamera('deckGunCamera', new Vector3(0, 4, 10), scene, false);
@@ -188,7 +197,10 @@ export class DeckGunCamera implements Disposable {
   }
 
   /** Activates the station camera and seeds desired aim from the mount's current pose. */
-  activate(currentAzimuthDeg = 0, currentElevationDeg = 2): void {
+  activate(currentAzimuthDeg = 0, currentElevationDeg = 2, flak = false): void {
+    this.#flak = flak;
+    this.#mountConfig = flak ? DEFAULT_FLAK_CONFIG : this.#deckConfig;
+    this.#recoilKick = 0;
     this.#active = true;
     this.#zoomIndex = 0;
     this.#desiredAzimuthDeg = clamp(
@@ -201,7 +213,9 @@ export class DeckGunCamera implements Disposable {
       this.#mountConfig.minElevationDeg,
       this.#mountConfig.maxElevationDeg,
     );
-    this.#aimDirty = false;
+    // On re-entry the last order can differ from the now stowed barrel.
+    this.#aimDirty = flak;
+    this.#heldPointer = null;
     this.#fireRequested = false;
     this.#dragPointer = null;
     this.#keyHeldS = 0;
@@ -212,6 +226,7 @@ export class DeckGunCamera implements Disposable {
 
   deactivate(): void {
     this.#active = false;
+    this.#heldPointer = null;
     this.#dragPointer = null;
     this.#fireRequested = false;
     this.#exitPointerLock();
@@ -268,7 +283,7 @@ export class DeckGunCamera implements Disposable {
 
   /** Sets desired gun aim directly (e.g. from touch controls, gamepad or tests). */
   setDesiredAim(azimuthDeg: number, elevationDeg: number): void {
-    const az = clamp(azimuthDeg, this.#mountConfig.minAzimuthDeg, this.#mountConfig.maxAzimuthDeg);
+    const az = mountAzimuth(azimuthDeg, this.#mountConfig);
     const el = clamp(
       elevationDeg,
       this.#mountConfig.minElevationDeg,
@@ -302,6 +317,7 @@ export class DeckGunCamera implements Disposable {
     const dt = Math.max(0, frameDtS);
     if (paused) {
       // A click while paused must never fire on resume, and the cursor belongs to the menu.
+      this.#heldPointer = null;
       this.#fireRequested = false;
       this.#dragPointer = null;
       if (this.#pointerLocked) this.#exitPointerLock();
@@ -313,7 +329,8 @@ export class DeckGunCamera implements Disposable {
         const { keyRampStart, keyRampS, keyRateDegPerS } = this.#config;
         const ramp = clamp(this.#keyHeldS / Math.max(0.01, keyRampS), 0, 1);
         const rate =
-          (keyRateDegPerS * (keyRampStart + (1 - keyRampStart) * ramp * ramp)) /
+          ((this.#flak ? this.#mountConfig.trainRateDegPerS : keyRateDegPerS) *
+            (keyRampStart + (1 - keyRampStart) * ramp * ramp)) /
           Math.sqrt(this.magnification);
         this.#keyHeldS += dt;
         this.setDesiredAim(
@@ -341,6 +358,7 @@ export class DeckGunCamera implements Disposable {
         this.#fwd,
         this.#up,
         this.#bore,
+        this.#flak,
       )
     ) {
       this.#boreNdcX = Number.NaN;
@@ -454,6 +472,7 @@ export class DeckGunCamera implements Disposable {
     this.#bag.listen(doc, 'pointerlockchange', () => {
       this.#pointerLocked = doc.pointerLockElement === canvas;
       if (this.#pointerLocked) this.#dragPointer = null;
+      else this.#heldPointer = null;
     });
     this.#bag.listen(doc, 'pointerlockerror', () => {
       this.#pointerLocked = false;
@@ -474,6 +493,7 @@ export class DeckGunCamera implements Disposable {
       }
       if (event.button !== 0) return;
       if (this.#pointerLocked) {
+        if (this.#flak) this.#heldPointer = event.pointerId;
         this.#fireRequested = true;
         return;
       }
@@ -510,7 +530,12 @@ export class DeckGunCamera implements Disposable {
       this.#applyPointerDelta(dx, dy, this.#dragGain);
     });
 
+    this.#bag.listen(canvas, 'blur', () => {
+      this.#heldPointer = null;
+      this.#fireRequested = false;
+    });
     const endDrag = (event: PointerEvent): void => {
+      if (event.pointerId === this.#heldPointer) this.#heldPointer = null;
       if (event.pointerId !== this.#dragPointer) return;
       this.#dragPointer = null;
       if (

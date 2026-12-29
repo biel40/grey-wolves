@@ -59,7 +59,8 @@ export function isVisualObservationStation(station: StationId): boolean {
     station === 'external' ||
     station === 'bridge' ||
     station === 'periscope' ||
-    station === 'deckGun'
+    station === 'deckGun' ||
+    station === 'flak'
   );
 }
 
@@ -142,7 +143,8 @@ export function resolveObservedContact(input: ContactObservationInput): NavalCon
   }
   if (visibleContacts === 0) return null;
 
-  const isOptical = station === 'periscope' || station === 'bridge' || station === 'deckGun';
+  const isOptical =
+    station === 'periscope' || station === 'bridge' || station === 'deckGun' || station === 'flak';
   const baseConeDeg = isOptical ? clamp(12 / Math.max(1, magnification * 0.55), 3.8, 12) : 15;
 
   let observed: NavalShipState | null = null;

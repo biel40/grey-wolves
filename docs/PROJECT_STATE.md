@@ -16,8 +16,8 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
 
 ## Working
 
-- Naval command interface (SH III/IV inspired, original art): command strip, eleven stations
-  (including 8.8 cm Deck Gun), functional telegraph/compass/depth gauge, bridge, deck gun and
+- Naval command interface (SH III/IV inspired, original art): command strip, twelve stations
+  (including Deck Gun and Flak), functional telegraph/compass/depth gauge, bridge, gun and
   periscope optics, chart, weapons, crew & damage, log, comms log, time compression, night/emergency
   lighting. See [HUD](GAME_SYSTEMS.md#hud).
 
@@ -135,9 +135,9 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   (`HMS Griffin` G-class & `HMS Cossack` Tribal-class) plus called-in patrols, 25,000 GRT quota then
   westward withdrawal, shorter approach with BdU contact reports on the chart, sunset→night light, debrief
   and best result. See [missions](MISSIONS.md).
-- Mission **Wolfpack**, phase 1 (North Atlantic, March 1943): night attack on 42 merchants and eight
-  escorts, individual kill credit, escape on any bearing and secondary orders. See
-  [missions](MISSIONS.md#wolfpack-north-atlantic-16-march-1943-2315).
+- **Wolfpack** retains its night attack, individual credit and escape objectives. Both Wolfpack and
+  free patrol have [maritime aviation](MISSIONS.md#maritime-aviation). Pack boats are radio contacts
+  with simulated courses and no physical hulls. [Flak](NAVAL_ARTILLERY.md#flak) is operational.
 - Recorded submarine machinery, ballast, environment and pressure effects with persistent volume
   controls and mute. See [audio](GAME_SYSTEMS.md#audio).
 - Adaptive patrol soundtrack (17 Scott Buckley tracks, CC BY 4.0) chosen by situation: calm

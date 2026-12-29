@@ -1,3 +1,4 @@
+import { FlakPanel } from './flakHud.ts';
 import type { InputAction } from '../core/input/actions.ts';
 import { keyLabel, type KeyBindings } from '../core/input/keyBindings.ts';
 import { DisposableBag, type Disposable } from '../core/lifecycle.ts';
@@ -76,6 +77,8 @@ export interface HudHost {
   toggleTacticalPause(): void;
   stepTimeScale(direction: 1 | -1): void;
   setOpticBearing(relativeDeg: number): void;
+  setFlakTrigger?(held: boolean): void;
+  cycleGunZoom?(): void;
   toggleDeckGunOptics?(): void;
   stepDeckGunOpticalZoom?(): void;
   focusGame(): void;
@@ -488,7 +491,8 @@ export class Hud implements Disposable {
       this.#helpOpen ||
       (this.#activePanel !== null &&
         !(this.#activePanel instanceof OpticsOverlay) &&
-        !(this.#activePanel instanceof DeckGunPanel))
+        !(this.#activePanel instanceof DeckGunPanel) &&
+        !(this.#activePanel instanceof FlakPanel))
     );
   }
 
@@ -540,7 +544,9 @@ export class Hud implements Disposable {
     const isFreeRoam = view.cameraMode === 'freeRoam';
     const effectiveMode: HudMode = mode === 'hidden' ? 'hidden' : isFreeRoam ? 'minimal' : mode;
     if (view.station !== this.#lastStation) this.#applyStation(view.station);
-    const gunOptical = this.#activePanel instanceof DeckGunPanel && view.deckGunOptical === true;
+    const gunOptical =
+      this.#activePanel instanceof FlakPanel ||
+      (this.#activePanel instanceof DeckGunPanel && view.deckGunOptical === true);
     if (effectiveMode !== this.#lastMode || gunOptical !== this.#gunOptical) {
       this.#gunOptical = gunOptical;
       this.#uiRoot.toggleAttribute('data-gun-optical', gunOptical);
@@ -591,7 +597,10 @@ export class Hud implements Disposable {
     const motionScale = this.#options.prefs.value.reducedCameraMotion ? 0.25 : 1;
     const simVib = sub.blastDynamics?.structuralVibration ?? 0;
     const isInteriorStation =
-      view.station !== 'external' && view.station !== 'bridge' && view.station !== 'deckGun';
+      view.station !== 'external' &&
+      view.station !== 'bridge' &&
+      view.station !== 'deckGun' &&
+      view.station !== 'flak';
     const rawShock = Math.min(1, Math.max(view.impactShock ?? 0, simVib * 0.92));
     const shock = !snapshot.paused ? rawShock * motionScale * (isInteriorStation ? 1.12 : 0.72) : 0;
     if (shock > 0.015) {
@@ -644,7 +653,7 @@ export class Hud implements Disposable {
     this.#lastHeadingOrder = headingOrder;
     this.#lastRudderOrder = rudderOrderUnits;
 
-    const deckGunAvailKey = `${snapshot.diveState}:${sub.targetDepthM > 0}:${sub.deckGun?.state === 'DESTROYED'}`;
+    const deckGunAvailKey = `${snapshot.diveState}:${sub.targetDepthM > 0}:${sub.deckGun?.state === 'DESTROYED'}:${sub.flak?.state === 'DESTROYED'}`;
     if (
       snapshot.diveState !== this.#lastDiveState ||
       deckGunAvailKey !== this.#lastDeckGunAvailabilityKey
@@ -791,6 +800,17 @@ export class Hud implements Disposable {
       case 'bridge':
       case 'periscope':
         panel = new OpticsOverlay(ctx);
+        break;
+      case 'flak':
+        panel = new FlakPanel(
+          ctx,
+          (held) => this.#host.setFlakTrigger?.(held),
+          () => this.#host.cycleGunZoom?.(),
+          keyLabel(this.#options.bindings, 'fireDeckGun'),
+          () =>
+            this.#options.prefs.value.showHints &&
+            this.#options.prefs.value.navalAimAssist !== 'simulation',
+        );
         break;
       case 'deckGun':
         panel = new DeckGunPanel(ctx, {

@@ -49,6 +49,7 @@ export const STATION_ACTIONS = [
   'stationCommand',
   'stationBridge',
   'stationDeckGun',
+  'stationFlak',
   'stationPeriscope',
   'stationChart',
   'stationHydrophone',

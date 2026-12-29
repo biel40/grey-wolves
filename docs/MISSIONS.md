@@ -65,7 +65,31 @@ page names the rules.
 - Stand-in models: the Flower corvettes use the G-class hull, sensors and weapons with their own
   silhouette at range. Troopships, the rescue ship and heavy freighters are the standard freighter
   with other deck loads. Dedicated models are pending for all of them.
-- Not in this phase: allied U-boats, pack coordination, aircraft, dawn, flares and searchlights.
+
+## Maritime aviation
+
+Free patrol uses a seeded North Atlantic schedule. Region, year, weather, local daylight and
+remaining aircraft on station govern encounters. Quiet stretches are expected. Wolfpack begins
+with a Condor scouting the convoy's planned track. British patrols cover moving shipping. Sorties
+become more frequent over the watch. Dawn uses the mission clock and falls well beyond a typical
+playthrough. This is a fictional encounter schedule, not a reconstruction of actual sorties.
+
+- `aviationConfig.ts` defines profiles, time on station, sensor years and mission settings. Sensor
+  fits are gameplay approximations. `aviationSensors.ts` combines the naval exposure and smoke
+  model with visibility, weather, sea clutter and forward coverage. Deep boats give no return.
+- `aviation.ts` steers by bank, slews climb and speed, investigates, confirms, attacks and searches
+  around a decaying fix. A committed run can miss. Diving before release can break the run.
+  The deck gun and [tower Flak](NAVAL_ARTILLERY.md#flak) can hit aircraft. Engine loss forces withdrawal,
+  severe damage causes a crash. Underwater hits use the normal blast and flooding rules.
+- `aviationRadio.ts` sends uncertain positions to escorts. They must establish their own track.
+  Condor reports feed the chart and convoy navigation. Off-scene U-boats acknowledge the report
+  and steer by dead reckoning until it expires. They have no physical hulls or attack logic.
+- Only recent lookout or radio fixes draw aircraft symbols. Bridge warnings are advisory. The
+  captain orders the dive. Engine loops follow the camera, with underwater filtering.
+- Model scale references for the [Sunderland](https://www.uboat.net/allies/aircraft/sunderland.htm),
+  [Hudson](https://airpages.ru/eng/us/hudson.shtml), [Catalina](https://aviationmuseumwa.org.au/aircraft-collection/consolidated-pby-catalina/)
+  and [Condor](https://uboat.net/technical/fw200.htm). Original meshes and audio credits are in
+  the [asset register](ASSETS.md).
 
 ## Presentation
 

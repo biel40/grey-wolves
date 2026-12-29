@@ -106,3 +106,5 @@ Template:
 - [2026-12-27 Naval hull collisions](2026-12-27-naval-collisions.md)
 - [2026-12-27 Full-viewport deck gun sight](2026-12-27-deck-gun-sight.md)
 - [2026-12-27 Deck gun aiming assistance](2026-12-27-deck-gun-aim-assist.md)
+- [2026-12-29 Maritime aviation](2026-12-29-maritime-aviation.md)
+- [2026-12-30 Operational Flak](2026-12-30-flak.md)

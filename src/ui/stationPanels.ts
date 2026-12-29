@@ -1,3 +1,4 @@
+import type { FlakSight } from './flakSight.ts';
 import type { InputAction } from '../core/input/actions.ts';
 import type { SubmarineScreenProjection } from '../core/submarineProjection.ts';
 import { formatInteger, t, type MessageKey } from '../i18n/index.ts';
@@ -61,6 +62,7 @@ export interface HudView {
   opticPitchDeg: number;
   magnification: number;
   binoculars: boolean;
+  flakSight?: FlakSight;
   deckGunOptical?: boolean;
   deckGunMagnification?: number;
   /** Deck gun vertical field of view, radians (calibrates the sight's range stadia). */

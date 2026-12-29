@@ -1,3 +1,14 @@
+# Maritime aviation
+
+[b24.wav](https://freesound.org/people/relwin/sounds/391516/) by relwin,
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The four-engine aircraft share a B-24
+flyover recording. An excerpt was mixed to mono, crossfaded for looping, and converted to MP3.
+Playback speed and spatial filtering vary in the game.
+
+[B-25 ENGINE START.wav](https://freesound.org/people/LOVEBURD/sounds/329617/) by LOVEBURD,
+[CC0](https://creativecommons.org/publicdomain/zero/1.0/). Levelled, crossfaded mono MP3 excerpt
+from the running engines for both twin-engine aircraft.
+
 # Submarine audio credits
 
 The patrol uses edited recordings from the sources below. Runtime files are mono MP3 under

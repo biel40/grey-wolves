@@ -23,7 +23,7 @@ function formatStationTooltip(label: string, description: string): string {
 }
 
 /**
- * Submarine station navigation bar: compact responsive grid of all ten stations with
+ * Submarine station navigation bar: compact responsive grid of stations with
  * standardized stroke icons, short readable names, discreet upper-right keycaps, restrained
  * aged-brass active highlight and localized tooltips.
  */

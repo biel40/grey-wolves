@@ -822,15 +822,15 @@ export class ArtilleryEffects implements Disposable {
         pos.x,
         pos.y,
         pos.z,
-        1,
+        ev.mountId === 'flak' ? 0.45 : 1,
         ev.shipClass,
         ev.caliberMm,
       );
 
       if (isSubDeckGun) {
-        this.#pendingDeckGunKick += 1;
+        this.#pendingDeckGunKick += ev.mountId === 'flak' ? 0.14 : 1;
         const falloff = 1 / (1 + Math.pow(dist / 28, 1.5));
-        this.#pendingShock += 0.34 * falloff;
+        this.#pendingShock += (ev.mountId === 'flak' ? 0.025 : 0.34) * falloff;
       } else if (dist < 130) {
         // Subtle acoustic muzzle-blast pressure thump only when a destroyer fires very close.
         const prox = 1 - dist / 130;

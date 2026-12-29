@@ -6,6 +6,7 @@ any other project require an explicit licence and relevance review first.
 
 | Asset                                                               | Path                                  | Origin                                                                        | Author              | Licence       | Notes                                                            |
 | ------------------------------------------------------------------- | ------------------------------------- | ----------------------------------------------------------------------------- | ------------------- | ------------- | ---------------------------------------------------------------- |
+| Four patrol aircraft                                                | generated at runtime                  | Original geometry in `src/rendering/aviation/`                                | GREY WOLVES project | Project-owned | Two levels of detail                                             |
 | Rockall briefing and report                                         | `public/assets/missions/rockall.svg`  | Original hand-coded SVG in this repository                                    | GREY WOLVES project | Project-owned | Sunset silhouettes, no embedded sources                          |
 | Wolfpack briefing and report                                        | `public/assets/missions/wolfpack.svg` | Original hand-coded SVG in this repository                                    | GREY WOLVES project | Project-owned | Moonlit convoy, no embedded sources                              |
 | Favicon                                                             | `public/favicon.svg`                  | Hand-written SVG in this repo                                                 | GREY WOLVES project | Project-owned | Provisional                                                      |
@@ -58,6 +59,9 @@ platforms or registering them with fingerprinting services (e.g. YouTube Content
 | Age of Wonder              | `public/assets/audio/music/age-of-wonder.mp3`              | [scottbuckley.com.au/library/age-of-wonder](https://www.scottbuckley.com.au/library/age-of-wonder/)                           | Scott Buckley | CC BY 4.0 | Main menu Credits panel. Owner's `Credits.mp3`; 320→128 kbps, metadata stripped; 5:51, 5.62 MB                                              |
 
 ## Audio library
+
+`public/assets/audio/sfx/aviation/radial.mp3` uses [b24.wav](https://freesound.org/people/relwin/sounds/391516/) by relwin, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Mono B-24 flyover excerpt, crossfaded and encoded to MP3 (112,892 bytes).
+`public/assets/audio/sfx/aviation/twin.mp3` uses [B-25 ENGINE START.wav](https://freesound.org/people/LOVEBURD/sounds/329617/) by LOVEBURD, [CC0](https://creativecommons.org/publicdomain/zero/1.0/). Levelled mono loop excerpt, crossfaded and encoded to MP3 (112,940 bytes).
 
 The sound effects in `public/assets/audio/sfx/` are served locally and included in the production
 offline cache (music: see [Soundtrack](#soundtrack)). All runtime audio synthesis has been removed;

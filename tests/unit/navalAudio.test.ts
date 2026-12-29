@@ -213,6 +213,50 @@ describe('GameAudio naval cues', () => {
     for (const source of context.sources) expect(source.disconnect).toHaveBeenCalled();
   });
 
+  it('reuses a spatial aircraft loop and releases it on departure', () => {
+    const aircraft = {
+      id: 1,
+      x: 250,
+      z: 100,
+      altitudeM: 150,
+      enginesOut: 0,
+      model: 'hudson' as const,
+      speedMps: 80,
+    };
+    const n = context.sources.length;
+    audio.syncAircraft([aircraft]);
+    audio.syncAircraft([{ ...aircraft, x: 50 }]);
+    expect(context.sources.length).toBe(n + 1);
+    expect(context.sources.at(-1)?.loop).toBe(true);
+    expect(context.panners.at(-1)?.positionX.value).toBe(50);
+    audio.syncAircraft([]);
+    expect(context.sources.at(-1)?.stop).toHaveBeenCalled();
+  });
+  it('mutes a stopped engine, attenuates a flyover and closes active sources on restart', () => {
+    const flight = {
+      id: 1,
+      model: 'sunderland' as const,
+      x: 100,
+      z: 0,
+      altitudeM: 80,
+      enginesOut: 0,
+      speedMps: 64,
+    };
+    audio.syncAircraft([flight]);
+    const source = context.sources.at(-1)!;
+    const level = context.gains.at(-1)!.gain;
+    const near = level.value;
+    audio.syncAircraft([{ ...flight, x: 3900 }]);
+    expect(level.value).toBeLessThan(near);
+    audio.syncAircraft([{ ...flight, enginesOut: 4 }]);
+    expect(source.stop).toHaveBeenCalled();
+    audio.syncAircraft([flight]);
+    const active = context.sources.at(-1)!;
+    expect(active).not.toBe(source);
+    audio.endSession();
+    expect(active.stop).toHaveBeenCalled();
+    expect(active.disconnect).toHaveBeenCalled();
+  });
   it('skips cues too far away to hear', () => {
     audio.playNaval('splash', 50_000, 0, 0, 0.2);
     expect(context.panners).toHaveLength(0);
@@ -229,6 +273,8 @@ describe('GameAudio naval cues', () => {
 
   it('keeps unconfigured ambience & UI slots silent with zero runtime synthesis', () => {
     expect(NAVAL_EXTRA_AUDIO_CUES).toEqual({
+      radial: 'sfx/aviation/radial.mp3',
+      twin: 'sfx/aviation/twin.mp3',
       plunge: null,
       steam: null,
       fireLoop: null,

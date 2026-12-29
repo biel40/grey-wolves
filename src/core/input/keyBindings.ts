@@ -74,6 +74,7 @@ export const DEFAULT_KEY_BINDINGS: KeyBindings = Object.freeze({
   F9: 'stationComms',
   F10: 'stationDeckGun',
   KeyU: 'stationDeckGun',
+  KeyF: 'stationFlak',
   KeyH: 'stationHydrophone',
   KeyK: 'stationLog',
   KeyC: 'toggleFreeRoam',

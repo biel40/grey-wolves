@@ -838,14 +838,14 @@
 /* Single horizontal row in Free Roam when sufficient viewport width is available. */
 @media (min-width: 60rem) {
   .hud[data-mode='minimal'] .station-selector {
-    grid-template-columns: repeat(11, minmax(4.2rem, 5.2rem));
+    grid-template-columns: repeat(12, minmax(3.8rem, 4.7rem));
   }
 }
 
 /* Single horizontal row in full command strip on ultra-wide monitors. */
 @media (min-width: 112rem) {
   .hud[data-mode='full'] .station-selector {
-    grid-template-columns: repeat(11, minmax(3.9rem, 4.7rem));
+    grid-template-columns: repeat(12, minmax(3.55rem, 4.3rem));
   }
 }
 
@@ -5644,5 +5644,219 @@
 
   .comms-toast {
     animation: none;
+  }
+}
+
+/* Wintergarten: open ring sight, with the live bore independent of ordered aim. */
+.flak-hud {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  text-transform: uppercase;
+  color: #f5e6bf;
+  font: bold clamp(11px, 1.35vmin, 16px)/1.3 var(--font-instrument);
+  letter-spacing: 0.075em;
+  font-variant-numeric: tabular-nums;
+  background: radial-gradient(ellipse at center, transparent 58%, #070d1140);
+}
+.flak-ring,
+.flak-marker,
+.flak-notice {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+.flak-ring {
+  width: clamp(112px, 28vmin, 340px);
+  color: #171a16;
+  stroke-width: 1.35;
+  filter: drop-shadow(0 0 1px #fff9);
+}
+.flak-hud.lit .flak-ring {
+  color: #ffb477;
+  filter: drop-shadow(0 0 2px #69220e);
+}
+.flak-marker {
+  width: 12px;
+  height: 12px;
+  box-shadow:
+    0 0 2px #181916,
+    inset 0 0 2px #181916;
+  border: 2px solid #fff9d6;
+  border-radius: 50%;
+}
+.flak-lead {
+  width: 15px;
+  height: 15px;
+  border-color: #ffc343;
+  transform: translate(-50%, -50%) rotate(45deg);
+  border-radius: 1px;
+}
+.flak-heading,
+.flak-contact,
+.flak-notice,
+.flak-console {
+  background: linear-gradient(#293335f5, #101719f7);
+  border: 1px solid #8e825d;
+  box-shadow:
+    inset 0 0 0 2px #1119,
+    0 3px 12px #0005;
+  padding: 0.7em 1em;
+  border-radius: 4px;
+}
+.flak-heading,
+.flak-contact {
+  position: absolute;
+  top: max(env(safe-area-inset-top), 2.5vmin);
+}
+.flak-heading {
+  left: max(env(safe-area-inset-left), 2.5vmin);
+  display: grid;
+  gap: 0.22em;
+}
+.flak-heading b {
+  color: #dab97a;
+  letter-spacing: 0.14em;
+}
+.flak-contact {
+  right: max(env(safe-area-inset-right), 2.5vmin);
+  color: #ffe2ae;
+}
+.flak-notice {
+  top: 72%;
+  color: #ffd39e;
+  text-align: center;
+}
+.flak-bottom {
+  position: absolute;
+  bottom: max(2.5vmin, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(97%, 49em);
+  display: grid;
+  gap: 0.6em;
+}
+.flak-console {
+  display: flex;
+  align-items: center;
+  gap: clamp(3px, 0.7vw, 10px);
+  padding: clamp(4px, 0.9vmin, 10px);
+  border-bottom: 3px solid #101515;
+}
+.flak-console button {
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  cursor: pointer;
+  min-height: 44px;
+  min-width: 44px;
+  border-radius: 4px;
+  box-shadow:
+    0 2px 2px #000a,
+    inset 0 1px #ffffff38;
+  border: 1px solid #151813;
+  background: linear-gradient(#525956, #343c3c);
+  color: inherit;
+  font: inherit;
+  text-transform: uppercase;
+  letter-spacing: inherit;
+  padding: 0.5em 0.85em;
+}
+.flak-console button:hover {
+  filter: brightness(1.18);
+}
+.flak-console button:active {
+  transform: translateY(1px);
+  filter: brightness(0.85);
+}
+.flak-console [data-flak='fire'] {
+  background: linear-gradient(#ae4734, #772c22);
+  min-width: 17%;
+  color: #fff3db;
+  border-color: #bc7851;
+}
+.flak-console [data-flak='dive'] {
+  color: #ffb695;
+}
+.flak-loader {
+  flex: 1;
+  min-width: 0;
+  padding: 0 0.55em;
+}
+.flak-loader > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 2px;
+}
+.flak-loader strong {
+  color: #f9dd9d;
+  font-size: 1.25em;
+}
+.flak-track {
+  position: relative;
+  margin-top: 5px;
+  height: 9px;
+  background: #0a1010;
+  box-shadow: 0 1px #ffffff25;
+}
+.flak-track div {
+  height: 100%;
+  background: linear-gradient(#fae3a8, #c99648);
+}
+.flak-track::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    90deg,
+    transparent 0 calc(5% - 2px),
+    #151d1d calc(5% - 2px) 5%
+  );
+}
+.flak-hud.loading .flak-track div {
+  background: #9cd5c6;
+}
+.flak-hud.blocked [data-flak='status'] {
+  color: #ff9b80;
+}
+.flak-hint {
+  justify-self: center;
+  text-align: center;
+  letter-spacing: 0.04em;
+  font: 600 1em var(--font-ui);
+  text-transform: none;
+  background: #0b141ad4;
+  padding: 0.45em 1em;
+  border-radius: 2px;
+}
+@media (max-width: 680px) {
+  .flak-loader > div:first-child {
+    flex-direction: column;
+    align-items: center;
+  }
+  .flak-console button {
+    padding: 0.35em;
+    letter-spacing: 0;
+  }
+  .flak-hud {
+    font-size: 10px;
+    letter-spacing: 0.02em;
+  }
+  .flak-loader {
+    padding: 0;
+  }
+  .flak-contact {
+    max-width: 57%;
+  }
+}
+@media (pointer: coarse), (max-height: 490px) {
+  .flak-hint {
+    display: none;
+  }
+  .flak-notice {
+    top: 20%;
   }
 }

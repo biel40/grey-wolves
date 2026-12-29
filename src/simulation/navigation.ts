@@ -131,6 +131,7 @@ export function sanitizeState(
     ),
     seabedContact: state.seabedContact ?? createSeabedContactState(positionM, depthM, bathymetry),
     seaMotion: { ...ZERO_SEA_MOTION, ...state.seaMotion },
+    flak: state.flak ?? createArtilleryMount(config.flak),
     deckGun: state.deckGun ?? createArtilleryMount(config.deckGun),
     propulsion,
     steering: sanitizeSteering(state.steering, config),
@@ -388,6 +389,9 @@ export function applyHelmCommand(
     case 'launchSternTorpedo':
     case 'reportConvoyContact':
     case 'engageConvoyAutopilot':
+    case 'setFlakManned':
+    case 'setFlakAim':
+    case 'fireFlak':
     case 'setDeckGunManned':
     case 'setDeckGunAim':
     case 'fireDeckGun':
@@ -693,6 +697,7 @@ export function stepSubmarine(
     pressure,
     seabedContact: seabed.contact,
     seaMotion,
+    ...(state.flak ? { flak: state.flak } : {}),
     ...(state.deckGun ? { deckGun: state.deckGun } : {}),
     propulsion: surge.propulsion,
     steering,

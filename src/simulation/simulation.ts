@@ -1,4 +1,7 @@
 import { createArtilleryMount, setMountAim, setMountManned } from './artilleryMount.ts';
+import { createAirspace, stepAviation, hitAircraft } from './aviation.ts';
+import { crossesAirframe } from './aviationCombat.ts';
+import { AIR, type AirMission } from './aviationConfig.ts';
 import type { BallisticProjectileConfig } from './artilleryProjectiles.ts';
 import type { ArtilleryImpactConfig } from './artilleryImpacts.ts';
 import type { BathymetryConfig } from './bathymetry.ts';
@@ -115,6 +118,9 @@ import { createPerceptionConfig, type VesselPerceptionConfig } from './vesselPer
 const MAX_DT_S = 1;
 
 export interface SimulationOptions {
+  readonly aviation?: AirMission;
+  /** Sandbox naval sensors have a fixed test preset. Lookouts start in the actual scene lighting. */
+  readonly initialAirLighting?: Pick<VesselPerceptionConfig, 'lightingPreset' | 'visibilityFactor'>;
   /** Overrides the bathymetry preset/seed for this run. */
   readonly bathymetry?: BathymetryConfig;
   /** Deterministic seed for the per-vessel manufacturing hull-resistance modifier. */
@@ -154,6 +160,8 @@ export interface SimulationOptions {
  * (dt, commands) always yields the same snapshots.
  */
 export class Simulation {
+  readonly #airMission: AirMission | undefined;
+  #initialAirLighting: SimulationOptions['initialAirLighting'];
   readonly config: SubmarineConfig;
   readonly bathymetry: BathymetryConfig;
   readonly vesselSeed: number;
@@ -190,6 +198,8 @@ export class Simulation {
     this.config = config;
     this.bathymetry = options?.bathymetry ?? config.bathymetry;
     this.vesselSeed = options?.vesselSeed ?? 96;
+    this.#airMission = options?.aviation;
+    this.#initialAirLighting = options?.initialAirLighting;
     this.#vesselFsmCallbacks = options?.vesselFsmCallbacks;
     this.#perceptionConfig = createPerceptionConfig(options?.perception);
     this.#groupConfig = options?.groupConfig ?? DEFAULT_NAVAL_GROUP_CONFIG;
@@ -217,6 +227,7 @@ export class Simulation {
     );
     this.#snapshot = {
       tick: 0,
+      ...(this.#airMission ? { aviation: createAirspace(this.#airMission, this.vesselSeed) } : {}),
       timeS: 0,
       paused: false,
       submarine,
@@ -279,6 +290,7 @@ export class Simulation {
     let artilleryEvents = previous.artilleryEvents ?? [];
     let depthChargeRacks = previous.depthChargeRacks ?? [];
     let depthCharges = previous.depthCharges ?? [];
+    let aviation = previous.aviation;
     let depthChargeEvents = previous.depthChargeEvents ?? [];
     let asdicPings: readonly AsdicPingEvent[] = previous.asdicPings ?? [];
     const prevTorpedoEvents = previous.torpedoEvents ?? EMPTY_TORPEDO_EVENTS;
@@ -291,12 +303,15 @@ export class Simulation {
     let collisionContacts = previous.collisionContacts ?? NO_COLLISION_CONTACTS;
     let collisionWarning = previous.collisionWarning ?? null;
     let artilleryFire: ArtilleryDebugCommand[] | null = null;
+    let flakFireRequested = false;
     let deckGunFireRequested = false;
 
     for (const command of commands) {
       if (command.type === 'pause') {
         paused = command.paused;
       } else if (command.type === 'setPerceptionConfig') {
+        if (command.lightingPreset !== undefined || command.visibilityFactor !== undefined)
+          this.#initialAirLighting = undefined;
         this.#perceptionConfig = createPerceptionConfig({
           ...this.#perceptionConfig,
           ...(command.enabled !== undefined ? { enabled: command.enabled } : {}),
@@ -933,6 +948,17 @@ export class Simulation {
             };
           }
         }
+      } else if (command.type === 'setFlakManned' || command.type === 'setFlakAim') {
+        const mount = submarine.flak ?? createArtilleryMount(this.config.flak);
+        submarine = {
+          ...submarine,
+          flak:
+            command.type === 'setFlakManned'
+              ? setMountManned(mount, command.manned)
+              : setMountAim(mount, command.azimuthDeg, command.elevationDeg, this.config.flak),
+        };
+      } else if (command.type === 'fireFlak') {
+        if (!paused) flakFireRequested = true;
       } else if (command.type === 'setDeckGunManned') {
         const gun = submarine.deckGun ?? createArtilleryMount(this.config.deckGun);
         submarine = { ...submarine, deckGun: setMountManned(gun, Boolean(command.manned)) };
@@ -1084,6 +1110,76 @@ export class Simulation {
         smokeConfig: this.#aiConfig.smoke,
         explosionConfig: this.#aiConfig.explosions,
       });
+      if (aviation && this.#airMission) {
+        const smoke =
+          this.#stimuli.smokePlumes.find((p) => p.sourceEntityId === 'submarine')?.intensity ?? 0;
+        aviation = stepAviation(
+          aviation,
+          {
+            mission: this.#airMission,
+            submarine,
+            ships,
+            groups,
+            perception: this.#initialAirLighting
+              ? { ...this.#perceptionConfig, ...this.#initialAirLighting }
+              : this.#perceptionConfig,
+            smoke,
+          },
+          nextTimeS,
+          dtS,
+        );
+        for (const { shipId, fix } of aviation.intel) {
+          const events = this.#pendingShipIntel.get(shipId) ?? [];
+          events.push({
+            kind: 'distressReport',
+            positionM: fix.positionM,
+            confidence: AIR.radioConfidence,
+            source: 'aircraft',
+          });
+          this.#pendingShipIntel.set(shipId, events);
+        }
+        const report = aviation.report;
+        if (report && report !== previous.aviation?.report) {
+          convoyContacts = applyRadioConvoyReport(
+            convoyContacts,
+            { ...report, contactId: report.groupId },
+            nextTimeS,
+            this.config.convoyAutopilot.contacts,
+          );
+        }
+        for (const p of aviation.drops) {
+          const id = this.#nextDepthChargeId++;
+          const shipId = 'air-' + p.id,
+            positionM = { x: p.x, z: p.z };
+          const cfg = this.#aiConfig.depthCharges;
+          const charge = createDeployedDepthCharge({
+            aircraft: p,
+            id,
+            shipId,
+            positionM,
+            headingDeg: p.headingDeg,
+            shipSpeedMps: p.speedMps,
+            launchMode: 'aircraft',
+            triggerDepthM: AIR.fuseM,
+            timeS: nextTimeS,
+            config: cfg,
+          });
+          depthCharges = [...depthCharges, charge];
+          depthChargeEvents = [
+            ...depthChargeEvents,
+            {
+              kind: 'drop',
+              id: this.#nextDepthChargeEventId++,
+              chargeId: id,
+              shipId,
+              positionM,
+              timeS: nextTimeS,
+              launchMode: 'aircraft',
+              depthM: -p.altitudeM,
+            },
+          ];
+        }
+      }
       const pingRetention = this.#aiConfig.sonar.pingEventRetentionS ?? 5;
       if (asdicPings.length > 0) {
         asdicPings = Object.freeze(asdicPings.filter((p) => nextTimeS - p.timeS <= pingRetention));
@@ -1215,6 +1311,8 @@ export class Simulation {
           impacts,
           fireCommands: artilleryFire ?? [],
           deckGunFireRequested,
+          flakFireRequested,
+          flakConfig: this.config.flak,
           surfacedDraughtM: this.config.dive.surfacedDraughtM,
           deckGunConfig: this.config.deckGun,
           perception: this.#perceptionConfig,
@@ -1230,8 +1328,30 @@ export class Simulation {
       artillery = gunnery.batteries;
       shells = gunnery.shells;
       ballisticShells = gunnery.ballisticShells;
+      if (aviation?.flights.length && ballisticShells.length) {
+        const flights = aviation.flights.slice();
+        let notices = aviation.notices;
+        ballisticShells = ballisticShells.filter((shell) => {
+          if (shell.ownerId !== 'submarine') return true;
+          const i = flights.findIndex((p) =>
+            crossesAirframe(p, shell.prevPositionM, shell.positionM, Math.min(dtS, shell.ageS)),
+          );
+          if (i < 0) return true;
+          const before = flights[i]!;
+          const hit = hitAircraft(before, shell.shellPower);
+          flights[i] = hit;
+          if (before.spotted && before.health > 0)
+            notices = [
+              ...notices,
+              before.model === 'condor' ? 'friendlyHit' : hit.health === 0 ? 'down' : 'hit',
+            ];
+          return false;
+        });
+        aviation = { ...aviation, flights, notices };
+      }
       artilleryEvents = gunnery.events;
       ships = gunnery.ships;
+      if (gunnery.flak) submarine = { ...submarine, flak: gunnery.flak };
       if (gunnery.deckGun) {
         submarine = { ...submarine, deckGun: gunnery.deckGun };
       }
@@ -1413,6 +1533,7 @@ export class Simulation {
 
     this.#snapshot = {
       tick: previous.tick + 1,
+      ...(aviation ? { aviation } : {}),
       timeS: nextTimeS,
       paused,
       submarine,

@@ -1,5 +1,6 @@
 import {
   DEFAULT_ARTILLERY_IMPACT_CONFIG,
+  classifyShipDamageZone,
   resolveShipShellImpact,
   type ArtilleryImpactConfig,
   type ShipDamageZone,
@@ -8,6 +9,7 @@ import {
   applyMountDamage,
   computeMountMuzzleWorld,
   DEFAULT_DECK_GUN_CONFIG,
+  DEFAULT_FLAK_CONFIG,
   stepArtilleryMount,
   type ArtilleryBlockReason,
   type ArtilleryMountConfig,
@@ -488,6 +490,8 @@ export interface ArtilleryStepInput {
   readonly fireCommands: readonly ArtilleryDebugCommand[];
   /** True when the player issued a fire command for the submarine deck gun this tick. */
   readonly deckGunFireRequested?: boolean;
+  readonly flakFireRequested?: boolean;
+  readonly flakConfig?: ArtilleryMountConfig;
   /** Submarine surfaced design draught, m (defaults to 4.74 m for Type VIIC). */
   readonly surfacedDraughtM?: number;
   readonly deckGunConfig?: ArtilleryMountConfig;
@@ -512,6 +516,7 @@ export interface ArtilleryStepResult {
   readonly ships: readonly NavalShipState[];
   /** Updated submarine deck gun mount state (undefined if submarine had none). */
   readonly deckGun: ArtilleryMountState | undefined;
+  readonly flak: ArtilleryMountState | undefined;
   /** Hull integrity the submarine lost this tick. */
   readonly submarineDamage: number;
   /** Immediate water ingress (flooding fraction) added by direct shell hits this tick. */
@@ -558,6 +563,7 @@ export function createDeckGunShell(
       id,
       ownerId: SUBMARINE_TARGET_ID,
       mountId: gunConfig.id,
+      ...(gunConfig.maxFlightS ? { maxFlightS: gunConfig.maxFlightS } : {}),
       caliberMm: gunConfig.caliberMm,
       positionM: muzzle.position,
       direction: muzzle.direction,
@@ -1479,22 +1485,34 @@ export function stepNavalArtillery(
         const lx = imp.localX ?? 0;
         const ly = imp.localY ?? targetShip.hull.freeboardM * 0.5;
         const lz = imp.localZ ?? 0;
-        const outcome = resolveShipShellImpact(
-          targetShip,
-          lx,
-          ly,
-          lz,
-          imp.structure ?? 'hull',
-          sh.shellPower,
-          input.timeS,
-          impCfg,
-        );
-        if (!mutableShips) {
-          mutableShips = [...ships];
-          ships = mutableShips;
+        // Light AA rounds stop at the hull. They cannot breach it or knock out naval batteries.
+        const flakHit = sh.mountId === (input.flakConfig ?? DEFAULT_FLAK_CONFIG).id;
+        const outcome = flakHit
+          ? {
+              ship: targetShip,
+              zone: classifyShipDamageZone(targetShip, ly, lz, imp.structure ?? 'hull'),
+              integrityLoss: 0,
+              fireIgnited: false,
+              floodingAdded: false,
+            }
+          : resolveShipShellImpact(
+              targetShip,
+              lx,
+              ly,
+              lz,
+              imp.structure ?? 'hull',
+              sh.shellPower,
+              input.timeS,
+              impCfg,
+            );
+        if (!flakHit) {
+          if (!mutableShips) {
+            mutableShips = [...ships];
+            ships = mutableShips;
+          }
+          mutableShips[idx] = outcome.ship;
+          shellHitDisableZ.push({ shipId: targetShip.id, localZ: lz });
         }
-        mutableShips[idx] = outcome.ship;
-        shellHitDisableZ.push({ shipId: targetShip.id, localZ: lz });
         ctx.events.push(
           Object.freeze({
             id: ctx.nextEventId++,
@@ -1562,12 +1580,17 @@ export function stepNavalArtillery(
     }
   }
 
-  // --- Submarine 8.8 cm deck gun mount FSM & ballistic shell spawn -------------------------
-  let nextDeckGun: ArtilleryMountState | undefined = input.submarine.deckGun;
-  if (nextDeckGun) {
+  // Both submarine mounts share the same platform, projectile pool and event sequence.
+  function stepPlayerGun(
+    gun: ArtilleryMountState | undefined,
+    cfg: ArtilleryMountConfig,
+    trigger: boolean,
+  ) {
+    if (!gun) return;
+    if (cfg.magazine && !gun.manned && gun.state === 'INACTIVE' && !submarineDamage) return gun;
     // Enemy gunfire hitting the surfaced submarine can degrade deck gun condition.
-    if (submarineDamage > 0 && nextDeckGun.condition > 0) {
-      nextDeckGun = applyMountDamage(nextDeckGun, submarineDamage * 1.4, gunCfg);
+    if (submarineDamage > 0 && gun.condition > 0) {
+      gun = applyMountDamage(gun, submarineDamage * 1.4, cfg);
     }
     const sub = input.submarine;
     const isSurfaced =
@@ -1582,53 +1605,48 @@ export function stepNavalArtillery(
       sub.targetDepthM > 0;
 
     const mountStep = stepArtilleryMount({
-      mount: nextDeckGun,
+      mount: gun,
       env: { isSurfaced, isDiving, keelDepthM: sub.depthM },
       dtS: input.dtS,
       timeS: input.timeS,
-      fireRequested: Boolean(input.deckGunFireRequested),
-      config: gunCfg,
+      fireRequested: trigger && ballisticActive.length < projCfg.maxActiveProjectiles,
+      config: cfg,
     });
-    nextDeckGun = mountStep.mount;
+    gun = mountStep.mount;
 
     const platform = submarinePlatformPose(sub, draughtM);
-    const muzzle = computeMountMuzzleWorld(
-      platform,
-      nextDeckGun.azimuthDeg,
-      nextDeckGun.elevationDeg,
-      gunCfg,
-    );
+    const muzzle = computeMountMuzzleWorld(platform, gun.azimuthDeg, gun.elevationDeg, cfg);
 
     if (mountStep.fired && ballisticActive.length < projCfg.maxActiveProjectiles) {
       const shellId = ctx.nextShellId++;
-      ballisticActive.push(createDeckGunShell(sub, muzzle, shellId, input.timeS, gunCfg, projCfg));
+      ballisticActive.push(createDeckGunShell(sub, muzzle, shellId, input.timeS, cfg, projCfg));
       ctx.events.push(
         Object.freeze({
           id: ctx.nextEventId++,
           kind: 'fire',
           timeS: input.timeS,
           shipId: SUBMARINE_TARGET_ID,
-          mountId: nextDeckGun.id,
+          mountId: gun.id,
           shellId,
           positionM: Object.freeze({ x: muzzle.position.x, z: muzzle.position.z }),
           heightM: muzzle.position.y,
           bearingDeg: muzzle.worldBearingDeg,
           elevationDeg: muzzle.worldElevationDeg,
-          caliberMm: gunCfg.caliberMm,
+          caliberMm: cfg.caliberMm,
         }),
       );
-    } else if (mountStep.fireRejected) {
+    } else if (mountStep.fireRejected && !cfg.magazine) {
       ctx.events.push(
         Object.freeze({
           id: ctx.nextEventId++,
           kind: 'fireBlocked',
           timeS: input.timeS,
           shipId: SUBMARINE_TARGET_ID,
-          mountId: nextDeckGun.id,
+          mountId: gun.id,
           shellId: 0,
           positionM: Object.freeze({ x: muzzle.position.x, z: muzzle.position.z }),
           heightM: muzzle.position.y,
-          blockReason: nextDeckGun.blockReason,
+          blockReason: gun.blockReason,
         }),
       );
     }
@@ -1640,42 +1658,54 @@ export function stepNavalArtillery(
           kind: 'deployStart',
           timeS: input.timeS,
           shipId: SUBMARINE_TARGET_ID,
-          mountId: nextDeckGun.id,
+          mountId: gun.id,
           shellId: 0,
           positionM: Object.freeze({ x: muzzle.position.x, z: muzzle.position.z }),
           heightM: muzzle.position.y,
         }),
       );
     }
-    if (mountStep.reloadStarted) {
+    const changing = !cfg.magazine || gun.shotsFired % cfg.magazine.size === 0;
+    if (changing && mountStep.reloadStarted) {
       ctx.events.push(
         Object.freeze({
           id: ctx.nextEventId++,
           kind: 'reloadStart',
           timeS: input.timeS,
           shipId: SUBMARINE_TARGET_ID,
-          mountId: nextDeckGun.id,
+          mountId: gun.id,
           shellId: 0,
           positionM: Object.freeze({ x: muzzle.position.x, z: muzzle.position.z }),
           heightM: muzzle.position.y,
         }),
       );
     }
-    if (mountStep.reloadCompleted) {
+    if (changing && mountStep.reloadCompleted) {
       ctx.events.push(
         Object.freeze({
           id: ctx.nextEventId++,
           kind: 'reloadComplete',
           timeS: input.timeS,
           shipId: SUBMARINE_TARGET_ID,
-          mountId: nextDeckGun.id,
+          mountId: gun.id,
           shellId: 0,
           positionM: Object.freeze({ x: muzzle.position.x, z: muzzle.position.z }),
           heightM: muzzle.position.y,
         }),
       );
     }
+    return gun;
   }
+  const nextDeckGun = stepPlayerGun(
+    input.submarine.deckGun,
+    gunCfg,
+    Boolean(input.deckGunFireRequested),
+  );
+  const flak = stepPlayerGun(
+    input.submarine.flak,
+    input.flakConfig ?? DEFAULT_FLAK_CONFIG,
+    Boolean(input.flakFireRequested),
+  );
 
   // Enemy ship batteries (direct shell hits near a destroyer mount also count toward mount knockouts).
   const combinedImpacts: readonly ImpactEvent[] =
@@ -1721,6 +1751,7 @@ export function stepNavalArtillery(
     events: Object.freeze(ctx.events),
     ships,
     deckGun: nextDeckGun,
+    flak,
     submarineDamage,
     submarineFloodingAdded,
     submarineStressAdded,

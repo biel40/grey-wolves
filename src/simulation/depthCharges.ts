@@ -40,7 +40,7 @@ export const DEPTH_CHARGE_LIFECYCLE_STATES = [
 
 export type DepthChargeLifecycleState = (typeof DEPTH_CHARGE_LIFECYCLE_STATES)[number];
 
-export type DepthChargeLaunchMode = 'sternRail' | 'throwerPort' | 'throwerStarboard';
+export type DepthChargeLaunchMode = 'sternRail' | 'throwerPort' | 'throwerStarboard' | 'aircraft';
 
 export type DepthChargeRackStatus = 'READY' | 'DROPPING' | 'RELOADING' | 'EMPTY' | 'DISABLED';
 
@@ -344,7 +344,7 @@ function launchModeForStickIndex(stickIndex: number, patternCount: number): Dept
   return 'sternRail';
 }
 
-/** Creates one deployed depth-charge entity rolling off a ship's stern rails or K-gun thrower. */
+/** Aerial releases inherit the complete flight velocity and may use a shallow hydrostatic fuse. */
 export function createDeployedDepthCharge(options: {
   readonly id: number;
   readonly shipId: string;
@@ -353,6 +353,7 @@ export function createDeployedDepthCharge(options: {
   readonly shipSpeedMps: number;
   readonly triggerDepthM: number;
   readonly launchMode: DepthChargeLaunchMode;
+  readonly aircraft?: { readonly altitudeM: number; readonly climb: number };
   readonly timeS: number;
   readonly intensity?: number;
   readonly config?: DepthChargeConfig;
@@ -362,12 +363,14 @@ export function createDeployedDepthCharge(options: {
   const sinH = Math.sin(rad);
   const cosH = Math.cos(rad);
   // Inherit partial forward ship velocity so charges trail naturally astern.
-  const carry = options.shipSpeedMps * 0.55;
+  const air = options.launchMode === 'aircraft' ? options.aircraft : undefined;
+  const carry = options.shipSpeedMps * (air ? 1 : 0.55);
   let vx = sinH * carry;
   let vz = cosH * carry;
   let vy = 0.6; // downward positive
 
-  if (options.launchMode === 'throwerPort' || options.launchMode === 'throwerStarboard') {
+  if (air) vy = -air.climb;
+  else if (options.launchMode === 'throwerPort' || options.launchMode === 'throwerStarboard') {
     const side = options.launchMode === 'throwerStarboard' ? 1 : -1;
     vx += cosH * side * cfg.throwerLateralSpeedMps;
     vz += -sinH * side * cfg.throwerLateralSpeedMps;
@@ -384,9 +387,13 @@ export function createDeployedDepthCharge(options: {
     state: 'DEPLOYED',
     launchMode: options.launchMode,
     positionM: Object.freeze({ x: options.positionM.x, z: options.positionM.z }),
-    depthM: -cfg.launchHeightM,
+    depthM: -(air?.altitudeM ?? cfg.launchHeightM),
     velocityMps: Object.freeze({ x: vx, y: vy, z: vz }),
-    triggerDepthM: clamp(options.triggerDepthM, cfg.minTriggerDepthM, cfg.maxTriggerDepthM),
+    triggerDepthM: clamp(
+      options.triggerDepthM,
+      air ? cfg.armingDepthM : cfg.minTriggerDepthM,
+      cfg.maxTriggerDepthM,
+    ),
     sinkRateMps: cfg.sinkRateMps,
     armingDepthM: cfg.armingDepthM,
     intensity: clamp(options.intensity ?? cfg.defaultIntensity ?? 1, 0.25, 2.5),

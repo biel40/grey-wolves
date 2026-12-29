@@ -46,7 +46,7 @@ Observable behaviour per system. Numbers live in code: simulation limits and rat
 Keyboard bindings are reconfigurable (`KeyBindings`, keyed by `KeyboardEvent.code` with a `key`
 fallback; defaults in `src/core/input/keyBindings.ts`). Player-facing table: [README](../README.md#controls).
 
-- Contextual layers (`src/core/input/inputContext.ts`): `command`, `optics` (bridge/periscope:
+- Contextual layers (`src/core/input/inputContext.ts`): `command`, `optics` (bridge, guns, periscope:
   arrows train, `Tab` zooms) and `freeRoam` (WASD/QE/Shift/Ctrl move the camera; Shift chords off).
   A disabled action leaves the key to the browser. Full list: `helpReference` (`src/app/controls.ts`), shown with `F1`.
 - Conflict resolution: WASD/QE stay the helm; the suggested S/D/A/P depth orders are Shift chords
@@ -103,7 +103,7 @@ fallback; defaults in `src/core/input/keyBindings.ts`). Player-facing table: [RE
 
 Naval command interface (Silent Hunter III art direction, SH IV ergonomics; original artwork):
 
-- Bottom command strip: ten station buttons (command room, bridge, periscope, chart, hydrophone,
+- Bottom command strip: twelve stations (command, bridge, deck gun, Flak, periscope, chart, hydrophone,
   weapons, crew, damage, log, free camera) with tooltips, key caps and disabled state; a
   contextual row per station; Type VII-C painted-steel instrument console with three dual-mode
   critically-damped SVG instruments — **MASCHINEN** (10-order engine telegraph lever + actual-speed
@@ -196,4 +196,4 @@ sinking/breakup and funnel smoke: [naval damage](NAVAL_DAMAGE.md).
 
 ## Audio
 
-[Audio](AUDIO.md) covers the recorded dive sequence, listening perspectives, naval cues and controls.
+[Audio](AUDIO.md) covers dive and naval sounds. [Aircraft](MISSIONS.md#maritime-aviation) have spatial engine loops.

@@ -109,7 +109,7 @@ export function estimatedPosition(report: ContactReport, timeS: number): ChartPo
 
 /**
  * Full-screen navigation chart station. Own-ship data, plus radio contact reports when a mission
- * supplies them (pencilled fix and a dead-reckoned estimate); no sensor contacts are plotted.
+ * supplies them (pencilled fix and a dead-reckoned estimate), plus recent lookout and radio fixes.
  */
 export class ChartStation implements StationPanel {
   readonly element: HTMLElement;
@@ -121,6 +121,8 @@ export class ChartStation implements StationPanel {
   readonly #marks: SVGGElement;
   readonly #estimate: SVGGElement;
   readonly #convoyContactsLayer: SVGGElement;
+  readonly #airLayer: SVGGElement;
+  #airKey = '';
   readonly #boat: SVGGElement;
   readonly #ruler: SVGGElement;
   readonly #rulerLine: SVGLineElement;
@@ -262,6 +264,7 @@ export class ChartStation implements StationPanel {
     this.#marks = svg('g', {}, s);
     this.#estimate = svg('g', { class: 'contact-estimate' }, s);
     this.#convoyContactsLayer = svg('g', { class: 'convoy-contacts-layer' }, s);
+    this.#airLayer = svg('g', { 'pointer-events': 'none' }, s);
     this.#boat = svg('g', { class: 'own-boat' }, s);
     svg('path', { d: 'M0 -11L5 7L0 4L-5 7Z' }, this.#boat);
     this.#ruler = svg('g', { class: 'ruler' }, s);
@@ -643,6 +646,7 @@ export class ChartStation implements StationPanel {
     if (this.#dirty) this.#redraw();
     if (this.#recorder.version !== this.#trackVersion) this.#drawTrack();
     this.#drawEstimate();
+    this.#drawAirContacts(snapshot);
     this.#drawConvoyContacts();
     this.#drawConvoyRoute();
     this.#updateAutopilotBar();
@@ -885,6 +889,47 @@ export class ChartStation implements StationPanel {
       bearing: formatHeading(Math.round(bearingDeg(this.#boatPos, at)) % 360),
       range: formatRange(distanceM(this.#boatPos, at)),
     });
+  }
+
+  /** Air fixes are independent of the renderer's live flight poses. */
+  #drawAirContacts(snapshot: SimulationSnapshot): void {
+    const fixes = snapshot.aviation?.contacts;
+    if (!fixes?.length) {
+      if (this.#airKey) this.#airLayer.replaceChildren();
+      this.#airKey = '';
+      return;
+    }
+    let key = '';
+    for (const c of fixes)
+      key += `${c.id}/${c.timeS}/${this.#sx(c.positionM.x)}/${this.#sy(c.positionM.z)}|`;
+    if (key === this.#airKey) return;
+    this.#airKey = key;
+    this.#airLayer.replaceChildren();
+    for (const c of fixes) {
+      const g = svg(
+        'g',
+        {
+          class: 'air-contact',
+          transform: `translate(${this.#sx(c.positionM.x)} ${this.#sy(c.positionM.z)})`,
+        },
+        this.#airLayer,
+      );
+      const ink = c.model === 'condor' ? '#215453' : '#882f22';
+      svg(
+        'path',
+        {
+          d: 'M0 -12 Q2 -11 2 -4 L12 1 V3 L2 1 L1 7 L5 9 V10 L0 9 L-5 10 V9 L-1 7 L-2 1 L-12 3 V1 L-2 -4 Q-2 -11 0 -12Z',
+          fill: ink,
+          stroke: '#e9dcb6',
+          'stroke-width': 0.7,
+          transform: `rotate(${c.headingDeg})`,
+        },
+        g,
+      );
+      svg('text', { x: 15, y: 4, class: 'chart-label', 'font-size': 11 }, g).textContent = t(
+        `air.${c.model}`,
+      );
+    }
   }
 
   /** Renders all player-discovered convoys (detected, radio or lost) with differentiated symbology. */

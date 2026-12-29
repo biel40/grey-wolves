@@ -479,7 +479,7 @@ export class ReportGenerator {
           }
           this.#lastEnemyFireS = t;
         }
-      } else if (ev.kind === 'shipHit' && isOwnDeckGun) {
+      } else if (ev.kind === 'shipHit' && isOwnDeckGun && ev.mountId !== 'flak') {
         if (t - this.#lastDeckGunHitS >= 3.5) {
           this.#lastDeckGunHitS = t;
           const msgKey: MessageKey =

@@ -1,4 +1,5 @@
 import type { LightingPreset } from '../core/visualSettings.ts';
+import { WOLFPACK_AIR } from '../simulation/aviationConfig.ts';
 import { t, type MessageKey } from '../i18n/index.ts';
 import {
   HAPPY_TIMES_CONFIG,
@@ -133,6 +134,15 @@ export function createMissionScenario(mission: MissionDefinition): Scenario {
     ) ?? [];
   return {
     id: mission.id,
+    ...(mission.id === 'wolfpack'
+      ? {
+          aviation: {
+            ...WOLFPACK_AIR,
+            year: Number(mission.date.slice(0, 4)),
+            scoutDatum: mission.convoy.originM,
+          },
+        }
+      : {}),
     mission,
     get title() {
       return t(mission.title);

@@ -546,11 +546,20 @@ export const NAVAL_DESTRUCTION_PERSPECTIVE_MIX: Readonly<
  */
 export const NAVAL_EXTRA_AUDIO_CUES: Readonly<
   Record<
-    'plunge' | 'steam' | 'fireLoop' | 'bubbleLoop' | 'hullCollision' | 'hullScrape',
+    | 'plunge'
+    | 'steam'
+    | 'fireLoop'
+    | 'bubbleLoop'
+    | 'hullCollision'
+    | 'hullScrape'
+    | 'radial'
+    | 'twin',
     string | null
   >
 > = Object.freeze({
   plunge: null,
+  radial: 'sfx/aviation/radial.mp3',
+  twin: 'sfx/aviation/twin.mp3',
   steam: null,
   fireLoop: null,
   bubbleLoop: null,
@@ -560,6 +569,7 @@ export const NAVAL_EXTRA_AUDIO_CUES: Readonly<
 });
 
 export type NavalExtraAudioCue = keyof typeof NAVAL_EXTRA_AUDIO_CUES;
+export const AIRCRAFT_AUDIO = { rangeM: 5600, refM: 260, level: 0.72, fadeS: 0.35 };
 
 export type CollisionSound = 'collisionImpact' | 'collisionScrape' | 'collisionGroan';
 

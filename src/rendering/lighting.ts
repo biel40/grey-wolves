@@ -187,7 +187,9 @@ const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);
 /** A renderer owns its own scratch palette. Presets and other scenes remain untouched. */
 export class LightingBlend {
   readonly #out: MutableLighting = { ...LIGHTING_CONFIGS.day };
-  constructor() {
+  readonly #night: LightingConfig;
+  constructor(night = LIGHTING_CONFIGS.night) {
+    this.#night = night;
     for (const key of channels) {
       const value = this.#out[key];
       if (value instanceof Color3) Object.assign(this.#out, { [key]: value.clone() });
@@ -195,8 +197,8 @@ export class LightingBlend {
     this.#out.sunDirection = LIGHTING_CONFIGS.day.sunDirection.clone();
   }
   between(from: LightingPreset, to: LightingPreset, amount: number): LightingConfig {
-    const a = LIGHTING_CONFIGS[from],
-      b = LIGHTING_CONFIGS[to],
+    const a = from === 'night' ? this.#night : LIGHTING_CONFIGS[from],
+      b = to === 'night' ? this.#night : LIGHTING_CONFIGS[to],
       out = this.#out;
     out.id = from;
     for (let i = 0; i < channels.length; i++) {

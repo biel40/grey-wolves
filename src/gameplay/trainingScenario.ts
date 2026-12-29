@@ -1,4 +1,5 @@
 import type { LightingPreset } from '../core/visualSettings.ts';
+import { PATROL_AIR, type AirMission } from '../simulation/aviationConfig.ts';
 import { t } from '../i18n/index.ts';
 import { DEFAULT_BATHYMETRY_CONFIG, type BathymetryConfig } from '../simulation/bathymetry.ts';
 import { DEFAULT_SUBMARINE_CONFIG, type NavalGroupConfig } from '../simulation/config.ts';
@@ -15,6 +16,7 @@ import {
 } from './sandboxEncounter.ts';
 import type { MissionDefinition } from './missions.ts';
 export interface Scenario {
+  readonly aviation?: AirMission;
   readonly mission?: MissionDefinition;
   readonly id: string;
   readonly initialLighting?: LightingPreset;
@@ -46,6 +48,7 @@ export interface Scenario {
  */
 export const TRAINING_SCENARIO: Scenario = Object.freeze({
   id: 'training-m1',
+  aviation: PATROL_AIR,
   initialLighting: 'night',
   // Player-facing text follows the active language (read when a patrol is built).
   get title(): string {

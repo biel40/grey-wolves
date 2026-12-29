@@ -91,6 +91,9 @@ Simulation.step(dtSeconds, commands) -> SimulationSnapshot  // { tick, timeS, pa
 - Naval groups (`navalGroups.ts`, `formationSteering.ts`) coordinate shared routes, moving
   formation slots, [collision avoidance](COLLISIONS.md#avoidance) and abstract non-omniscient group alerts
   without overriding individual vessels' lifecycles, visual views or AI FSMs.
+- `SubmarineState.flak` and `deckGun` have independent mount state and orders. They share the
+  ballistic pool, wave pose, events and camera. [Flak](NAVAL_ARTILLERY.md#flak) hold input
+  issues a fire request per simulation tick. Only the mount determines when a round leaves.
 - Hull contacts (`navalCollisions.ts`) are resolved after all vessels move and before weapons, for
   every pair and in 3D. Results reach the snapshot as `collisionEvents`, `collisionContacts` and
   `collisionWarning`; a push on a ship is `contactMotion`. See [collisions](COLLISIONS.md).
@@ -119,6 +122,10 @@ Simulation.step(dtSeconds, commands) -> SimulationSnapshot  // { tick, timeS, pa
   `src/audio/artilleryAudio.ts`.
 - Naval sound cues leave rendering as plain world-space events (`drainNavalSounds`, ambience
   levels); `GameSession` forwards them with the camera pose to `GameAudio` (no layer imports).
+- Scenarios opt into `AirMission`. The fixed tick runs `stepAviation` after world stimuli, prior to
+  ship AI and weapons. Only estimated fixes reach the escort FSM and chart. Released weapons enter
+  `stepDepthCharges` with the aircraft velocity. `SimulationSnapshot.aviation` carries flight poses,
+  observations and transient events. Session notices are consumed on ticks, poses on frames.
 - Particles and water columns draw in rendering group 1 with the depth of group 0 kept, so they
   sit on top of the alpha-blended ocean yet stay occluded by hulls and the sea surface.
 

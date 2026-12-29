@@ -31,23 +31,25 @@ describe('StationNav', () => {
     document.body.append(nav.element);
 
     const buttons = [...nav.element.querySelectorAll<HTMLButtonElement>('.station-button')];
-    expect(buttons).toHaveLength(11);
+    expect(buttons).toHaveLength(12);
+    expect(buttons[3]!.dataset['station']).toBe('flak');
+    expect(buttons[3]!.querySelector('.station-key')?.textContent).toBe('F');
     expect(buttons[0]!.querySelector('.station-name')?.textContent).toBe('Mando');
     expect(buttons[0]!.querySelector('.station-key')?.textContent).toBe('F2');
     expect(buttons[2]!.dataset['station']).toBe('deckGun');
     expect(buttons[2]!.querySelector('.station-name')?.textContent).toBe('Cañón');
     expect(buttons[2]!.querySelector('.station-key')?.textContent).toBe('F10');
-    expect(buttons[8]!.dataset['station']).toBe('damage');
-    expect(buttons[8]!.querySelector('.station-key')).toBeNull();
-    expect(buttons[10]!.querySelector('.station-name')?.textContent).toBe('Exterior');
-    expect(buttons[10]!.dataset['tip']).toContain('Cámara libre');
-    expect(buttons[10]!.dataset['tip']).toContain('[C]');
+    expect(buttons[9]!.dataset['station']).toBe('damage');
+    expect(buttons[9]!.querySelector('.station-key')).toBeNull();
+    expect(buttons[11]!.querySelector('.station-name')?.textContent).toBe('Exterior');
+    expect(buttons[11]!.dataset['tip']).toContain('Cámara libre');
+    expect(buttons[11]!.dataset['tip']).toContain('[C]');
 
     nav.setActive('external');
-    expect(buttons[10]!.getAttribute('aria-current')).toBe('true');
+    expect(buttons[11]!.getAttribute('aria-current')).toBe('true');
     expect(buttons[0]!.getAttribute('aria-current')).toBe('false');
 
-    buttons[4]!.click();
+    buttons[5]!.click();
     expect(onSelect).toHaveBeenCalledExactlyOnceWith('chart');
 
     // Syncing availability disables the bridge while submerged and updates its tooltip.
@@ -60,6 +62,7 @@ describe('StationNav', () => {
     nav.syncAvailability(sim.snapshot);
     const bridge = nav.element.querySelector<HTMLButtonElement>('[data-station="bridge"]')!;
     expect(bridge.disabled).toBe(true);
+    expect(buttons[3]!.disabled).toBe(true);
     expect(bridge.dataset['tip']).toContain('Puente');
 
     ac.abort();

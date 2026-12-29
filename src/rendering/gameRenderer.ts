@@ -50,6 +50,7 @@ import {
 import { ArtilleryEffects } from './naval/artilleryFx.ts';
 import { CollisionFeedback, type BoatShudder } from './naval/collisionFeedback.ts';
 import { DepthChargeRenderer } from './naval/depthChargeRenderer.ts';
+import { AircraftRenderer } from './aviation/aircraftRenderer.ts';
 import { NavalEffects, type NavalAmbience, type NavalSoundSink } from './naval/navalEffects.ts';
 import { NavalSandbox } from './naval/navalSandbox.ts';
 import type { SinkingPhase } from './naval/sinkingController.ts';
@@ -171,6 +172,8 @@ export class GameRenderer implements Disposable {
   readonly #naval: NavalEffects;
   readonly #artillery: ArtilleryEffects;
   readonly #depthCharges: DepthChargeRenderer;
+  readonly #aircraft: AircraftRenderer;
+  #lastCrashS = -1;
   readonly #fleet: NavalFleetRenderer;
   readonly #torpedoes: TorpedoRenderer;
   readonly #tubes: TorpedoTubeController;
@@ -235,7 +238,7 @@ export class GameRenderer implements Disposable {
   #sandbox: NavalSandbox | null = null;
   #quality: GraphicsQuality;
   #lighting: LightingPreset;
-  readonly #blend = new LightingBlend();
+  readonly #blend: LightingBlend;
   /** Blend amount the PBR environment cube was last rebuilt at (`NaN` = at a preset keyframe). */
   #cubeAmount = Number.NaN;
   #disposed = false;
@@ -252,6 +255,7 @@ export class GameRenderer implements Disposable {
       options.atlanticFogDensity !== undefined && this.#lighting === 'night'
         ? atlanticNight(options.atlanticFogDensity)
         : getLightingConfig(this.#lighting);
+    this.#blend = new LightingBlend(this.#lighting === 'night' ? lighting : undefined);
 
     const scene = new Scene(engine);
     scene.skipPointerMovePicking = true;
@@ -327,6 +331,7 @@ export class GameRenderer implements Disposable {
       DEFAULT_WAVE_COMPONENTS,
       this.#ocean.optics,
     );
+    this.#aircraft = new AircraftRenderer(scene);
     this.#fleet = new NavalFleetRenderer(
       scene,
       profile,
@@ -897,8 +902,8 @@ export class GameRenderer implements Disposable {
     this.#cameraRig.deckGun?.setDesiredAim(azimuthDeg, elevationDeg);
   }
 
-  seedDeckGunCameraAim(azimuthDeg: number, elevationDeg: number): void {
-    this.#cameraRig.deckGun?.activate(azimuthDeg, elevationDeg);
+  seedDeckGunCameraAim(azimuthDeg: number, elevationDeg: number, flak = false): void {
+    this.#cameraRig.deckGun?.activate(azimuthDeg, elevationDeg, flak);
   }
 
   getDeckGunMuzzleWorld(outPos: Vector3, outDir: Vector3): boolean {
@@ -915,7 +920,7 @@ export class GameRenderer implements Disposable {
   ): boolean => {
     if (shipId === SUBMARINE_TARGET_ID) {
       if (outVel) outVel.setAll(0);
-      return this.#submarine.getDeckGunMuzzleWorld(outPos, outDir);
+      return this.#submarine.getDeckGunMuzzleWorld(outPos, outDir, mountId === 'flak');
     }
     return this.#fleet.muzzleOf(shipId, mountId, outPos, outDir, barrelIndex, outVel);
   };
@@ -1128,6 +1133,7 @@ export class GameRenderer implements Disposable {
       pressure?.flooding ?? 0,
       Boolean(pressure?.imploded),
     );
+    this.#submarine.applyFlak(current.submarine.flak, previous.submarine.flak, alpha, timeS);
     this.#submarine.applyDeckGun(
       current.submarine.deckGun,
       timeS,
@@ -1325,6 +1331,37 @@ export class GameRenderer implements Disposable {
       this.#tubeAudioEventCount = idx + 1;
     });
 
+    const sky = current.aviation;
+    if (sky) {
+      this.#aircraft.update(
+        previous.aviation?.flights ?? sky.flights,
+        sky.flights,
+        alpha,
+        timeS,
+        camPos,
+        getQualityProfile(this.#quality).lodDistanceScale,
+        this.#cameraRig.mode === 'deckGun' ? this.deckGunMagnification : this.opticMagnification,
+        this.#naval,
+      );
+      if (sky.crashes.length && sky.crashes[sky.crashes.length - 1]!.timeS > this.#lastCrashS) {
+        const last = this.#lastCrashS;
+        this.#lastCrashS = current.timeS;
+        for (const crash of sky.crashes)
+          if (crash.timeS > last)
+            this.#naval.spawnExplosion({
+              x: crash.x,
+              z: crash.z,
+              depthM: 0,
+              outX: 0,
+              outZ: 1,
+              hullY: 1,
+              scale: 0.75,
+              seed: current.tick,
+              debris: 1,
+              oily: true,
+            });
+      }
+    }
     this.#depthCharges.update(
       previous.depthCharges,
       current.depthCharges,
@@ -1631,6 +1668,7 @@ export class GameRenderer implements Disposable {
     this.#torpedoes.dispose();
     this.#fleet.dispose();
     this.#depthCharges.dispose();
+    this.#aircraft.dispose();
     this.#artillery.dispose();
     this.#naval.dispose();
     this.#seabed.dispose();

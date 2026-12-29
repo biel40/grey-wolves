@@ -823,11 +823,39 @@ const TRIBAL_4IN_PROFILE: ArtilleryClassProfile = Object.freeze({
   }),
 });
 
+const baseFlak = ARTILLERY_CLASS_PROFILES.uboatDeckGun;
+const FLAK_PROFILE: ArtilleryClassProfile = Object.freeze({
+  ...baseFlak,
+  particleScale: 0.35,
+  flash: {
+    ...baseFlak.flash,
+    durationS: 0.052,
+    intensity: 0.55,
+    lengthM: 0.85,
+    widthM: 0.33,
+    coreSizeM: 0.29,
+    collarSizeM: 0.38,
+    hotGasCount: 3,
+    sparkCount: 6,
+  },
+  smoke: { ...baseFlak.smoke, count: 6, lifeS: [0.5, 1.2] as const, scale: 0.22, opacity: 0.25 },
+  light: {
+    ...baseFlak.light,
+    intensityDay: 1.1,
+    intensityDusk: 1.8,
+    intensityNight: 3.1,
+    rangeM: 9,
+    waterFlashIntensity: 0.08,
+  },
+  recoil: { recoilM: 0.065, recoilKickS: 0.018, recoilDampS: 0.02, recoilReturnS: 0.13 },
+});
+
 /** Resolves the configured artillery profile for a vessel class and optional mount caliber. */
 export function resolveArtilleryClassProfile(
   shipClass: ShipClass | 'uboatDeckGun' | undefined,
   caliberMm?: number,
 ): ArtilleryClassProfile {
+  if (caliberMm === 20) return FLAK_PROFILE;
   if (shipClass === 'uboatDeckGun') return ARTILLERY_CLASS_PROFILES.uboatDeckGun;
   if (shipClass === 'tribalClassDestroyer') {
     if (caliberMm !== undefined && caliberMm <= 105) return TRIBAL_4IN_PROFILE;

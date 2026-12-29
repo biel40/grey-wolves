@@ -29,6 +29,51 @@ describe('Deck Gun 8.8 cm SK C/35 sandbox integration (all 12 validation scenari
     document.body.innerHTML = '';
   });
 
+  it('switches between both guns, holds Flak fire, releases on exit and clears the platform on a dive', () => {
+    const { uiRoot, session, scheduler, input } = mountSession();
+    const frames = (n: number) => scheduler.frames(n, 1000 / 30);
+    input.press('stationFlak', 'f');
+    frames(50);
+    expect(session.station).toBe('flak');
+    expect(uiRoot.querySelector('.flak-hud')).not.toBeNull();
+    input.press('fireDeckGun', 'space');
+    frames(24);
+    input.release('fireDeckGun', 'space');
+    const shots = session.snapshot.submarine.flak!.shotsFired;
+    expect(shots).toBeGreaterThan(1);
+    frames(12);
+    expect(session.snapshot.submarine.flak!.shotsFired).toBe(shots);
+    const button = uiRoot.querySelector<HTMLButtonElement>('[data-flak="fire"]')!;
+    button.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 6 }));
+    frames(20);
+    button.dispatchEvent(new PointerEvent('pointerup', { pointerId: 6 }));
+    expect(session.snapshot.submarine.flak!.shotsFired).toBeGreaterThan(shots);
+    input.press('fireDeckGun', 'space');
+    frames(10);
+    session.setPaused(true, false);
+    frames(4);
+    const pausedShots = session.snapshot.submarine.flak!.shotsFired;
+    session.setPaused(false, false);
+    frames(15);
+    expect(session.snapshot.submarine.flak!.shotsFired).toBe(pausedShots);
+    input.release('fireDeckGun', 'space');
+    input.press('trainRight', 'right');
+    frames(30);
+    input.release('trainRight', 'right');
+    expect(session.snapshot.submarine.flak!.azimuthDeg).toBeGreaterThan(5);
+    session.selectStation('deckGun');
+    frames(35);
+    expect(session.snapshot.submarine.flak!.manned).toBe(false);
+    expect(session.snapshot.submarine.deckGun!.manned).toBe(true);
+    session.selectStation('flak');
+    frames(35);
+    expect(session.snapshot.submarine.flak!.azimuthDeg).toBeCloseTo(0);
+    session.issue({ type: 'setDepth', depthM: 40, emergency: true });
+    frames(5);
+    expect(session.station).toBe('command');
+    expect(uiRoot.querySelector('.flak-hud')).toBeNull();
+  });
+
   it('isolates the optical sight across toggles, resizes and station changes', () => {
     const { uiRoot, scheduler, session, input } = mountSession();
     const frame = () => scheduler.frames(1, 1000 / 30);
@@ -225,6 +270,19 @@ describe('Deck Gun 8.8 cm SK C/35 sandbox integration (all 12 validation scenari
     expect(bDir.x).toBeCloseTo(simMuzzle.direction.x, 3);
     expect(bDir.y).toBeCloseTo(simMuzzle.direction.y, 3);
     expect(bDir.z).toBeCloseTo(simMuzzle.direction.z, 3);
+    const flak = { ...subState.deckGun, id: 'flak', azimuthDeg: -39, elevationDeg: 61 };
+    uboat.applyFlak(flak, undefined, 1, 10);
+    expect(uboat.getDeckGunMuzzleWorld(bPos, bDir, true)).toBe(true);
+    const aa = computeMountMuzzleWorld(
+      submarinePlatformPose(subState),
+      flak.azimuthDeg,
+      flak.elevationDeg,
+      DEFAULT_SUBMARINE_CONFIG.flak,
+    );
+    for (const axis of ['x', 'y', 'z'] as const) {
+      expect(bPos[axis]).toBeCloseTo(aa.position[axis], 2);
+      expect(bDir[axis]).toBeCloseTo(aa.direction[axis], 3);
+    }
     uboat.dispose();
   });
 

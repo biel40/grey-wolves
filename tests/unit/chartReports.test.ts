@@ -8,6 +8,8 @@ import { ChartStation, estimatedPosition, TrackRecorder } from '../../src/ui/cha
 import { CommsLog } from '../../src/ui/commsLog.ts';
 import { UiPreferenceStore } from '../../src/ui/uiPreferences.ts';
 import { TRAINING_SCENARIO } from '../../src/gameplay/trainingScenario.ts';
+import { createAirspace, createFlight } from '../../src/simulation/aviation.ts';
+import { PATROL_AIR } from '../../src/simulation/aviationConfig.ts';
 
 const report: ContactReport = {
   name: 'HX 114',
@@ -51,6 +53,33 @@ function snapshot(timeS: number, x: number, z: number): SimulationSnapshot {
 }
 
 describe('chart contact reports', () => {
+  it('only plots observed aircraft fixes and removes expired tracks', () => {
+    const { station, svg, size } = chart([]);
+    size(600, 400);
+    const p = createFlight(1, 'hudson', { x: 0, z: 1000 }, 0, { x: 0, z: 0 });
+    const aviation = { ...createAirspace(PATROL_AIR, 96), flights: [p] };
+    station.update({ ...snapshot(1, 0, 0), aviation });
+    expect(svg.querySelector('.air-contact')).toBeNull();
+    station.update({
+      ...snapshot(2, 0, 0),
+      aviation: {
+        ...aviation,
+        contacts: [
+          {
+            id: 1,
+            model: p.model,
+            headingDeg: 30,
+            positionM: { x: 200, z: 350 },
+            errorM: 50,
+            timeS: 2,
+          },
+        ],
+      },
+    });
+    expect(svg.querySelector('.air-contact')?.textContent).toContain('Hudson');
+    station.update({ ...snapshot(25, 0, 0), aviation });
+    expect(svg.querySelector('.air-contact')).toBeNull();
+  });
   it('dead-reckons a report along its course at its speed, never backwards', () => {
     expect(estimatedPosition(report, 1000)).toEqual({ x: 1500, z: 3100 });
     const east = estimatedPosition({ ...report, courseDeg: 90 }, 100);

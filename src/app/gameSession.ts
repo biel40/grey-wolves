@@ -1,3 +1,4 @@
+import { FlakSight } from '../ui/flakSight.ts';
 import type { AbstractEngine } from '@babylonjs/core/Engines/abstractEngine';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { DEFAULT_AUDIO_SETTINGS, type AudioPerspective } from '../audio/audioConfig.ts';
@@ -66,7 +67,8 @@ import type { DestroyerSandboxPanel } from '../ui/destroyerSandboxPanel.ts';
 import type { EncounterDebugPanel } from '../ui/encounterDebugPanel.ts';
 import type { ImpactTestPanel } from '../ui/impactTestPanel.ts';
 import type { NavalAiDebugPanel } from '../ui/navalAiDebugPanel.ts';
-import { formatTorpedoDepthLimitMessage } from '../ui/format.ts';
+import { formatHeading, formatTorpedoDepthLimitMessage } from '../ui/format.ts';
+import { bearingDeg, distanceM, formatRange } from '../ui/chartStation.ts';
 import { GameOverOverlay, type GameOverChoice, type GameOverStats } from '../ui/gameOverOverlay.ts';
 import { HelmController } from '../ui/helmController.ts';
 import { Hud, type HudHost, type HudMode, type HudView } from '../ui/hud.ts';
@@ -87,6 +89,8 @@ import {
 } from '../ui/stations.ts';
 import { safeLocalStorage, UiPreferenceStore, type UiPreferences } from '../ui/uiPreferences.ts';
 import { freeRoamKeyHints, helpReference, keyHints } from './controls.ts';
+
+const FLAK_SHOT = { type: 'fireFlak' } as const;
 
 export interface GameSessionDeps {
   readonly engine: AbstractEngine;
@@ -203,6 +207,9 @@ export class GameSession implements Disposable {
   #lastFps = 60;
   readonly #prefs: UiPreferenceStore;
   readonly #gunAssist: DeckGunAimAssist;
+  readonly #flakSight = new FlakSight();
+  #flakTouch = false;
+  #flakKey = false;
   readonly #gunImpactNdc = { x: 0, y: 0 };
   #gunAssistActive = false;
   readonly #view: HudView = {
@@ -252,6 +259,15 @@ export class GameSession implements Disposable {
       {
         bathymetry,
         vesselSeed,
+        ...(deps.scenario.aviation ? { aviation: deps.scenario.aviation } : {}),
+        ...(deps.scenario.aviation && !deps.scenario.mission && deps.lighting
+          ? {
+              initialAirLighting: {
+                lightingPreset: deps.lighting,
+                visibilityFactor: visibilityForLightingPreset(deps.lighting),
+              },
+            }
+          : {}),
         ...(perception ? { perception } : {}),
         ...(deps.scenario.initialGroups ? { groups: deps.scenario.initialGroups } : {}),
         ...(deps.scenario.groupConfig ? { groupConfig: deps.scenario.groupConfig } : {}),
@@ -678,6 +694,7 @@ export class GameSession implements Disposable {
    */
   setPaused(paused: boolean, withMenu = paused): void {
     if (this.#disposed) return;
+    if (paused) this.#flakTouch = this.#flakKey = false;
     if (paused) this.#deps.audio?.pause();
     this.#openMenuOnPause = paused && withMenu;
     this.#pending.push({ type: 'pause', paused });
@@ -711,7 +728,15 @@ export class GameSession implements Disposable {
     }
     const camera = STATIONS[id].camera;
     const wasFreeRoam = this.#renderer.isFreeRoam;
-    const wasDeckGun = this.#station === 'deckGun';
+    const lastStation = this.#station;
+    if (lastStation !== id) {
+      if (lastStation === 'deckGun')
+        this.#pending.push({ type: 'setDeckGunManned', manned: false });
+      if (lastStation === 'flak') {
+        this.#flakTouch = this.#flakKey = false;
+        this.#pending.push({ type: 'setFlakManned', manned: false });
+      }
+    }
     if (
       camera === 'freeRoam' ||
       camera === 'bridge' ||
@@ -722,12 +747,17 @@ export class GameSession implements Disposable {
     } else if (this.#renderer.cameraMode !== 'orbit' && this.#renderer.cameraMode !== 'chase') {
       this.#renderer.returnToFollowCamera();
     }
-    if (camera === 'deckGun' && !wasDeckGun) {
-      const gun = this.#current.submarine.deckGun;
-      this.#renderer.seedDeckGunCameraAim(gun?.azimuthDeg ?? 0, gun?.elevationDeg ?? 2);
-      this.#pending.push({ type: 'setDeckGunManned', manned: true });
-    } else if (camera !== 'deckGun' && wasDeckGun) {
-      this.#pending.push({ type: 'setDeckGunManned', manned: false });
+    if ((id === 'deckGun' || id === 'flak') && lastStation !== id) {
+      const gun = this.#current.submarine[id];
+      this.#renderer.seedDeckGunCameraAim(
+        gun?.azimuthDeg ?? 0,
+        gun?.elevationDeg ?? 2,
+        id === 'flak',
+      );
+      this.#pending.push({
+        type: id === 'flak' ? 'setFlakManned' : 'setDeckGunManned',
+        manned: true,
+      });
     }
     if (wasFreeRoam !== this.#renderer.isFreeRoam) {
       this.#helm.reset();
@@ -788,6 +818,16 @@ export class GameSession implements Disposable {
       suppressHelm: this.#renderer.isFreeRoam || imploded,
     });
     let commands: readonly Command[] = imploded ? [] : helmCommands;
+    if (
+      !imploded &&
+      this.#station === 'flak' &&
+      !this.#hud.helpOpen &&
+      !this.#current.paused &&
+      (this.#flakTouch ||
+        (this.#flakKey && this.#deps.input.isHeld('fireDeckGun')) ||
+        this.#renderer.deckGunCamera?.triggerHeld)
+    )
+      this.#pending.push(FLAK_SHOT);
     if (this.#pending.length > 0) {
       const buffer = this.#commandBuffer;
       buffer.length = 0;
@@ -798,6 +838,41 @@ export class GameSession implements Disposable {
     this.#previous = this.#current;
     const simT0 = this.#navalAiDebugPanel ? performance.now() : 0;
     this.#current = this.simulation.step(dtS, commands);
+    const sky = this.#current.aviation;
+    if (sky && !this.#current.paused) {
+      for (const notice of sky.notices) {
+        if (
+          notice === 'hit' ||
+          notice === 'down' ||
+          notice === 'friendlyHit' ||
+          notice === 'dive'
+        ) {
+          this.#flakSight.notice = notice;
+          this.#flakSight.untilS = this.#current.timeS + 2;
+        }
+        let text = t(`air.${notice}`);
+        if (notice === 'recon' && sky.report) {
+          const here = this.#current.submarine.positionM;
+          const { positionM, name } = sky.report;
+          text +=
+            ' ' +
+            t('air.fix', {
+              name,
+              bearing: formatHeading(Math.round(bearingDeg(here, positionM)) % 360),
+              range: formatRange(distanceM(here, positionM)),
+            });
+          if (sky.pack.length) text += ' ' + t('air.pack');
+        }
+        this.#hud.report(
+          t(notice === 'recon' ? 'mission.radio' : 'source.bridge'),
+          text,
+          this.#current.timeS,
+          notice === 'dive' || notice === 'enemy' ? 'alert' : 'event',
+        );
+      }
+      if (sky.report && sky.report !== this.#previous.aviation?.report)
+        this.#hud.addContactReport(sky.report);
+    }
     if (simT0 > 0) this.#lastSimStepMs = performance.now() - simT0;
     if (this.#mission) {
       this.#mission.update(this.#current, this.#pending);
@@ -865,17 +940,21 @@ export class GameSession implements Disposable {
       this.#lastRenderMs = performance.now() - renderT0;
       if (frameDtS > 0.0005) this.#lastFps = 1 / frameDtS;
     }
-    if (!this.#implosionActive && !this.#current.paused && this.#station === 'deckGun') {
+    if (
+      !this.#implosionActive &&
+      !this.#current.paused &&
+      (this.#station === 'deckGun' || this.#station === 'flak')
+    ) {
       const aim = this.#renderer.consumeDeckGunAim();
       if (aim) {
         this.#pending.push({
-          type: 'setDeckGunAim',
+          type: this.#station === 'flak' ? 'setFlakAim' : 'setDeckGunAim',
           azimuthDeg: aim.azimuthDeg,
           elevationDeg: aim.elevationDeg,
         });
       }
-      if (this.#renderer.consumeDeckGunFire()) {
-        this.#pending.push({ type: 'fireDeckGun' });
+      if (this.#renderer.consumeDeckGunFire() && !this.#hud.helpOpen) {
+        this.#pending.push(this.#station === 'flak' ? FLAK_SHOT : { type: 'fireDeckGun' });
       }
     }
     const audio = this.#deps.audio;
@@ -921,6 +1000,7 @@ export class GameSession implements Disposable {
         this.#propulsionBuffer.push(em);
       });
       audio.syncTorpedoPropulsion(this.#propulsionBuffer);
+      if (this.#current.aviation) audio.syncAircraft(this.#current.aviation.flights);
 
       const a = this.#renderer.navalAmbience;
       audio.setNavalAmbience(
@@ -969,6 +1049,11 @@ export class GameSession implements Disposable {
     toggleTacticalPause: () => this.setPaused(!this.#current.paused, false),
     stepTimeScale: (direction) => this.stepTimeScale(direction),
     setOpticBearing: (deg) => this.#renderer.setOpticBearing(deg),
+    setFlakTrigger: (held) => {
+      this.#flakTouch = held && !this.#current.paused && this.#station === 'flak';
+      if (this.#flakTouch) this.#pending.push(FLAK_SHOT);
+    },
+    cycleGunZoom: () => this.#renderer.cycleDeckGunZoom(),
     toggleDeckGunOptics: () => this.#renderer.toggleDeckGunOptics(),
     stepDeckGunOpticalZoom: () => this.#renderer.stepDeckGunOpticalZoom(),
     focusGame: () => this.#deps.focusTarget?.focus({ preventScroll: true }),
@@ -1013,14 +1098,18 @@ export class GameSession implements Disposable {
       }
     }
     if (input.consumePresses('opticZoom') > 0) {
-      if (this.#station === 'deckGun') {
+      if (this.#station === 'deckGun' || this.#station === 'flak') {
         this.#renderer.cycleDeckGunZoom();
       } else if (this.#station === 'bridge' || this.#station === 'periscope') {
         this.#renderer.cycleOpticZoom();
       }
     }
-    if (input.consumePresses('fireDeckGun') > 0 && !paused && this.#station === 'deckGun') {
-      this.#pending.push({ type: 'fireDeckGun' });
+    if (input.consumePresses('fireDeckGun') > 0 && !paused && !this.#hud.helpOpen) {
+      if (this.#station === 'deckGun') this.#pending.push({ type: 'fireDeckGun' });
+      if (this.#station === 'flak') {
+        this.#flakKey = true;
+        this.#pending.push(FLAK_SHOT);
+      }
     }
     if (input.consumePresses('help') > 0) this.#hud.toggleHelp();
     if (input.consumePresses('toggleHud') > 0) {
@@ -1053,6 +1142,15 @@ export class GameSession implements Disposable {
     if (this.#station === 'bridge' && !stationAvailability('bridge', current).available) {
       this.selectStation('command');
       this.#hud.report(t('source.bridge'), t('report.bridgeCleared'), current.timeS);
+    }
+    if (this.#station === 'flak' && !stationAvailability('flak', current).available) {
+      this.selectStation('command');
+      this.#hud.report(
+        t('station.flak.label'),
+        t(current.submarine.flak?.state === 'DESTROYED' ? 'flak.destroyed' : 'flak.cleared'),
+        current.timeS,
+        'alert',
+      );
     }
     if (this.#station === 'deckGun' && !stationAvailability('deckGun', current).available) {
       this.selectStation('command');
@@ -1137,7 +1235,16 @@ export class GameSession implements Disposable {
   #updateGunAssist(frameDtS: number): void {
     const assist = this.#gunAssist;
     const gun = this.#renderer.deckGunCamera;
-    if (!gun) {
+    if (gun && this.#station === 'flak') {
+      this.#flakSight.update(
+        this.#current,
+        gun,
+        this.simulation.config.flak,
+        this.#prefs.value.navalAimAssist,
+      );
+      this.#view.flakSight = this.#flakSight;
+    }
+    if (!gun || this.#station === 'flak') {
       if (this.#gunAssistActive) assist.reset();
       this.#gunAssistActive = false;
       return;
@@ -1235,11 +1342,13 @@ export class GameSession implements Disposable {
     while (i + 1 < keys.length && keys[i + 1]!.atS <= second) i++;
     const a = keys[i]!,
       b = keys[i + 1];
-    if (!b && this.#renderer.lighting === a.preset) return;
+    if ((!b || b.preset === a.preset) && this.#renderer.lighting === a.preset) return;
     const to = b?.preset ?? a.preset;
     const fraction = b ? (second - a.atS) / (b.atS - a.atS) : 0;
     this.#renderer.setLightingBlend(a.preset, to, fraction);
-    const fog = getLightingVisibilityProfile(a.preset).fogDensityAir;
+    const fog =
+      (a.preset === 'night' ? run.definition.fogDensityAir : undefined) ??
+      getLightingVisibilityProfile(a.preset).fogDensityAir;
     const visibility = visibilityForLightingPreset(a.preset);
     this.#pending.push({
       type: 'setPerceptionConfig',

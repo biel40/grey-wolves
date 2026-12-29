@@ -1,4 +1,4 @@
-import { DEG_TO_RAD, clamp, moveToward } from './math.ts';
+import { DEG_TO_RAD, clamp, moveToward, shortestHeadingDeltaDeg } from './math.ts';
 
 /**
  * Reusable naval artillery mount model (pure TypeScript, deterministic).
@@ -56,6 +56,9 @@ export interface ObstructionZone {
 export interface ArtilleryMountConfig {
   readonly id: string;
   readonly caliberMm: number;
+  readonly magazine?: { readonly size: number; readonly changeS: number };
+  readonly maxFlightS?: number;
+  readonly boreHeightM?: number;
   /** Mount traverse pivot in platform-local space (model origin = design waterline), m. */
   readonly localX: number;
   readonly localY: number;
@@ -157,6 +160,53 @@ export const DEFAULT_DECK_GUN_CONFIG: ArtilleryMountConfig = Object.freeze({
     }),
   ]),
 });
+
+/** C/30 on the aft platform. Cycle and effectiveness are provisional gameplay settings. */
+export const DEFAULT_FLAK_CONFIG = Object.freeze({
+  ...DEFAULT_DECK_GUN_CONFIG,
+  id: 'flak',
+  caliberMm: 20,
+  localY: 4.03,
+  localZ: -0.78,
+  trunnionHeightM: 0.22,
+  barrelLengthM: 1.93,
+  boreHeightM: 0.05,
+  restFacingDeg: 180,
+  minAzimuthDeg: -180,
+  maxAzimuthDeg: 180,
+  minElevationDeg: 0,
+  maxElevationDeg: 85,
+  trainRateDegPerS: 85,
+  elevationRateDegPerS: 62,
+  deployDurationS: 0.85,
+  stowDurationS: 0.65,
+  firingStateDurationS: 0.06,
+  reloadDurationS: 0.16,
+  magazine: Object.freeze({ size: 20, changeS: 3.5 }),
+  maxAmmo: 600,
+  muzzleVelocityMps: 830,
+  shellMassKg: 0.12,
+  dragCoeffPerM: 0.00032,
+  shellPower: 0.47,
+  maxFlightS: 5,
+  obstructions: Object.freeze([
+    { minAbsAzimuthDeg: 151, maxAbsAzimuthDeg: 180, maxObstructedElevationDeg: 25 },
+    { minAbsAzimuthDeg: 173, maxAbsAzimuthDeg: 180, maxObstructedElevationDeg: 56 },
+  ]),
+}) satisfies ArtilleryMountConfig;
+
+export function magazineRemaining(mount: ArtilleryMountState, config: ArtilleryMountConfig) {
+  const size = config.magazine?.size;
+  return size
+    ? Math.min(mount.ammoRemaining, size - (mount.shotsFired % size))
+    : mount.ammoRemaining;
+}
+
+export function mountAzimuth(deg: number, config: ArtilleryMountConfig) {
+  return config.maxAzimuthDeg - config.minAzimuthDeg >= 360
+    ? shortestHeadingDeltaDeg(0, deg)
+    : clamp(deg, config.minAzimuthDeg, config.maxAzimuthDeg);
+}
 
 /** Immutable runtime snapshot of an articulated artillery mount. */
 export interface ArtilleryMountState {
@@ -295,7 +345,7 @@ export function isMountObstructed(
   elevationDeg: number,
   config: ArtilleryMountConfig = DEFAULT_DECK_GUN_CONFIG,
 ): boolean {
-  const absAz = Math.abs(azimuthDeg);
+  const absAz = Math.abs(mountAzimuth(azimuthDeg, config));
   for (let i = 0; i < config.obstructions.length; i++) {
     const z = config.obstructions[i];
     if (!z) continue;
@@ -344,7 +394,7 @@ export function setMountAim(
   config: ArtilleryMountConfig = DEFAULT_DECK_GUN_CONFIG,
 ): ArtilleryMountState {
   if (!Number.isFinite(targetAzimuthDeg) || !Number.isFinite(targetElevationDeg)) return mount;
-  const az = clamp(targetAzimuthDeg, config.minAzimuthDeg, config.maxAzimuthDeg);
+  const az = mountAzimuth(targetAzimuthDeg, config);
   const el = clamp(targetElevationDeg, config.minElevationDeg, config.maxElevationDeg);
   if (az === mount.targetAzimuthDeg && el === mount.targetElevationDeg) return mount;
   return Object.freeze({ ...mount, targetAzimuthDeg: az, targetElevationDeg: el });
@@ -396,6 +446,9 @@ export function stepArtilleryMount(input: MountStepInput): MountStepResult {
   let stateTimeS = prev.stateTimeS + dt;
   let azimuthDeg = prev.azimuthDeg;
   let targetAzimuthDeg = prev.targetAzimuthDeg;
+  if (cfg.maxAzimuthDeg - cfg.minAzimuthDeg >= 360 && prev.manned) {
+    azimuthDeg = targetAzimuthDeg - shortestHeadingDeltaDeg(azimuthDeg, targetAzimuthDeg);
+  }
   let elevationDeg = prev.elevationDeg;
   let targetElevationDeg = prev.targetElevationDeg;
   let ammoRemaining = prev.ammoRemaining;
@@ -443,10 +496,12 @@ export function stepArtilleryMount(input: MountStepInput): MountStepResult {
 
   // 2. Check surface-only / operational availability.
   const opBlock = evaluateMountOperability(prev, input.env, cfg);
+  if (opBlock !== 'none') azimuthDeg = prev.azimuthDeg;
   const operable = opBlock === 'none';
   const isDamaged = prev.condition <= cfg.damagedThreshold;
   const slewMult = isDamaged ? cfg.damagedSlewMultiplier : 1;
-  const activeReloadDuration = cfg.reloadDurationS * (isDamaged ? cfg.damagedReloadMultiplier : 1);
+  const reloadScale = isDamaged ? cfg.damagedReloadMultiplier : 1;
+  const activeReloadDuration = cfg.reloadDurationS * reloadScale;
 
   if (!operable) {
     // Diving or submerged: force crew off deck gun and stow back toward centerline.
@@ -534,8 +589,7 @@ export function stepArtilleryMount(input: MountStepInput): MountStepResult {
         if (!manned) {
           setState('STOWING');
         } else if (ammoRemaining > 0) {
-          reloadDurationS = activeReloadDuration;
-          reloadRemainingS = activeReloadDuration;
+          reloadRemainingS = reloadDurationS;
           reloadStarted = true;
           setState('RELOADING');
         } else {
@@ -574,8 +628,11 @@ export function stepArtilleryMount(input: MountStepInput): MountStepResult {
           ammoRemaining--;
           shotsFired++;
           lastFiredAtS = input.timeS;
-          reloadDurationS = activeReloadDuration;
-          reloadRemainingS = ammoRemaining > 0 ? activeReloadDuration : 0;
+          reloadDurationS =
+            cfg.magazine && shotsFired % cfg.magazine.size === 0
+              ? cfg.magazine.changeS * reloadScale
+              : activeReloadDuration;
+          reloadRemainingS = ammoRemaining > 0 ? reloadDurationS : 0;
           fired = true;
           setState('FIRING');
         } else {
@@ -585,6 +642,7 @@ export function stepArtilleryMount(input: MountStepInput): MountStepResult {
     }
   }
 
+  azimuthDeg = mountAzimuth(azimuthDeg, cfg);
   const obstructed = isMountObstructed(azimuthDeg, elevationDeg, cfg);
 
   // Determine canonical block reason for HUD & crew reports.
@@ -715,9 +773,11 @@ export function computeMountMuzzleWorld(
   const dirLocalZ = cosT * cosE;
 
   // Muzzle point in platform-local space.
-  const muzLocalX = config.localX + dirLocalX * config.barrelLengthM;
-  const muzLocalY = config.localY + config.trunnionHeightM + dirLocalY * config.barrelLengthM;
-  const muzLocalZ = config.localZ + dirLocalZ * config.barrelLengthM;
+  const rise = config.boreHeightM ?? 0;
+  const muzLocalX = config.localX + dirLocalX * config.barrelLengthM - sinT * sinE * rise;
+  const muzLocalY =
+    config.localY + config.trunnionHeightM + dirLocalY * config.barrelLengthM + cosE * rise;
+  const muzLocalZ = config.localZ + dirLocalZ * config.barrelLengthM - cosT * sinE * rise;
 
   rotateYXZToRef(
     muzLocalX,

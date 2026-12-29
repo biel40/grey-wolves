@@ -16,6 +16,7 @@ it(
       groups: base.initialGroups!,
       groupConfig: base.groupConfig!,
       perception: base.perception!,
+      aviation: base.aviation!,
     });
     const run = new MissionRun(mission);
     const a = mission.convoy.headingDeg * DEG_TO_RAD;
@@ -28,8 +29,12 @@ it(
       shots = 0,
       exit = false;
     const first = sim.snapshot.groups![0]!;
+    let recon = false,
+      cover = false;
     for (let i = 0; i < 30 * 2000 && !run.result; i++) {
       const s = sim.step(1 / 30, pending);
+      recon ||= Boolean(s.aviation?.report);
+      cover ||= Boolean(s.aviation?.flights.some((p) => p.model !== 'condor'));
       pending.length = 0;
       run.update(s, pending);
       const sub = s.submarine;
@@ -75,6 +80,7 @@ it(
       }
     }
     expect(run.sighted).toBe(true);
+    expect(recon && cover).toBe(true);
     expect(run.result).toMatchObject({ outcome: 'success', merchants: 2, launched: 5 });
     expect(run.result!.hits).toBeGreaterThanOrEqual(2);
     const group = sim.snapshot.groups![0]!;

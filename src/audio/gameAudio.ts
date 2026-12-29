@@ -2,6 +2,8 @@ import { DisposableBag, type Disposable } from '../core/lifecycle.ts';
 import type { ImpactAudioCategory, ImpactProfileId } from '../core/navalImpactRegistry.ts';
 import type { ArtilleryAudioBankId } from '../core/navalArtilleryProfiles.ts';
 import type { SubmarineConfig } from '../simulation/config.ts';
+import { AIRFRAMES } from '../simulation/aviationConfig.ts';
+import type { Flight } from '../simulation/aviationTypes.ts';
 import { reserveImmersion } from '../simulation/diving.ts';
 import { clamp } from '../simulation/math.ts';
 import { maxRpm, type PropulsionMode } from '../simulation/propulsion.ts';
@@ -13,6 +15,7 @@ import {
 } from './artilleryAudioController.ts';
 import {
   AUDIO_CUES,
+  AIRCRAFT_AUDIO,
   AUDIO_MIX,
   AUDIO_STORAGE_KEY,
   DEFAULT_AUDIO_SETTINGS,
@@ -163,6 +166,7 @@ export class GameAudio implements Disposable {
   readonly #impactBuffers = new Map<RecordedNavalClip, AudioBuffer>();
   readonly #extraLoads = new Map<NavalExtraAudioCue, ClipLoad>();
   readonly #extraBuffers = new Map<NavalExtraAudioCue, AudioBuffer>();
+  readonly #engines = new Map<number, Voice>();
   readonly #navalLastCue = new Map<NavalSound, { t: number; x: number; z: number }>();
   readonly #tubeMoveVoices = new Map<number, Voice>();
   readonly #submarineTubeVoices = new Map<number, Set<Voice>>();
@@ -1452,6 +1456,70 @@ export class GameAudio implements Disposable {
     this.#syncTransport();
   }
 
+  syncAircraft(
+    planes: readonly Pick<
+      Flight,
+      'id' | 'model' | 'x' | 'z' | 'altitudeM' | 'speedMps' | 'enginesOut'
+    >[],
+  ): void {
+    const ctx = this.#context;
+    if (!ctx || !this.#playing || (!planes.length && !this.#engines.size)) return;
+    const cfg = AIRCRAFT_AUDIO,
+      listener = this.#listener;
+    for (let i = 0; i < planes.length; i++) {
+      const p = planes[i]!,
+        spec = AIRFRAMES[p.model];
+      const distance = Math.hypot(p.x - listener.x, p.altitudeM - listener.y, p.z - listener.z);
+      const level =
+        cfg.level * (1 - p.enginesOut / spec.engines) * Math.max(0, 1 - distance / cfg.rangeM);
+      let voice = this.#engines.get(p.id);
+      if (level <= 0) {
+        if (voice) {
+          this.#fadeStopVoice(voice, cfg.fadeS);
+          this.#engines.delete(p.id);
+        }
+        continue;
+      }
+      const rate = ((spec.engines === 2 ? 1.09 : 0.93) * p.speedMps) / spec.speed;
+      if (!voice) {
+        const buffer = this.#extraBuffers.get(spec.engines === 2 ? 'twin' : 'radial');
+        if (!buffer) continue;
+        const started = this.#playSpatial(
+          ctx,
+          buffer,
+          p.x,
+          p.altitudeM,
+          p.z,
+          0,
+          cfg.refM,
+          0,
+          rate,
+          true,
+          true,
+        );
+        if (!started) continue;
+        voice = started;
+        this.#engines.set(p.id, voice);
+      }
+      if (voice.panner) setPannerPosition(voice.panner, p.x, p.altitudeM, p.z);
+      voice.filter?.frequency.setTargetAtTime(
+        navalAbsorptionHz(distance),
+        ctx.currentTime,
+        AUDIO_MIX.cutoffTimeS,
+      );
+      voice.source.playbackRate.setTargetAtTime(rate, ctx.currentTime, cfg.fadeS);
+      voice.gain.gain.setTargetAtTime(level, ctx.currentTime, cfg.fadeS);
+    }
+    for (const [id, voice] of this.#engines) {
+      let i = 0;
+      while (i < planes.length && planes[i]!.id !== id) i++;
+      if (i === planes.length) {
+        this.#engines.delete(id);
+        this.#fadeStopVoice(voice, cfg.fadeS);
+      }
+    }
+  }
+
   endSession(): void {
     if (!this.#active) return;
     this.#active = false;
@@ -1469,6 +1537,7 @@ export class GameAudio implements Disposable {
     this.#tubeLastCueTime.clear();
     this.#navalLastCue.clear();
     this.#propulsionEmitters.clear();
+    this.#engines.clear();
     this.#impactAudio.stopAll();
     this.#artilleryAudio.stopAll();
     this.#asdicAudio?.stopAll();
