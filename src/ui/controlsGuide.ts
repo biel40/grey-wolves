@@ -13,6 +13,10 @@ const CHAPTERS = {
 
 const NUMERALS = ['I', 'II', 'III', 'IV', 'V', 'VI'];
 
+function normalize(text: string) {
+  return text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').trim();
+}
+
 export type ControlsChapter = keyof typeof CHAPTERS;
 
 /** `keys` holds space-separated key caps, or a single whole label for `screen` rows. */
@@ -28,6 +32,7 @@ function controlList(rows: readonly ControlsReferenceRow[]): HTMLElement {
   list.className = 'manual-list';
   for (const [, keys, description, source] of rows) {
     const row = document.createElement('div');
+    row.dataset['terms'] = normalize(`${keys} ${description}`);
     const dt = document.createElement('dt');
     for (const label of source === 'screen' ? [keys] : keys.split(' ')) {
       const cap = controlKey(label);
@@ -47,6 +52,7 @@ export function renderControlsGuide(
   host: HTMLElement,
   rows: readonly ControlsReferenceRow[],
   signal: AbortSignal,
+  close?: () => void,
 ): void {
   const previous = host.querySelector<HTMLButtonElement>('.manual-tab[aria-pressed="true"]')?.value;
   const chapters = (Object.keys(CHAPTERS) as ControlsChapter[]).filter((id) =>
@@ -55,6 +61,16 @@ export function renderControlsGuide(
   host.classList.add('manual-host');
   const manual = document.createElement('div');
   manual.className = 'manual';
+  const search = document.createElement('input');
+  search.className = 'manual-search';
+  search.type = 'search';
+  search.placeholder = t('training.search');
+  search.setAttribute('aria-label', search.placeholder);
+  const empty = document.createElement('p');
+  empty.className = 'manual-empty';
+  empty.setAttribute('role', 'status');
+  empty.textContent = t('training.empty');
+  empty.hidden = true;
   const index = document.createElement('nav');
   index.className = 'manual-index';
   index.setAttribute('aria-label', t('manual.index'));
@@ -77,7 +93,17 @@ export function renderControlsGuide(
     const tabLabel = document.createElement('span');
     tabLabel.textContent = t(title);
     tab.append(pictogram(icon), tabLabel);
-    tab.addEventListener('click', () => open(id), { signal });
+    tab.addEventListener(
+      'click',
+      () => {
+        if (search.value) {
+          search.value = '';
+          filter();
+        }
+        open(id);
+      },
+      { signal },
+    );
     index.append(tab);
 
     const page = document.createElement('section');
@@ -110,7 +136,45 @@ export function renderControlsGuide(
     entries.push({ id, tab, page });
   });
 
+  function filter() {
+    const query = normalize(search.value);
+    let matches = 0;
+    for (const { page, tab } of entries) {
+      let found = false;
+      const chapter = normalize(tab.textContent ?? '');
+      for (const list of page.querySelectorAll<HTMLElement>('.manual-list')) {
+        let visible = false;
+        for (const row of list.querySelectorAll<HTMLElement>('[data-terms]')) {
+          row.hidden = !chapter.includes(query) && !row.dataset['terms']!.includes(query);
+          if (!row.hidden) visible = true;
+        }
+        list.hidden = !visible;
+        const label = list.previousElementSibling;
+        if (label instanceof HTMLHeadingElement) label.hidden = !visible;
+        if (visible) found = true;
+      }
+      if (found) matches++;
+      page.hidden = query ? !found : tab.getAttribute('aria-pressed') !== 'true';
+    }
+    empty.hidden = !query || matches > 0;
+    manual.classList.toggle('searching', !!query);
+  }
+  search.addEventListener('input', filter, { signal });
+  search.addEventListener(
+    'keydown',
+    (event) => {
+      if (event.key !== 'Escape' || (!search.value && !close)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (search.value) {
+        search.value = '';
+        filter();
+      } else close?.();
+    },
+    { signal },
+  );
   open(chapters.find((id) => id === previous) ?? chapters[0]);
   manual.append(index, pages);
-  host.replaceChildren(manual);
+  pages.append(empty);
+  host.replaceChildren(search, manual);
 }

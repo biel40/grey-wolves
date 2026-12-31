@@ -18,6 +18,7 @@ import {
   AIRCRAFT_AUDIO,
   AUDIO_MIX,
   AUDIO_STORAGE_KEY,
+  COMMAND_VOICE_MIX,
   DEFAULT_AUDIO_SETTINGS,
   NAVAL_AUDIO,
   NAVAL_DESTRUCTION_AUDIO_CLIPS,
@@ -56,6 +57,7 @@ import {
 import type { StructuralStressLevel } from '../simulation/pressure.ts';
 import { AsdicAudioController, type AsdicAudioSlotStatus } from './asdicAudio.ts';
 import { ImpactAudioController, type ImpactAudioCategoryStatus } from './impactAudioController.ts';
+import { commandVoiceFiles, type CommandVoice } from './commandVoice.ts';
 
 export interface SpatialEmitterPose {
   readonly id: number;
@@ -159,7 +161,12 @@ export function listenerCutoffHz(blend: number): number {
 export class GameAudio implements Disposable {
   readonly #host: Window;
   readonly #bag = new DisposableBag();
-  readonly #loads = new Map<AudioCue, ClipLoad>();
+  readonly #loads = new Map<string, ClipLoad>();
+  readonly #commandBuffers = new Map<CommandVoice, AudioBuffer>();
+  #commandSpeaker: Voice | null = null;
+  #pendingCommand: CommandVoice | null = null;
+  #lastCommand: CommandVoice | null = null;
+  #lastCommandTime = 0;
   readonly #torpedoLoads = new Map<TorpedoAudioCue, ClipLoad>();
   readonly #torpedoBuffers = new Map<TorpedoAudioCue, AudioBuffer>();
   readonly #impactLoads = new Map<RecordedNavalClip, ClipLoad>();
@@ -341,6 +348,7 @@ export class GameAudio implements Disposable {
       const pressure = sub.pressure;
       if (pressure?.imploded) {
         if (!this.#implosionPlayed) {
+          this.#clearCommands();
           this.#implosionPlayed = true;
           // Shellfire and ramming losses already sounded their final hit; only a collapse implodes.
           const cause = pressure.implosion?.cause;
@@ -1443,6 +1451,57 @@ export class GameAudio implements Disposable {
     );
   }
 
+  playCommandVoice(cue: CommandVoice): void {
+    const file = commandVoiceFiles[cue];
+    if (!file || !this.#active || !this.#enabled || this.#paused || !this.#settings.sfxVolume)
+      return;
+    if (this.#submarinePreloaded && !this.#commandBuffers.has(cue) && !this.#loads.has(file))
+      return;
+    if (this.#pendingCommand === 'alarmDive') return;
+    const now = this.#context?.currentTime ?? 0;
+    if (
+      cue === this.#lastCommand &&
+      (this.#commandSpeaker || now - this.#lastCommandTime < COMMAND_VOICE_MIX.repeatDelayS)
+    ) {
+      this.#lastCommandTime = now;
+      this.#pendingCommand = null;
+      return;
+    }
+    this.#pendingCommand = cue;
+    this.#speakPendingCommand();
+  }
+
+  #speakPendingCommand(): void {
+    const context = this.#context;
+    const cue = this.#pendingCommand;
+    if (!cue || !context || !this.#playing) return;
+    const buffer = this.#commandBuffers.get(cue);
+    if (!buffer) return;
+    if (this.#commandSpeaker) {
+      if (this.#lastCommand === 'alarmDive') return;
+      if (cue !== 'alarmDive' && cue !== 'bowLaunch' && cue !== 'sternLaunch') return;
+      this.#fadeStopVoice(this.#commandSpeaker, COMMAND_VOICE_MIX.interruptFadeS);
+    }
+    this.#pendingCommand = null;
+    this.#lastCommand = cue;
+    this.#lastCommandTime = context.currentTime;
+    const voice = this.#playVoice(context, 'speech', buffer, COMMAND_VOICE_MIX.level, 1, () => {
+      if (this.#commandSpeaker !== voice) return;
+      this.#commandSpeaker = null;
+      this.#speakPendingCommand();
+    });
+    this.#commandSpeaker = voice;
+  }
+
+  #clearCommands(): void {
+    this.#pendingCommand = this.#lastCommand = null;
+    if (this.#commandSpeaker) {
+      this.#commandSpeaker.source.stop();
+      this.#releaseVoice(this.#commandSpeaker);
+      this.#commandSpeaker = null;
+    }
+  }
+
   /**
    * Unlocks output without a fresh gesture, for when the page already had one (sticky
    * activation), e.g. a patrol started from the title screen. Browsers may still refuse.
@@ -1453,6 +1512,7 @@ export class GameAudio implements Disposable {
 
   pause(): void {
     if (this.#paused) return;
+    this.#clearCommands();
     this.#paused = true;
     this.#syncTransport();
   }
@@ -1529,6 +1589,7 @@ export class GameAudio implements Disposable {
     this.#implosionPlayed = false;
     this.#lastSeabedImpactTimeS = -10;
     this.#navigation = null;
+    this.#clearCommands();
     this.#pendingEffects.clear();
     this.#submarineEffects.clear();
     this.#submarineLoops.clear();
@@ -1585,6 +1646,7 @@ export class GameAudio implements Disposable {
     this.#context = null;
     for (const cue of this.#loads.keys()) this.#forgetClip(cue);
     this.#submarineBuffers.clear();
+    this.#commandBuffers.clear();
     this.#extraBuffers.clear();
   }
 
@@ -1675,6 +1737,7 @@ export class GameAudio implements Disposable {
     if (changed) {
       this.#settings = next;
       if (!this.#enabled) this.#pendingEffects.clear();
+      if (!this.#enabled || !next.sfxVolume) this.#clearCommands();
       if (this.#master) this.#master.gain.value = next.muted ? 0 : next.volume;
       if (this.#sfxBus) this.#sfxBus.gain.value = next.sfxVolume;
       if (this.#ambienceBus) this.#ambienceBus.gain.value = next.ambienceVolume;
@@ -1739,9 +1802,24 @@ export class GameAudio implements Disposable {
   #preloadSubmarineAudio(context: AudioContext): void {
     if (this.#submarinePreloaded) return;
     this.#submarinePreloaded = true;
+    for (const cue of Object.keys(commandVoiceFiles) as CommandVoice[]) {
+      const file = commandVoiceFiles[cue];
+      if (!file) continue;
+      void this.#loadClip(context, file).then((buffer) => {
+        this.#loads.delete(file);
+        if (this.#context !== context) return;
+        if (!buffer) {
+          if (this.#pendingCommand === cue) this.#pendingCommand = null;
+          return;
+        }
+        this.#commandBuffers.set(cue, buffer);
+        if (this.#pendingCommand === cue) this.#speakPendingCommand();
+      });
+    }
     for (const cue of SUBMARINE_CUES) {
-      void this.#loadClip(context, cue).then((buffer) => {
-        this.#loads.delete(cue);
+      const file = AUDIO_CUES[cue].file;
+      void this.#loadClip(context, file).then((buffer) => {
+        this.#loads.delete(file);
         if (this.#context !== context) return;
         if (buffer) {
           this.#submarineBuffers.set(cue, buffer);
@@ -1979,7 +2057,11 @@ export class GameAudio implements Disposable {
 
   #queueSubmarineEffect(cue: SubmarineTransient): void {
     if (!this.#enabled || this.#submarineEffects.has(cue)) return;
-    if (!this.#submarinePreloaded || this.#loads.has(cue) || this.#submarineBuffers.has(cue)) {
+    if (
+      !this.#submarinePreloaded ||
+      this.#loads.has(AUDIO_CUES[cue].file) ||
+      this.#submarineBuffers.has(cue)
+    ) {
       this.#pendingEffects.add(cue);
     }
     this.#flushSubmarineEffects();
@@ -2016,16 +2098,19 @@ export class GameAudio implements Disposable {
 
   #playVoice(
     context: AudioContext,
-    cue: AudioCue,
+    cue: AudioCue | 'speech',
     buffer: AudioBuffer,
     level: number,
     rate: number,
     onEnded?: () => void,
     delayS = 0,
   ): Voice | null {
-    const sound = AUDIO_CUES[cue];
-    const bus = busForCue(cue);
-    const target = bus === 'sfx' ? this.#hullFilter : this.#targetNode(bus, sound.muffled);
+    const target =
+      cue === 'speech'
+        ? this.#sfxBus
+        : busForCue(cue) === 'sfx'
+          ? this.#hullFilter
+          : this.#targetNode('ambience', AUDIO_CUES[cue].muffled);
     if (!target) return null;
     const source = context.createBufferSource();
     const gain = context.createGain();
@@ -2038,11 +2123,11 @@ export class GameAudio implements Disposable {
       },
     };
     source.buffer = buffer;
-    source.loop = sound.loop;
+    source.loop = cue !== 'speech' && AUDIO_CUES[cue].loop;
     source.playbackRate.value = rate;
     const now = context.currentTime;
-    gain.gain.setValueAtTime(0, now);
-    const timeConstant = sound.loop ? SUBMARINE_AUDIO.fadeTimeS : AUDIO_MIX.fadeS / 5;
+    gain.gain.setValueAtTime(cue === 'speech' ? level : 0, now);
+    const timeConstant = source.loop ? SUBMARINE_AUDIO.fadeTimeS : AUDIO_MIX.fadeS / 5;
     gain.gain.setTargetAtTime(level, now, timeConstant);
     source.connect(gain);
     gain.connect(target);
@@ -2188,13 +2273,13 @@ export class GameAudio implements Disposable {
     }
   }
 
-  #loadClip(context: AudioContext, cue: AudioCue): Promise<AudioBuffer | null> {
-    const existing = this.#loads.get(cue);
+  #loadClip(context: AudioContext, file: string): Promise<AudioBuffer | null> {
+    const existing = this.#loads.get(file);
     if (existing) return existing.buffer;
     const request = new XMLHttpRequest();
     const buffer = new Promise<AudioBuffer | null>((resolve) => {
       // A full response lets Workbox serve the bundled MP3 without a media range request.
-      request.open('GET', `${import.meta.env.BASE_URL}assets/audio/${AUDIO_CUES[cue].file}`);
+      request.open('GET', `${import.meta.env.BASE_URL}assets/audio/${file}`);
       request.responseType = 'arraybuffer';
       request.timeout = 15_000;
       request.addEventListener(
@@ -2213,13 +2298,13 @@ export class GameAudio implements Disposable {
       }
       request.send();
     }).catch(() => null);
-    this.#loads.set(cue, { request, buffer });
+    this.#loads.set(file, { request, buffer });
     return buffer;
   }
 
-  #forgetClip(cue: AudioCue): void {
-    const clip = this.#loads.get(cue);
-    this.#loads.delete(cue);
+  #forgetClip(file: string): void {
+    const clip = this.#loads.get(file);
+    this.#loads.delete(file);
     clip?.request.abort();
   }
 }

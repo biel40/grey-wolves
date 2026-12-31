@@ -114,3 +114,5 @@ Template:
 - [2026-12-31 Faster, livelier Flak and deck gun](2026-12-31-gun-firing-feel.md)
 - [2026-12-31 Training orders and ship's manual](2026-12-31-training-manual-redesign.md)
 - [2026-12-31 Autonomous allied boats in Wolfpack](2026-12-31-wolfpack-allied-boats.md)
+- [2026-12-31 Training progress and manual search](2026-12-31-training-progress.md)
+- [2026-12-31 German command voices](2026-12-31-german-command-voices.md)

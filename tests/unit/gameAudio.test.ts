@@ -2,6 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AUDIO_MIX } from '../../src/audio/audioConfig.ts';
+import { commandVoiceFiles } from '../../src/audio/commandVoice.ts';
 import { engineMix, GameAudio, listenerCutoffHz } from '../../src/audio/gameAudio.ts';
 import { isSubmergedPhase } from '../../src/simulation/diving.ts';
 import { DEFAULT_SUBMARINE_CONFIG } from '../../src/simulation/config.ts';
@@ -252,6 +253,74 @@ describe('GameAudio', () => {
     expect(createContext).toHaveBeenCalledTimes(1);
     audio.dispose();
     expect(context.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps German orders on one SFX channel and drops stale orders on restart', async () => {
+    audio.beginSession(snapshot('surfaced'), DEFAULT_SUBMARINE_CONFIG);
+    audio.unlock();
+    await settle();
+    audio.playCommandVoice('port');
+    const port = voiceFor('port')!;
+    expect(port.connect.mock.calls[0]?.[0].connect).toHaveBeenCalledWith(context.gains[1]);
+    audio.playCommandVoice('port');
+    audio.playCommandVoice('starboard');
+    expect(voiceFor('starboard')).toBeUndefined();
+    port.dispatchEvent(new Event('ended'));
+    expect(voiceFor('starboard')?.start).toHaveBeenCalledOnce();
+    audio.playCommandVoice('alarmDive');
+    expect(voiceFor('starboard')?.stop).toHaveBeenCalledOnce();
+    expect(voiceFor('alarmDive')?.start).toHaveBeenCalledOnce();
+    audio.endSession();
+    expect(voiceFor('alarmDive')?.disconnect).toHaveBeenCalledOnce();
+    audio.beginSession(snapshot('surfaced'), DEFAULT_SUBMARINE_CONFIG);
+    audio.pause();
+    audio.playCommandVoice('port');
+    audio.update(snapshot('surfaced'));
+    audio.setMuted(true);
+    audio.playCommandVoice('port');
+    audio.setMuted(false);
+    await settle();
+    expect(context.voices.filter((v) => v.buffer?.includes('/voices/'))).toHaveLength(3);
+    expect(requests.filter((url) => url.includes('/voices/'))).toEqual(
+      Object.values(commandVoiceFiles).map((file) => `/assets/audio/${file}`),
+    );
+  });
+
+  it('retains the first gesture, suppresses held keys and cancels superseded turns', async () => {
+    audio.beginSession(snapshot('surfaced'), DEFAULT_SUBMARINE_CONFIG);
+    audio.playCommandVoice('port');
+    audio.unlock();
+    await settle();
+    const port = voiceFor('port')!;
+    expect(port.start).toHaveBeenCalledOnce();
+    audio.playCommandVoice('starboard');
+    audio.playCommandVoice('port');
+    port.dispatchEvent(new Event('ended'));
+    expect(voiceFor('starboard')).toBeUndefined();
+    for (let i = 0; i < 10; i++) {
+      context.currentTime += 0.3;
+      audio.playCommandVoice('port');
+    }
+    expect(context.voices.filter((v) => v.buffer?.endsWith('/port.mp3'))).toHaveLength(1);
+    context.currentTime += 3;
+    audio.playCommandVoice('port');
+    expect(context.voices.filter((v) => v.buffer?.endsWith('/port.mp3'))).toHaveLength(2);
+  });
+
+  it('a failed alarm recording cannot block subsequent orders', async () => {
+    const decode = context.decodeAudioData.bind(context);
+    vi.spyOn(context, 'decodeAudioData').mockImplementation(async (buffer) => {
+      if (buffers.get(buffer)?.endsWith('/alarmDive.mp3')) throw new Error('Bad clip');
+      return decode(buffer);
+    });
+    audio.beginSession(snapshot('surfaced'), DEFAULT_SUBMARINE_CONFIG);
+    audio.playCommandVoice('alarmDive');
+    audio.unlock();
+    await settle();
+    audio.playCommandVoice('alarmDive');
+    audio.playCommandVoice('port');
+    expect(voiceFor('alarmDive')).toBeUndefined();
+    expect(voiceFor('port')?.start).toHaveBeenCalledOnce();
   });
 
   it('crossfades the water beds continuously and distinguishes periscope from interior', async () => {

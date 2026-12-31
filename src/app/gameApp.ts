@@ -306,6 +306,7 @@ export class GameApp implements Disposable {
     this.#menuScene = this.#createMenuScene(skipGate ? 'menu' : 'gate');
     const bindings = o.bindings ?? DEFAULT_KEY_BINDINGS;
     const trainingCourse = new School(safeLocalStorage());
+    trainingCourse.resume();
     const menu = new MainMenu(o.uiRoot, {
       schoolPhase: () => t(trainingCourse.step?.title ?? phases[0]),
       ...(o.window ? { host: o.window } : {}),
@@ -340,7 +341,6 @@ export class GameApp implements Disposable {
       onStart: (mission, training) => {
         if (this.#disposed || this.#menu !== menu) return;
         this.#school = training ? trainingCourse : undefined;
-        if (this.#school && !this.#school.step) this.#school.start(0);
         this.#scenario = this.#school
           ? schoolScenario(this.#school.step!.phase)
           : mission

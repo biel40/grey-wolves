@@ -26,6 +26,12 @@ export const AUDIO_MIX = {
   blendEpsilon: 0.01,
 } as const;
 
+export const COMMAND_VOICE_MIX = {
+  level: 0.85,
+  repeatDelayS: 1.5,
+  interruptFadeS: 0.04,
+} as const;
+
 export const AUDIO_CUES = {
   surface: { file: 'sfx/submarine/surface.mp3', level: 0.4, loop: true, muffled: true },
   submerged: { file: 'sfx/submarine/submerged.mp3', level: 0.27, loop: true, muffled: false },

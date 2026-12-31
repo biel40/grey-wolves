@@ -5,6 +5,7 @@ import { getLocale, t } from '../i18n/index.ts';
 import type { SimulationSnapshot } from '../simulation/types.ts';
 import { pictogram } from './components.ts';
 import { controlKey } from './dom.ts';
+import { depthDisplayUnits, formatDepth } from './format.ts';
 import { DIVE_BUTTON_SPECS } from './instruments.ts';
 import { STATIONS, STATION_IDS } from './stations.ts';
 import { touchButtons } from './touchHelm.ts';
@@ -45,6 +46,8 @@ export class SchoolPanel {
   #locale = getLocale();
   #lit: Element[] = [];
   #mountedStation = '';
+  #reading: HTMLElement | null = null;
+  #lastValue = NaN;
   constructor(
     root: HTMLElement,
     school: School,
@@ -82,7 +85,8 @@ export class SchoolPanel {
             : action === 'repeat'
               ? school.step!.phase
               : Number(action.slice(5));
-        school.start(phase);
+        if (action === 'restart') school.restart();
+        else school.start(phase);
         this.#switching = true;
         reload(phase);
       }
@@ -93,7 +97,30 @@ export class SchoolPanel {
   update(now: SimulationSnapshot, station: string) {
     this.#current = now;
     this.#station = station;
-    if (!now.paused) this.#check();
+    if (!now.paused) {
+      this.#check();
+      if (this.#reading) this.#refreshReading();
+    }
+  }
+  #refreshReading() {
+    const sub = this.#current.submarine;
+    const id = this.#school.step?.id;
+    let value: number;
+    if (id === 'reload') {
+      value = 0;
+      const tubes = sub.torpedoSystem?.bowTubes;
+      if (tubes) for (const tube of tubes) value += Math.ceil(tube.reloadRemainingS);
+    } else if (id === 'doors' || id === 'scope') {
+      value = Math.floor(100 * (id === 'doors' ? sub.torpedoDoorProgress : sub.periscopeExtension));
+    } else value = depthDisplayUnits(sub.depthM);
+    if (value === this.#lastValue) return;
+    this.#lastValue = value;
+    this.#reading!.textContent =
+      id === 'reload'
+        ? t('training.seconds', { n: value })
+        : id === 'doors' || id === 'scope'
+          ? `${value}%`
+          : formatDepth(value);
   }
   afterHud(station: string) {
     if (station !== this.#mountedStation) {
@@ -140,7 +167,7 @@ export class SchoolPanel {
   #advance(success: boolean) {
     const school = this.#school;
     const phase = school.step!.phase;
-    school.advance();
+    school.advance(success);
     this.#base = this.#current;
     this.#render(success);
     if (school.step && school.step.phase !== phase) {
@@ -159,6 +186,8 @@ export class SchoolPanel {
     const step = school.step;
     const panel = this.#panel;
     panel.replaceChildren();
+    this.#reading = null;
+    this.#lastValue = NaN;
     panel.classList.remove('expanded');
 
     const head = document.createElement('header');
@@ -171,7 +200,10 @@ export class SchoolPanel {
         'small',
         step ? t('school.phaseOf', { n: step.phase + 1, total: phases.length }) : t('school.title'),
       ),
-      textElement('strong', t(step ? step.title : 'school.done')),
+      textElement(
+        'strong',
+        t(step ? step.title : school.remaining ? 'training.review' : 'school.done'),
+      ),
     );
     const toggle = actionButton('hints', '', school.hints ? 'collapse' : 'expand');
     toggle.setAttribute('aria-label', t('school.hints'));
@@ -190,8 +222,11 @@ export class SchoolPanel {
     phases.forEach((phase, i) => {
       const entry = actionButton(`phase${i}`, t(phase), PHASE_ICONS[i]);
       entry.className = 'school-phase';
-      const done = !step || i < step.phase;
-      entry.dataset['state'] = done ? 'done' : i === step.phase ? 'current' : 'pending';
+      const completed = school.completedIn(i);
+      const total = lessons.filter((l) => l.phase === i).length;
+      entry.append(textElement('small', `${completed} / ${total}`));
+      entry.dataset['state'] =
+        completed === total ? 'done' : i === step?.phase ? 'current' : 'pending';
       if (i === step?.phase) entry.setAttribute('aria-current', 'step');
       syllabus.append(entry);
     });
@@ -206,12 +241,23 @@ export class SchoolPanel {
     progress.setAttribute('role', 'progressbar');
     progress.setAttribute('aria-label', t('school.title'));
     progress.setAttribute('aria-valuemin', '0');
-    progress.setAttribute('aria-valuemax', String(lessons.length));
-    progress.setAttribute('aria-valuenow', String(index));
+    const total = step ? lessons.filter((l) => l.phase === step.phase).length : lessons.length;
+    progress.setAttribute('aria-valuemax', String(total));
+    progress.setAttribute(
+      'aria-valuenow',
+      String(step ? this.#school.completedIn(step.phase) : total - this.#school.remaining),
+    );
     lessons.forEach((lesson, i) => {
       if (step && lesson.phase !== step.phase) return;
       const tick = document.createElement('i');
-      tick.dataset['state'] = i < index ? 'done' : i === index ? 'current' : 'pending';
+      tick.dataset['state'] =
+        i === index
+          ? 'current'
+          : this.#school.hasPassed(lesson.id)
+            ? 'done'
+            : i < index
+              ? 'skipped'
+              : 'pending';
       if (success && i === index - 1) tick.className = 'just-done';
       progress.append(tick);
     });
@@ -223,7 +269,15 @@ export class SchoolPanel {
     order.className = 'school-order';
     if (success) order.append(textElement('span', t('school.passed'), 'school-stamp'));
     if (!step) {
-      order.append(textElement('p', t('school.graduated'), 'school-lead'));
+      order.append(
+        textElement(
+          'p',
+          this.#school.remaining
+            ? t('training.remaining', { n: this.#school.remaining })
+            : t('school.graduated'),
+          'school-lead',
+        ),
+      );
       return order;
     }
     const watch = lessons.filter((l) => l.phase === step.phase);
@@ -241,6 +295,24 @@ export class SchoolPanel {
     if (split) order.append(textElement('p', text.slice(split + 1), 'school-note'));
 
     const row = document.createElement('footer');
+    const metric =
+      step.id === 'reload'
+        ? 'training.loading'
+        : step.id === 'doors'
+          ? 'training.doors'
+          : step.id === 'scope'
+            ? 'training.mast'
+            : ['band', 'surface', 'evade', 'trim', 'dive'].includes(step.id)
+              ? 'training.depth'
+              : null;
+    if (metric) {
+      const readout = textElement('span', '', 'school-meter');
+      readout.setAttribute('aria-live', 'off');
+      this.#reading = textElement('span', '', 'school-reading');
+      readout.append(textElement('span', t(metric)), this.#reading);
+      row.append(readout);
+      this.#refreshReading();
+    }
     const glyphs = touch ? touchButtons() : null;
     const labels = step.actions.map((action) => {
       if (!glyphs) return keyLabel(this.#bindings, action);
@@ -258,6 +330,14 @@ export class SchoolPanel {
       const cap = controlKey(label);
       cap.classList.add('manual-key');
       row.append(cap);
+      if ((label === '◧' && step.id === 'orbit') || label === '◉')
+        row.append(
+          textElement(
+            'span',
+            t(step.id === 'orbit' ? 'training.drag' : 'training.wheel'),
+            'school-gesture',
+          ),
+        );
     }
     if (step.skippable) row.append(actionButton('skip', t('school.skip')));
     order.append(row);

@@ -268,6 +268,7 @@ export const lessons = [
 const key = 'grey-wolves.school.v1';
 export class School {
   #index = 0;
+  readonly #completed = new Set<string>();
   hints = true;
   readonly #storage: Storage | null;
   constructor(storage: Storage | null) {
@@ -276,8 +277,13 @@ export class School {
       const saved = JSON.parse(storage?.getItem(key) ?? 'null') as {
         id?: string;
         hints?: boolean;
+        completed?: string[];
       } | null;
       this.hints = saved?.hints !== false;
+      if (Array.isArray(saved?.completed)) {
+        for (const lesson of lessons)
+          if (saved.completed.includes(lesson.id)) this.#completed.add(lesson.id);
+      }
       this.#index =
         saved?.id === 'done'
           ? lessons.length
@@ -292,6 +298,7 @@ export class School {
   // A fresh boat needs the setup orders for exercises that depend on the previous watch.
   prepareBoat() {
     const setup: Record<string, string> = {
+      command: 'bridge',
       slow: 'ahead',
       plot: 'chart',
       pilot: 'chart',
@@ -319,7 +326,28 @@ export class School {
     if (index >= 0) this.#index = index;
     this.#save();
   }
-  advance() {
+  completedIn(phase: number) {
+    return lessons.filter((l) => l.phase === phase && this.#completed.has(l.id)).length;
+  }
+  hasPassed(id: string) {
+    return this.#completed.has(id);
+  }
+  get remaining() {
+    return lessons.length - this.#completed.size;
+  }
+  restart() {
+    this.#completed.clear();
+    this.start(0);
+  }
+  resume() {
+    if (this.step) return;
+    this.#index = Math.max(
+      0,
+      lessons.findIndex((l) => !this.#completed.has(l.id)),
+    );
+  }
+  advance(success = true) {
+    if (success && this.step) this.#completed.add(this.step.id);
     const next = this.step?.next;
     if (next) this.#index = lessons.findIndex((l) => l.id === next);
     else if (this.step) this.#index++;
@@ -333,7 +361,11 @@ export class School {
     try {
       this.#storage?.setItem(
         key,
-        JSON.stringify({ id: this.step?.id ?? 'done', hints: this.hints }),
+        JSON.stringify({
+          id: this.step?.id ?? 'done',
+          hints: this.hints,
+          completed: [...this.#completed],
+        }),
       );
     } catch {
       /* Keep the in-memory checkpoint. */

@@ -2,6 +2,18 @@ import type { Messages } from './es.ts';
 
 /** English. Keys and `{placeholders}` mirror the Spanish source catalog. */
 export const en: Messages = {
+  'training.search': 'Find a command or key',
+  'training.empty': 'No matches in the manual.',
+  'training.review': 'Orders to review',
+  'training.remaining':
+    'You have {n} orders left. Open the syllabus and choose a watch to practise them.',
+  'training.depth': 'Depth',
+  'training.doors': 'Shutters',
+  'training.mast': 'Mast',
+  'training.loading': 'Reload',
+  'training.drag': 'Drag',
+  'training.wheel': 'Scroll',
+  'training.seconds': '{n} s',
   'school.title': 'Naval training',
   'school.watch': 'Bridge watch',
   'school.navigation': 'Navigation',

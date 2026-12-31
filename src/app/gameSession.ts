@@ -2,6 +2,7 @@ import { FlakSight } from '../ui/flakSight.ts';
 import type { AbstractEngine } from '@babylonjs/core/Engines/abstractEngine';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { DEFAULT_AUDIO_SETTINGS, type AudioPerspective } from '../audio/audioConfig.ts';
+import { commandVoice } from '../audio/commandVoice.ts';
 import type { GameAudio, SpatialEmitterPose } from '../audio/gameAudio.ts';
 import {
   createResolvedAudioListener,
@@ -922,6 +923,10 @@ export class GameSession implements Disposable {
     }
     this.#syncTorpedoDepthLock();
     this.#deps.audio?.update(this.#current);
+    if (commands.length && this.#deps.audio) {
+      const cue = commandVoice(commands, this.#previous, this.#current, this.simulation.config);
+      if (cue) this.#deps.audio.playCommandVoice(cue);
+    }
   };
 
   readonly #frame = (alpha: number, frameDtS: number): void => {

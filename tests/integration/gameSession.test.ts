@@ -5,6 +5,7 @@ import { NullEngine } from '@babylonjs/core/Engines/nullEngine';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GameApp } from '../../src/app/gameApp.ts';
+import { GameAudio } from '../../src/audio/gameAudio.ts';
 import { TRAINING_SCENARIO } from '../../src/gameplay/trainingScenario.ts';
 import { createFlight } from '../../src/simulation/aviation.ts';
 import { PATROL_AIR } from '../../src/simulation/aviationConfig.ts';
@@ -116,6 +117,17 @@ describe('GameApp / GameSession integration (NullEngine)', () => {
     expect(prop.isDisposed()).toBe(true);
     expect(app.session!.snapshot.aviation?.contacts).toHaveLength(0);
     expect(engine.scenes).toHaveLength(1);
+    expect(onFatalError).not.toHaveBeenCalled();
+  });
+
+  it('announces accepted keyboard and on-screen orders through the same mixer', () => {
+    const play = vi.spyOn(GameAudio.prototype, 'playCommandVoice');
+    tap('Comma', scheduler);
+    app!.session!.issue({ type: 'setPeriscope', raised: true });
+    scheduler.frames(3, FRAME_MS);
+    app!.session!.launchTorpedo();
+    scheduler.frames(3, FRAME_MS);
+    expect(play.mock.calls).toEqual([['port'], ['scopeUp']]);
     expect(onFatalError).not.toHaveBeenCalled();
   });
 

@@ -10,11 +10,15 @@ The title screen opens a separate daylight course. Each phase starts with a fres
 boat. Only gunnery has a practice merchant and only survival has a forgiving AI destroyer.
 The school follows actual station, camera, menu and simulation changes. Reloading is automatic.
 The panel offers skip, replay, phase selection, course restart and a persistent hint toggle.
-Local storage records the next exercise. Re-entry repeats setup orders needed on a fresh boat.
+Local storage records the next exercise and each completed order. Re-entry repeats setup orders
+needed on a fresh boat. After the last watch, skipped orders remain available for review.
+Replaying preserves credit across watches. Restarting the course clears it.
 The panel is a written order: watch, order number, instruction, keys. It folds into a one-line
-strip over the chart, weapons, hydrophone, damage and help panels.
+strip over the chart, weapons, hydrophone, damage and help panels. The order shows live keel
+depth, mast or shutter travel, or reload time during the corresponding exercises.
 The controls guide (`controlsGuide.ts`, shared by `F1` and both menus) is a manual with six
 chapters that separates keys from on-screen controls. Touch devices list only the latter.
+Search matches chapter names, controls and descriptions across chapters regardless of accents.
 It uses active bindings, station definitions, dive presets and the touch helm.
 
 ## Contract

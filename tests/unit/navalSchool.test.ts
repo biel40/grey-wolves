@@ -1,11 +1,103 @@
 // @vitest-environment happy-dom
 import { expect, it, vi } from 'vitest';
 import { SchoolPanel } from '../../src/ui/schoolPanel.ts';
+import { renderControlsGuide } from '../../src/ui/controlsGuide.ts';
 import { touchButtons } from '../../src/ui/touchHelm.ts';
 import { DEFAULT_KEY_BINDINGS, describeKeyCode } from '../../src/core/input/keyBindings.ts';
 import { helpReference } from '../../src/app/controls.ts';
 import { School, schoolScenario, lessons } from '../../src/gameplay/navalSchool.ts';
 import { Simulation } from '../../src/simulation/simulation.ts';
+
+it('keeps credit for completed orders across replay without crediting skipped watches', () => {
+  localStorage.clear();
+  const school = new School(localStorage);
+  school.advance();
+  school.advance(false);
+  school.start(3);
+  const saved = new School(localStorage);
+  expect(saved.completedIn(0)).toBe(1);
+  expect(saved.completedIn(2)).toBe(0);
+  saved.start(0);
+  saved.advance();
+  expect(saved.completedIn(0)).toBe(1);
+  saved.restart();
+  expect(new School(localStorage).completedIn(0)).toBe(0);
+  localStorage.clear();
+});
+
+it('searches controls across chapters and restores the selected page on clear', () => {
+  const root = document.createElement('div');
+  const controller = new AbortController();
+  const close = vi.fn<() => void>();
+  renderControlsGuide(
+    root,
+    [
+      ['helm', 'W', 'Avante', 'keys'],
+      ['camera', 'B', 'Prismáticos', 'keys'],
+    ],
+    controller.signal,
+    close,
+  );
+  const input = root.querySelector('input')!;
+  const search = (value: string) => {
+    input.value = value;
+    input.dispatchEvent(new Event('input'));
+  };
+  search('prismaticos');
+  expect(root.querySelector('.manual-page:not([hidden])')?.getAttribute('data-chapter')).toBe(
+    'camera',
+  );
+  search('zzzz');
+  expect(root.querySelector('.manual-empty')?.hasAttribute('hidden')).toBe(false);
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  expect(input.value).toBe('');
+  expect(close).not.toHaveBeenCalled();
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  expect(close).toHaveBeenCalledOnce();
+  expect(root.querySelector('.manual-page:not([hidden])')?.getAttribute('data-chapter')).toBe(
+    'helm',
+  );
+  controller.abort();
+});
+
+it('returns to the first outstanding order after finishing a partial course', () => {
+  localStorage.clear();
+  const school = new School(localStorage);
+  school.advance();
+  school.advance(false);
+  while (school.step) school.advance();
+  expect(school.remaining).toBe(1);
+  const resumed = new School(localStorage);
+  resumed.resume();
+  expect(resumed.step?.id).toBe('zoom');
+  resumed.advance();
+  expect(resumed.remaining).toBe(0);
+  localStorage.clear();
+});
+
+it('displays the live door opening percentage and stops updating when folded', () => {
+  const root = document.createElement('div');
+  const school = new School(null);
+  school.start(3);
+  school.advance();
+  school.advance();
+  const sim = new Simulation(schoolScenario(3).initialSubmarine);
+  const panel = new SchoolPanel(
+    root,
+    school,
+    DEFAULT_KEY_BINDINGS,
+    sim.snapshot,
+    () => {},
+    () => {},
+  );
+  sim.step(1 / 30, [{ type: 'toggleTorpedoDoor' }]);
+  panel.update(sim.snapshot, 'weapons');
+  expect(root.querySelector('.school-reading')?.textContent).toContain('%');
+  root.querySelector<HTMLButtonElement>('[value="hints"]')!.click();
+  panel.update(sim.snapshot, 'weapons');
+  expect(root.querySelector('.school-reading')).toBeNull();
+  panel.dispose();
+});
 
 it('lists every binding including aliases and respects replacement keys', () => {
   const labels = helpReference(DEFAULT_KEY_BINDINGS, false).flatMap((row) => row[1].split(' '));

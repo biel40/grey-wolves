@@ -1,5 +1,21 @@
 # Audio
 
+## German command voices
+
+The temporary [recordings](ASSETS.md#recorded-submarine-audio) stay in German in every UI language.
+The effects slider controls them. The captain and the filtered intercom use the same speaker.
+Keyboard, touch and instrument orders are checked against the resulting simulation state.
+Changing the camera, automatic course corrections and blocked launches do not trigger dialogue.
+Only the latest waiting order is kept. An alarm dive takes priority over launch calls and routine
+orders. Holding a control suppresses consecutive repeats.
+
+Replace individual clips under `public/assets/audio/sfx/voices/de/` using the cue names in
+[`commandVoice.ts`](../src/audio/commandVoice.ts). Register new sources in [ASSETS](ASSETS.md)
+and update the [audio credits](../public/AUDIO_CREDITS.md). Rebuild to refresh offline copies.
+Absent clips are skipped. Mix settings live in `COMMAND_VOICE_MIX`.
+
+## Submarine and environmental audio
+
 - The first click, tap or key press unlocks audio. Leaving surfaced trim on a dive triggers the
   recorded horn and hatch. The valve and flooding bed follow increasing main ballast. Surfacing
   can begin on the planes, with the separate compressed-air bed entering as the tanks empty.

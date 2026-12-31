@@ -1,3 +1,56 @@
+# German command voices
+
+Temporary German orders and intercom replies. Original pronunciation recordings by
+[Jeuwre](https://commons.wikimedia.org/wiki/User:Jeuwre) on Wikimedia Commons.
+The recordings and these edits are licensed under
+[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+GREY WOLVES trimmed and combined the words, adjusted pitch, timing and levels, reduced noise
+and added short reflections and intercom filtering. The 36 edits are mono MP3s.
+
+[Alarm](https://commons.wikimedia.org/wiki/File:De-Alarm.ogg),
+[Backbord](https://commons.wikimedia.org/wiki/File:De-Backbord.ogg),
+[Drittel](https://commons.wikimedia.org/wiki/File:De-Drittel.ogg),
+[Flak](https://commons.wikimedia.org/wiki/File:De-Flak.ogg),
+[Geschütz](https://commons.wikimedia.org/wiki/File:De-Gesch%C3%BCtz.ogg),
+[Halten](https://commons.wikimedia.org/wiki/File:De-Halten.ogg),
+[Heck](https://commons.wikimedia.org/wiki/File:De-Heck.ogg),
+[Klappen](https://commons.wikimedia.org/wiki/File:De-Klappen.ogg),
+[Kraft](https://commons.wikimedia.org/wiki/File:De-Kraft.ogg),
+[Kurs](https://commons.wikimedia.org/wiki/File:De-Kurs.ogg),
+[Kurswechsel](https://commons.wikimedia.org/wiki/File:De-Kurswechsel.ogg),
+[Maschinen](https://commons.wikimedia.org/wiki/File:De-Maschinen.ogg),
+[Route](https://commons.wikimedia.org/wiki/File:De-Route.ogg),
+[Ruder](https://commons.wikimedia.org/wiki/File:De-Ruder.ogg),
+[Sehrohr](https://commons.wikimedia.org/wiki/File:De-Sehrohr.ogg),
+[Sehrohrtiefe](https://commons.wikimedia.org/wiki/File:De-Sehrohrtiefe.ogg),
+[Steuerbord](https://commons.wikimedia.org/wiki/File:De-Steuerbord.ogg),
+[Stopp](https://commons.wikimedia.org/wiki/File:De-Stopp.ogg),
+[Tiefe](https://commons.wikimedia.org/wiki/File:De-Tiefe.ogg),
+[Torpedo](https://commons.wikimedia.org/wiki/File:De-Torpedo.ogg),
+[Zurück](https://commons.wikimedia.org/wiki/File:De-Zur%C3%BCck.ogg),
+[abfangen](https://commons.wikimedia.org/wiki/File:De-abfangen.ogg),
+[aufsteigen](https://commons.wikimedia.org/wiki/File:De-aufsteigen.ogg),
+[auftauchen](https://commons.wikimedia.org/wiki/File:De-auftauchen.ogg),
+[ausfahren](https://commons.wikimedia.org/wiki/File:De-ausfahren.ogg),
+[bereit](https://commons.wikimedia.org/wiki/File:De-bereit.ogg),
+[bestätigt](https://commons.wikimedia.org/wiki/File:De-best%C3%A4tigt.ogg),
+[dichtmachen](https://commons.wikimedia.org/wiki/File:De-dichtmachen.ogg),
+[einfahren](https://commons.wikimedia.org/wiki/File:De-einfahren.ogg),
+[entriegeln](https://commons.wikimedia.org/wiki/File:De-entriegeln.ogg),
+[halbe](https://commons.wikimedia.org/wiki/File:De-halbe.ogg),
+[jawohl](https://commons.wikimedia.org/wiki/File:De-jawohl.ogg),
+[kleinste](https://commons.wikimedia.org/wiki/File:De-kleinste.ogg),
+[langsamer](https://commons.wikimedia.org/wiki/File:De-langsamer.ogg),
+[läuft](https://commons.wikimedia.org/wiki/File:De-l%C3%A4uft.ogg),
+[mittschiffs](https://commons.wikimedia.org/wiki/File:De-mittschiffs.ogg),
+[schneller](https://commons.wikimedia.org/wiki/File:De-schneller.ogg),
+[tauchen](https://commons.wikimedia.org/wiki/File:De-tauchen.ogg),
+[tiefer](https://commons.wikimedia.org/wiki/File:De-tiefer.ogg),
+[verstanden](https://commons.wikimedia.org/wiki/File:De-verstanden.ogg),
+[volle](https://commons.wikimedia.org/wiki/File:De-volle.ogg),
+[voraus](https://commons.wikimedia.org/wiki/File:De-voraus.ogg),
+[äußerste](https://commons.wikimedia.org/wiki/File:De-%C3%A4u%C3%9Ferste.ogg).
+
 # Maritime aviation
 
 [b24.wav](https://freesound.org/people/relwin/sounds/391516/) by relwin,

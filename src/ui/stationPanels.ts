@@ -1483,7 +1483,7 @@ export class HelpPanel implements StationPanel {
   constructor(ctx: PanelContext) {
     const { root, body } = panelShell(ctx, 'command', t('help.title'), t('help.sub'));
     root.classList.add('panel-help');
-    renderControlsGuide(body, ctx.controls, ctx.signal);
+    renderControlsGuide(body, ctx.controls, ctx.signal, ctx.onClose);
     this.element = root;
   }
 

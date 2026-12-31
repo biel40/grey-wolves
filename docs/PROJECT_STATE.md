@@ -138,7 +138,7 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
 - **Wolfpack**: night attack with individual credit, beside four [autonomous allied boats](WOLFPACK_AI.md).
   [Maritime aviation](MISSIONS.md#maritime-aviation) and [Flak](NAVAL_ARTILLERY.md#flak) are operational.
 - Load-sensitive diesel and electric recordings, ballast, sea and pressure effects with
-  persistent volume controls and mute. See [audio](GAME_SYSTEMS.md#audio).
+  persistent volume controls, mute and temporary [German voices](AUDIO.md#german-command-voices).
 - Adaptive patrol soundtrack (17 Scott Buckley tracks, CC BY 4.0) chosen by situation: calm
   surface/submerged, dive, alarm dive, contact, chase, tube doors open, torpedo running, kill, hull
   danger and loss. Streams online only (not precached). See [audio](AUDIO.md).

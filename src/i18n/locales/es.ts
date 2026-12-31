@@ -4,6 +4,18 @@
  * `{name}` placeholders must appear unchanged in every translation.
  */
 export const es = {
+  'training.search': 'Buscar orden o tecla',
+  'training.empty': 'Sin coincidencias en el manual.',
+  'training.review': 'Órdenes pendientes',
+  'training.remaining':
+    'Te quedan {n} órdenes. Abre el plan y elige una guardia para practicarlas.',
+  'training.depth': 'Cota',
+  'training.doors': 'Compuertas',
+  'training.mast': 'Mástil',
+  'training.loading': 'Recarga',
+  'training.drag': 'Arrastrar',
+  'training.wheel': 'Rueda',
+  'training.seconds': '{n} s',
   'school.title': 'Entrenamiento naval',
   'school.watch': 'Guardia de puente',
   'school.navigation': 'Navegación',

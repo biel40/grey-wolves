@@ -2,6 +2,17 @@ import type { Messages } from './es.ts';
 
 /** Catalan. Keys and `{placeholders}` mirror the Spanish source catalog. */
 export const ca: Messages = {
+  'training.search': 'Cerca una ordre o tecla',
+  'training.empty': 'Cap coincidència al manual.',
+  'training.review': 'Ordres pendents',
+  'training.remaining': 'Et queden {n} ordres. Obre el pla i tria una guàrdia per practicar-les.',
+  'training.depth': 'Cota',
+  'training.doors': 'Comportes',
+  'training.mast': 'Pal',
+  'training.loading': 'Recàrrega',
+  'training.drag': 'Arrossega',
+  'training.wheel': 'Roda',
+  'training.seconds': '{n} s',
   'school.title': 'Entrenament naval',
   'school.watch': 'Guàrdia de pont',
   'school.navigation': 'Navegació',
