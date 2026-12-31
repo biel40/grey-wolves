@@ -205,6 +205,8 @@ export const ARTILLERY_SYSTEM_LIMITS = Object.freeze({
   dedupeWindowS: 0.025,
   /** Spatial radius (m) for same-muzzle audio deduplication. */
   dedupeRadiusM: 2.5,
+  /** Audible length (s) of one 20 mm round. */
+  automaticShotS: 0.24,
   /** Distance (m) where muzzle sparks & hot gas begin LOD reduction. */
   fxLodNearM: 320,
   /** Distance (m) where secondary fine particles reach minimum LOD scale. */
@@ -735,15 +737,15 @@ export const ARTILLERY_CLASS_PROFILES: Readonly<
     audioBank: 'uboat-8.8cm',
     particleScale: 0.78,
     flash: Object.freeze({
-      durationS: 0.098,
-      intensity: 0.9,
-      lengthM: 4.1,
-      widthM: 1.65,
-      coreSizeM: 1.4,
-      collarSizeM: 1.55,
-      hotGasCount: 6,
-      sparkCount: 16,
-      sparkSpeedMps: [14, 32] as const,
+      durationS: 0.125,
+      intensity: 1,
+      lengthM: 5.4,
+      widthM: 2.2,
+      coreSizeM: 1.75,
+      collarSizeM: 2.1,
+      hotGasCount: 9,
+      sparkCount: 34,
+      sparkSpeedMps: [18, 46] as const,
     }),
     smoke: Object.freeze({
       count: 18,
@@ -817,25 +819,27 @@ const FLAK_PROFILE: ArtilleryClassProfile = Object.freeze({
   particleScale: 0.35,
   flash: {
     ...baseFlak.flash,
-    durationS: 0.052,
-    intensity: 0.55,
-    lengthM: 0.85,
-    widthM: 0.33,
-    coreSizeM: 0.29,
-    collarSizeM: 0.38,
-    hotGasCount: 3,
+    durationS: 0.07,
+    intensity: 1,
+    lengthM: 1.35,
+    widthM: 0.62,
+    coreSizeM: 0.42,
+    collarSizeM: 0.72,
+    // Hot gas puffs are metres wide: one would cover the gunner's whole view.
+    hotGasCount: 0,
     sparkCount: 6,
   },
   smoke: { ...baseFlak.smoke, count: 6, lifeS: [0.5, 1.2] as const, scale: 0.22, opacity: 0.25 },
   light: {
     ...baseFlak.light,
-    intensityDay: 1.1,
-    intensityDusk: 1.8,
-    intensityNight: 3.1,
-    rangeM: 9,
-    waterFlashIntensity: 0.08,
+    intensityDay: 1.4,
+    intensityDusk: 2.6,
+    intensityNight: 4.6,
+    rangeM: 12,
+    waterFlashIntensity: 0.12,
   },
-  recoil: { recoilM: 0.065, recoilKickS: 0.018, recoilDampS: 0.02, recoilReturnS: 0.13 },
+  // Back in battery before the next round of the 450 rpm cycle.
+  recoil: { recoilM: 0.09, recoilKickS: 0.02, recoilDampS: 0.01, recoilReturnS: 0.075 },
 });
 
 export function resolveArtilleryClassProfile(

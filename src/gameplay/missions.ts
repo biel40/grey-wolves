@@ -6,7 +6,7 @@ import {
   WOLFPACK_CONFIG,
   type NavalGroupConfig,
 } from '../simulation/config.ts';
-import { wolfpackConvoy } from './wolfpack.ts';
+import { wolfpackBoats, wolfpackConvoy } from './wolfpack.ts';
 import { spawnNavalGroup, type NavalGroupComposition } from '../simulation/navalGroups.ts';
 import { createGClassDestroyer } from '../simulation/ships.ts';
 import type { SubmarineState, Vec2 } from '../simulation/types.ts';
@@ -141,6 +141,7 @@ export function createMissionScenario(mission: MissionDefinition): Scenario {
             year: Number(mission.date.slice(0, 4)),
             scoutDatum: mission.convoy.originM,
           },
+          wolfpack: wolfpackBoats(mission.convoy, mission.initialSubmarine),
         }
       : {}),
     mission,

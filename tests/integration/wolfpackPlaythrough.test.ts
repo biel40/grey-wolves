@@ -17,6 +17,8 @@ it(
       groupConfig: base.groupConfig!,
       perception: base.perception!,
       aviation: base.aviation!,
+      wolfpack: base.wolfpack!,
+      packSeed: 3,
     });
     const run = new MissionRun(mission);
     const a = mission.convoy.headingDeg * DEG_TO_RAD;
@@ -84,7 +86,9 @@ it(
     expect(run.result).toMatchObject({ outcome: 'success', merchants: 2, launched: 5 });
     expect(run.result!.hits).toBeGreaterThanOrEqual(2);
     const group = sim.snapshot.groups![0]!;
-    expect(group.members.filter((m) => m.role === 'merchant')).toHaveLength(40);
+    // The allied boats take their own share, and none of it counts for the player.
+    expect(sim.snapshot.wolfpack!.tally.sunk).toBeGreaterThan(0);
+    expect(group.members.filter((m) => m.role === 'merchant').length).toBeLessThan(40);
     expect(group.referenceM.x - first.referenceM.x).toBeGreaterThan(4500);
     for (const member of group.members)
       expect(member.slot).toEqual(first.members.find((m) => m.shipId === member.shipId)?.slot);

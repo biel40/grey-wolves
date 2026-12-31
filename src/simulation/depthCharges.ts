@@ -1,3 +1,4 @@
+import { createBoatHarm, NO_BOATS, type Boat, type BoatHarm } from './boats.ts';
 import { getSeabedDepthAt, type BathymetryConfig } from './bathymetry.ts';
 import {
   DEFAULT_SUBMARINE_COMBAT_DAMAGE_CONFIG,
@@ -147,6 +148,7 @@ export interface DepthChargeStepInput {
   readonly events: readonly DepthChargeEvent[];
   readonly ships: readonly NavalShipState[];
   readonly submarine: SubmarineState;
+  readonly allies?: readonly Boat[];
   readonly bathymetry: BathymetryConfig;
   readonly timeS: number;
   readonly dtS: number;
@@ -165,6 +167,7 @@ export interface DepthChargeStepResult {
   readonly submarineCombatDamage: SubmarineCombatDamageState | undefined;
   /** Accumulated physical blast impulses on the submarine this tick (for damped navigation disturbance). */
   readonly submarineBlastImpulses: readonly DepthChargeBlastImpulse[];
+  readonly alliedHarm: ReadonlyMap<string, BoatHarm>;
   /** Ships that completed an attack-run stick this tick (signals AI reevaluation). */
   readonly stickCompletedShipIds: readonly string[];
   readonly nextChargeId: number;
@@ -399,6 +402,94 @@ export function createDeployedDepthCharge(options: {
   });
 }
 
+/** Resolves one detonation against one boat. Returns what the event reports about it. */
+function blastBoat(
+  submarine: SubmarineState,
+  taken: BoatHarm,
+  charge: {
+    readonly x: number;
+    readonly z: number;
+    readonly depthM: number;
+    readonly intensity: number;
+  },
+  timeS: number,
+  config: DepthChargeConfig,
+  dmgCfg: SubmarineCombatDamageConfig,
+) {
+  const dx = charge.x - submarine.positionM.x;
+  const dz = charge.z - submarine.positionM.z;
+  const dy = charge.depthM - submarine.depthM;
+  const distanceToSubM = Math.hypot(dx, dz, dy);
+  const subs = taken.combat?.subsystems;
+  const affectedSystemWear = subs
+    ? clamp(
+        (1 -
+          subs.watertightness.health +
+          (1 - subs.electricalSystems.health) +
+          (1 - subs.pressureHull.health)) /
+          3,
+        0,
+        1,
+      )
+    : 0;
+  const radial = evaluateDepthChargeRadialEffects(
+    {
+      distance3DM: distanceToSubM,
+      intensity: charge.intensity,
+      hullIntegrity: clamp((submarine.pressure?.hullIntegrity ?? 1) - taken.hull, 0, 1),
+      accumulatedCombatDamage: taken.combat?.totalCombatDamage ?? 0,
+      affectedSystemWear,
+    },
+    config,
+  );
+  const { physicalImpulse, audiovisualIntensity } = radial;
+  let damage = 0;
+  let shockFactor = 0;
+  let affectedSubsystems: readonly SubmarineSubsystemId[] | undefined;
+  if (!submarine.pressure?.imploded) {
+    // Project blast origin into submarine-local coordinates (+X stbd, +Y up, +Z bow).
+    const subRad = submarine.headingDeg * DEG_TO_RAD;
+    const sinH = Math.sin(subRad);
+    const cosH = Math.cos(subRad);
+    const localX = dx * cosH - dz * sinH;
+    const localZ = dx * sinH + dz * cosH;
+    const localY = -dy; // positive when blast is shallower (above) than submarine
+    if (physicalImpulse > 0.02) {
+      taken.impulses.push(Object.freeze({ physicalImpulse, localX, localY, localZ }));
+    }
+    if (radial.structuralDamage > 0 || radial.componentShock > 0.06) {
+      shockFactor = radial.componentShock;
+      damage = radial.structuralDamage;
+      const outcome = applySubmarineDepthChargeBlast(
+        {
+          damage: taken.combat,
+          pressure: submarine.pressure,
+          shockFactor: radial.componentShock,
+          hullDamage: radial.structuralDamage,
+          localX,
+          localY,
+          localZ,
+          timeS,
+        },
+        dmgCfg,
+      );
+      taken.combat = outcome.damage;
+      taken.hull += outcome.hullDamage;
+      taken.flooding += outcome.floodingAdded;
+      taken.stress += outcome.stressAdded;
+      if (outcome.affectedSubsystems.length > 0) affectedSubsystems = outcome.affectedSubsystems;
+    }
+  }
+  return {
+    distanceToSubM,
+    ...(damage > 0 ? { damage } : {}),
+    ...(shockFactor > 0 ? { shockFactor } : {}),
+    ...(physicalImpulse > 0 ? { physicalImpulse } : {}),
+    ...(audiovisualIntensity > 0 ? { audiovisualIntensity } : {}),
+    ...(affectedSubsystems ? { affectedSubsystems } : {}),
+  };
+}
+
 /**
  * Advances all live depth-charge entities through their physical lifecycle
  * (`DEPLOYED` -> `SUBMERGED` -> `ACTIVE` -> `DETONATED` -> `REMOVED`), resolves 3D blast
@@ -416,11 +507,9 @@ export function stepDepthCharges(
   );
   let nextChargeId = input.nextChargeId;
   let nextEventId = input.nextEventId;
-  let submarineDamage = 0;
-  let submarineFloodingAdded = 0;
-  let submarineStressAdded = 0;
-  let submarineCombatDamage: SubmarineCombatDamageState | undefined = submarine.damage;
-  const submarineBlastImpulses: DepthChargeBlastImpulse[] = [];
+  const own = createBoatHarm(submarine);
+  const allies = input.allies ?? NO_BOATS;
+  const alliedHarm = new Map<string, BoatHarm>();
   const stickCompletedShipIds: string[] = [];
   const processedDetonationIds = new Set<number>();
 
@@ -495,90 +584,29 @@ export function stepDepthCharges(
     const detonateAtM = Math.min(charge.triggerDepthM, Math.max(8, seabedM - 1));
 
     if (state !== 'DEPLOYED' && depthM >= detonateAtM) {
-      let dmg = 0;
-      let shockFactor = 0;
-      let physicalImpulse = 0;
-      let audiovisualIntensity = 0;
-      let distanceToSubM = Infinity;
-      let affectedSubsystems: readonly SubmarineSubsystemId[] | undefined;
-
+      let blast: ReturnType<typeof blastBoat> | undefined;
       if (!processedDetonationIds.has(charge.id)) {
         processedDetonationIds.add(charge.id);
-        const dx = px - submarine.positionM.x;
-        const dz = pz - submarine.positionM.z;
-        const dy = detonateAtM - submarine.depthM;
-        distanceToSubM = Math.hypot(dx, dz, dy);
-
-        const currentHull = clamp((submarine.pressure?.hullIntegrity ?? 1) - submarineDamage, 0, 1);
-        const subs = submarineCombatDamage?.subsystems;
-        const affectedSystemWear = subs
-          ? clamp(
-              (1 -
-                subs.watertightness.health +
-                (1 - subs.electricalSystems.health) +
-                (1 - subs.pressureHull.health)) /
-                3,
-              0,
-              1,
-            )
-          : 0;
-        const radial = evaluateDepthChargeRadialEffects(
-          {
-            distance3DM: distanceToSubM,
-            intensity,
-            hullIntegrity: currentHull,
-            accumulatedCombatDamage: submarineCombatDamage?.totalCombatDamage ?? 0,
-            affectedSystemWear,
-          },
+        blast = blastBoat(
+          submarine,
+          own,
+          { x: px, z: pz, depthM: detonateAtM, intensity },
+          timeS,
           config,
+          dmgCfg,
         );
-        audiovisualIntensity = radial.audiovisualIntensity;
-        physicalImpulse = radial.physicalImpulse;
-
-        if (!submarine.pressure?.imploded) {
-          // Project blast origin into submarine-local coordinates (+X stbd, +Y up, +Z bow).
-          const subRad = submarine.headingDeg * DEG_TO_RAD;
-          const sinH = Math.sin(subRad);
-          const cosH = Math.cos(subRad);
-          const localX = dx * cosH - dz * sinH;
-          const localZ = dx * sinH + dz * cosH;
-          const localY = -dy; // positive when blast is shallower (above) than submarine
-
-          if (physicalImpulse > 0.02) {
-            submarineBlastImpulses.push(
-              Object.freeze({
-                physicalImpulse,
-                localX,
-                localY,
-                localZ,
-              }),
-            );
-          }
-
-          if (radial.structuralDamage > 0 || radial.componentShock > 0.06) {
-            shockFactor = radial.componentShock;
-            dmg = radial.structuralDamage;
-            const outcome = applySubmarineDepthChargeBlast(
-              {
-                damage: submarineCombatDamage,
-                pressure: submarine.pressure,
-                shockFactor: radial.componentShock,
-                hullDamage: radial.structuralDamage,
-                localX,
-                localY,
-                localZ,
-                timeS,
-              },
-              dmgCfg,
-            );
-            submarineCombatDamage = outcome.damage;
-            submarineDamage += outcome.hullDamage;
-            submarineFloodingAdded += outcome.floodingAdded;
-            submarineStressAdded += outcome.stressAdded;
-            if (outcome.affectedSubsystems.length > 0) {
-              affectedSubsystems = outcome.affectedSubsystems;
-            }
-          }
+        for (let k = 0; k < allies.length; k++) {
+          const ally = allies[k]!;
+          let taken = alliedHarm.get(ally.id);
+          if (!taken) alliedHarm.set(ally.id, (taken = createBoatHarm(ally.submarine)));
+          blastBoat(
+            ally.submarine,
+            taken,
+            { x: px, z: pz, depthM: detonateAtM, intensity },
+            timeS,
+            config,
+            dmgCfg,
+          );
         }
       }
 
@@ -593,12 +621,7 @@ export function stepDepthCharges(
           depthM: detonateAtM,
           launchMode: charge.launchMode ?? 'sternRail',
           intensity,
-          ...(Number.isFinite(distanceToSubM) ? { distanceToSubM } : {}),
-          ...(dmg > 0 ? { damage: dmg } : {}),
-          ...(shockFactor > 0 ? { shockFactor } : {}),
-          ...(physicalImpulse > 0 ? { physicalImpulse } : {}),
-          ...(audiovisualIntensity > 0 ? { audiovisualIntensity } : {}),
-          ...(affectedSubsystems ? { affectedSubsystems } : {}),
+          ...blast,
         }),
       );
       // Lifecycle transitions to DETONATED briefly (with damageApplied latch) and is removed on the next tick.
@@ -669,7 +692,8 @@ export function stepDepthCharges(
     const engagingSubmerged =
       ship.ai?.state === 'ENGAGING' &&
       sel !== null &&
-      sel.entityId === TARGET_SUBMARINE_ENTITY_ID &&
+      (sel.entityId === TARGET_SUBMARINE_ENTITY_ID ||
+        allies.some((ally) => ally.id === sel.entityId)) &&
       sel.recommendedWeapon === 'depthCharges' &&
       sel.hasSubmergedTrack;
 
@@ -826,11 +850,12 @@ export function stepDepthCharges(
     racks: Object.freeze(nextRacks),
     charges: Object.freeze(remainingCharges),
     events: Object.freeze(events),
-    submarineDamage,
-    submarineFloodingAdded,
-    submarineStressAdded,
-    submarineCombatDamage,
-    submarineBlastImpulses: Object.freeze(submarineBlastImpulses),
+    submarineDamage: own.hull,
+    submarineFloodingAdded: own.flooding,
+    submarineStressAdded: own.stress,
+    submarineCombatDamage: own.combat,
+    submarineBlastImpulses: Object.freeze(own.impulses),
+    alliedHarm,
     stickCompletedShipIds: Object.freeze(stickCompletedShipIds),
     nextChargeId,
     nextEventId,

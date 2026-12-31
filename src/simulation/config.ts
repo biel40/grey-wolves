@@ -22,6 +22,12 @@ import { DEFAULT_SEABED_COLLISION_CONFIG, type SeabedCollisionConfig } from './s
 import type { ShipClass } from './types.ts';
 import { DEFAULT_SUBMARINE_WAVE_CONFIG, type SubmarineWaveConfig } from './waves.ts';
 
+export const NAVAL_SCHOOL_CONFIG = Object.freeze({
+  destroyerRangeM: 1650,
+  difficulty: 'forgiving',
+  visibilityFactor: 1,
+} as const);
+
 /**
  * Provisional balance parameters (brief: "Los parametros de balance son provisionales y
  * deben ser configurables"). Values are loosely inspired by a mid-war ocean-going U-boat
@@ -1295,9 +1301,9 @@ export const HAPPY_TIMES_CONFIG = {
   },
 } as const;
 
-/** Fictional combined HX 229 / SC 122 formation. Rows run from van to rear, port to starboard. */
+/** Fictional combined HX 154 / SC 48 formation. Rows run from van to rear, port to starboard. */
 export const WOLFPACK_CONFIG = {
-  date: '1943-03-16',
+  date: '1941-10-16',
   startTimeS: (23 * 60 + 15) * 60,
   durationMin: [35, 65],
   start: { positionM: { x: 0, z: 0 }, headingDeg: 184, speedMps: 5 * MPS_PER_KNOT },
@@ -1316,6 +1322,17 @@ export const WOLFPACK_CONFIG = {
   },
   contactReports: { intervalS: 480, gridM: 1000 },
   sightingRangeM: 2400,
+  /** Allied boats around the convoy: offsets from its centre, right and ahead of its course. */
+  pack: {
+    scatterM: 650,
+    speedMps: 9 * MPS_PER_KNOT,
+    stations: [
+      { id: 'nachtwolf', rightM: 3300, forwardM: 6900 },
+      { id: 'seefalke', rightM: 200, forwardM: 8300 },
+      { id: 'nordstern', rightM: -3300, forwardM: 7600 },
+      { id: 'eisenhai', rightM: 5600, forwardM: 4500 },
+    ],
+  },
   objectives: {
     merchantCount: 2,
     exceedGrt: 15000,
@@ -1343,8 +1360,8 @@ export const WOLFPACK_CONFIG = {
     speedVariation: 0.025,
   },
   formation: {
-    id: 'hx229-sc122',
-    name: 'HX 229 / SC 122',
+    id: 'hx154-sc48',
+    name: 'HX 154 / SC 48',
     headingDeg: 67.5,
     cruiseSpeedMps: 8 * MPS_PER_KNOT,
     routeLengthM: 180000,

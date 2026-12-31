@@ -33,6 +33,7 @@ import {
   type CompiledHull,
   type HullContact,
 } from './collisionShapes.ts';
+import { NO_BOATS, type Boat } from './boats.ts';
 import { FleetIndex } from './fleetIndex.ts';
 import type { HullMotionState } from './hullSinkingDynamics.ts';
 import {
@@ -96,6 +97,8 @@ export interface NavalCollisionInput {
   readonly previousShips: readonly NavalShipState[];
   readonly submarine: SubmarineState;
   readonly previousSubmarine: SubmarineState;
+  readonly allies?: readonly Boat[];
+  readonly previousAllies?: readonly Boat[];
   readonly surfacedDraughtM: number;
   readonly timeS: number;
   readonly dtS: number;
@@ -104,6 +107,7 @@ export interface NavalCollisionInput {
 export interface NavalCollisionResult {
   readonly ships: readonly NavalShipState[];
   readonly submarine: SubmarineState;
+  readonly allies: readonly Boat[];
   readonly events: readonly CollisionEvent[];
   readonly contacts: readonly CollisionContact[];
   readonly warning: CollisionWarning | null;
@@ -124,6 +128,8 @@ interface PairMemory {
 /** A vessel that jumps further than this in one tick was moved by a debug order, not by sailing. */
 const TELEPORT_M = 60;
 const CONTACT_ZONE_DOWN = -0.6;
+/** Broad-phase allowance for a boat's travel in one tick. */
+const ALLY_TRAVEL_M = 1;
 
 export class NavalCollisionSystem {
   readonly config: NavalCollisionConfig;
@@ -154,10 +160,13 @@ export class NavalCollisionSystem {
     const { timeS, dtS, previousShips, previousSubmarine, surfacedDraughtM: draughtM } = input;
     const cfg = this.config;
     let submarine = input.submarine;
+    let allies = input.allies ?? NO_BOATS;
+    const previousAllies = input.previousAllies ?? NO_BOATS;
     const ships = this.#integrateDrift(input.ships, dtS);
     const n = ships.length;
 
-    this.#index.begin(n + 1);
+    const total = n + 1 + allies.length;
+    this.#index.begin(total);
     for (let i = 0; i < n; i++) {
       const ship = ships[i]!;
       const prev = previousOf(ship, previousShips, i);
@@ -182,21 +191,32 @@ export class NavalCollisionSystem {
       submarine.positionM.z,
       hullReach(TYPE_VIIC_COLLISION) + Math.min(subMoved, TELEPORT_M),
     );
+    for (let k = 0; k < allies.length; k++) {
+      const { positionM } = allies[k]!.submarine;
+      this.#index.set(
+        n + 1 + k,
+        positionM.x,
+        positionM.z,
+        hullReach(TYPE_VIIC_COLLISION) + ALLY_TRAVEL_M,
+      );
+    }
     this.#index.sort();
     this.candidatePairs = this.#index.pairs(this.#pairs);
 
     let contacts: CollisionContact[] | null = null;
     let events: CollisionEvent[] | null = null;
     if (this.candidatePairs > 0) {
-      this.#active.length = n + 1;
+      this.#active.length = total;
       this.#active.fill(null);
       const bodyAt = (i: number): CollisionBody => {
         let body = this.#active[i];
         if (!body) {
           body =
             i === n
-              ? this.#boatBody(submarine, previousSubmarine, draughtM)
-              : this.#shipBody(ships[i]!, previousOf(ships[i]!, previousShips, i));
+              ? this.#boatBody(TARGET_SUBMARINE_ENTITY_ID, submarine, previousSubmarine, draughtM)
+              : i > n
+                ? this.#allyBody(allies[i - n - 1]!, previousAllies, draughtM)
+                : this.#shipBody(ships[i]!, previousOf(ships[i]!, previousShips, i));
           this.#active[i] = body;
         }
         return body;
@@ -236,12 +256,26 @@ export class NavalCollisionSystem {
         submarine = writeBoat(submarine, boat, draughtM, cfg.physics.maxTiltKickDegPerS);
       }
     }
+    if (contacts && allies.length > 0) {
+      allies = allies.map((ally, k) => {
+        const body = this.#active[n + 1 + k];
+        if (!body?.touched) return ally;
+        const tilt = cfg.physics.maxTiltKickDegPerS;
+        return { ...ally, submarine: writeBoat(ally.submarine, body, draughtM, tilt) };
+      });
+    }
     if (events) {
       const struck = [...nextShips];
       for (const event of events) {
         for (const side of [event.a, event.b]) {
           if (side.id === TARGET_SUBMARINE_ENTITY_ID) {
             submarine = applyBoatCollision(submarine, side, timeS, cfg.damage);
+            continue;
+          }
+          const ally = allies.find((a) => a.id === side.id);
+          if (ally) {
+            const hit = applyBoatCollision(ally.submarine, side, timeS, cfg.damage);
+            allies = allies.map((a) => (a === ally ? { ...a, submarine: hit } : a));
             continue;
           }
           const i = struck.findIndex((s) => s.id === side.id);
@@ -259,6 +293,7 @@ export class NavalCollisionSystem {
     return {
       ships: nextShips,
       submarine,
+      allies,
       events: this.#events,
       contacts: contacts ?? NO_COLLISION_CONTACTS,
       warning: this.#warning,
@@ -486,10 +521,20 @@ export class NavalCollisionSystem {
     return body;
   }
 
-  #boatBody(sub: SubmarineState, prev: SubmarineState, draughtM: number): CollisionBody {
+  #allyBody(ally: Boat, previous: readonly Boat[], draughtM: number): CollisionBody {
+    const prev = previous.find((b) => b.id === ally.id) ?? ally;
+    return this.#boatBody(ally.id, ally.submarine, prev.submarine, draughtM);
+  }
+
+  #boatBody(
+    id: string,
+    sub: SubmarineState,
+    prev: SubmarineState,
+    draughtM: number,
+  ): CollisionBody {
     const profile = TYPE_VIIC_COLLISION;
     const body = this.#bodyFor(
-      TARGET_SUBMARINE_ENTITY_ID,
+      id,
       profile,
       compileHull(profile, null),
       profile.displacementT * 1000,

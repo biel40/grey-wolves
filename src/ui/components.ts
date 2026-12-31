@@ -232,6 +232,19 @@ export function sharedDefs(): SVGSVGElement {
  * evoke period stencilled plates without copying any existing game icon.
  */
 export const PICTOGRAMS: Readonly<Record<string, string>> = {
+  dive: '<path d="M2.5 9.5h15c2.4 0 4-.8 4-1.8S19.9 6 17.5 6H13l-.8-3H9l-.8 3H4L2.5 7.5z"/><path d="M12 12.5v8M8.5 17l3.5 3.5 3.5-3.5M3 13.5h4M17 13.5h4"/>',
+  binoculars:
+    '<path d="M8 5H5.5L3 15.5M16 5h2.5L21 15.5M8 5v11M16 5v11M8 8h8M8 12h8"/><circle cx="5.5" cy="17" r="3"/><circle cx="18.5" cy="17" r="3"/>',
+  gauge:
+    '<circle cx="12" cy="12" r="9"/><path d="M12 12l4-4.5M12 5v1.8M5 12h1.8M17.2 12H19M7 7l1.2 1.2M8.5 17h7"/><circle cx="12" cy="12" r="1.3"/>',
+  chronometer:
+    '<circle cx="12" cy="13.5" r="7.5"/><path d="M12 6V3M9.5 3h5M18 7l1.5-1.5M12 9v4.5l3 2"/>',
+  lifebuoy:
+    '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M10 3.3v5.2M14 3.3v5.2M10 15.5v5.2M14 15.5v5.2M3.3 10h5.2M3.3 14h5.2M15.5 10h5.2M15.5 14h5.2"/>',
+  medal:
+    '<path d="M8 2.5l2.5 7M16 2.5l-2.5 7M8 2.5h8"/><circle cx="12" cy="15.5" r="6"/><path d="M12 12v6.5M9.5 16.5c.5 1.5 1.5 2 2.5 2s2-.5 2.5-2M10.5 13.5h3"/>',
+  collapse: '<path d="M6 15l6-6 6 6"/>',
+  expand: '<path d="M6 9l6 6 6-6"/>',
   command:
     '<circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5M5 5l3.5 3.5M15.5 15.5L19 19M19 5l-3.5 3.5M8.5 15.5L5 19"/>',
   bridge:

@@ -14,9 +14,11 @@ import {
   createSandboxEncounterDestroyer,
   SANDBOX_MERCHANT_ID,
 } from './sandboxEncounter.ts';
+import type { WolfpackSetup } from '../simulation/wolfpack.ts';
 import type { MissionDefinition } from './missions.ts';
 export interface Scenario {
   readonly aviation?: AirMission;
+  readonly wolfpack?: WolfpackSetup;
   readonly mission?: MissionDefinition;
   readonly id: string;
   readonly initialLighting?: LightingPreset;

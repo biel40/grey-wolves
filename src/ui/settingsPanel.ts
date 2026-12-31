@@ -18,6 +18,7 @@ import {
   type MessageKey,
 } from '../i18n/index.ts';
 import { svg } from './components.ts';
+import { renderControlsGuide, type ControlsReferenceRow } from './controlsGuide.ts';
 import { fromTemplate, requireElement, setText, translateTree } from './dom.ts';
 import {
   createSegmentedControl,
@@ -60,8 +61,6 @@ export interface PlayerSettingsAdapter {
   readonly onAudioPreview?: (audio: AudioSettings, uiVolume: number) => void;
   readonly onApply: (next: PlayerSettingsSnapshot) => void;
 }
-
-export type ControlsReferenceRow = readonly [group: string, keys: string, description: string];
 
 export interface SettingsPanelOptions {
   readonly host?: Window;
@@ -664,51 +663,18 @@ export class SettingsPanel implements Disposable {
     readOnlyNote.textContent = t('settings.controlsReadOnlyNote');
 
     this.#controlsListHost = document.createElement('div');
-    this.#controlsListHost.className = 'settings-controls-groups';
     this.#renderControlsReference();
 
-    pane.append(note, this.#controlsListHost, readOnlyNote);
+    if (globalThis.matchMedia?.('(pointer: coarse)').matches) pane.append(this.#controlsListHost);
+    else pane.append(this.#controlsListHost, note, readOnlyNote);
   }
 
   #renderControlsReference(): void {
-    this.#controlsListHost.replaceChildren();
-    const groups = new Map<string, Array<readonly [string, string]>>();
-    const rowsSource = this.#options.getControls?.() ?? [];
-    for (const [groupName, keys, description] of rowsSource) {
-      let rows = groups.get(groupName);
-      if (!rows) {
-        rows = [];
-        groups.set(groupName, rows);
-      }
-      rows.push([keys, description]);
-    }
-
-    for (const [groupName, rows] of groups) {
-      const section = document.createElement('section');
-      section.className = 'settings-control-group';
-
-      const heading = document.createElement('h4');
-      heading.className = 'settings-control-group-title';
-      heading.textContent = groupName;
-      section.append(heading);
-
-      const list = document.createElement('dl');
-      list.className = 'settings-control-list';
-      for (const [keys, description] of rows) {
-        const dt = document.createElement('dt');
-        for (const token of keys.split(' ')) {
-          const kbd = document.createElement('kbd');
-          kbd.className = 'settings-kbd';
-          kbd.textContent = token;
-          dt.append(kbd);
-        }
-        const dd = document.createElement('dd');
-        dd.textContent = description;
-        list.append(dt, dd);
-      }
-      section.append(list);
-      this.#controlsListHost.append(section);
-    }
+    renderControlsGuide(
+      this.#controlsListHost,
+      this.#options.getControls?.() ?? [],
+      this.#bag.signal,
+    );
   }
 
   #buildInterfacePane(): void {

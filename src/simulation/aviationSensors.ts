@@ -5,13 +5,13 @@ import { AIR, AIRFRAMES } from './aviationConfig.ts';
 import type { AirWorld, Flight } from './aviationTypes.ts';
 import type { Vec2 } from './types.ts';
 
-export function weather(w: AirWorld) {
+export function weather(w: Pick<AirWorld, 'perception'>) {
   const p = w.perception;
   return getWeatherProfile(
     p.weather ?? getLightingVisibilityProfile(p.lightingPreset ?? 'day').defaultWeather,
   );
 }
-export function visibility(w: AirWorld) {
+export function visibility(w: Pick<AirWorld, 'perception'>) {
   const p = w.perception;
   const daylight = p.lightingPreset === 'night' ? AIR.night : 1;
   return p.visibilityFactor * weather(w).visibilityMultiplier * daylight;
@@ -27,9 +27,8 @@ export function inView(p: Flight, target: Vec2) {
     dx * Math.sin(r) + dz * Math.cos(r) >= Math.cos(AIR.halfCone * DEG_TO_RAD) * Math.hypot(dx, dz)
   );
 }
-// Only this observation stage may read the boat to steer a hostile flight.
-export function airSignal(p: Flight, w: AirWorld) {
-  const sub = w.submarine;
+// Only this observation stage may read a boat to steer a hostile flight.
+export function airSignal(p: Flight, w: AirWorld, sub = w.submarine, smoke = w.smoke) {
   const exposure = computeSubmarineVisualProfile(sub);
   if (exposure.exposedPart === 'none' || !inView(p, sub.positionM)) return 0;
   const model = AIRFRAMES[p.model];
@@ -38,7 +37,7 @@ export function airSignal(p: Flight, w: AirWorld) {
   const visual =
     visibility(w) *
     sea *
-    (exposure.rangeScale + w.smoke) *
+    (exposure.rangeScale + smoke) *
     Math.exp(-d * (w.perception.fogDensityAir ?? 0));
   const radar =
     w.mission.year >= model.radarYear && exposure.exposedPart === 'fullHull'

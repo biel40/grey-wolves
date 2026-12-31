@@ -4,6 +4,19 @@ Single missions launched from the title screen's **Missions** dossier. Values ar
 live in config (`HAPPY_TIMES_CONFIG` and `WOLFPACK_CONFIG` in `src/simulation/config.ts`); this
 page names the rules.
 
+## Naval training
+
+The title screen opens a separate daylight course. Each phase starts with a fresh surfaced
+boat. Only gunnery has a practice merchant and only survival has a forgiving AI destroyer.
+The school follows actual station, camera, menu and simulation changes. Reloading is automatic.
+The panel offers skip, replay, phase selection, course restart and a persistent hint toggle.
+Local storage records the next exercise. Re-entry repeats setup orders needed on a fresh boat.
+The panel is a written order: watch, order number, instruction, keys. It folds into a one-line
+strip over the chart, weapons, hydrophone, damage and help panels.
+The controls guide (`controlsGuide.ts`, shared by `F1` and both menus) is a manual with six
+chapters that separates keys from on-screen controls. Touch devices list only the latter.
+It uses active bindings, station definitions, dive presets and the touch helm.
+
 ## Contract
 
 - `MissionDefinition` (`src/gameplay/missions.ts`): text keys, date, thumbnail, starting boat,
@@ -42,14 +55,18 @@ page names the rules.
   sun sinks and reddens along its bearing, a dark twilight follows, then the moon and stars fade
   in (`TWILIGHT`, `nightSkyWeight` in `src/rendering`). The same blend drives enemy perception. The pause menu hides the lighting choice in missions.
 
-## Wolfpack (North Atlantic, 16 March 1943, 23:15)
+## Wolfpack
 
-- Fictional merger of HX 229 and SC 122: 42 merchants in seven columns of six and eight escorts,
+North Atlantic, 16 October 1941, 23:15.
+
+- Fictional merger of HX 154 and SC 48: 42 merchants in seven columns of six and eight escorts,
   heading east-north-east at 8 knots. `wolfpackConvoy` (`src/gameplay/wolfpack.ts`) turns the
   row manifest into fixed slots, so a loss never reshuffles the rest. Tankers and troopships keep
   to the inner columns.
 - The boat starts surfaced at 5 knots, 5–6 km from the nearest merchant and ahead of the port
   flank. The chart only has the rounded radio fix. The HUD names a ship inside `sightingRangeM`.
+- Four allied boats attack on their own ([allied boats](WOLFPACK_AI.md)). Their sinkings do not count for
+  the player and close the debrief as the rest of the pack.
 - Primary orders: locate the convoy, sink `merchantCount` ships, then break contact. Success needs
   all three at once: `withdrawM` from where the quota was met, `exitRadiusM` from the convoy
   centre and `clearTimeS` without any escort holding the boat.
@@ -82,8 +99,8 @@ playthrough. This is a fictional encounter schedule, not a reconstruction of act
   The deck gun and [tower Flak](NAVAL_ARTILLERY.md#flak) can hit aircraft. Engine loss forces withdrawal,
   severe damage causes a crash. Underwater hits use the normal blast and flooding rules.
 - `aviationRadio.ts` sends uncertain positions to escorts. They must establish their own track.
-  Condor reports feed the chart and convoy navigation. Off-scene U-boats acknowledge the report
-  and steer by dead reckoning until it expires. They have no physical hulls or attack logic.
+  Condor reports feed the chart and convoy navigation. The
+  allied boats of the pack hear them too.
 - Only recent lookout or radio fixes draw aircraft symbols. Bridge warnings are advisory. The
   captain orders the dive. Engine loops follow the camera, with underwater filtering.
 - Model scale references for the [Sunderland](https://www.uboat.net/allies/aircraft/sunderland.htm),
@@ -107,4 +124,5 @@ playthrough. This is a fictional encounter schedule, not a reconstruction of act
 `tests/integration/mainMenu.test.ts` (dossier → patrol → debrief → retry → selection).
 Wolfpack: `tests/unit/wolfpack.test.ts` (manifest, screen, credit, secondary orders),
 `tests/integration/wolfpackPlaythrough.test.ts` (two real sinkings and escape) and
-`tests/integration/convoyDetail.test.ts` (model streaming).
+`tests/integration/convoyDetail.test.ts` (model streaming). Allied boats: see their
+[page](WOLFPACK_AI.md#tools).

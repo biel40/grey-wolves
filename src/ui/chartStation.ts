@@ -122,6 +122,9 @@ export class ChartStation implements StationPanel {
   readonly #estimate: SVGGElement;
   readonly #convoyContactsLayer: SVGGElement;
   readonly #airLayer: SVGGElement;
+  readonly #packLayer: SVGGElement;
+  #packKey = '';
+  readonly #packLegend: HTMLElement;
   #airKey = '';
   readonly #boat: SVGGElement;
   readonly #ruler: SVGGElement;
@@ -264,6 +267,7 @@ export class ChartStation implements StationPanel {
     this.#marks = svg('g', {}, s);
     this.#estimate = svg('g', { class: 'contact-estimate' }, s);
     this.#convoyContactsLayer = svg('g', { class: 'convoy-contacts-layer' }, s);
+    this.#packLayer = svg('g', { 'pointer-events': 'none', class: 'pack-layer' }, s);
     this.#airLayer = svg('g', { 'pointer-events': 'none' }, s);
     this.#boat = svg('g', { class: 'own-boat' }, s);
     svg('path', { d: 'M0 -11L5 7L0 4L-5 7Z' }, this.#boat);
@@ -398,6 +402,10 @@ export class ChartStation implements StationPanel {
     contacts.textContent = t('chart.contacts');
     legend.append(contacts);
     this.#contactsLegend = contacts;
+    this.#packLegend = document.createElement('div');
+    this.#packLegend.textContent = t('chart.packLegend');
+    this.#packLegend.hidden = true;
+    legend.append(this.#packLegend);
 
     // --- Contextual convoy contact menu (WWII paper card, non-intrusive) ---
     const menu = document.createElement('div');
@@ -647,6 +655,7 @@ export class ChartStation implements StationPanel {
     if (this.#recorder.version !== this.#trackVersion) this.#drawTrack();
     this.#drawEstimate();
     this.#drawAirContacts(snapshot);
+    this.#drawPack(snapshot);
     this.#drawConvoyContacts();
     this.#drawConvoyRoute();
     this.#updateAutopilotBar();
@@ -889,6 +898,55 @@ export class ChartStation implements StationPanel {
       bearing: formatHeading(Math.round(bearingDeg(this.#boatPos, at)) % 360),
       range: formatRange(distanceM(this.#boatPos, at)),
     });
+  }
+
+  /** Allied boats where they last signalled or were last seen, never where they are. */
+  #drawPack(snapshot: SimulationSnapshot): void {
+    const known = snapshot.wolfpack?.known;
+    if (!known) return;
+    let key = '';
+    for (const { id, positionM, timeS, condition, courseDeg } of known) {
+      const minutes = Math.floor((snapshot.timeS - timeS) / 60);
+      key += `${id}/${condition}/${minutes}/${Math.round(courseDeg)}/${Math.round(this.#sx(positionM.x))}/${Math.round(this.#sy(positionM.z))}|`;
+    }
+    if (key === this.#packKey) return;
+    this.#packKey = key;
+    this.#packLegend.hidden = false;
+    this.#packLayer.replaceChildren();
+    for (const { id, name, positionM, timeS, condition, courseDeg } of known) {
+      const g = svg(
+        'g',
+        {
+          class: 'pack-boat',
+          transform: `translate(${this.#sx(positionM.x).toFixed(1)} ${this.#sy(positionM.z).toFixed(1)})`,
+        },
+        this.#packLayer,
+      );
+      g.dataset['boat'] = id;
+      g.dataset['condition'] = condition;
+      if (condition === 'lost') svg('path', { d: 'M-7 -7L7 7M-7 7L7 -7' }, g);
+      else {
+        const boat = svg('g', { transform: `rotate(${courseDeg.toFixed(0)})` }, g);
+        svg('line', { x1: 0, y1: -11, x2: 0, y2: -24, class: 'pack-course' }, boat);
+        svg('path', { d: 'M0 -11C3.4 -5 3.4 5 0 11C-3.4 5 -3.4 -5 0 -11Z' }, boat);
+        svg('circle', { r: 1.6, class: 'pack-tower' }, boat);
+      }
+      const minutes = Math.floor((snapshot.timeS - timeS) / 60);
+      // Write to the left when another boat lies where the label would go.
+      const crowded = known.some((other) => {
+        const dx = (other.positionM.x - positionM.x) * this.#k;
+        const dy = (other.positionM.z - positionM.z) * this.#k;
+        return dx > 1 && dx < 140 && Math.abs(dy) < 22;
+      });
+      const at = { x: crowded ? -13 : 13, 'text-anchor': crowded ? 'end' : 'start' };
+      const label = svg('text', { ...at, y: -2, class: 'chart-label', 'font-size': 11 }, g);
+      label.textContent = name;
+      const state = svg('text', { ...at, y: 10, class: 'chart-label', 'font-size': 9.5 }, g);
+      state.textContent =
+        t(`pack.condition.${condition}`) +
+        ' · ' +
+        (minutes < 1 ? t('chart.packNow') : t('chart.packAge', { minutes }));
+    }
   }
 
   /** Air fixes are independent of the renderer's live flight poses. */

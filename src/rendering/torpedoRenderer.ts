@@ -43,7 +43,6 @@ import {
 } from './uboat/meshBuilder.ts';
 import { smoothstep } from './uboat/typeVIIC.ts';
 import type { TorpedoTubeIndex, TorpedoTubeSnapshot } from './uboat/torpedoTubeStateMachine.ts';
-import type { Uboat } from './uboat/uboat.ts';
 import { attachUnderwaterOptics, type OceanOpticsUniforms } from './underwaterOpticsPlugin.ts';
 import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight, type WaveComponent } from './waves.ts';
 
@@ -161,10 +160,17 @@ interface TrailSample {
   ageS: number;
 }
 
+/** A hull that torpedoes leave from. */
+export interface TubeMuzzles {
+  getTorpedoMuzzleWorldPose(tube: TubeKey, outPos: Vector3, outDir: Vector3): void;
+}
+
+/** Finished bodies kept for the next launch. */
+const MAX_SPARE_TORPEDOES = 12;
+
 interface TorpedoVisual {
-  readonly id: number;
-  readonly tube: TubeKey;
-  readonly torpedoType: TorpedoType;
+  tube: TubeKey;
+  torpedoType: TorpedoType;
   readonly root: TransformNode;
   readonly bodyMesh: Mesh;
   readonly noseMesh: Mesh;
@@ -202,6 +208,7 @@ interface TorpedoVisual {
 /** Pooled compressed-air ejection plume anchored to a launch muzzle. */
 interface LaunchPlume {
   active: boolean;
+  muzzles: TubeMuzzles | null;
   tube: TubeKey;
   ageS: number;
   /** World muzzle position at launch (updated during early tube bleed). */
@@ -391,6 +398,7 @@ export class TorpedoRenderer {
   readonly #boilSystem: ParticleSystem;
 
   readonly #torpedoes = new Map<number, TorpedoVisual>();
+  readonly #spares: TorpedoVisual[] = [];
   readonly #torpedoList: TorpedoVisual[] = [];
   readonly #audioEmitters: Array<{
     id: number;
@@ -523,6 +531,7 @@ export class TorpedoRenderer {
 
     this.#plumes = Array.from({ length: MAX_LAUNCH_PLUMES }, () => ({
       active: false,
+      muzzles: null,
       tube: 1,
       ageS: 0,
       x: 0,
@@ -668,12 +677,14 @@ export class TorpedoRenderer {
     alpha: number,
     timeS: number,
     simDt: number,
-    uboat: Uboat,
+    uboat: TubeMuzzles,
     fleet: NavalFleetRenderer,
     tubes?: readonly TorpedoTubeSnapshot[],
     onTorpedoLaunched?: (tube: TorpedoTubeIndex) => void,
     onSound?: NavalSoundSink,
     underwaterLight = 1,
+    /** Tubes of the boat that fired, or null when that boat is not drawn. */
+    muzzlesOf?: (ownerId: string | undefined) => TubeMuzzles | null,
   ): void {
     if (this.#disposed) return;
 
@@ -711,12 +722,15 @@ export class TorpedoRenderer {
       const tube: TubeKey = curr.tubeIndex ?? curr.tubeSide;
       const tubeNum: TorpedoTubeIndex =
         curr.tubeIndex ?? (curr.tubeSide === 'stern' ? 5 : curr.tubeSide === 'port' ? 2 : 1);
+      const muzzles = muzzlesOf ? muzzlesOf(curr.ownerId) : uboat;
       let vis = this.#torpedoes.get(curr.id);
       if (!vis) {
         vis = this.#createTorpedoVisual(curr, tube);
         this.#torpedoes.set(curr.id, vis);
-        uboat.getTorpedoMuzzleWorldPose(tube, this.#tmpMuzzlePos, this.#tmpMuzzleDir);
-        this.#spawnLaunchPlume(tube, this.#tmpMuzzlePos, this.#tmpMuzzleDir, timeS);
+        if (muzzles) {
+          muzzles.getTorpedoMuzzleWorldPose(tube, this.#tmpMuzzlePos, this.#tmpMuzzleDir);
+          this.#spawnLaunchPlume(muzzles, tube, this.#tmpMuzzlePos, this.#tmpMuzzleDir, timeS);
+        }
         onTorpedoLaunched?.(tubeNum);
         if (!onTorpedoLaunched) {
           onSound?.(
@@ -744,7 +758,12 @@ export class TorpedoRenderer {
       const simPitchRad = prevPitchRad + (currPitchRad - prevPitchRad) * alpha;
 
       if (ageS < fx.emergenceDurationS) {
-        uboat.getTorpedoMuzzleWorldPose(vis.tube, this.#tmpMuzzlePos, this.#tmpMuzzleDir);
+        if (muzzles) {
+          muzzles.getTorpedoMuzzleWorldPose(vis.tube, this.#tmpMuzzlePos, this.#tmpMuzzleDir);
+        } else {
+          this.#tmpMuzzlePos.set(simX, simY, simZ);
+          this.#tmpMuzzleDir.set(Math.sin(simHeadingRad), 0, Math.cos(simHeadingRad));
+        }
       }
 
       const pose = computeTorpedoEmergencePose(
@@ -870,7 +889,7 @@ export class TorpedoRenderer {
 
     for (const [id, vis] of this.#torpedoes) {
       if (!this.#activeIds.has(id)) {
-        this.#disposeTorpedoVisual(vis);
+        this.#retireTorpedoVisual(vis);
         this.#torpedoes.delete(id);
       }
     }
@@ -885,7 +904,7 @@ export class TorpedoRenderer {
 
     // 5. Advance pooled underwater turbulence plumes and emit localized moving-door bubbles.
     if (simDt > 0 && this.#fxScale > 0) {
-      this.#updateLaunchPlumes(simDt, uboat);
+      this.#updateLaunchPlumes(simDt);
       if (tubes) this.#emitDoorBubbles(simDt, uboat, tubes);
     }
 
@@ -901,6 +920,8 @@ export class TorpedoRenderer {
     this.#disposed = true;
     for (const vis of this.#torpedoes.values()) this.#disposeTorpedoVisual(vis);
     this.#torpedoes.clear();
+    for (const vis of this.#spares) this.#disposeTorpedoVisual(vis);
+    this.#spares.length = 0;
     this.#jetSystem.dispose(false);
     this.#bubbleSystem.dispose(false);
     this.#microBubbleSystem.dispose(false);
@@ -966,6 +987,19 @@ export class TorpedoRenderer {
   #createTorpedoVisual(state: TorpedoState, tube: TubeKey): TorpedoVisual {
     const torpedoType: TorpedoType =
       state.torpedoType ?? (tube === 5 || tube === 'stern' ? 'G7e' : 'G7a');
+    const spare = this.#spares.pop();
+    if (spare) {
+      spare.tube = tube;
+      spare.torpedoType = torpedoType;
+      spare.cavitationCarry = spare.microCarry = spare.turbulenceCarry = 0;
+      spare.headIndex = spare.propAngle = spare.uvScroll = 0;
+      // The trail restarts at the new tail on the first wake update.
+      spare.initialized = false;
+      spare.root.name = `torpedo_${state.id}`;
+      spare.bodyMesh.name = `torpedo_${state.id}_body`;
+      spare.root.setEnabled(true);
+      return spare;
+    }
     const root = new TransformNode(`torpedo_${state.id}`, this.#scene);
     root.rotationQuaternion = null;
 
@@ -1047,7 +1081,6 @@ export class TorpedoRenderer {
     }));
 
     return {
-      id: state.id,
       tube,
       torpedoType,
       root,
@@ -1083,6 +1116,18 @@ export class TorpedoRenderer {
       dirZ: 1,
       initialized: false,
     };
+  }
+
+  #retireTorpedoVisual(vis: TorpedoVisual): void {
+    if (this.#spares.length >= MAX_SPARE_TORPEDOES) {
+      this.#disposeTorpedoVisual(vis);
+      return;
+    }
+    vis.root.name = vis.bodyMesh.name = 'torpedoSpare';
+    vis.root.setEnabled(false);
+    vis.underwaterTrailMesh.setEnabled(false);
+    vis.surfaceWakeMesh.setEnabled(false);
+    this.#spares.push(vis);
   }
 
   #disposeTorpedoVisual(vis: TorpedoVisual): void {
@@ -1264,7 +1309,13 @@ export class TorpedoRenderer {
     }
   }
 
-  #spawnLaunchPlume(tube: TubeKey, origin: Vector3, dir: Vector3, timeS: number): void {
+  #spawnLaunchPlume(
+    muzzles: TubeMuzzles,
+    tube: TubeKey,
+    origin: Vector3,
+    dir: Vector3,
+    timeS: number,
+  ): void {
     let slotIdx = 0;
     for (let i = 0; i < this.#plumes.length; i++) {
       const p = this.#plumes[i]!;
@@ -1279,6 +1330,7 @@ export class TorpedoRenderer {
     const surfaceY = sampleWaveHeight(origin.x, origin.z, timeS, this.#waves);
     const depthM = Math.max(0.3, surfaceY - origin.y);
     slot.active = true;
+    slot.muzzles = muzzles;
     slot.tube = tube;
     slot.ageS = 0;
     slot.x = origin.x;
@@ -1314,7 +1366,7 @@ export class TorpedoRenderer {
     );
   }
 
-  #updateLaunchPlumes(dt: number, uboat: Uboat): void {
+  #updateLaunchPlumes(dt: number): void {
     const fx = this.#fxConfig;
     for (let i = 0; i < this.#plumes.length; i++) {
       const p = this.#plumes[i];
@@ -1327,7 +1379,7 @@ export class TorpedoRenderer {
 
       // Track the moving submarine muzzle while residual compressed air vents out of the tube.
       if (p.ageS < 1.05) {
-        uboat.getTorpedoMuzzleWorldPose(p.tube, this.#tmpMuzzlePos, this.#tmpMuzzleDir);
+        p.muzzles?.getTorpedoMuzzleWorldPose(p.tube, this.#tmpMuzzlePos, this.#tmpMuzzleDir);
         p.x = this.#tmpMuzzlePos.x;
         p.y = this.#tmpMuzzlePos.y;
         p.z = this.#tmpMuzzlePos.z;
@@ -1403,7 +1455,7 @@ export class TorpedoRenderer {
     }
   }
 
-  #emitDoorBubbles(dt: number, uboat: Uboat, tubes: readonly TorpedoTubeSnapshot[]): void {
+  #emitDoorBubbles(dt: number, uboat: TubeMuzzles, tubes: readonly TorpedoTubeSnapshot[]): void {
     const rate = this.#fxConfig.doorBubbleRatePerTube * this.#fxScale;
     for (let k = 0; k < 5; k++) {
       const tubeState = tubes[k];

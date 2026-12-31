@@ -7,6 +7,7 @@ import { t, type MessageKey } from '../i18n/index.ts';
 import type { SubmarineConfig } from '../simulation/config.ts';
 import type { Command, DiveState, SimulationSnapshot } from '../simulation/types.ts';
 import { CameraControlsBar } from './cameraControls.ts';
+import type { ControlsReferenceRow } from './controlsGuide.ts';
 import { ChartStation, formatNauticalMiles, TrackRecorder } from './chartStation.ts';
 import { CombatNotificationBanner } from './combatNotifications.ts';
 import { CommsLog } from './commsLog.ts';
@@ -98,7 +99,7 @@ export interface HudOptions {
   readonly totalSternTorpedoes: number;
   readonly bindings: KeyBindings;
   /** Help rows: [group, keys, description]. */
-  readonly controls: ReadonlyArray<readonly [string, string, string]>;
+  readonly controls: ReadonlyArray<ControlsReferenceRow>;
   readonly helmHints: ReadonlyArray<readonly [string, string]>;
   readonly freeRoamHints: ReadonlyArray<readonly [string, string]>;
   readonly prefs: UiPreferenceStore;

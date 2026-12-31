@@ -11,6 +11,7 @@ import { createPose } from './coordinates.ts';
 import { Environment } from './environment.ts';
 import { getLightingConfig } from './lighting.ts';
 import { getQualityProfile } from './quality.ts';
+import { PACK_BOAT_IDS } from '../simulation/packConfig.ts';
 import { BRIDGE_TOP_Y, KEEL_Y } from './uboat/typeVIIC.ts';
 import { Uboat } from './uboat/uboat.ts';
 
@@ -19,6 +20,7 @@ import { Uboat } from './uboat/uboat.ts';
  * neutral stage with fixed review views, for comparing against reference photographs.
  * Keys 1-8 pick a view, W toggles the waterline plane, P raises the periscopes,
  * T opens the torpedo shutters, L cycles the lighting. `&view=<name>` selects at load.
+ * `&livery=<boat>` shows an allied boat, `&livery=pack` moors all four abreast.
  */
 interface StudioView {
   readonly name: string;
@@ -152,6 +154,23 @@ export function startUboatStudio(engine: AbstractEngine, params: URLSearchParams
   );
   const profile = getQualityProfile('high');
   const boat = new Uboat(scene, profile, getLightingConfig(LIGHTINGS[lightingIndex]!), false);
+  const livery = params.get('livery');
+  const allies = PACK_BOAT_IDS.filter((id) => livery === 'pack' || livery === id).map(
+    (id, i, { length }) => {
+      const ally = new Uboat(
+        scene,
+        profile,
+        getLightingConfig(LIGHTINGS[lightingIndex]!),
+        false,
+        undefined,
+        undefined,
+        undefined,
+        { id, host: boat },
+      );
+      return { ally, x: (i - (length - 1) / 2) * 13 };
+    },
+  );
+  if (allies.length > 0) boat.mesh.setEnabled(false);
   scene.fogMode = Scene.FOGMODE_NONE;
   scene.clearColor = new Color4(0.52, 0.56, 0.58, 1);
   scene.getMeshByName('skyDome')?.setEnabled(false);
@@ -225,6 +244,16 @@ export function startUboatStudio(engine: AbstractEngine, params: URLSearchParams
       dt,
       camera.mode === Camera.ORTHOGRAPHIC_CAMERA ? lodProbe : camera.position,
     );
+    for (const { ally, x } of allies) {
+      pose.x = x;
+      ally.update(
+        pose,
+        timeS,
+        dt,
+        camera.mode === Camera.ORTHOGRAPHIC_CAMERA ? lodProbe : camera.position,
+      );
+    }
+    pose.x = 0;
     scene.render();
   });
   const onResize = (): void => engine.resize();
@@ -234,6 +263,7 @@ export function startUboatStudio(engine: AbstractEngine, params: URLSearchParams
     window.removeEventListener('keydown', onKey);
     window.removeEventListener('resize', onResize);
     engine.stopRenderLoop();
+    for (const { ally } of allies) ally.dispose();
     boat.dispose();
     scene.dispose();
   };

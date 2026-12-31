@@ -126,6 +126,9 @@ Simulation.step(dtSeconds, commands) -> SimulationSnapshot  // { tick, timeS, pa
   ship AI and weapons. Only estimated fixes reach the escort FSM and chart. Released weapons enter
   `stepDepthCharges` with the aircraft velocity. `SimulationSnapshot.aviation` carries flight poses,
   observations and transient events. Session notices are consumed on ticks, poses on frames.
+- Scenarios opt into a pack of allied boats (`wolfpack`). `Simulation` steps it after the player's boat
+  and passes its hulls as `allies` to stimuli, aviation, detection, collisions, artillery and depth
+  charges. Harm to any boat lands through `applyBoatHarm`. See [allied boats](WOLFPACK_AI.md).
 - Particles and water columns draw in rendering group 1 with the depth of group 0 kept, so they
   sit on top of the alpha-blended ocean yet stay occluded by hulls and the sea surface.
 

@@ -1,3 +1,12 @@
+import {
+  resolveArtilleryClassProfile,
+  resolveArtilleryRecoilM,
+} from '../../src/core/navalArtilleryProfiles.ts';
+import {
+  deckGunBreechOpen,
+  flakBoltTravel,
+  flakMagazineOut,
+} from '../../src/rendering/uboat/gunAnimation.ts';
 import { crossesAirframe } from '../../src/simulation/aviationCombat.ts';
 import { FlakSight } from '../../src/ui/flakSight.ts';
 import { expect, it } from 'vitest';
@@ -38,7 +47,7 @@ it('cycles a full magazine, changes it, then stops at the last round without spe
   const sim = new Simulation(boat);
   sim.step(dt, [man, aim(0, 20)]);
   const deck = sim.snapshot.submarine.deckGun!.ammoRemaining;
-  const burst = run(sim, 205, [fire]);
+  const burst = run(sim, 115, [fire]);
   expect(burst.shotsFired).toBe(20);
   expect(burst.reloadRemainingS).toBeGreaterThan(1);
   expect(
@@ -140,4 +149,25 @@ it('does not convert a burst of light AA ammunition into heavy structural hits o
     sim.snapshot.artilleryEvents?.some((ev) => ev.kind === 'shipHit' && ev.mountId === 'flak'),
   ).toBe(true);
   expect(sim.snapshot.ships[0]!.integrity).toBe(target.integrity);
+});
+it('fires 450 rounds per minute and has the barrel back in battery before the next one', () => {
+  const sim = new Simulation(boat);
+  sim.step(dt, [man, aim(0, 20)]);
+  run(sim, 40);
+  expect(run(sim, 60, [fire]).shotsFired).toBe(15);
+  const { recoil } = resolveArtilleryClassProfile('uboatDeckGun', 20);
+  expect(resolveArtilleryRecoilM(0.02, recoil)).toBeCloseTo(recoil.recoilM);
+  expect(resolveArtilleryRecoilM(4 * dt, recoil)).toBe(0);
+});
+it('swaps the magazine, cocks the gun and cycles the deck gun breech within each reload', () => {
+  expect(flakMagazineOut(0)).toBe(0);
+  expect(flakMagazineOut(0.4)).toBe(1);
+  expect(flakMagazineOut(1)).toBe(0);
+  expect(flakBoltTravel(0.5)).toBe(0);
+  expect(flakBoltTravel(0.92)).toBe(1);
+  expect(flakBoltTravel(1)).toBe(0);
+  expect(deckGunBreechOpen(Infinity, 1)).toBe(0);
+  expect(deckGunBreechOpen(0.1, 0)).toBe(0);
+  expect(deckGunBreechOpen(1, 0.3)).toBe(1);
+  expect(deckGunBreechOpen(2.6, 1)).toBe(0);
 });

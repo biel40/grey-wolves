@@ -3772,6 +3772,44 @@
   pointer-events: none;
 }
 
+.chart-svg .pack-boat {
+  color: #1f4f63;
+  fill: currentColor;
+  stroke: #e9dcb6;
+  stroke-width: 0.8;
+}
+
+.chart-svg .pack-boat .pack-course {
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-dasharray: 3 2;
+}
+
+.chart-svg .pack-boat .pack-tower {
+  fill: #e9dcb6;
+  stroke: none;
+}
+
+.chart-svg .pack-boat .chart-label {
+  fill: currentColor;
+  stroke: none;
+}
+
+.chart-svg .pack-boat[data-condition='damaged'],
+.chart-svg .pack-boat[data-condition='critical'] {
+  color: #8a5a12;
+}
+
+.chart-svg .pack-boat[data-condition='lost'] {
+  color: #6a5a48;
+}
+
+.chart-svg .pack-boat[data-condition='lost'] > path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+
 .chart-svg .convoy-contact {
   cursor: pointer;
   outline: none;
@@ -4722,33 +4760,6 @@
 
 .fire-panel .mech {
   min-height: 1.9rem;
-}
-
-.help-columns {
-  columns: 3 16rem;
-  column-gap: 1.5rem;
-}
-
-.help-columns section {
-  break-inside: avoid;
-  margin-bottom: 0.9rem;
-}
-
-.help-columns dl {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 0.2rem 0.6rem;
-  margin: 0;
-  font-size: 0.82rem;
-}
-
-.help-columns dt {
-  display: flex;
-  gap: 0.2rem;
-}
-
-.help-columns dd {
-  margin: 0;
 }
 
 /* ---------- Shared mechanical buttons (fatal screen, game over, PWA toast) ---------- */

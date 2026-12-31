@@ -17,9 +17,10 @@ import {
   type GraphicsQuality,
   type LightingPreset,
 } from '../core/visualSettings.ts';
+import { School, phases, schoolScenario } from '../gameplay/navalSchool.ts';
 import { createMissionScenario } from '../gameplay/missions.ts';
 import { TRAINING_SCENARIO, type Scenario } from '../gameplay/trainingScenario.ts';
-import { getLocale, setLocale, storeLocale } from '../i18n/index.ts';
+import { getLocale, setLocale, storeLocale, t } from '../i18n/index.ts';
 import { MenuScene } from '../rendering/menuScene.ts';
 import type { DebugMode } from '../ui/debugOverlay.ts';
 import { MainMenu } from '../ui/mainMenu.ts';
@@ -91,6 +92,7 @@ export class GameApp implements Disposable {
   #menu: MainMenu | null = null;
   #menuScene: MenuScene | null = null;
   #scenario: Scenario;
+  #school: School | undefined;
   #quality: GraphicsQuality;
   #renderScale: number;
   #lighting: LightingPreset;
@@ -303,7 +305,9 @@ export class GameApp implements Disposable {
     const audio = this.#audio;
     this.#menuScene = this.#createMenuScene(skipGate ? 'menu' : 'gate');
     const bindings = o.bindings ?? DEFAULT_KEY_BINDINGS;
+    const trainingCourse = new School(safeLocalStorage());
     const menu = new MainMenu(o.uiRoot, {
+      schoolPhase: () => t(trainingCourse.step?.title ?? phases[0]),
       ...(o.window ? { host: o.window } : {}),
       getControls: () => helpReference(bindings),
       skipGate,
@@ -333,11 +337,15 @@ export class GameApp implements Disposable {
         this.#menuMusic.stop();
         this.#menuMusic.playAlarm();
       },
-      onStart: (mission) => {
+      onStart: (mission, training) => {
         if (this.#disposed || this.#menu !== menu) return;
-        this.#scenario = mission
-          ? createMissionScenario(mission)
-          : (o.scenario ?? TRAINING_SCENARIO);
+        this.#school = training ? trainingCourse : undefined;
+        if (this.#school && !this.#school.step) this.#school.start(0);
+        this.#scenario = this.#school
+          ? schoolScenario(this.#school.step!.phase)
+          : mission
+            ? createMissionScenario(mission)
+            : (o.scenario ?? TRAINING_SCENARIO);
         // Release all menu-specific 3D rendering resources before constructing the patrol scene.
         this.#disposeMenuScene();
         // Keys pressed on the title screen must not reach the patrol.
@@ -375,9 +383,11 @@ export class GameApp implements Disposable {
       uiRoot: o.uiRoot,
       input: this.actions,
       scenario: this.#scenario,
+      ...(this.#school ? { school: this.#school } : {}),
       audio: this.#audio,
       music: this.#patrolMusic,
       vesselSeed: sessionVesselSeed,
+      packSeed: Math.floor(Math.random() * 0x7fffffff),
       startInMenu,
       ...(o.window ? { window: o.window } : {}),
       ...(o.scheduler ? { scheduler: o.scheduler } : {}),
@@ -385,7 +395,8 @@ export class GameApp implements Disposable {
       ...(o.focusTarget ? { focusTarget: o.focusTarget } : {}),
       attachCameraControls: o.attachCameraControls ?? true,
       quality: this.#quality,
-      lighting: this.#scenario.mission ? this.#scenario.initialLighting! : this.#lighting,
+      lighting:
+        this.#school || this.#scenario.mission ? this.#scenario.initialLighting! : this.#lighting,
       settings: this.#playerSettingsAdapter(),
       onQualityChange: (quality) => {
         if (this.#quality === quality) return;

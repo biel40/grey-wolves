@@ -112,4 +112,10 @@ describe('ocean wave level of detail', () => {
     expect(OCEAN_WAVE_GLSL).not.toContain('radialDistance');
     expect(OCEAN_RESIDUAL_WAVE_GLSL).toContain('freq.w / footprint');
   });
+
+  it('takes the whitecap height from every wave, whatever the grid displaces', () => {
+    const height = OCEAN_RESIDUAL_WAVE_GLSL.indexOf('height +=');
+    expect(height).toBeGreaterThan(-1);
+    expect(height).toBeLessThan(OCEAN_RESIDUAL_WAVE_GLSL.indexOf('oceanGeometryWaveWeight'));
+  });
 });

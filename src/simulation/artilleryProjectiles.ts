@@ -1,3 +1,4 @@
+import { NO_BOATS, type Boat } from './boats.ts';
 import {
   intersectSegmentAABB,
   intersectShipStructure,
@@ -494,6 +495,7 @@ export function stepBallisticProjectiles(
   dtS: number,
   config: BallisticProjectileConfig = DEFAULT_PROJECTILE_CONFIG,
   waves: readonly WaveComponent[] = DEFAULT_WAVE_COMPONENTS,
+  allies: readonly Boat[] = NO_BOATS,
 ): ProjectileStepResult {
   if (shells.length === 0 || dtS <= 0) {
     return { active: shells, impacts: [] };
@@ -594,15 +596,19 @@ export function stepBallisticProjectiles(
         }
       }
 
-      if (shell.ownerId !== 'submarine') {
-        const subHit = testSubmarineCollision(px, py, pz, nx, ny, nz, submarine, config);
+      for (let j = -1; j < allies.length; j++) {
+        const ally = allies[j];
+        const boatId = ally?.id ?? 'submarine';
+        if (shell.ownerId === boatId) continue;
+        const boat = ally?.submarine ?? submarine;
+        const subHit = testSubmarineCollision(px, py, pz, nx, ny, nz, boat, config);
         if (subHit && subHit.hit.t < bestT) {
           bestT = subHit.hit.t;
           const wn = vesselLocalNormalToWorld(
             subHit.hit.normalX ?? 0,
             subHit.hit.normalY ?? 1,
             subHit.hit.normalZ ?? 0,
-            submarine.headingDeg,
+            boat.headingDeg,
           );
           bestImpact = {
             projectile: shell,
@@ -613,7 +619,7 @@ export function stepBallisticProjectiles(
               y: py + (ny - py) * bestT,
               z: pz + (nz - pz) * bestT,
             }),
-            targetId: 'submarine',
+            targetId: boatId,
             localX: subHit.hit.localX,
             localY: subHit.hit.localY,
             localZ: subHit.hit.localZ,

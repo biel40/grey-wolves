@@ -7,11 +7,8 @@ import { MISSIONS, type MissionDefinition } from '../gameplay/missions.ts';
 import { missionSelection } from './missionViews.ts';
 import { t } from '../i18n/index.ts';
 import { PeriscopeOpticsView } from './periscopeOptics.ts';
-import {
-  SettingsPanel,
-  type ControlsReferenceRow,
-  type PlayerSettingsAdapter,
-} from './settingsPanel.ts';
+import type { ControlsReferenceRow } from './controlsGuide.ts';
+import { SettingsPanel, type PlayerSettingsAdapter } from './settingsPanel.ts';
 import { hash01, TitleBackdrop } from './titleBackdrop.ts';
 
 export type MainMenuPhase = 'gate' | 'menu' | 'departing' | 'lifting';
@@ -72,7 +69,8 @@ export interface MainMenuOptions {
   /** "Begin patrol" pressed: the theme fades, alarm sounds and the 3D boat crash-dives. */
   readonly onDepart: () => void;
   /** The screen is black: create the patrol, then call `lift()`. */
-  readonly onStart: (mission?: MissionDefinition) => void;
+  readonly onStart: (mission?: MissionDefinition, school?: boolean) => void;
+  readonly schoolPhase?: () => string;
   readonly openMissions?: boolean;
   /** A side panel opened (`options`, `credits`) or closed (`null`); the credits get their own music. */
   readonly onPanelChange?: (panel: 'options' | 'credits' | 'missions' | null) => void;
@@ -132,6 +130,8 @@ const TEMPLATE = /* html */ `
       <nav class="title-nav" data-i18n-aria-label="menu.navLabel" data-title="nav">
         <ul class="title-nav-list">
           <li><button type="button" class="title-item title-item-primary" data-action="start" data-i18n="menu.begin"></button></li>
+          <li><button type="button" class="title-item" data-action="school" data-i18n="school.title"></button></li>
+          <li><button type="button" class="title-item" data-action="guide" data-i18n="pause.controls"></button></li>
           <li><button type="button" class="title-item" data-action="missions" data-i18n="menu.missions"></button></li>
           <li><button type="button" class="title-item" data-action="options" data-i18n="menu.options"></button></li>
           <li><button type="button" class="title-item" data-action="credits" data-i18n="menu.credits"></button></li>
@@ -396,10 +396,15 @@ export class MainMenu implements Disposable {
     if (this.#phase === 'menu' && !this.#panel) this.#items[0]?.focus({ preventScroll: true });
   }
 
-  #depart(mission?: MissionDefinition): void {
+  #depart(mission?: MissionDefinition, school = false): void {
     if (this.#phase !== 'menu' || !this.#ready) return;
     this.#closePanel();
     this.#options.playSound?.('lever');
+    if (school) {
+      this.element.querySelector('.title-orders-alert')!.textContent = t('school.title');
+      this.element.querySelector('.title-orders-text')!.textContent =
+        this.#options.schoolPhase?.() ?? t('school.watch');
+    }
     if (mission) {
       this.element.querySelector('.title-orders-alert')!.textContent = t(mission.title);
       this.element.querySelector('.title-orders-text')!.textContent = t(mission.location);
@@ -407,7 +412,11 @@ export class MainMenu implements Disposable {
     this.#options.onDepart();
     this.#setPhase('departing');
     this.#after(TITLE_TIMING.departS, () =>
-      mission ? this.#options.onStart(mission) : this.#options.onStart(),
+      school
+        ? this.#options.onStart(undefined, true)
+        : mission
+          ? this.#options.onStart(mission)
+          : this.#options.onStart(),
     );
   }
 
@@ -444,7 +453,7 @@ export class MainMenu implements Disposable {
     this.#timers.add(timer);
   }
 
-  #openPanel(panel: 'options' | 'credits' | 'missions'): void {
+  #openPanel(panel: 'options' | 'credits' | 'missions', guide = false): void {
     this.#closePanel();
     this.#panel = panel;
     this.element.dataset['panel'] = panel;
@@ -459,7 +468,7 @@ export class MainMenu implements Disposable {
         ?.focus({ preventScroll: true });
     } else if (panel === 'options') {
       this.#nav.inert = true;
-      this.#settingsPanel.open();
+      this.#settingsPanel.open(guide ? 'controls' : undefined);
     } else {
       this.#creditsPanel.hidden = false;
       this.#creditsPanel.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
@@ -549,6 +558,8 @@ export class MainMenu implements Disposable {
     const action = target.closest<HTMLElement>('[data-action]')?.dataset['action'];
     if (this.#phase !== 'menu' || !this.#ready || !action) return;
     if (action === 'start') this.#depart();
+    else if (action === 'school') this.#depart(undefined, true);
+    else if (action === 'guide') this.#openPanel('options', true);
     else if (action === 'deploy' && this.#panel === 'missions') {
       const id = target.closest('button')?.value;
       const mission = MISSIONS.find((m) => m.id === id);

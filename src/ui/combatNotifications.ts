@@ -1,4 +1,5 @@
 import { t, type MessageKey } from '../i18n/index.ts';
+import { SUBMARINE_TARGET_ID } from '../simulation/navalArtillery.ts';
 import {
   SUBMARINE_SUBSYSTEM_IDS,
   getSubmarineSubsystems,
@@ -174,7 +175,10 @@ export class CombatNotificationQueue {
     for (const ev of snapshot.artilleryEvents ?? []) {
       if (ev.id <= this.#lastArtilleryEventId) continue;
       this.#lastArtilleryEventId = ev.id;
-      if (ev.kind === 'submarineHit') {
+      if (
+        ev.kind === 'submarineHit' &&
+        (ev.targetId ?? SUBMARINE_TARGET_ID) === SUBMARINE_TARGET_ID
+      ) {
         this.push('hullDamage', 'alert.hullDamage', 'high', timeS);
       } else if (ev.kind === 'waterImpact' && ev.nearMiss) {
         this.push('nearMiss', 'alert.nearMiss', 'low', timeS);

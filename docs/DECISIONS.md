@@ -98,6 +98,13 @@ superseded context in [changes](changes/), not here.
 - **Own hull contact solver instead of a physics engine (2026-12-27).** Ships already have authoritative
   navigation, sinking and diving models; an engine would duplicate them and add weight. Convex hull
   sections, a fixed tick and inelastic impulses cover heavy vessels at about 10 µs per tick.
+- **Allied boats are players without a player (2026-12-31).** Each one is a full `SubmarineState`
+  steered with the same helm commands, so limits and damage cannot drift apart from the player's.
+  Enemy systems take a list of boats instead of a second set of rules. Utility scores with seeded
+  noise were chosen over a scripted state machine because outcomes must vary and still replay. See
+  [allied boats](WOLFPACK_AI.md).
+- **One paint atlas for every Type VIIC (2026-12-31).** Liveries are a fragment-shader repaint in
+  hull coordinates, not extra texture sets: a 2048 px set per boat would cost four times the memory.
 - **Docs and code in English (owner).** Matches the codebase and costs fewer tokens; the brief PDF
   stays in Spanish.
 - **No Git yet.** The folder is not a repository; creating one or any remote is the owner's call.

@@ -7,7 +7,7 @@ import { shipSurvivalStateOf } from '../simulation/shipStructure.ts';
 import type { ShipSurvivalState } from '../simulation/structuralDamage.ts';
 import { isTorpedoDepthExceeded } from '../simulation/torpedoes.ts';
 import { ENGINE_ORDER_IDS } from '../simulation/propulsion.ts';
-import type { DiveState, SimulationSnapshot, SubmarineState } from '../simulation/types.ts';
+import type { DiveState, SimulationSnapshot, SubmarineState, Vec2 } from '../simulation/types.ts';
 import { formatHeading, formatTorpedoDepthLimitMessage } from './format.ts';
 import { ENGINE_ORDERS } from './helmController.ts';
 import { mpsToKnots } from './units.ts';
@@ -44,6 +44,10 @@ export interface ReportSettings {
   readonly underFireRepeatS: number;
   /** A shell landing within this distance of the boat is reported as a near miss, m. */
   readonly nearMissM: number;
+  /** Pack missions: how far off another boat's victims are still seen or heard breaking up, m. */
+  readonly packEarshotM: number;
+  /** Pack missions: how far off a depth-charge drop still concerns this boat, m. */
+  readonly packChargesM: number;
   readonly nearMissRepeatS: number;
   /** Quiet gap after which a scrape or a collision course is reported again, s. */
   readonly collisionRepeatS: number;
@@ -54,6 +58,8 @@ export const DEFAULT_REPORT_SETTINGS: ReportSettings = Object.freeze({
   depthWarnFraction: 0.75,
   underFireRepeatS: 45,
   nearMissM: 60,
+  packEarshotM: 4000,
+  packChargesM: 1500,
   nearMissRepeatS: 12,
   collisionRepeatS: 15,
 });
@@ -103,6 +109,7 @@ export class ReportGenerator {
   #lastStressLevel: StructuralStressLevel = 'none';
   #wasGrounded = false;
   readonly #seenImpacts = new Set<number>();
+  readonly #ownTargets = new Set<string>();
   readonly #reportedShipStage = new Map<string, { generation: number; rank: number }>();
   #lastArtilleryEventId = 0;
   #lastDepthChargeEventId = 0;
@@ -279,9 +286,12 @@ export class ReportGenerator {
         });
     }
     this.#torpedoEventReports(snapshot, p, t, sink);
+    // With other boats fighting nearby, the crew only reports what concerns or reaches this one.
     for (const impact of snapshot.impacts) {
       if (this.#seenImpacts.has(impact.id)) continue;
       this.#seenImpacts.add(impact.id);
+      if ((impact.ownerId ?? SUBMARINE_TARGET_ID) !== SUBMARINE_TARGET_ID) continue;
+      this.#ownTargets.add(impact.targetId);
       sink({
         timeS: t,
         source: tr('source.soundRoom'),
@@ -300,6 +310,11 @@ export class ReportGenerator {
       }
       if (rank <= tracked.rank) continue;
       tracked.rank = rank;
+      if (
+        !this.#ownTargets.has(ship.id) &&
+        !this.#within(snapshot, ship.positionM, this.#settings.packEarshotM)
+      )
+        continue;
       if (survival === 'CRITICAL') {
         sink({
           timeS: t,
@@ -467,7 +482,10 @@ export class ReportGenerator {
       this.#lastArtilleryEventId = ev.id;
       const isOwnDeckGun = ev.shipId === SUBMARINE_TARGET_ID;
       if (ev.kind === 'fire') {
-        if (!isOwnDeckGun) {
+        const pack = snapshot.wolfpack;
+        const aim = pack && snapshot.artillery?.find((b) => b.shipId === ev.shipId);
+        const atAlly = pack?.boats.some((b) => b.id === aim?.selectedTargetId);
+        if (!isOwnDeckGun && !atAlly) {
           if (t - this.#lastEnemyFireS > this.#settings.underFireRepeatS) {
             sink({
               timeS: t,
@@ -494,7 +512,10 @@ export class ReportGenerator {
             category: 'event',
           });
         }
-      } else if (ev.kind === 'submarineHit') {
+      } else if (
+        ev.kind === 'submarineHit' &&
+        (ev.targetId ?? SUBMARINE_TARGET_ID) === SUBMARINE_TARGET_ID
+      ) {
         const integrity = Math.round((sub.pressure?.hullIntegrity ?? 0) * 100);
         const dmg = sub.damage;
         const hitMsgKey: MessageKey =
@@ -551,7 +572,11 @@ export class ReportGenerator {
     for (const ev of snapshot.depthChargeEvents ?? []) {
       if (ev.id <= this.#lastDepthChargeEventId) continue;
       this.#lastDepthChargeEventId = ev.id;
-      if (ev.kind === 'drop' && t - this.#lastDepthChargeReportS >= 14) {
+      if (
+        ev.kind === 'drop' &&
+        t - this.#lastDepthChargeReportS >= 14 &&
+        this.#within(snapshot, ev.positionM, this.#settings.packChargesM)
+      ) {
         this.#lastDepthChargeReportS = t;
         sink({
           timeS: t,
@@ -575,6 +600,12 @@ export class ReportGenerator {
         });
       }
     }
+  }
+
+  /** Always true on a lone patrol, where every event is the player's own business. */
+  #within(snapshot: SimulationSnapshot, at: Vec2, rangeM: number): boolean {
+    const own = snapshot.submarine.positionM;
+    return !snapshot.wolfpack || Math.hypot(at.x - own.x, at.z - own.z) <= rangeM;
   }
 
   #routeReports(p: SubmarineState, sub: SubmarineState, t: number, sink: Sink): void {

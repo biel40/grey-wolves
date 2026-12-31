@@ -7,6 +7,8 @@ import './ui/periscopeOptics.css';
 import './ui/naval.css';
 import './ui/settingsPanel.css';
 import './ui/titleScreen.css';
+import './ui/controlsGuide.css';
+import './ui/school.css';
 import { GameApp } from './app/gameApp.ts';
 import { getLocale, readStoredLocale, setLocale, t } from './i18n/index.ts';
 import {
@@ -163,6 +165,10 @@ function start(): () => void {
   } else if (import.meta.env.DEV && params.get('colliders') === 'ram') {
     void import('./gameplay/collisionScenario.ts').then(({ createCollisionScenario }) => {
       app.loadScenario(createCollisionScenario());
+    });
+  } else if (import.meta.env.DEV && params.has('pack')) {
+    void import('./gameplay/packSandboxScenario.ts').then(({ createPackSandboxScenario }) => {
+      app.loadScenario(createPackSandboxScenario());
     });
   } else if (import.meta.env.DEV && convoySandbox) {
     void import('./gameplay/convoySandboxScenario.ts').then(({ createConvoySandboxScenario }) => {

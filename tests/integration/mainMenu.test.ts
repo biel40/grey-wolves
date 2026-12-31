@@ -48,6 +48,29 @@ describe('GameApp title screen (NullEngine)', () => {
     vi.useRealTimers();
   });
 
+  it('opens the guide and releases the school panel and listeners on exit', async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    vi.advanceTimersByTime(FIRST_REVEAL_MS);
+    const click = (selector: string) =>
+      document.querySelector<HTMLButtonElement>(selector)!.click();
+    click('[data-action="guide"]');
+    expect(app!.mainMenu!.settingsPanel.activeCategory).toBe('controls');
+    app!.mainMenu!.settingsPanel.cancelAndClose();
+    click('[data-action="school"]');
+    vi.advanceTimersByTime(TITLE_TIMING.departS * 1000);
+    scheduler.frames(3, FRAME_MS);
+    expect(app!.session!.snapshot.ships).toHaveLength(0);
+    click('.school [value="options"]');
+    click('.school [value="phase3"]');
+    await Promise.resolve();
+    scheduler.frames(3, FRAME_MS);
+    expect(app!.session!.snapshot.ships).toHaveLength(1);
+    expect(document.querySelectorAll('.school')).toHaveLength(1);
+    app!.dispose();
+    expect(document.querySelector('.school,.school-lit')).toBeNull();
+    expect(tracker.active()).toEqual([]);
+    localStorage.removeItem('grey-wolves.school.v1');
+  });
   function beginPatrol(): void {
     vi.advanceTimersByTime(FIRST_REVEAL_MS);
     document.querySelector<HTMLButtonElement>('.title-item[data-action="start"]')!.click();

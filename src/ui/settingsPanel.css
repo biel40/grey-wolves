@@ -574,65 +574,6 @@
   background: rgb(13 20 24 / 0.65);
 }
 
-.settings-controls-groups {
-  display: grid;
-  gap: 1rem;
-}
-
-.settings-control-group {
-  display: grid;
-  gap: 0.45rem;
-}
-
-.settings-control-group-title {
-  margin: 0;
-  padding-bottom: 0.3rem;
-  border-bottom: 1px solid var(--set-border-subtle);
-  font-family: var(--font-instrument);
-  font-stretch: condensed;
-  font-size: 0.78rem;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--set-accent);
-}
-
-.settings-control-list {
-  display: grid;
-  grid-template-columns: minmax(6.5rem, max-content) minmax(0, 1fr);
-  gap: 0.4rem 1rem;
-  align-items: baseline;
-  margin: 0;
-  font-size: 0.84rem;
-}
-
-.settings-control-list dt {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem;
-}
-
-.settings-control-list dd {
-  margin: 0;
-  color: var(--set-text);
-  line-height: 1.35;
-}
-
-.settings-kbd {
-  display: inline-block;
-  min-width: 1.6em;
-  padding: 0.1rem 0.4rem;
-  border: 1px solid var(--set-border);
-  border-bottom-width: 2px;
-  border-radius: 3px;
-  background: var(--set-surface);
-  color: var(--set-text);
-  font-family: var(--font-instrument);
-  font-size: 0.76rem;
-  font-weight: 600;
-  text-align: center;
-}
-
 .settings-footer {
   display: flex;
   flex-wrap: wrap;
@@ -1008,15 +949,6 @@
 
   .settings-content {
     padding: 1rem 1rem 1.25rem;
-  }
-
-  .settings-control-list {
-    grid-template-columns: 1fr;
-    gap: 0.25rem;
-  }
-
-  .settings-control-list dd {
-    margin-bottom: 0.35rem;
   }
 
   .settings-footer {

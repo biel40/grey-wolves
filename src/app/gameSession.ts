@@ -8,7 +8,13 @@ import {
   resolveCrewCoherentListener,
 } from '../audio/listenerCoherence.ts';
 import { MissionRun } from '../gameplay/missionRun.ts';
-import { orders, noticeText, MissionWatch, showMissionReport } from '../ui/missionViews.ts';
+import {
+  MissionWatch,
+  noticeText,
+  orders,
+  packSignalText,
+  showMissionReport,
+} from '../ui/missionViews.ts';
 import { MusicDirector } from '../audio/musicDirector.ts';
 import type { PatrolMusic } from '../audio/patrolMusic.ts';
 import type { UiSounds } from '../audio/uiSounds.ts';
@@ -88,6 +94,8 @@ import {
   type StationId,
 } from '../ui/stations.ts';
 import { safeLocalStorage, UiPreferenceStore, type UiPreferences } from '../ui/uiPreferences.ts';
+import { type School, schoolScenario } from '../gameplay/navalSchool.ts';
+import { SchoolPanel } from '../ui/schoolPanel.ts';
 import { freeRoamKeyHints, helpReference, keyHints } from './controls.ts';
 
 const FLAK_SHOT = { type: 'fireFlak' } as const;
@@ -97,6 +105,7 @@ export interface GameSessionDeps {
   readonly uiRoot: HTMLElement;
   readonly input: ActionSource;
   readonly scenario: Scenario;
+  readonly school?: School;
   readonly audio?: GameAudio;
   /** Patrol soundtrack; the session picks the mood every frame. */
   readonly music?: PatrolMusic;
@@ -127,6 +136,8 @@ export interface GameSessionDeps {
   readonly focusTarget?: HTMLElement;
   /** Optional vessel hull-resistance seed override (defaults to scenario seed or deterministic default). */
   readonly vesselSeed?: number;
+  /** Seed of the allied boats' decisions. A fresh one makes every patrol unfold differently. */
+  readonly packSeed?: number;
   /** Start paused with the scenario menu open (used when returning to menu from Game Over). */
   readonly startInMenu?: boolean;
   /** Development builds only: show the depth/pressure testing scenario panel (`?depthtest`). */
@@ -185,6 +196,7 @@ export class GameSession implements Disposable {
   readonly #resolvedListener = createResolvedAudioListener();
   #previous: SimulationSnapshot;
   #current: SimulationSnapshot;
+  readonly #school?: SchoolPanel;
   #sandboxPanel: NavalSandboxPanel | null = null;
   #oceanTestPanel: OceanTestPanel | null = null;
   #destroyerPanel: DestroyerSandboxPanel | null = null;
@@ -260,6 +272,8 @@ export class GameSession implements Disposable {
         bathymetry,
         vesselSeed,
         ...(deps.scenario.aviation ? { aviation: deps.scenario.aviation } : {}),
+        ...(deps.scenario.wolfpack ? { wolfpack: deps.scenario.wolfpack } : {}),
+        ...(deps.packSeed === undefined ? {} : { packSeed: deps.packSeed }),
         ...(deps.scenario.aviation && !deps.scenario.mission && deps.lighting
           ? {
               initialAirLighting: {
@@ -382,7 +396,7 @@ export class GameSession implements Disposable {
           scenarioTitle: deps.scenario.title,
           getControls: () => helpReference(bindings),
           settings: settingsAdapter,
-          ...(!mission
+          ...(!mission && !deps.school
             ? {
                 scenarioConfig: {
                   readLighting: () => this.#renderer.lighting,
@@ -395,6 +409,23 @@ export class GameSession implements Disposable {
           ...(deps.uiSounds ? { playSound: (sound) => deps.uiSounds?.play(sound) } : {}),
         }),
       );
+      if (deps.school) {
+        deps.school.prepareBoat();
+        this.#school = this.#bag.use(
+          new SchoolPanel(
+            deps.uiRoot,
+            deps.school,
+            bindings,
+            this.#current,
+            (phase) => {
+              queueMicrotask(() => {
+                if (!this.#disposed) deps.onScenarioOverride?.(schoolScenario(phase));
+              });
+            },
+            () => deps.focusTarget?.focus({ preventScroll: true }),
+          ),
+        );
+      }
       this.#gameOver = this.#bag.use(
         new GameOverOverlay(deps.uiRoot, {
           scenarioTitle: deps.scenario.title,
@@ -834,6 +865,7 @@ export class GameSession implements Disposable {
     this.#previous = this.#current;
     const simT0 = this.#navalAiDebugPanel ? performance.now() : 0;
     this.#current = this.simulation.step(dtS, commands);
+    this.#school?.update(this.#current, this.#station);
     const sky = this.#current.aviation;
     if (sky && !this.#current.paused) {
       for (const notice of sky.notices) {
@@ -857,7 +889,6 @@ export class GameSession implements Disposable {
               bearing: formatHeading(Math.round(bearingDeg(here, positionM)) % 360),
               range: formatRange(distanceM(here, positionM)),
             });
-          if (sky.pack.length) text += ' ' + t('air.pack');
         }
         this.#hud.report(
           t(notice === 'recon' ? 'mission.radio' : 'source.bridge'),
@@ -868,6 +899,12 @@ export class GameSession implements Disposable {
       }
       if (sky.report && sky.report !== this.#previous.aviation?.report)
         this.#hud.addContactReport(sky.report);
+    }
+    for (const message of this.#current.wolfpack?.received ?? []) {
+      const signal = packSignalText(message);
+      if (!signal) continue;
+      const { source, text, urgent } = signal;
+      this.#hud.report(source, text, this.#current.timeS, urgent ? 'event' : 'report');
     }
     if (simT0 > 0) this.#lastSimStepMs = performance.now() - simT0;
     if (this.#mission) {
@@ -914,6 +951,17 @@ export class GameSession implements Disposable {
     ) {
       this.#openMenuOnPause = false;
       this.#pauseMenu.open();
+    }
+    if (this.#school) {
+      const camera = this.#renderer.orbitCamera;
+      this.#school.view(
+        this.#renderer.cameraMode,
+        camera.alpha,
+        camera.beta,
+        this.#renderer.orbitRadius,
+        this.#pauseMenu.isOpen,
+        this.#renderer.binoculars,
+      );
     }
 
     this.#hullContactViz?.update(
@@ -1167,7 +1215,11 @@ export class GameSession implements Disposable {
         'alert',
       );
     }
-    const hit = current.impacts.some((impact) => impact.timeS === current.timeS);
+    const hit = current.impacts.some(
+      (impact) =>
+        impact.timeS === current.timeS &&
+        (impact.ownerId ?? TARGET_SUBMARINE_ENTITY_ID) === TARGET_SUBMARINE_ENTITY_ID,
+    );
     // Hull contacts stay exact at any rate; the captain needs real time to react to one.
     const colliding =
       Boolean(current.collisionWarning) ||
@@ -1225,6 +1277,7 @@ export class GameSession implements Disposable {
       elecStatus === 'inoperative';
     const illumination = emergencyLight ? 'emergency' : this.#prefs.value.illumination;
     this.#hud.update(this.#current, view, this.#hudMode, illumination);
+    this.#school?.afterHud(this.#station);
   }
 
   /** Refreshes the deck gun sight readings (after the frame is drawn, so they match it). */

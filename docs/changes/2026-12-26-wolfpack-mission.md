@@ -1,6 +1,6 @@
 # Wolfpack mission, phase 1
 
-- **What** Second [mission](../MISSIONS.md#wolfpack-north-atlantic-16-march-1943-2315): a night attack
+- **What** Second [mission](../MISSIONS.md#wolfpack): a night attack
   on a 42-merchant convoy with eight escorts, with its own Atlantic night and mission tabs.
 - **Why** Owner request. It is the base for later pack tactics, aircraft and radio phases.
 - **Where** `WOLFPACK_CONFIG`, `src/gameplay/wolfpack.ts` and `missionRun.ts` (rules),

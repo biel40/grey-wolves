@@ -1970,7 +1970,7 @@ interface DiveButtonSpec {
   readonly emergency?: boolean;
 }
 
-const DIVE_BUTTON_SPECS: readonly DiveButtonSpec[] = Object.freeze([
+export const DIVE_BUTTON_SPECS: readonly DiveButtonSpec[] = Object.freeze([
   { id: 'surface', labelKey: 'preset.surface', action: 'orderSurface', tipKey: 'order.surface' },
   {
     id: 'periscope',

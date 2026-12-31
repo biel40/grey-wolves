@@ -1,6 +1,16 @@
 /** Tiny DOM helpers for the HUD/menus. No framework: the UI is small and static. */
 import { t, type MessageKey } from '../i18n/index.ts';
 
+export function controlKey(label: string) {
+  const key = document.createElement('kbd');
+  const mouse = label === '◧' ? 'left' : label === '◨' ? 'right' : label === '◉' ? 'wheel' : null;
+  if (mouse) {
+    key.dataset['mouse'] = mouse;
+    key.setAttribute('aria-label', t(`school.${mouse}`));
+  } else key.textContent = label;
+  return key;
+}
+
 export function requireElement<T extends Element>(
   root: ParentNode,
   selector: string,

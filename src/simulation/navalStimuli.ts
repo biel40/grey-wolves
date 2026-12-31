@@ -1,3 +1,4 @@
+import { NO_BOATS, type Boat } from './boats.ts';
 import { clamp } from './math.ts';
 import {
   DEFAULT_NAVAL_EXPLOSION_CONFIG,
@@ -90,6 +91,7 @@ export interface StepWorldStimuliInput {
   readonly current: WorldStimuliState;
   readonly ships: readonly NavalShipState[];
   readonly submarine: SubmarineState;
+  readonly allies?: readonly Boat[];
   readonly impacts: readonly ImpactEvent[];
   readonly artilleryEvents: readonly ArtilleryEvent[];
   readonly depthChargeEvents?: readonly DepthChargeStimulusEvent[];
@@ -357,44 +359,49 @@ export function stepWorldStimuli(input: StepWorldStimuliInput): WorldStimuliStat
   }
 
   // Surfaced U-boat running hard on diesels or burning from shellfire emits logical smoke (never when submerged!).
-  if (submarine.depthM <= 6.5 && !submarine.pressure?.imploded) {
-    const subFire = submarine.damage?.fireIntensity ?? 0;
-    const subSmoke = submarine.damage?.smokeIntensity ?? 0;
-    if (subFire > 0.08 || subSmoke > 0.15) {
-      const intensity = clamp(Math.max(subFire, subSmoke * 0.85), 0.2, 0.95);
-      livePlumes.push(
-        Object.freeze({
-          id: 'smoke:damage:submarine',
-          sourceKind: subFire > 0.15 ? 'fire' : 'damage',
-          sourceEntityId: 'submarine',
-          positionM: submarine.positionM,
-          radiusM: 12 + intensity * 10,
-          heightM:
-            (subFire > 0.15 ? smokeCfg.fireHeightM : smokeCfg.damageHeightM) *
-            (0.45 + 0.4 * intensity),
-          intensity,
-          createdAtS: timeS,
-          expiresAtS: null,
-        }),
-      );
-    } else if (
-      submarine.dive.phase === 'surfaced' &&
-      Math.abs(submarine.speedMps) >= smokeCfg.subDieselSmokeMinSpeedMps
-    ) {
-      const speedNorm = clamp(Math.abs(submarine.speedMps) / 9.0, 0.3, 1);
-      livePlumes.push(
-        Object.freeze({
-          id: 'smoke:funnel:submarine',
-          sourceKind: 'funnel',
-          sourceEntityId: 'submarine',
-          positionM: submarine.positionM,
-          radiusM: 10,
-          heightM: 10 + 5 * speedNorm,
-          intensity: clamp(0.22 + 0.24 * speedNorm, 0.18, 0.48),
-          createdAtS: timeS,
-          expiresAtS: null,
-        }),
-      );
+  const allies = input.allies ?? NO_BOATS;
+  for (let i = -1; i < allies.length; i++) {
+    const boatId = allies[i]?.id ?? 'submarine';
+    const boat = allies[i]?.submarine ?? submarine;
+    if (boat.depthM <= 6.5 && !boat.pressure?.imploded) {
+      const subFire = boat.damage?.fireIntensity ?? 0;
+      const subSmoke = boat.damage?.smokeIntensity ?? 0;
+      if (subFire > 0.08 || subSmoke > 0.15) {
+        const intensity = clamp(Math.max(subFire, subSmoke * 0.85), 0.2, 0.95);
+        livePlumes.push(
+          Object.freeze({
+            id: `smoke:damage:${boatId}`,
+            sourceKind: subFire > 0.15 ? 'fire' : 'damage',
+            sourceEntityId: boatId,
+            positionM: boat.positionM,
+            radiusM: 12 + intensity * 10,
+            heightM:
+              (subFire > 0.15 ? smokeCfg.fireHeightM : smokeCfg.damageHeightM) *
+              (0.45 + 0.4 * intensity),
+            intensity,
+            createdAtS: timeS,
+            expiresAtS: null,
+          }),
+        );
+      } else if (
+        boat.dive.phase === 'surfaced' &&
+        Math.abs(boat.speedMps) >= smokeCfg.subDieselSmokeMinSpeedMps
+      ) {
+        const speedNorm = clamp(Math.abs(boat.speedMps) / 9.0, 0.3, 1);
+        livePlumes.push(
+          Object.freeze({
+            id: `smoke:funnel:${boatId}`,
+            sourceKind: 'funnel',
+            sourceEntityId: boatId,
+            positionM: boat.positionM,
+            radiusM: 10,
+            heightM: 10 + 5 * speedNorm,
+            intensity: clamp(0.22 + 0.24 * speedNorm, 0.18, 0.48),
+            createdAtS: timeS,
+            expiresAtS: null,
+          }),
+        );
+      }
     }
   }
 

@@ -24,6 +24,8 @@ export interface MissionResult extends MissionScore {
     readonly tonnage: boolean;
     readonly unscathed: boolean;
   };
+  /** What the allied boats achieved, and lost. */
+  readonly pack?: { readonly sunk: number; readonly grt: number; readonly lost: number };
   readonly merchants: number;
   readonly escorts: number;
   readonly launched: number;
@@ -250,7 +252,9 @@ export class MissionRun {
     const unarmed =
       !remaining &&
       (!shells || !sub.deckGun?.condition) &&
-      !s.torpedoes.length &&
+      !s.torpedoes.some(
+        (t) => (t.ownerId ?? TARGET_SUBMARINE_ENTITY_ID) === TARGET_SUBMARINE_ENTITY_ID,
+      ) &&
       !s.ballisticShells?.length;
     let outcome: MissionScore['outcome'] | undefined;
     if (sub.pressure?.imploded) outcome = 'lost';
@@ -299,6 +303,15 @@ export class MissionRun {
               tanker: this.#tanker,
               tonnage: this.#grt > goal.exceedGrt,
               unscathed: outcome === 'success' && !this.#critical,
+            },
+          }
+        : {}),
+      ...(s.wolfpack
+        ? {
+            pack: {
+              sunk: s.wolfpack.tally.sunk,
+              grt: s.wolfpack.tally.grt,
+              lost: s.wolfpack.tally.lost,
             },
           }
         : {}),

@@ -136,7 +136,7 @@ export interface StepShipsOptions {
   /** Enables station keeping and collision avoidance between autonomous vessels. */
   readonly groupConfig?: NavalGroupConfig;
   /** The player's boat while it shows on the surface: merchants steer clear of it. */
-  readonly surfacedBoat?: SeaObstacle;
+  readonly surfacedBoats?: readonly SeaObstacle[];
 }
 
 const fleetIndex = new FleetIndex();
@@ -930,7 +930,7 @@ export function stepShips(
   const callbacks = options?.callbacks;
   const formation = options?.formation;
   const groupConfig = options?.groupConfig;
-  const surfacedBoat = options?.surfacedBoat;
+  const surfacedBoats = options?.surfacedBoats ?? [];
   let topSpeedMps = 0;
   if (groupConfig) {
     fleetIndex.begin(ships.length);
@@ -1021,16 +1021,14 @@ export function stepShips(
         );
         obstacles.length = 0;
         for (let i = 0; i < count; i++) obstacles.push(ships[nearby[i]!]!);
-        if (
-          surfacedBoat &&
-          guidance?.role !== 'escort' &&
-          ship.role === 'merchant' &&
-          Math.hypot(
-            surfacedBoat.positionM.x - ship.positionM.x,
-            surfacedBoat.positionM.z - ship.positionM.z,
-          ) <= cfg.boatSightingM
-        ) {
-          obstacles.push(surfacedBoat);
+        if (guidance?.role !== 'escort' && ship.role === 'merchant') {
+          for (const boat of surfacedBoats) {
+            const rangeM = Math.hypot(
+              boat.positionM.x - ship.positionM.x,
+              boat.positionM.z - ship.positionM.z,
+            );
+            if (rangeM <= cfg.boatSightingM) obstacles.push(boat);
+          }
         }
         const risk = computeAvoidance(
           ship,

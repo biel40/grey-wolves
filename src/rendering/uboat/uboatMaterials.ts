@@ -4,9 +4,12 @@ import { Texture } from '@babylonjs/core/Materials/Textures/texture';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import type { Scene } from '@babylonjs/core/scene';
 import { clamp } from '../../simulation/math.ts';
+import type { PackBoatId } from '../../simulation/packConfig.ts';
 import type { QualityProfile } from '../quality.ts';
 import { attachUnderwaterOptics, type OceanOpticsUniforms } from '../underwaterOpticsPlugin.ts';
 import { HullWetnessPlugin } from './hullWetnessPlugin.ts';
+import { EMBLEM_ATLAS, LIVERIES } from './liveries.ts';
+import { LiveryPlugin } from './liveryPlugin.ts';
 import type { MaterialSlot } from './uboatModel.ts';
 import { generateUboatTextures, type TextureSet, type UboatTextures } from './uboatTextures.ts';
 import type { TextureWorkerRequest, TextureWorkerResponse } from './uboatTextureWorker.ts';
@@ -110,6 +113,12 @@ interface MaterialTextureRefs {
   detail: RawTexture | null;
 }
 
+/** Paint of an allied boat: its own coat and wet film over the shared hull atlas. */
+export interface LiveryPaint {
+  readonly material: PBRMaterial;
+  readonly wet: HullWetnessPlugin;
+}
+
 /**
  * Owns the three Babylon PBR materials for the Type VIIC (paint, wood, palette),
  * progressive worker texture upgrades, clear-coat wetness and the per-fragment waterline film
@@ -124,6 +133,10 @@ export class UboatMaterials {
   readonly #scene: Scene;
   readonly #wetPaint: HullWetnessPlugin;
   readonly #wetWood: HullWetnessPlugin;
+  readonly #optics: OceanOpticsUniforms | undefined;
+  readonly #isHeadless: boolean;
+  readonly #liveries = new Map<PackBoatId, LiveryPaint>();
+  #emblems: Texture | null = null;
   #refs: Record<MaterialSlot, MaterialTextureRefs | null> = {
     paint: null,
     wood: null,
@@ -142,6 +155,8 @@ export class UboatMaterials {
   ) {
     this.#scene = scene;
     this.#profile = profile;
+    this.#optics = optics;
+    this.#isHeadless = isHeadless;
 
     this.paint = createPbrMaterial('uboatPaint', scene);
     this.wood = createPbrMaterial('uboatWood', scene);
@@ -173,12 +188,45 @@ export class UboatMaterials {
     this.#applySurfaceState();
   }
 
+  /** Paint for an allied boat. It follows this set's textures through every quality change. */
+  liveryPaint(id: PackBoatId): LiveryPaint {
+    let paint = this.#liveries.get(id);
+    if (paint) return paint;
+    if (!this.#emblems && !this.#isHeadless) {
+      this.#emblems = new Texture(import.meta.env.BASE_URL + EMBLEM_ATLAS, this.#scene);
+      this.#emblems.wrapU = this.#emblems.wrapV = Texture.CLAMP_ADDRESSMODE;
+      this.#emblems.anisotropicFilteringLevel = 4;
+    }
+    const material = createPbrMaterial(`uboatPaint_${id}`, this.#scene);
+    attachUnderwaterOptics(material, this.#optics);
+    new LiveryPlugin(material, LIVERIES[id], this.#emblems);
+    const wet = new HullWetnessPlugin(material);
+    wet.useOpticsWaves(this.#optics !== undefined);
+    paint = { material, wet };
+    this.#liveries.set(id, paint);
+    this.#shareTextures(material);
+    return paint;
+  }
+
+  #shareTextures(material: PBRMaterial): void {
+    const { paint } = this;
+    material.albedoTexture = paint.albedoTexture;
+    material.metallicTexture = paint.metallicTexture;
+    material.bumpTexture = paint.bumpTexture;
+    material.detailMap.texture = paint.detailMap.texture;
+    material.detailMap.diffuseBlendLevel = paint.detailMap.diffuseBlendLevel;
+    material.detailMap.bumpLevel = paint.detailMap.bumpLevel;
+    material.detailMap.roughnessBlendLevel = paint.detailMap.roughnessBlendLevel;
+    material.detailMap.isEnabled = paint.detailMap.isEnabled;
+  }
+
   setQuality(profile: QualityProfile, isHeadless: boolean): void {
     if (this.#disposed) return;
     const resolutionChanged = profile.uboatTextureSize !== this.#profile.uboatTextureSize;
     this.#profile = profile;
 
     this.paint.detailMap.isEnabled = profile.detailMap && this.#refs.paint?.detail !== null;
+    for (const { material } of this.#liveries.values()) this.#shareTextures(material);
     this.#updateAnisotropy(profile.anisotropy);
     this.#applySurfaceState();
 
@@ -207,6 +255,9 @@ export class UboatMaterials {
     this.#disposed = true;
     this.#cancelWorker?.();
     this.#cancelWorker = null;
+    for (const { material } of this.#liveries.values()) material.dispose();
+    this.#liveries.clear();
+    this.#emblems?.dispose();
     this.#disposeRefs();
   }
 
@@ -235,6 +286,7 @@ export class UboatMaterials {
   #applyTextures(textures: UboatTextures): void {
     const aniso = this.#profile.anisotropy;
     this.#bindSlot('paint', this.paint, textures.paint, false, true, textures.detail, aniso);
+    for (const { material } of this.#liveries.values()) this.#shareTextures(material);
     this.#bindSlot('wood', this.wood, textures.wood, true, true, null, aniso);
     this.#bindSlot('palette', this.palette, textures.palette, false, true, null, aniso);
   }

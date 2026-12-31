@@ -38,6 +38,12 @@ export interface DeckGunCameraConfig {
   /** Brief vertical camera kick on firing, radians. */
   readonly recoilKickRad: number;
   readonly recoilKickDecayS: number;
+  /** Faster decay for automatic fire, so each round of a burst reads as its own jolt. */
+  readonly flakKickDecayS: number;
+  /** Backward eye travel per radian of kick, m. */
+  readonly recoilPushM: number;
+  /** Sideways share of the kick, alternating between Flak rounds. */
+  readonly flakKickYaw: number;
   readonly normalNearClipM: number;
   /** Near clip in the optical sight, m: past the muzzle so the gun's own parts never fill the glass. */
   readonly opticalNearClipM: number;
@@ -56,8 +62,11 @@ export const DEFAULT_DECK_GUN_CAMERA_CONFIG: DeckGunCameraConfig = Object.freeze
   keyRampStart: 0.08,
   keyRampS: 0.9,
   rollCoupling: 0.82,
-  recoilKickRad: 0.022,
-  recoilKickDecayS: 0.18,
+  recoilKickRad: 0.03,
+  recoilKickDecayS: 0.2,
+  flakKickDecayS: 0.06,
+  recoilPushM: 2.4,
+  flakKickYaw: 0.4,
   normalNearClipM: 0.12,
   opticalNearClipM: 3.8,
   clickSlopPx: 6,
@@ -112,6 +121,7 @@ export class DeckGunCamera implements Disposable {
   #dragTravelPx = 0;
   #dragFiresOnRelease = false;
   #recoilKick = 0;
+  #kickSide = 1;
   #boreNdcX = Number.NaN;
   #boreNdcY = Number.NaN;
   #canvas: HTMLCanvasElement | null = null;
@@ -274,9 +284,10 @@ export class DeckGunCamera implements Disposable {
     out.y = this.#projected.y;
   }
 
-  /** Applies a brief controlled upward recoil impulse when the 8.8 cm fires. */
+  /** Applies a brief controlled recoil impulse (up and back) when the manned gun fires. */
   addRecoilKick(scale = 1): void {
     this.#recoilKick = Math.min(0.06, this.#recoilKick + this.#config.recoilKickRad * scale);
+    this.#kickSide = -this.#kickSide;
   }
 
   /** Sets desired gun aim directly (e.g. from touch controls, gamepad or tests). */
@@ -341,7 +352,8 @@ export class DeckGunCamera implements Disposable {
     }
 
     if (this.#recoilKick > 1e-4 && !paused && dt > 0) {
-      this.#recoilKick *= Math.exp(-dt / Math.max(0.02, this.#config.recoilKickDecayS));
+      const decayS = this.#flak ? this.#config.flakKickDecayS : this.#config.recoilKickDecayS;
+      this.#recoilKick *= Math.exp(-dt / Math.max(0.02, decayS));
     } else if (!paused && this.#recoilKick <= 1e-4) {
       this.#recoilKick = 0;
     }
@@ -374,14 +386,21 @@ export class DeckGunCamera implements Disposable {
     );
     this.camera.upVector.normalize();
 
-    // Subtle upward recoil kick along the hull up vector.
-    const kickY = this.#recoilKick;
+    const kickY = this.#flak ? this.#recoilKick / Math.sqrt(this.magnification) : this.#recoilKick;
+    const kickX = this.#flak ? kickY * this.#config.flakKickYaw * this.#kickSide : 0;
+    Vector3.CrossToRef(this.#up, this.#fwd, this.#right);
     this.#dir.set(
-      this.#fwd.x + this.#up.x * kickY,
-      this.#fwd.y + this.#up.y * kickY,
-      this.#fwd.z + this.#up.z * kickY,
+      this.#fwd.x + this.#up.x * kickY + this.#right.x * kickX,
+      this.#fwd.y + this.#up.y * kickY + this.#right.y * kickX,
+      this.#fwd.z + this.#up.z * kickY + this.#right.z * kickX,
     );
     this.#dir.normalize();
+    const push = this.#recoilKick * this.#config.recoilPushM;
+    this.#pos.set(
+      this.#pos.x - this.#fwd.x * push,
+      this.#pos.y - this.#fwd.y * push,
+      this.#pos.z - this.#fwd.z * push,
+    );
     this.camera.position.copyFrom(this.#pos);
     this.#target.set(
       this.#pos.x + this.#dir.x * 100,

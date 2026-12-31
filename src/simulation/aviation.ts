@@ -11,7 +11,8 @@ import type { Vec2 } from './types.ts';
 import { AIR, AIRFRAMES, REGION_AIR, type AirMission, type Model } from './aviationConfig.ts';
 import type { Airspace, AirWorld, Flight, Phase, AirContact, Fix } from './aviationTypes.ts';
 import { airSignal, range, visibility, weather } from './aviationSensors.ts';
-import { estimate, recon, relay, vectorPack } from './aviationRadio.ts';
+import { estimate, recon, relay } from './aviationRadio.ts';
+import { TARGET_SUBMARINE_ENTITY_ID } from './targetingSystem.ts';
 
 function random(seed: number) {
   return (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -54,6 +55,7 @@ export function createFlight(
     lastScanS: 0,
     confidence: 0,
     fix: null,
+    quarry: TARGET_SUBMARINE_ENTITY_ID,
     uncertaintyM: 0,
     nextRadioS: 0,
     clearRunS: 0,
@@ -68,7 +70,6 @@ export function createAirspace(m: AirMission, seed: number): Airspace {
     contacts: [],
     intel: [],
     report: null,
-    pack: m.packStations.map((positionM) => ({ positionM, report: null, headingDeg: 0 })),
     notices: [],
     drops: [],
     crashes: [],
@@ -173,7 +174,22 @@ function transition(p: Flight, phase: Phase, t: number): Flight {
 }
 
 function observe(p: Flight, w: AirWorld, t: number, dt: number): Flight {
-  const signal = t < p.clearRunS ? 0 : airSignal(p, w);
+  let quarry = TARGET_SUBMARINE_ENTITY_ID;
+  let boat = w.submarine;
+  let signal = 0;
+  if (t >= p.clearRunS) {
+    const committed = p.phase === 'ATTACK' || p.phase === 'CONTACT_CONFIRMED';
+    if (!committed || p.quarry === quarry) signal = airSignal(p, w);
+    for (const ally of w.allies ?? []) {
+      if (committed && p.quarry !== ally.id) continue;
+      const smoke = ally.submarine.damage?.smokeIntensity ?? 0;
+      const seen = airSignal(p, w, ally.submarine, smoke);
+      if (seen <= signal) continue;
+      signal = seen;
+      quarry = ally.id;
+      boat = ally.submarine;
+    }
+  }
   const elapsed = p.lastScanS ? t - p.lastScanS : dt;
   const confidence = clamp(
     p.confidence + elapsed * (signal > 0 ? AIR.gain * signal : -AIR.decay),
@@ -183,13 +199,13 @@ function observe(p: Flight, w: AirWorld, t: number, dt: number): Flight {
   const fix =
     signal > 0
       ? estimate(
-          w.submarine.positionM,
+          boat.positionM,
           t,
           AIR.aimErrorM + (1 - confidence) * AIR.observationErrorM,
           p.id + t / AIR.searchLegS,
         )
       : p.fix;
-  let next = { ...p, confidence, fix };
+  let next = { ...p, confidence, fix, ...(signal > 0 ? { quarry } : {}) };
   if (!signal && p.phase !== 'ATTACK') {
     if (p.phase !== 'PATROL' && p.phase !== 'SEARCH') next = transition(next, 'SEARCH', t);
   } else if (p.phase === 'CONTACT_CONFIRMED' && t - p.sinceS >= AIR.commitS)
@@ -272,8 +288,7 @@ export function stepAviation(s: Airspace, w: AirWorld, t: number, dt: number): A
     !s.drops.length &&
     !s.notices.length &&
     !s.intel.length &&
-    !s.crashes.length &&
-    !s.pack[0]?.report
+    !s.crashes.length
   )
     return s;
   const flights: Flight[] = [],
@@ -319,7 +334,12 @@ export function stepAviation(s: Airspace, w: AirWorld, t: number, dt: number): A
         };
         if (visible && !p.spotted) notices.push(scout ? 'spotted' : 'enemy');
       }
-      const alarm = visible && !scout && p.phase === 'ATTACK' && distance < AIR.alarmM;
+      const alarm =
+        visible &&
+        !scout &&
+        p.phase === 'ATTACK' &&
+        p.quarry === TARGET_SUBMARINE_ENTITY_ID &&
+        distance < AIR.alarmM;
       if (alarm && !p.alarm) notices.push('dive');
       const interval =
         distance > AIR.lookoutM && p.phase === 'PATROL' && !scout ? AIR.farScanS : AIR.scanS;
@@ -343,7 +363,6 @@ export function stepAviation(s: Airspace, w: AirWorld, t: number, dt: number): A
     notices,
     contacts,
     report,
-    pack: vectorPack(s.pack, report, t, dt),
     nextId: s.nextId + (due?.flight ? 1 : 0),
     seed: due?.seed ?? s.seed,
     nextSpawnS: due?.nextSpawnS ?? s.nextSpawnS,

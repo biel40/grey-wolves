@@ -11,6 +11,7 @@
 import type { MerchantPartId } from '../ships/merchantGeometry.ts';
 import type { NavalFleetRenderer } from '../ships/fleetRenderer.ts';
 import type { NavalEntityView } from '../ships/merchantShip.ts';
+import type { PackRenderer } from '../uboat/packRenderer.ts';
 import type { Uboat } from '../uboat/uboat.ts';
 import {
   syncAccessPointFromMatrix,
@@ -134,6 +135,7 @@ function shiftSpecByPivot(
 export class VesselColliderSync {
   readonly #solver: CameraCollisionSolver;
   readonly #subGroup: VesselColliderGroup;
+  readonly #allies = new Map<string, VesselColliderGroup>();
   readonly #shipSlots = new Map<
     string,
     { readonly view: NavalEntityView; readonly slot: SyncedVesselSlot }
@@ -166,17 +168,48 @@ export class VesselColliderSync {
   }
 
   /** Syncs the player submarine and all rendered surface/subsurface fleet vessels. Allocation-free. */
-  sync(uboat: Uboat, fleet: NavalFleetRenderer): void {
+  sync(uboat: Uboat, fleet: NavalFleetRenderer, pack?: PackRenderer): void {
     this.syncSubmarine(uboat);
     this.syncFleet(fleet);
+    if (pack) this.#syncPack(pack);
   }
 
   /** Syncs the player Type VIIC collider group from `uboat.visualRoot`. */
   syncSubmarine(uboat: Uboat): void {
+    this.#syncBoat(this.#subGroup, uboat);
+  }
+
+  #syncPack(pack: PackRenderer): void {
+    this.#seenIds.clear();
+    pack.forEachHull(this.#syncAlly);
+    for (const id of this.#allies.keys()) {
+      if (this.#seenIds.has(id)) continue;
+      this.#allies.delete(id);
+      this.#solver.unregisterGroup(id);
+    }
+  }
+
+  readonly #syncAlly = (id: string, uboat: Uboat): void => {
+    this.#seenIds.add(id);
+    let group = this.#allies.get(id);
+    if (!group) {
+      group = {
+        ...this.#subGroup,
+        id,
+        shapes: UBOAT_EXTERIOR_COLLIDERS.map((spec) => createWorldShape(spec)),
+        accessPoints: [],
+      };
+      this.#allies.set(id, group);
+      this.#solver.registerGroup(group);
+    }
+    this.#syncBoat(group, uboat);
+  };
+
+  #syncBoat(group: VesselColliderGroup, uboat: Uboat): void {
     uboat.mesh.computeWorldMatrix(true);
     uboat.visualRoot.computeWorldMatrix(true);
     const m = uboat.visualRoot.getWorldMatrix().m;
-    const shapes = this.#subGroup.shapes;
+    const shapes = group.shapes;
     for (let i = 0; i < UBOAT_EXTERIOR_COLLIDERS.length; i++) {
       const spec = UBOAT_EXTERIOR_COLLIDERS[i]!;
       const sh = shapes[i]!;
@@ -187,11 +220,11 @@ export class VesselColliderSync {
         syncCapsuleFromMatrix(spec, m, sh);
       }
     }
-    const aps = this.#subGroup.accessPoints;
+    const aps = group.accessPoints;
     for (let i = 0; i < aps.length; i++) {
       syncAccessPointFromMatrix(aps[i]!, m);
     }
-    updateGroupBounds(this.#subGroup, this.#solver.config.broadphasePaddingM);
+    updateGroupBounds(group, this.#solver.config.broadphasePaddingM);
   }
 
   /** Syncs all active fleet vessels and unregisters any vessels that were removed or recreated. */
@@ -211,6 +244,8 @@ export class VesselColliderSync {
       this.#solver.unregisterGroup(id);
     }
     this.#shipSlots.clear();
+    for (const id of this.#allies.keys()) this.#solver.unregisterGroup(id);
+    this.#allies.clear();
     this.#solver.unregisterGroup(SUBMARINE_GROUP_ID);
   }
 

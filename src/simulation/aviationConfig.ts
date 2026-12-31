@@ -97,7 +97,6 @@ export const AIR = {
   crashRetentionS: 2,
   reportGridM: 700,
   reportExpiryS: 480,
-  packSpeed: 6,
   lookoutM: 6200,
   contactExpiryS: 18,
   alarmM: 2600,
@@ -124,7 +123,6 @@ export interface AirMission {
   readonly firstS: number;
   readonly intervalS: number;
   readonly maxFlights: number;
-  readonly packStations: readonly Vec2[];
   readonly scoutDatum?: Vec2;
   readonly initialFlights?: readonly Flight[];
 }
@@ -135,19 +133,14 @@ export const PATROL_AIR: AirMission = {
   firstS: 240,
   intervalS: 1320,
   maxFlights: 1,
-  packStations: [],
 };
 export const WOLFPACK_AIR: AirMission = {
-  year: 1943,
+  year: 1941,
   region: 'midOcean',
   convoy: true,
   firstS: 35,
   intervalS: 850,
   maxFlights: 2,
-  packStations: [
-    { x: -5300, z: 8200 },
-    { x: 8500, z: -4500 },
-  ],
 };
 export const REGION_AIR = {
   coastal: { rate: 1.5, types: ['hudson', 'hudson', 'sunderland', 'catalina'] },

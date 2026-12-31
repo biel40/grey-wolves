@@ -89,6 +89,8 @@ interface FlashSlot {
   readonly collar: Mesh;
   readonly lightPos: Vector3;
   active: boolean;
+  /** Not drawn yet: its first frame shows the peak, however long that frame is. */
+  fresh: boolean;
   ageS: number;
   durationS: number;
   lengthScale: number;
@@ -174,6 +176,7 @@ export class ArtilleryEffects implements Disposable {
   readonly #lights: PointLight[] = [];
   readonly #ownShells: OwnShell[] = [];
   readonly #ownShellMat: StandardMaterial;
+  readonly #flakTracerMat: StandardMaterial;
   readonly #wake: ParticleSystem;
   readonly #wakePoints: Float32Array;
   #wakeLen = 0;
@@ -329,6 +332,7 @@ export class ArtilleryEffects implements Disposable {
         collar,
         lightPos: new Vector3(),
         active: false,
+        fresh: false,
         ageS: 0,
         durationS: cfg.flashLifeS,
         lengthScale: 1,
@@ -362,6 +366,14 @@ export class ArtilleryEffects implements Disposable {
     dotMat.diffuseTexture = null;
     dotMat.alphaMode = Constants.ALPHA_COMBINE;
     this.#ownShellMat = dotMat;
+    const flakMat = this.#additive(
+      'artilleryFlakTracerMat',
+      dotTex,
+      new Color3(...cfg.flakTracer.dayColor),
+    );
+    flakMat.diffuseTexture = null;
+    flakMat.alphaMode = Constants.ALPHA_COMBINE;
+    this.#flakTracerMat = flakMat;
     this.#ownShellAlpha = own.dayAlpha;
     for (let i = 0; i < own.pool; i++) {
       const mesh = CreatePlane(`artilleryOwnShell_${i}`, { size: 1 }, scene);
@@ -516,6 +528,9 @@ export class ArtilleryEffects implements Disposable {
     const own = this.#cfg.ownShell;
     const [r, g, b] = isNight ? own.nightColor : own.dayColor;
     this.#ownShellMat.emissiveColor.set(r, g, b);
+    const flakTracer = this.#cfg.flakTracer;
+    const [fr, fg, fb] = isNight ? flakTracer.nightColor : flakTracer.dayColor;
+    this.#flakTracerMat.emissiveColor.set(fr, fg, fb);
     this.#ownShellAlpha = isNight ? own.nightAlpha : own.dayAlpha;
     const wakeShade = isNight ? 0.42 : 0.86;
     this.#wake.color1.set(wakeShade, wakeShade, wakeShade, own.wakeAlpha);
@@ -820,13 +835,13 @@ export class ArtilleryEffects implements Disposable {
         pos.x,
         pos.y,
         pos.z,
-        ev.mountId === 'flak' ? 0.45 : 1,
+        ev.mountId === 'flak' ? 0.6 : 1,
         ev.shipClass,
         ev.caliberMm,
       );
 
       if (isSubDeckGun) {
-        this.#pendingDeckGunKick += ev.mountId === 'flak' ? 0.14 : 1;
+        this.#pendingDeckGunKick += ev.mountId === 'flak' ? 0.2 : 1;
         const falloff = 1 / (1 + Math.pow(dist / 28, 1.5));
         this.#pendingShock += (ev.mountId === 'flak' ? 0.025 : 0.34) * falloff;
       } else if (dist < 130) {
@@ -842,7 +857,10 @@ export class ArtilleryEffects implements Disposable {
     const seaY = sampleWaveHeight(x, z, timeS, this.#waves);
     const dist = Math.hypot(x - this.#cameraX, seaY - this.#cameraY, z - this.#cameraZ);
     const falloff = 1 / (1 + Math.pow(dist / cfg.shockFalloffM, 1.5));
-    const caliberScale = clamp((ev.caliberMm ?? 120) / 120, 0.55, 1.3);
+    const caliberScale =
+      ev.caliberMm === cfg.flakTracer.caliberMm
+        ? cfg.flakTracer.splashScale
+        : clamp((ev.caliberMm ?? 120) / 120, 0.55, 1.3);
 
     if (ev.kind === 'submarineHit' || ev.kind === 'shipHit') {
       // Ballistic hits already carry world Y in `ev.heightM`; arcade hits carry offset above sea.
@@ -958,6 +976,7 @@ export class ArtilleryEffects implements Disposable {
     const light = profile.light;
 
     slot.active = true;
+    slot.fresh = true;
     slot.ageS = 0;
     slot.durationS = flash.durationS * (0.92 + 0.16 * r2);
     slot.lengthScale = (flash.lengthM / this.#cfg.flashLengthM) * jitter;
@@ -1012,7 +1031,10 @@ export class ArtilleryEffects implements Disposable {
     for (let i = 0; i < this.#flashes.length; i++) {
       const f = this.#flashes[i]!;
       if (!f.active) continue;
-      f.ageS += dtS;
+      if (f.fresh) {
+        f.fresh = false;
+        f.ageS = f.durationS * 0.12;
+      } else f.ageS += dtS;
       const lightEnv = muzzleLightEnvelope(f.ageS, f.durationS);
       if (lightEnv <= 0) {
         this.#endFlash(f);
@@ -1161,6 +1183,7 @@ export class ArtilleryEffects implements Disposable {
       tracer.mesh.setEnabled(visible);
       if (!visible) continue;
       const m = tracer.mesh;
+      m.scaling.setAll(1);
       m.position.set(
         p.x - (dx / len) * this.#cfg.tracerLengthM * 0.5,
         p.y - (dy / len) * this.#cfg.tracerLengthM * 0.5,
@@ -1185,7 +1208,11 @@ export class ArtilleryEffects implements Disposable {
       if (!visible) continue;
       const m = tracer.mesh;
       const inv = 1 / spd;
-      const halfLen = this.#cfg.tracerLengthM * 0.45;
+      const light = shell.caliberMm === this.#cfg.flakTracer.caliberMm;
+      const width = light ? this.#cfg.flakTracer.streakWidth : 1;
+      const length = light ? this.#cfg.flakTracer.streakLength : 1;
+      m.scaling.set(width, width, length);
+      const halfLen = this.#cfg.tracerLengthM * 0.45 * length;
       m.position.set(p.x - vx * inv * halfLen, p.y - vy * inv * halfLen, p.z - vz * inv * halfLen);
       m.rotation.set(-Math.atan2(vy, Math.hypot(vx, vz)), Math.atan2(vx, vz), 0);
       m.visibility = Math.min(1, this.#tracerVisibility * 1.35);
@@ -1199,6 +1226,7 @@ export class ArtilleryEffects implements Disposable {
     running: boolean,
   ): void {
     const cfg = this.#cfg.ownShell;
+    const flak = this.#cfg.flakTracer;
     this.#wakeLen = 0;
     this.#wakeHead = 0;
     for (const s of this.#ownShells) s.seen = false;
@@ -1217,21 +1245,26 @@ export class ArtilleryEffects implements Disposable {
       if (!slot) continue;
       const p = this.#shellPos;
       interpolateBallisticShell(shell, alpha, p);
+      const isFlak = shell.caliberMm === flak.caliberMm;
       if (slot.shellId !== shell.id) {
         slot.shellId = shell.id;
+        slot.mesh.material = isFlak ? this.#flakTracerMat : this.#ownShellMat;
         slot.wakeX = p.x;
         slot.wakeY = p.y;
         slot.wakeZ = p.z;
       }
       slot.seen = true;
       const dist = Math.hypot(p.x - this.#cameraX, p.y - this.#cameraY, p.z - this.#cameraZ);
-      const size = Math.max(cfg.sizeM, (dist * cfg.minAngularSize) / this.#opticMagnification);
+      const size = Math.max(
+        isFlak ? flak.sizeM : cfg.sizeM,
+        (dist * (isFlak ? flak.minAngularSize : cfg.minAngularSize)) / this.#opticMagnification,
+      );
       slot.mesh.position.set(p.x, p.y, p.z);
       slot.mesh.scaling.setAll(size);
-      slot.mesh.visibility = this.#ownShellAlpha;
-      slot.mesh.setEnabled(shell.ageS > 0.04);
+      slot.mesh.visibility = isFlak ? flak.alpha : this.#ownShellAlpha;
+      slot.mesh.setEnabled(shell.ageS > (isFlak ? 0.01 : 0.04));
 
-      if (!running) continue;
+      if (!running || isFlak) continue;
       const dx = p.x - slot.wakeX;
       const dy = p.y - slot.wakeY;
       const dz = p.z - slot.wakeZ;
@@ -1406,7 +1439,7 @@ export class ArtilleryEffects implements Disposable {
     const dt = this.#simDtS;
     if (dt <= 0) return;
     const drag = Math.exp(-3.0 * dt);
-    const [clearM, fullM] = this.#cfg.gunnerSmokeClearM;
+    const light = this.#cfg.lightSmoke;
     const sizeGradients = this.#smoke.getSizeGradients();
     const colorGradients = this.#smoke.getColorGradients();
     for (let i = 0; i < particles.length; i++) {
@@ -1440,7 +1473,15 @@ export class ArtilleryEffects implements Disposable {
         p.color.g = clamp(p.color.g * toneVar, 0, 1);
         p.color.b = clamp(p.color.b * toneVar, 0, 1);
       }
+      const isLight = p.lifeTime < light.maxLifeS;
+      if (isLight) {
+        p.size *= light.scale;
+        p.color.a *= light.alpha;
+      }
       if (this.#gunnerView) {
+        const range = isLight ? light.clearM : this.#cfg.gunnerSmokeClearM;
+        const clearM = range[0];
+        const fullM = range[1];
         const dist = Math.hypot(
           p.position.x - this.#cameraX,
           p.position.y - this.#cameraY,

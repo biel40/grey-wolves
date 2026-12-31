@@ -48,7 +48,7 @@ fallback; defaults in `src/core/input/keyBindings.ts`). Player-facing table: [RE
 
 - Contextual layers (`src/core/input/inputContext.ts`): `command`, `optics` (bridge, guns, periscope:
   arrows train, `Tab` zooms) and `freeRoam` (WASD/QE/Shift/Ctrl move the camera; Shift chords off).
-  A disabled action leaves the key to the browser. Full list: `helpReference` (`src/app/controls.ts`), shown with `F1`.
+  A disabled action leaves the key to the browser. `helpReference` feeds `F1` and both menu guides.
 - Conflict resolution: WASD/QE stay the helm; the suggested S/D/A/P depth orders are Shift chords
   (`⇧S` surface, `⇧D` dive, `⇧A` hold, `⇧P` periscope depth); `P` keeps raising the periscope;
   `C` stays the free camera; `F12` is left to the browser (HUD toggle is `I`); `M` mirrors `F5`
@@ -96,8 +96,7 @@ fallback; defaults in `src/core/input/keyBindings.ts`). Player-facing table: [RE
   `"Legionnaire"` (`MENU_THEME`) and ocean ambience start (retried on first gesture). Input closes
   the iris over the cut; it reopens on the next usable beat (`MENU_SCORE`; fixed cut when silent)
   with surface ambience, a four-beat camera move and staggered title. Pause/Game Over skip the gate.
-- Begin patrol or a mission from the [missions](MISSIONS.md) dossier: music fades, dive klaxon,
-  the menu scene is disposed before the patrol scene is built under the blackout (`TITLE_TIMING`).
+- Patrol, [training](MISSIONS.md#naval-training) and [missions](MISSIONS.md) share the klaxon, music fade and scene swap under blackout.
 
 ## HUD
 
@@ -151,7 +150,8 @@ Fresnel surface with quality-tiered refraction RTT, underside Snell's window + T
 dev scene: `?oceantest`). The ocean grid follows the focus (the camera in free roam); each wave is
 displaced only where the local grid spacing samples it (`oceanGrid.ts`, `OCEAN_WAVE_LOD`) and the
 rest is shaded per pixel from the same world-anchored spectrum, faded by pixel footprint, so moving
-the camera never shifts or aliases the sea. Geometry too far or too deep to see fades into the
+the camera never shifts or aliases the sea. Whitecaps follow the full spectrum per pixel, never the
+grid. Geometry too far or too deep to see fades into the
 far-field water colour (`OceanOpticsUniforms.setFarField`), never a silhouette darker than water.
 
 The Type VIIC wears Dunkelgrau 51 a few weeks into an Atlantic patrol: about 95 % of the topside

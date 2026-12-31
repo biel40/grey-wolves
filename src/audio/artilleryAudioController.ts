@@ -272,6 +272,7 @@ export class ArtilleryAudioController {
     const distance = Math.hypot(x - listener.x, y - listener.y, z - listener.z);
     if (distance > atten.maxDistanceM) return 0;
 
+    const automatic = options.caliberMm === 20;
     const intensity = clamp(options.intensity ?? 1, 0.25, 1.6);
     const baseDistGain = artilleryDistanceGain(distance, atten.refDistanceM, atten);
     const priority = baseDistGain * bank.masterGain * intensity;
@@ -297,6 +298,7 @@ export class ArtilleryAudioController {
     for (let i = 0; i < bank.layers.length; i++) {
       const slot = bank.layers[i]!;
       if (distance > slot.maxDistanceM) continue;
+      if (automatic && (slot.id === 'lowEnd' || slot.id === 'distantTail')) continue;
       const distWeight = artilleryLayerDistanceMix(distance, slot.distanceCurve);
       if (distWeight <= 0.01) continue;
 
@@ -310,7 +312,7 @@ export class ArtilleryAudioController {
       const volJitter = volLo + (volHi - volLo) * this.#nextRand();
       const [pitchLo, pitchHi] = slot.pitchRange;
       const pitch = pitchLo + (pitchHi - pitchLo) * this.#nextRand();
-      const rate = clamp(options.caliberMm === 20 ? pitch * 1.65 : pitch, 0.45, 2.0);
+      const rate = clamp(automatic ? pitch * 1.65 : pitch, 0.45, 2.0);
       const refDist = slot.refDistanceM ?? atten.refDistanceM;
       const layerGain =
         bank.masterGain * slot.gain * distWeight * regimeGain * intensity * volJitter;
@@ -417,7 +419,15 @@ export class ArtilleryAudioController {
       source.addEventListener('ended', voice.onEnded, { once: true });
       group.voices.push(voice);
       this.#totalVoices++;
-      source.start(now + item.delayS);
+      const startS = now + item.delayS;
+      source.start(startS);
+      if (automatic) {
+        // Each round is cut short: overlapping heavy-gun decays blur a burst into a drone.
+        const endS = startS + limits.automaticShotS;
+        gainNode.gain.setValueAtTime(gainNode.gain.value, startS + 0.05);
+        gainNode.gain.linearRampToValueAtTime(0, endS);
+        source.stop(endS);
+      }
     }
 
     this.#recentTriggers.push({ t: now, x, y, z });

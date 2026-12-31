@@ -3,7 +3,7 @@ import { DisposableBag, type Disposable } from '../core/lifecycle.ts';
 import { t } from '../i18n/index.ts';
 
 /** [action, glyph, accessible label], translated when the helm is built. */
-function buttons(): ReadonlyArray<readonly [InputAction, string, string]> {
+export function touchButtons(): ReadonlyArray<readonly [InputAction, string, string]> {
   return [
     ['speedDown', '−', t('touch.speedDown')],
     ['speedUp', '+', t('touch.speedUp')],
@@ -47,7 +47,7 @@ export class TouchHelm implements Disposable {
     const root = document.createElement('nav');
     root.className = 'touch-helm';
     root.setAttribute('aria-label', t('touch.label'));
-    for (const [action, glyph, label] of buttons()) {
+    for (const [action, glyph, label] of touchButtons()) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'touch-button';
@@ -91,7 +91,7 @@ export class TouchHelm implements Disposable {
   /** Re-applies glyphs and accessible labels after a language change. */
   refreshLanguage(): void {
     this.element.setAttribute('aria-label', t('touch.label'));
-    for (const [action, glyph, label] of buttons()) {
+    for (const [action, glyph, label] of touchButtons()) {
       const button = this.#buttons.get(action);
       if (!button) continue;
       button.textContent = glyph;

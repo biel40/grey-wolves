@@ -197,7 +197,14 @@ describe('main menu', () => {
     const navLabels = [...menu.element.querySelectorAll('.title-item')].map((el) =>
       el.textContent?.trim(),
     );
-    expect(navLabels).toEqual(['Begin patrol', 'Missions', 'Options', 'Credits']);
+    expect(navLabels).toEqual([
+      'Begin patrol',
+      'Naval training',
+      'Controls',
+      'Missions',
+      'Options',
+      'Credits',
+    ]);
     const missions = button(menu, '[data-action="missions"]');
     expect(missions.disabled).toBe(false);
     vi.advanceTimersByTime(1000);
@@ -312,7 +319,7 @@ describe('main menu', () => {
     menu = new MainMenu(document.body, options({ skipGate: true }));
     vi.advanceTimersByTime(TITLE_TIMING.revealS * 1000);
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
-    expect(document.activeElement).toBe(button(menu, '[data-action="missions"]'));
+    expect(document.activeElement).toBe(button(menu, '[data-action="school"]'));
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp' }));
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp' }));
     expect(document.activeElement).toBe(button(menu, '[data-action="credits"]'));

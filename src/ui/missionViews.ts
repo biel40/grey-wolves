@@ -10,6 +10,8 @@ import {
   type MissionScore,
 } from '../gameplay/missionRun.ts';
 import type { Vec2 } from '../simulation/types.ts';
+import { PACK_ROSTER } from '../simulation/packConfig.ts';
+import type { RadioMessage } from '../simulation/packTypes.ts';
 import { bearingDeg, distanceM, formatRange } from './chartStation.ts';
 import { formatInteger, localeTag, t, type MessageKey } from '../i18n/index.ts';
 import { formatClock } from './components.ts';
@@ -73,6 +75,20 @@ export function noticeText(
         grt: tonnage(detail?.grt ?? 0),
       });
   return { source, text };
+}
+
+/** Comms log source and text for a signal of the pack's radio net, or null for routine traffic. */
+export function packSignalText({
+  kind,
+  from,
+  about,
+}: RadioMessage): { source: string; text: string; urgent: boolean } | null {
+  if (kind === 'position') return null;
+  return {
+    source: from === 'bdu' ? t('pack.bdu') : PACK_ROSTER[from].name,
+    text: kind === 'lost' ? t('pack.lost', { name: PACK_ROSTER[about!].name }) : t(`pack.${kind}`),
+    urgent: kind === 'lost' || kind === 'critical' || kind === 'contact' || kind === 'converge',
+  };
 }
 
 /** One sheet per entry. A single available operation opens directly on its briefing. */
@@ -244,6 +260,10 @@ export function showMissionReport(
   row(t('mission.merchants'), result.merchants);
   row(t('gameover.tonnage'), tonnage(result.grt));
   row(t('mission.escorts'), result.escorts);
+  if (result.pack) {
+    const { sunk, grt, lost } = result.pack;
+    row(t('mission.pack'), t('mission.packScore', { sunk, grt: tonnage(grt), lost }));
+  }
   row(
     t('mission.torpedoes'),
     result.launched +

@@ -5,6 +5,7 @@ import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import { CreateBox } from '@babylonjs/core/Meshes/Builders/boxBuilder';
 import { CreateDisc } from '@babylonjs/core/Meshes/Builders/discBuilder';
+import type { Geometry } from '@babylonjs/core/Meshes/geometry';
 import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode';
@@ -27,6 +28,13 @@ import { attachUnderwaterOptics, type OceanOpticsUniforms } from '../underwaterO
 import { DEFAULT_WAVE_COMPONENTS, sampleWaveHeight, type WaveComponent } from '../waves.ts';
 import { splashBandM } from './hullWetnessPlugin.ts';
 import { swatchUv } from './atlas.ts';
+import {
+  deckGunBreechOpen,
+  flakBoltTravel,
+  flakMagazineOut,
+  GUN_ANIMATION,
+} from './gunAnimation.ts';
+import { GunCasings } from './gunCasings.ts';
 import {
   DECK_GUN_GUNNER_EYE_LOCAL,
   DECK_GUN_MUZZLE_Z,
@@ -62,7 +70,8 @@ import {
   HullImpactResponse,
   type HullImpactVisualOffset,
 } from './hullImpactResponse.ts';
-import { UboatMaterials } from './uboatMaterials.ts';
+import type { PackBoatId } from '../../simulation/packConfig.ts';
+import { UboatMaterials, type LiveryPaint } from './uboatMaterials.ts';
 import { buildUboatModel, type ModelMesh } from './uboatModel.ts';
 
 /** Wave sampling arm lengths along the hull (m) for realistic buoyancy pitch and roll. */
@@ -98,6 +107,13 @@ export class Uboat {
     string,
     { readonly x: number; readonly y: number; readonly z: number }
   >();
+  readonly #casings: GunCasings | null;
+  readonly #paint: PBRMaterial;
+  /** Set on allied boats, which borrow geometry and textures from the player's. */
+  readonly #livery: LiveryPaint | null;
+  #flakShots = -1;
+  #deckGunShots = -1;
+  #deckCasePending = false;
   readonly #navLightMats: StandardMaterial[] = [];
   readonly #navLightMeshes: Mesh[] = [];
   readonly #muzzleStarboard: TransformNode;
@@ -135,14 +151,20 @@ export class Uboat {
     waves: readonly WaveComponent[] = DEFAULT_WAVE_COMPONENTS,
     visual: DiveVisualConfig = DEFAULT_DIVE_VISUAL_CONFIG,
     optics?: OceanOpticsUniforms,
+    ally?: { readonly id: PackBoatId; readonly host: Uboat },
   ) {
     this.#scene = scene;
     this.#profile = profile;
     this.#waves = waves;
     this.#visual = visual;
-    this.#materials = new UboatMaterials(scene, profile, isHeadless, optics);
+    this.#materials = ally
+      ? ally.host.#materials
+      : new UboatMaterials(scene, profile, isHeadless, optics);
+    this.#livery = ally ? this.#materials.liveryPaint(ally.id) : null;
+    this.#paint = this.#livery?.material ?? this.#materials.paint;
+    const prefixOf = (name: string): string => (ally ? `${ally.id}_${name}` : name);
 
-    const root = new Mesh('submarine', scene);
+    const root = new Mesh(prefixOf('submarine'), scene);
     root.isPickable = false;
     root.rotationQuaternion = null;
     this.mesh = root;
@@ -185,12 +207,15 @@ export class Uboat {
     this.#muzzleStern.parent = root;
     this.#muzzleStern.position.set(0, STERN_TORPEDO_SHUTTER.y, STERN_TORPEDO_SHUTTER.z);
 
-    this.#warheadBrassMat = new PBRMaterial('uboat_torpedoWarheadBrassMat', scene);
-    this.#warheadBrassMat.albedoColor = new Color3(0.72, 0.54, 0.28);
-    this.#warheadBrassMat.metallic = 0.92;
-    this.#warheadBrassMat.roughness = 0.28;
-    this.#warheadBrassMat.maxSimultaneousLights = 2;
-    attachUnderwaterOptics(this.#warheadBrassMat, optics);
+    if (ally) this.#warheadBrassMat = ally.host.#warheadBrassMat;
+    else {
+      this.#warheadBrassMat = new PBRMaterial('uboat_torpedoWarheadBrassMat', scene);
+      this.#warheadBrassMat.albedoColor = new Color3(0.72, 0.54, 0.28);
+      this.#warheadBrassMat.metallic = 0.92;
+      this.#warheadBrassMat.roughness = 0.28;
+      this.#warheadBrassMat.maxSimultaneousLights = 2;
+      attachUnderwaterOptics(this.#warheadBrassMat, optics);
+    }
 
     this.#buildLoadedWarheadNoses();
 
@@ -202,16 +227,16 @@ export class Uboat {
     for (let i = 0; i < model.lods.length; i++) {
       const lod = model.lods[i];
       if (!lod) continue;
-      const lodRoot = new TransformNode(`uboatLod${i}`, scene);
+      const lodRoot = new TransformNode(prefixOf(`uboatLod${i}`), scene);
       lodRoot.parent = visualRoot;
       for (const partMesh of lod.meshes) {
-        this.#buildBabylonMesh(`uboatLod${i}_${partMesh.material}`, partMesh, lodRoot);
+        this.#buildBabylonMesh(prefixOf(`uboatLod${i}_${partMesh.material}`), partMesh, lodRoot);
       }
       this.#lodRoots.push(lodRoot);
       this.#lodDistances.push(lod.maxDistanceM);
 
       const parts = i === 0 ? this.#parts : this.#lod1Parts;
-      const prefix = i === 0 ? 'uboat' : 'uboatLod1';
+      const prefix = prefixOf(i === 0 ? 'uboat' : 'uboatLod1');
       const pivotsByName = new Map<string, { x: number; y: number; z: number }>();
       for (const part of lod.animated) {
         pivotsByName.set(part.name, part.pivot);
@@ -243,9 +268,10 @@ export class Uboat {
         if (i === 0) this.#partRestY.set(part.name, node.position.y);
       }
 
-      if (i === 0) this.#buildNavLights(lodRoot);
+      if (i === 0 && !ally) this.#buildNavLights(lodRoot);
     }
 
+    this.#casings = ally ? null : new GunCasings(scene, this.#lodRoots[0]!);
     this.#blurMat = this.#buildPropellerBlur(optics);
 
     this.applyLighting(lighting);
@@ -382,6 +408,20 @@ export class Uboat {
         ? recoilOffsetM(timeS - mount.lastFiredAtS, DECK_GUN_RECOIL_PROFILE)
         : 0;
     const showTampion = mount.deployProgress < 0.35;
+    const ageS = mount.lastFiredAtS !== null ? timeS - mount.lastFiredAtS : Infinity;
+    const breechM = deckGunBreechOpen(ageS, mount.reloadProgress) * GUN_ANIMATION.breechTravelM;
+    if (mount.shotsFired !== this.#deckGunShots) {
+      this.#deckCasePending = this.#deckGunShots >= 0 && mount.shotsFired > this.#deckGunShots;
+      this.#deckGunShots = mount.shotsFired;
+    }
+    if (this.#deckCasePending && ageS >= GUN_ANIMATION.deckCaseEjectS) {
+      this.#deckCasePending = false;
+      const trav = this.#partRestPos.get('deckGunTraverse');
+      const elev = this.#partRestPos.get('deckGunElevation');
+      if (trav && elev) {
+        this.#casings?.eject('deckGun', trav.x, trav.y + elev.y, trav.z, azRad, elRad, timeS);
+      }
+    }
 
     for (const [parts, rests] of [
       [this.#parts, this.#partRestPos],
@@ -396,6 +436,8 @@ export class Uboat {
       if (rec && recRest) {
         rec.position.set(recRest.x, recRest.y, recRest.z - recoilM);
       }
+      const breech = parts.get('deckGunBreech');
+      if (breech) breech.position.x = breechM;
       const tamp = parts.get('deckGunTampion');
       if (tamp) tamp.setEnabled(showTampion);
     }
@@ -415,22 +457,50 @@ export class Uboat {
         shortestHeadingDeltaDeg(from.azimuthDeg, mount.azimuthDeg) * alpha) *
       DEG_TO_RAD;
     const el = (from.elevationDeg + (mount.elevationDeg - from.elevationDeg) * alpha) * DEG_TO_RAD;
+    const profile = resolveArtilleryClassProfile('uboatDeckGun', 20).recoil;
     const recoil =
-      mount.lastFiredAtS === null
-        ? 0
-        : recoilOffsetM(
-            timeS - mount.lastFiredAtS,
-            resolveArtilleryClassProfile('uboatDeckGun', 20).recoil,
-          );
+      mount.lastFiredAtS === null ? 0 : recoilOffsetM(timeS - mount.lastFiredAtS, profile);
+    const magazineSize = DEFAULT_FLAK_CONFIG.magazine.size;
+    const changing =
+      mount.state === 'RELOADING' && mount.shotsFired > 0 && mount.shotsFired % magazineSize === 0;
+    const change = changing
+      ? from.state === 'RELOADING'
+        ? from.reloadProgress + (mount.reloadProgress - from.reloadProgress) * alpha
+        : mount.reloadProgress
+      : 1;
+    const magazineOut = flakMagazineOut(change);
+    const boltM = Math.max(recoil / profile.recoilM, flakBoltTravel(change));
+    if (mount.shotsFired !== this.#flakShots) {
+      const trav = this.#partRestPos.get('flakTraverse');
+      if (this.#flakShots >= 0 && mount.shotsFired > this.#flakShots && trav) {
+        this.#casings?.eject(
+          'flak',
+          trav.x,
+          trav.y + DEFAULT_FLAK_CONFIG.trunnionHeightM,
+          trav.z,
+          az,
+          el,
+          timeS,
+        );
+      }
+      this.#flakShots = mount.shotsFired;
+    }
+    this.#casings?.update(timeS);
     for (let i = 0; i < 2; i++) {
       const parts = i ? this.#lod1Parts : this.#parts;
       const trav = parts.get('flakTraverse'),
         elev = parts.get('flakElevation');
       if (trav) trav.rotation.y = az;
-      if (elev) {
-        elev.rotation.x = -el;
-        elev.position.z = -Math.cos(el) * recoil;
-        elev.position.y = DEFAULT_FLAK_CONFIG.trunnionHeightM - Math.sin(el) * recoil;
+      if (elev) elev.rotation.x = -el;
+      const barrel = parts.get('flakRecoil');
+      if (barrel) barrel.position.z = -recoil;
+      const bolt = parts.get('flakBolt');
+      if (bolt) bolt.position.z = -boltM * GUN_ANIMATION.boltTravelM;
+      const magazine = parts.get('flakMagazine');
+      if (magazine) {
+        magazine.position.x = -magazineOut * GUN_ANIMATION.magazineSideM;
+        magazine.position.y = -magazineOut * magazineOut * GUN_ANIMATION.magazineDropM;
+        magazine.rotation.z = magazineOut * GUN_ANIMATION.magazineTiltRad;
       }
     }
   }
@@ -441,7 +511,7 @@ export class Uboat {
    */
   getDeckGunMuzzleWorld(outPos: Vector3, outDir: Vector3, flak = false): boolean {
     const rec = flak
-      ? this.#parts.get('flakElevation')
+      ? this.#parts.get('flakRecoil')
       : (this.#parts.get('deckGunRecoil') ?? this.#parts.get('deckGunElevation'));
     if (!rec) return false;
     this.mesh.computeWorldMatrix(true);
@@ -517,7 +587,7 @@ export class Uboat {
 
   setQuality(profile: QualityProfile, isHeadless: boolean): void {
     this.#profile = profile;
-    this.#materials.setQuality(profile, isHeadless);
+    if (!this.#livery) this.#materials.setQuality(profile, isHeadless);
   }
 
   applyLighting(lighting: LightingConfig): void {
@@ -649,11 +719,19 @@ export class Uboat {
     }
     // Waterline film: soaked below the local waves and through a speed-dependent splash band.
     const seaY = sampleWaveHeight(pose.x, pose.z, timeS, this.#waves);
-    this.#materials.updateSurface(this.#wetness, seaY, splashBandM(pose.speedMps), timeS);
+    const band = splashBandM(pose.speedMps);
+    if (this.#livery) this.#livery.wet.wet.set(clamp(this.#wetness, 0, 1), seaY, band, timeS);
+    else this.#materials.updateSurface(this.#wetness, seaY, band, timeS);
   }
 
   dispose(): void {
     this.#blurMat.dispose();
+    if (this.#livery) {
+      // Shared geometry, textures and paint outlive this hull.
+      this.mesh.dispose(false, false);
+      return;
+    }
+    this.#casings?.dispose();
     this.#warheadBrassMat.dispose();
     this.#materials.dispose();
   }
@@ -911,8 +989,9 @@ export class Uboat {
 
   #buildBabylonMesh(name: string, modelMesh: ModelMesh, parent: TransformNode): Mesh {
     const mesh = new Mesh(name, this.#scene);
-    applyMeshData(mesh, modelMesh.data);
-    mesh.material = this.#materials.bySlot[modelMesh.material];
+    shareMeshData(mesh, modelMesh);
+    mesh.material =
+      modelMesh.material === 'paint' ? this.#paint : this.#materials.bySlot[modelMesh.material];
     mesh.parent = parent;
     mesh.isPickable = false;
     mesh.receiveShadows = false;
@@ -970,6 +1049,22 @@ function getLoadedWarheadGeometry(): MeshData {
   b.mapUvs(() => bronzeUv, 0);
   cachedLoadedWarhead = b.toMeshData();
   return cachedLoadedWarhead;
+}
+
+const sharedGeometry = new WeakMap<Scene, Map<ModelMesh, Geometry>>();
+
+/** Every Type VIIC in a scene draws the same vertex buffers. */
+function shareMeshData(mesh: Mesh, modelMesh: ModelMesh): void {
+  const scene = mesh.getScene();
+  let known = sharedGeometry.get(scene);
+  if (!known) sharedGeometry.set(scene, (known = new Map()));
+  const geometry = known.get(modelMesh);
+  if (geometry && !geometry.isDisposed()) {
+    geometry.applyToMesh(mesh);
+    return;
+  }
+  applyMeshData(mesh, modelMesh.data);
+  if (mesh.geometry) known.set(modelMesh, mesh.geometry);
 }
 
 function applyMeshData(mesh: Mesh, data: MeshData): void {

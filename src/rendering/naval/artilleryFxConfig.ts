@@ -44,7 +44,7 @@ export const ARTILLERY_FX_CONFIG = Object.freeze({
    * night. It keeps a minimum apparent size so it can be tracked, and leaves a thin pale wake.
    */
   ownShell: Object.freeze({
-    pool: 8,
+    pool: 48,
     /** Extra height of the water column of an 8.8 cm shot, so its fall can be spotted afar. */
     columnScale: 1.3,
     sizeM: 0.4,
@@ -59,6 +59,28 @@ export const ARTILLERY_FX_CONFIG = Object.freeze({
     wakeMaxPerFrame: 6,
     wakeLifeS: [0.7, 1.15] as readonly [number, number],
     wakeAlpha: 0.2,
+  }),
+  /** Flak rounds: every one is a glowing tracer that stays readable from right behind the gun. */
+  flakTracer: Object.freeze({
+    caliberMm: 20,
+    sizeM: 0.09,
+    minAngularSize: 0.0075,
+    dayColor: [1, 0.42, 0.08] as const,
+    nightColor: [1, 0.76, 0.36] as const,
+    alpha: 1,
+    streakWidth: 0.3,
+    streakLength: 1.3,
+    splashScale: 0.2,
+  }),
+  /**
+   * Smoke puffs that live less than this come from light guns: they are drawn at a fraction of
+   * the size and opacity, and thin out much closer to the gunner's eye.
+   */
+  lightSmoke: Object.freeze({
+    maxLifeS: 1.5,
+    scale: 0.13,
+    alpha: 0.4,
+    clearM: [1.6, 4] as readonly [number, number],
   }),
   /**
    * Gun smoke this close to the gunner's eye thins out (clear at the first distance, full at the
@@ -80,7 +102,7 @@ export const ARTILLERY_FX_CONFIG = Object.freeze({
   /** Pool budgets (pre-allocated once at scene creation). */
   maxFlashes: 10,
   maxLights: 2,
-  maxTracers: 32,
+  maxTracers: 64,
   maxSounds: 32,
   smokeCapacity: 600,
   hotGasCapacity: 180,

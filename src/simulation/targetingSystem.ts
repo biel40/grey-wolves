@@ -1,3 +1,4 @@
+import { NO_BOATS, type Boat } from './boats.ts';
 import { clamp } from './math.ts';
 import { DEFAULT_TARGETING_CONFIG, type TargetingSystemConfig } from './navalAiConfig.ts';
 import {
@@ -131,6 +132,7 @@ export interface TargetingEvaluationInput {
   readonly previous: VesselTargetingState | undefined;
   readonly ships: readonly NavalShipState[];
   readonly submarine: SubmarineState;
+  readonly allies?: readonly Boat[];
   readonly timeS: number;
   readonly config?: TargetingSystemConfig;
 }
@@ -145,6 +147,7 @@ function resolveEntityLivenessAndFaction(
   entityId: string,
   ships: readonly NavalShipState[],
   submarine: SubmarineState,
+  allies: readonly Boat[],
 ): {
   readonly exists: boolean;
   readonly alive: boolean;
@@ -156,6 +159,11 @@ function resolveEntityLivenessAndFaction(
       alive: !submarine.pressure?.imploded,
       faction: 'kriegsmarine',
     };
+  }
+  for (let i = 0; i < allies.length; i++) {
+    const ally = allies[i]!;
+    if (ally.id !== entityId) continue;
+    return { exists: true, alive: !ally.submarine.pressure?.imploded, faction: 'kriegsmarine' };
   }
   for (let i = 0; i < ships.length; i++) {
     const s = ships[i];
@@ -266,7 +274,12 @@ export function evaluateTargeting(input: TargetingEvaluationInput): VesselTarget
       invalidReason = 'alliedTarget';
     } else {
       // 2. Verify entity still exists, is alive, and re-verify faction hostility.
-      const truth = resolveEntityLivenessAndFaction(contact.entityId, ships, submarine);
+      const truth = resolveEntityLivenessAndFaction(
+        contact.entityId,
+        ships,
+        submarine,
+        input.allies ?? NO_BOATS,
+      );
       if (!truth.exists) {
         invalidReason = 'targetRemoved';
       } else if (!truth.alive) {

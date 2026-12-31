@@ -64,6 +64,7 @@ import type {
   VesselPerceptionState,
 } from './vesselPerception.ts';
 import type { SeaMotionState } from './waves.ts';
+import type { WolfpackState } from './packTypes.ts';
 
 /**
  * Simulation contracts (brief section 04).
@@ -521,6 +522,8 @@ export interface PatrolStats {
 /** Immutable result of a simulation step. A new object is produced on every step. */
 export interface SimulationSnapshot {
   readonly aviation?: Airspace;
+  /** Allied boats, the player's plot of them and the radio traffic (Wolfpack mission). */
+  readonly wolfpack?: WolfpackState;
   /** Number of `step()` calls processed (including paused steps). */
   readonly tick: number;
   /** Simulated time in seconds; does not advance while paused. */

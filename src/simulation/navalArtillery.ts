@@ -1,3 +1,4 @@
+import { createBoatHarm, NO_BOATS, type Boat, type BoatHarm } from './boats.ts';
 import {
   DEFAULT_ARTILLERY_IMPACT_CONFIG,
   classifyShipDamageZone,
@@ -475,6 +476,7 @@ export interface ArtilleryStepInput {
   readonly events: readonly ArtilleryEvent[];
   readonly ships: readonly NavalShipState[];
   readonly submarine: SubmarineState;
+  readonly allies?: readonly Boat[];
   readonly encounters: readonly EncounterState[];
   /** Torpedo impacts; those stamped `timeS` disable nearby mounts. */
   readonly impacts: readonly ImpactEvent[];
@@ -515,6 +517,7 @@ export interface ArtilleryStepResult {
   /** Structural stress jump added by direct shell hits this tick. */
   readonly submarineStressAdded: number;
   readonly submarineCombatDamage: SubmarineCombatDamageState | undefined;
+  readonly alliedHarm: ReadonlyMap<string, BoatHarm>;
   readonly nextShellId: number;
   readonly nextEventId: number;
 }
@@ -574,7 +577,8 @@ interface StepContext {
   readonly perception: VesselPerceptionConfig | undefined;
   readonly waves: readonly WaveComponent[];
   readonly timeS: number;
-  readonly submarine: SubmarineState;
+  /** Boats at sea, the player's first. */
+  readonly boats: readonly Boat[];
   readonly shells: ShellState[];
   readonly events: ArtilleryEvent[];
   readonly statsDelta: Map<
@@ -725,6 +729,8 @@ function stepBattery(
   dtS: number,
 ): ShipArtilleryState {
   const cfg = ctx.config;
+  const boat =
+    ctx.boats.find((b) => b.id === ship.targeting?.selectedTarget?.entityId) ?? ctx.boats[0]!;
   const layout = artilleryLayoutFor(ship);
   if (!layout) return battery;
   const canFight = shipCanFight(ship);
@@ -745,8 +751,9 @@ function stepBattery(
   } else if (battery.control === 'engage') {
     const sel = ship.targeting?.selectedTarget;
     const estimate = sel && sel.hasVisualLock ? sel.aimPositionM : visualContactEstimate(ship, cfg);
-    rawTarget = estimate ?? (submarineExposed(ctx.submarine, cfg) ? ctx.submarine.positionM : null);
-    targetEntityId = rawTarget ? (sel?.entityId ?? SUBMARINE_TARGET_ID) : null;
+    rawTarget =
+      estimate ?? (submarineExposed(boat.submarine, cfg) ? boat.submarine.positionM : null);
+    targetEntityId = rawTarget ? (sel?.entityId ?? boat.id) : null;
     positionKind = sel?.positionKind ?? 'known';
     visualSignal = Math.max(visualSignal, rawTarget ? 0.85 : 0);
     fireBlockReason = rawTarget ? 'none' : 'targetSubmergedForGuns';
@@ -762,7 +769,7 @@ function stepBattery(
         sel.hasSubmergedTrack || sel.estimatedDepthM > cfg.maxHittableKeelDepthM
           ? 'targetSubmergedForGuns'
           : 'noVisualSolution';
-    } else if (sel.entityId === SUBMARINE_TARGET_ID && !submarineExposed(ctx.submarine, cfg)) {
+    } else if (sel.entityId === boat.id && !submarineExposed(boat.submarine, cfg)) {
       fireBlockReason = 'targetSubmergedForGuns';
     } else {
       rawTarget = sel.aimPositionM;
@@ -772,13 +779,13 @@ function stepBattery(
     }
   } else if (inHostileEngagement(ship, encounters)) {
     const estimate = visualContactEstimate(ship, cfg);
-    if (estimate && submarineExposed(ctx.submarine, cfg)) {
+    if (estimate && submarineExposed(boat.submarine, cfg)) {
       rawTarget = estimate;
-      targetEntityId = SUBMARINE_TARGET_ID;
+      targetEntityId = boat.id;
       positionKind = 'estimated';
       fireBlockReason = 'none';
     } else {
-      fireBlockReason = submarineExposed(ctx.submarine, cfg)
+      fireBlockReason = submarineExposed(boat.submarine, cfg)
         ? 'noVisualSolution'
         : 'targetSubmergedForGuns';
     }
@@ -801,7 +808,7 @@ function stepBattery(
       rangeM: rawRangeM,
       visualSignal,
       ship,
-      submarine: ctx.submarine,
+      submarine: boat.submarine,
       ...(ctx.perception ? { perception: ctx.perception } : {}),
       shotsFiredThisTick: 0,
       retargetResetM: cfg.retargetResetM,
@@ -815,7 +822,7 @@ function stepBattery(
     ? evaluateDynamicAccuracy(
         {
           ship,
-          submarine: ctx.submarine,
+          submarine: boat.submarine,
           rangeM: rawRangeM,
           acquisition,
           positionKind,
@@ -832,9 +839,9 @@ function stepBattery(
   if (rawTarget && accuracy) {
     let aimX = rawTarget.x;
     let aimZ = rawTarget.z;
-    if (targetEntityId === SUBMARINE_TARGET_ID && submarineExposed(ctx.submarine, cfg)) {
-      aimX = rawTarget.x + (ctx.submarine.positionM.x - rawTarget.x) * accuracy.aimConvergence;
-      aimZ = rawTarget.z + (ctx.submarine.positionM.z - rawTarget.z) * accuracy.aimConvergence;
+    if (targetEntityId === boat.id && submarineExposed(boat.submarine, cfg)) {
+      aimX = rawTarget.x + (boat.submarine.positionM.x - rawTarget.x) * accuracy.aimConvergence;
+      aimZ = rawTarget.z + (boat.submarine.positionM.z - rawTarget.z) * accuracy.aimConvergence;
       const estFlightS = clamp(
         rawRangeM / Math.max(120, cfg.muzzleVelocityMps * 0.9),
         0.3,
@@ -847,7 +854,7 @@ function stepBattery(
   }
 
   // Target aim height above waterline (mid-casing of the exposed Type VIIC silhouette).
-  const subOriginY = 4.74 - ctx.submarine.depthM + (ctx.submarine.seaMotion?.heaveM ?? 0);
+  const subOriginY = 4.74 - boat.submarine.depthM + (boat.submarine.seaMotion?.heaveM ?? 0);
   const targetAimY = clamp(subOriginY + 1.05, 0.25, 1.45);
 
   let salvo = engaged && battery.engaged ? battery.salvo : 0;
@@ -911,7 +918,7 @@ function stepBattery(
     } else {
       enabledCount++;
       const base = localToWorld(ship, mLayout.localX, mLayout.localZ);
-      const aimAt = forced ? (forced.targetM ?? ctx.submarine.positionM) : target;
+      const aimAt = forced ? (forced.targetM ?? boat.submarine.positionM) : target;
       let desiredOffset = 0;
       let desiredElevation = 0;
       let bearsOnTarget = false;
@@ -963,7 +970,7 @@ function stepBattery(
           evaluateDynamicAccuracy(
             {
               ship,
-              submarine: ctx.submarine,
+              submarine: boat.submarine,
               rangeM,
               acquisition,
               positionKind: 'known',
@@ -1083,7 +1090,7 @@ function stepBattery(
         rangeM: rawRangeM,
         visualSignal,
         ship,
-        submarine: ctx.submarine,
+        submarine: boat.submarine,
         ...(ctx.perception ? { perception: ctx.perception } : {}),
         shotsFiredThisTick,
         retargetResetM: cfg.retargetResetM,
@@ -1146,7 +1153,7 @@ function resolveLandings(
   ships: readonly NavalShipState[],
 ): { remaining: ShellState[]; damage: number } {
   const cfg = ctx.config;
-  const sub = ctx.submarine;
+  const sub = ctx.boats[0]!.submarine;
   const exposed = submarineExposed(sub, cfg);
   const remaining: ShellState[] = [];
   let damage = 0;
@@ -1219,13 +1226,26 @@ export function stepNavalArtillery(
   const draughtM = input.surfacedDraughtM ?? 4.74;
   const waves = input.waves ?? DEFAULT_WAVE_COMPONENTS;
 
+  const allies = input.allies ?? NO_BOATS;
+  const boats: readonly Boat[] = [
+    { id: SUBMARINE_TARGET_ID, submarine: input.submarine },
+    ...allies,
+  ];
+  const harm = new Map<string, BoatHarm>();
+  const harmTo = (boat: Boat): BoatHarm => {
+    let record = harm.get(boat.id);
+    if (!record) harm.set(boat.id, (record = createBoatHarm(boat.submarine)));
+    return record;
+  };
+  const own = harmTo(boats[0]!);
+
   const ctx: StepContext = {
     config,
     projectileConfig: projCfg,
     perception: input.perception,
     waves,
     timeS: input.timeS,
-    submarine: input.submarine,
+    boats,
     shells: [],
     events: input.events.filter((e) => input.timeS - e.timeS <= config.eventRetentionS),
     statsDelta: new Map(),
@@ -1251,10 +1271,7 @@ export function stepNavalArtillery(
   const landed = resolveLandings(ctx, legacyShells, input.ships);
   ctx.shells.push(...landed.remaining);
 
-  let submarineDamage = landed.damage;
-  let submarineFloodingAdded = 0;
-  let submarineStressAdded = 0;
-  let submarineCombatDamage: SubmarineCombatDamageState | undefined = input.submarine.damage;
+  own.hull += landed.damage;
   let ships: readonly NavalShipState[] = input.ships;
   let mutableShips: NavalShipState[] | null = null;
   const shellHitDisableZ: Array<{ readonly shipId: string; readonly localZ: number }> = [];
@@ -1269,6 +1286,7 @@ export function stepNavalArtillery(
       input.dtS,
       projCfg,
       waves,
+      allies,
     );
     for (let i = 0; i < steppedEnemy.active.length; i++) {
       const b = steppedEnemy.active[i];
@@ -1289,19 +1307,18 @@ export function stepNavalArtillery(
         let nearMiss = false;
         let nearMissIntensity = 0;
         let affectedSubsystems: readonly SubmarineSubsystemId[] | undefined;
-        if (
-          !input.submarine.pressure?.imploded &&
-          input.submarine.depthM <= 18 &&
-          sh.ownerId !== SUBMARINE_TARGET_ID
-        ) {
+        for (const boat of boats) {
+          const sub = boat.submarine;
+          if (sub.pressure?.imploded || sub.depthM > 18 || sh.ownerId === boat.id) continue;
           const distM = Math.hypot(
-            imp.positionM.x - input.submarine.positionM.x,
-            imp.positionM.z - input.submarine.positionM.z,
+            imp.positionM.x - sub.positionM.x,
+            imp.positionM.z - sub.positionM.z,
           );
+          const taken = harmTo(boat);
           const nm = applySubmarineNearMiss(
             {
-              damage: submarineCombatDamage,
-              pressure: input.submarine.pressure,
+              damage: taken.combat,
+              pressure: sub.pressure,
               distanceM: distM,
               shellPower: sh.shellPower,
               timeS: input.timeS,
@@ -1309,12 +1326,14 @@ export function stepNavalArtillery(
             config.submarineDamage,
           );
           if (nm.triggered) {
+            taken.combat = nm.damage;
+            taken.hull += nm.hullDamage;
+            taken.flooding += nm.floodingAdded;
+            taken.stress += nm.stressAdded;
+            // The event feeds the player's own alarms, lamps and camera.
+            if (boat !== boats[0]) continue;
             nearMiss = true;
             nearMissIntensity = nm.intensity;
-            submarineCombatDamage = nm.damage;
-            submarineDamage += nm.hullDamage;
-            submarineFloodingAdded += nm.floodingAdded;
-            submarineStressAdded += nm.stressAdded;
             if (nm.affectedSubsystems.length > 0) affectedSubsystems = nm.affectedSubsystems;
           }
         }
@@ -1334,10 +1353,12 @@ export function stepNavalArtillery(
           }),
         );
       } else if (imp.kind === 'submarine') {
+        const boat = boats.find((b) => b.id === imp.targetId) ?? boats[0]!;
+        const taken = harmTo(boat);
         const outcome = applySubmarineShellHit(
           {
-            damage: submarineCombatDamage,
-            pressure: input.submarine.pressure,
+            damage: taken.combat,
+            pressure: boat.submarine.pressure,
             baseHullDamage: config.hullHitDamage,
             shellPower: sh.shellPower,
             localX: imp.localX ?? 0,
@@ -1345,16 +1366,16 @@ export function stepNavalArtillery(
             localZ: imp.localZ ?? 0,
             ...(imp.subPart === 'external' ? { surfaceKind: 'external' as const } : {}),
             timeS: input.timeS,
-            depthM: input.submarine.depthM,
-            positionM: input.submarine.positionM,
+            depthM: boat.submarine.depthM,
+            positionM: boat.submarine.positionM,
             ...(meta?.exact ? { exactBaseDamage: true } : {}),
           },
           config.submarineDamage,
         );
-        submarineCombatDamage = outcome.damage;
-        submarineDamage += outcome.hullDamage;
-        submarineFloodingAdded += outcome.floodingAdded;
-        submarineStressAdded += outcome.stressAdded;
+        taken.combat = outcome.damage;
+        taken.hull += outcome.hullDamage;
+        taken.flooding += outcome.floodingAdded;
+        taken.stress += outcome.stressAdded;
         sd.directHits++;
         sd.damage += outcome.hullDamage;
         ctx.events.push(
@@ -1368,7 +1389,7 @@ export function stepNavalArtillery(
             positionM: Object.freeze({ x: imp.positionM.x, z: imp.positionM.z }),
             heightM: imp.positionM.y,
             caliberMm: sh.caliberMm,
-            targetId: SUBMARINE_TARGET_ID,
+            targetId: boat.id,
             damage: outcome.hullDamage,
             ...(imp.localX !== undefined ? { localX: imp.localX } : {}),
             ...(imp.localY !== undefined ? { localY: imp.localY } : {}),
@@ -1447,6 +1468,7 @@ export function stepNavalArtillery(
     input.dtS,
     projCfg,
     waves,
+    allies,
   );
   const ballisticActive: BallisticShellState[] = [...steppedProj.active];
 
@@ -1526,25 +1548,27 @@ export function stepNavalArtillery(
         );
       }
     } else if (imp.kind === 'submarine') {
+      const boat = boats.find((b) => b.id === imp.targetId) ?? boats[0]!;
+      const taken = harmTo(boat);
       const outcome = applySubmarineShellHit(
         {
-          damage: submarineCombatDamage,
-          pressure: input.submarine.pressure,
+          damage: taken.combat,
+          pressure: boat.submarine.pressure,
           baseHullDamage: config.hullHitDamage,
           shellPower: sh.shellPower,
           localX: imp.localX ?? 0,
           localY: imp.localY ?? 1.1,
           localZ: imp.localZ ?? 0,
           timeS: input.timeS,
-          depthM: input.submarine.depthM,
-          positionM: input.submarine.positionM,
+          depthM: boat.submarine.depthM,
+          positionM: boat.submarine.positionM,
         },
         config.submarineDamage,
       );
-      submarineCombatDamage = outcome.damage;
-      submarineDamage += outcome.hullDamage;
-      submarineFloodingAdded += outcome.floodingAdded;
-      submarineStressAdded += outcome.stressAdded;
+      taken.combat = outcome.damage;
+      taken.hull += outcome.hullDamage;
+      taken.flooding += outcome.floodingAdded;
+      taken.stress += outcome.stressAdded;
       ctx.events.push(
         Object.freeze({
           id: ctx.nextEventId++,
@@ -1556,7 +1580,7 @@ export function stepNavalArtillery(
           positionM: Object.freeze({ x: imp.positionM.x, z: imp.positionM.z }),
           heightM: imp.positionM.y,
           caliberMm: sh.caliberMm,
-          targetId: SUBMARINE_TARGET_ID,
+          targetId: boat.id,
           damage: outcome.hullDamage,
           ...(imp.localX !== undefined ? { localX: imp.localX } : {}),
           ...(imp.localY !== undefined ? { localY: imp.localY } : {}),
@@ -1577,10 +1601,10 @@ export function stepNavalArtillery(
     trigger: boolean,
   ) {
     if (!gun) return;
-    if (cfg.magazine && !gun.manned && gun.state === 'INACTIVE' && !submarineDamage) return gun;
+    if (cfg.magazine && !gun.manned && gun.state === 'INACTIVE' && !own.hull) return gun;
     // Enemy gunfire hitting the surfaced submarine can degrade deck gun condition.
-    if (submarineDamage > 0 && gun.condition > 0) {
-      gun = applyMountDamage(gun, submarineDamage * 1.4, cfg);
+    if (own.hull > 0 && gun.condition > 0) {
+      gun = applyMountDamage(gun, own.hull * 1.4, cfg);
     }
     const sub = input.submarine;
     const isSurfaced =
@@ -1742,10 +1766,11 @@ export function stepNavalArtillery(
     ships,
     deckGun: nextDeckGun,
     flak,
-    submarineDamage,
-    submarineFloodingAdded,
-    submarineStressAdded,
-    submarineCombatDamage,
+    submarineDamage: own.hull,
+    submarineFloodingAdded: own.flooding,
+    submarineStressAdded: own.stress,
+    submarineCombatDamage: own.combat,
+    alliedHarm: harm,
     nextShellId: ctx.nextShellId,
     nextEventId: ctx.nextEventId,
   };

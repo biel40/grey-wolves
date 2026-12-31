@@ -11,6 +11,13 @@
   down, without restarting (`engineMix`). The motor-start cue plays when submerged shafts begin to
   turn; shaft wash needs immersion; flow past the hull lifts the water ambience with speed.
   No recorded diesel start/stop, rudder gear or wave-slap assets exist yet (fades stand in).
+- The diesel bed carries a stereo edit of the same recording. The two sides drift by one
+  firing per loop. Above the playback floor the reference side follows three firings per
+  revolution, from the six-cylinder four-stroke layout in the
+  [Type VIIC manual, section III 1](https://www.uboatarchive.net/Manual/Manual.htm).
+  The electric drive has a separate filtered motor layer. Ordering more rpm brings out
+  these details while stopping or reversing softens them until the shafts pick up again.
+  Both are reconstructions from [licensed recordings](ASSETS.md), not recordings of U 96.
 - Recorded hull creaks begin at the pressure simulation's warning band and become heavier and more
   frequent in higher bands. A surface waterline crossing alone does not trigger a creak.
   Source and license details are in the [submarine audio credits](../public/AUDIO_CREDITS.md).

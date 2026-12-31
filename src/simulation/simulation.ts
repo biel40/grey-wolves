@@ -5,7 +5,8 @@ import { AIR, type AirMission } from './aviationConfig.ts';
 import type { BallisticProjectileConfig } from './artilleryProjectiles.ts';
 import type { ArtilleryImpactConfig } from './artilleryImpacts.ts';
 import type { BathymetryConfig } from './bathymetry.ts';
-import { IDLE_SUBMARINE_BLAST_DYNAMICS, applyBlastImpulses } from './blastHydrodynamics.ts';
+import { IDLE_SUBMARINE_BLAST_DYNAMICS } from './blastHydrodynamics.ts';
+import { applyBoatHarm, NO_BOATS, stepBoatArmament, type Boat } from './boats.ts';
 import {
   DEFAULT_NAVAL_ARTILLERY_CONFIG,
   DEFAULT_NAVAL_GROUP_CONFIG,
@@ -48,11 +49,7 @@ import {
   NavalCollisionSystem,
 } from './navalCollisions.ts';
 import { DEG_TO_RAD, clamp } from './math.ts';
-import {
-  DEFAULT_DEPTH_CHARGE_CONFIG,
-  DEFAULT_NAVAL_AI_CONFIG,
-  type NavalAiSystemConfig,
-} from './navalAiConfig.ts';
+import { DEFAULT_NAVAL_AI_CONFIG, type NavalAiSystemConfig } from './navalAiConfig.ts';
 import { applyHelmCommand, getDiveState, sanitizeState, stepSubmarine } from './navigation.ts';
 import { disengageRoute, EMPTY_ROUTE } from './route.ts';
 import { STEERING_AT_REST } from './steering.ts';
@@ -94,14 +91,7 @@ import {
   isTorpedoDepthExceeded,
   stepTorpedoes,
 } from './torpedoes.ts';
-import {
-  EMPTY_TORPEDO_EVENTS,
-  mergeTorpedoEvents,
-  sanitizeTorpedoArmamentState,
-  stepTorpedoArmament,
-  totalRemainingBowTorpedoes,
-  type TorpedoEvent,
-} from './torpedoSystem.ts';
+import { EMPTY_TORPEDO_EVENTS, mergeTorpedoEvents, type TorpedoEvent } from './torpedoSystem.ts';
 import type {
   Command,
   ImpactEvent,
@@ -114,11 +104,16 @@ import { recordDirectAiTransition } from './vesselAi.ts';
 import type { VesselIntelEvent } from './vesselEvents.ts';
 import type { VesselFsmCallbacks } from './vesselFsm.ts';
 import { createPerceptionConfig, type VesselPerceptionConfig } from './vesselPerception.ts';
+import { Wolfpack, type WolfpackSetup } from './wolfpack.ts';
 
 const MAX_DT_S = 1;
 
 export interface SimulationOptions {
   readonly aviation?: AirMission;
+  /** Allied boats sailing under their own commanders. */
+  readonly wolfpack?: WolfpackSetup;
+  /** Seed of everything the pack decides (defaults to the vessel seed). */
+  readonly packSeed?: number;
   /** Sandbox naval sensors have a fixed test preset. Lookouts start in the actual scene lighting. */
   readonly initialAirLighting?: Pick<VesselPerceptionConfig, 'lightingPreset' | 'visibilityFactor'>;
   /** Overrides the bathymetry preset/seed for this run. */
@@ -161,6 +156,7 @@ export interface SimulationOptions {
  */
 export class Simulation {
   readonly #airMission: AirMission | undefined;
+  readonly #pack: Wolfpack | undefined;
   #initialAirLighting: SimulationOptions['initialAirLighting'];
   readonly config: SubmarineConfig;
   readonly bathymetry: BathymetryConfig;
@@ -200,6 +196,9 @@ export class Simulation {
     this.vesselSeed = options?.vesselSeed ?? 96;
     this.#airMission = options?.aviation;
     this.#initialAirLighting = options?.initialAirLighting;
+    this.#pack = options?.wolfpack
+      ? new Wolfpack(options.wolfpack, config, this.bathymetry, options.packSeed ?? this.vesselSeed)
+      : undefined;
     this.#vesselFsmCallbacks = options?.vesselFsmCallbacks;
     this.#perceptionConfig = createPerceptionConfig(options?.perception);
     this.#groupConfig = options?.groupConfig ?? DEFAULT_NAVAL_GROUP_CONFIG;
@@ -228,6 +227,7 @@ export class Simulation {
     this.#snapshot = {
       tick: 0,
       ...(this.#airMission ? { aviation: createAirspace(this.#airMission, this.vesselSeed) } : {}),
+      ...(this.#pack ? { wolfpack: this.#pack.state } : {}),
       timeS: 0,
       paused: false,
       submarine,
@@ -928,6 +928,7 @@ export class Simulation {
           paused ? previous.timeS : previous.timeS + dtS,
           this.config.convoyAutopilot.contacts,
         );
+        this.#pack?.hearConvoyReport(command, previous.timeS);
       } else if (command.type === 'engageConvoyAutopilot') {
         if (!submarine.pressure?.imploded) {
           const contact = convoyContacts.find((c) => c.id === command.contactId);
@@ -1059,49 +1060,49 @@ export class Simulation {
       }
       submarine = stepSubmarine(submarine, this.config, dtS, nextTimeS, this.bathymetry);
       if (!submarine.pressure?.imploded) {
-        const currentArmament = sanitizeTorpedoArmamentState(
-          submarine.torpedoSystem,
-          submarine.torpedoesRemaining,
-          submarine.torpedoCooldownS,
-          this.config,
-          submarine.damage,
-        );
-        const armStep = stepTorpedoArmament(
-          currentArmament,
+        const armed = stepBoatArmament(
+          submarine,
           this.config,
           dtS,
           nextTimeS,
           this.#nextTorpedoEventId,
-          submarine.damage,
         );
-        this.#nextTorpedoEventId = armStep.nextEventId;
-        if (armStep.events.length > 0) {
-          addedTorpedoEvents ??= [];
-          for (let i = 0; i < armStep.events.length; i++) {
-            addedTorpedoEvents.push(armStep.events[i]!);
-          }
-        }
-        if (
-          armStep.system !== submarine.torpedoSystem ||
-          armStep.system.launchCooldownS !== submarine.torpedoCooldownS
-        ) {
-          submarine = {
-            ...submarine,
-            torpedoSystem: armStep.system,
-            torpedoCooldownS: armStep.system.launchCooldownS,
-            torpedoesRemaining: totalRemainingBowTorpedoes(armStep.system),
-          };
-        }
+        this.#nextTorpedoEventId = armed.nextEventId;
+        if (armed.events.length > 0) (addedTorpedoEvents ??= []).push(...armed.events);
+        submarine = armed.submarine;
       }
       const stepDistM = Math.hypot(submarine.positionM.x - prevX, submarine.positionM.z - prevZ);
       patrol = {
         maxDepthReachedM: Math.max(prevPatrol.maxDepthReachedM, submarine.depthM),
         distanceTravelledM: prevPatrol.distanceTravelledM + stepDistM,
       };
+      const previousAllies = previous.wolfpack?.boats ?? NO_BOATS;
+      let allies: readonly Boat[] = NO_BOATS;
+      if (this.#pack) {
+        const fired = this.#pack.step(
+          {
+            player: submarine,
+            ships,
+            impacts,
+            artilleryEvents,
+            depthChargeEvents,
+            collisionEvents,
+            asdicPings,
+            flights: aviation?.flights ?? [],
+            perception: this.#perceptionConfig,
+          },
+          nextTimeS,
+          dtS,
+          () => this.#nextTorpedoId++,
+        );
+        if (fired.length > 0) torpedoes = [...torpedoes, ...fired];
+        allies = this.#pack.boats;
+      }
       this.#stimuli = stepWorldStimuli({
         current: this.#stimuli,
         ships,
         submarine,
+        allies,
         impacts,
         artilleryEvents,
         depthChargeEvents,
@@ -1118,6 +1119,7 @@ export class Simulation {
           {
             mission: this.#airMission,
             submarine,
+            allies,
             ships,
             groups,
             perception: this.#initialAirLighting
@@ -1146,6 +1148,7 @@ export class Simulation {
             nextTimeS,
             this.config.convoyAutopilot.contacts,
           );
+          this.#pack?.hearConvoyReport(report, nextTimeS);
         }
         for (const p of aviation.drops) {
           const id = this.#nextDepthChargeId++;
@@ -1189,6 +1192,7 @@ export class Simulation {
         const perc = stepNavalDetection({
           ships,
           submarine,
+          allies,
           torpedoes,
           stimuli: this.#stimuli,
           timeS: nextTimeS,
@@ -1268,21 +1272,28 @@ export class Simulation {
         ...(this.#vesselFsmCallbacks ? { callbacks: this.#vesselFsmCallbacks } : {}),
         formation: plan.guidance,
         groupConfig: this.#groupConfig,
-        ...(submarine.depthM < this.config.periscopeDepthMinM && !submarine.pressure?.imploded
-          ? { surfacedBoat: boatObstacle(submarine) }
-          : {}),
+        surfacedBoats: [{ id: TARGET_SUBMARINE_ENTITY_ID, submarine }, ...allies]
+          .filter(
+            ({ submarine: boat }) =>
+              boat.depthM < this.config.periscopeDepthMinM && !boat.pressure?.imploded,
+          )
+          .map(boatObstacle),
       });
       const collided = this.collisions.step({
         ships,
         previousShips: previous.ships,
         submarine,
         previousSubmarine: previous.submarine,
+        allies,
+        previousAllies,
         surfacedDraughtM: this.config.dive.surfacedDraughtM,
         timeS: nextTimeS,
         dtS,
       });
       ships = collided.ships;
       submarine = collided.submarine;
+      this.#pack?.adopt(collided.allies);
+      allies = this.#pack?.boats ?? NO_BOATS;
       collisionEvents = collided.events;
       collisionContacts = collided.contacts;
       collisionWarning = collided.warning;
@@ -1307,6 +1318,7 @@ export class Simulation {
           events: artilleryEvents,
           ships,
           submarine,
+          allies,
           encounters,
           impacts,
           fireCommands: artilleryFire ?? [],
@@ -1355,33 +1367,22 @@ export class Simulation {
       if (gunnery.deckGun) {
         submarine = { ...submarine, deckGun: gunnery.deckGun };
       }
-      if (gunnery.submarineCombatDamage) {
-        submarine = { ...submarine, damage: gunnery.submarineCombatDamage };
-      }
       this.#nextShellId = gunnery.nextShellId;
       this.#nextArtilleryEventId = gunnery.nextEventId;
-      if (
-        (gunnery.submarineDamage > 0 ||
-          gunnery.submarineFloodingAdded > 0 ||
-          gunnery.submarineStressAdded > 0) &&
-        submarine.pressure
-      ) {
-        submarine = {
-          ...submarine,
-          pressure: applyExternalHullDamage(
-            submarine.pressure,
-            gunnery.submarineDamage,
-            'gunfire',
-            nextTimeS,
-            submarine.depthM,
-            submarine.positionM,
-            {
-              floodingAdded: gunnery.submarineFloodingAdded,
-              stressAdded: gunnery.submarineStressAdded,
-            },
-          ),
-        };
-      }
+      submarine = applyBoatHarm(
+        submarine,
+        {
+          hull: gunnery.submarineDamage,
+          flooding: gunnery.submarineFloodingAdded,
+          stress: gunnery.submarineStressAdded,
+          combat: gunnery.submarineCombatDamage,
+          impulses: [],
+        },
+        'gunfire',
+        nextTimeS,
+      );
+      this.#pack?.suffer(gunnery.alliedHarm, 'gunfire', nextTimeS);
+      allies = this.#pack?.boats ?? NO_BOATS;
       const dcResult = stepDepthCharges(
         {
           racks: depthChargeRacks,
@@ -1389,6 +1390,7 @@ export class Simulation {
           events: depthChargeEvents,
           ships,
           submarine,
+          allies,
           bathymetry: this.bathymetry,
           timeS: nextTimeS,
           dtS,
@@ -1415,68 +1417,21 @@ export class Simulation {
           list.push(Object.freeze({ kind: 'attackRunCompleted', source: 'depthChargeRack' }));
         }
       }
-      if (dcResult.submarineCombatDamage) {
-        submarine = { ...submarine, damage: dcResult.submarineCombatDamage };
-      }
-      if (dcResult.submarineBlastImpulses.length > 0 && !submarine.pressure?.imploded) {
-        // Separated heavy-mass hydrodynamic blast impulse model (3D displacement, directional
-        // underdamped roll/pitch/heave/yaw oscillations, soft saturation & autopilot suppression).
-        const br =
-          this.#aiConfig.depthCharges.blastResponse ?? DEFAULT_DEPTH_CHARGE_CONFIG.blastResponse!;
-        const applied = applyBlastImpulses(
-          submarine.blastDynamics,
-          dcResult.submarineBlastImpulses,
-          br,
-          {
-            flooding: submarine.pressure?.flooding ?? 0,
-            hullIntegrity: submarine.pressure?.hullIntegrity ?? 1,
-          },
-        );
-        const prevSteer = submarine.steering ?? STEERING_AT_REST;
-        submarine = {
-          ...submarine,
-          blastDynamics: applied.state,
-          steering: {
-            ...prevSteer,
-            swayMps: clamp(prevSteer.swayMps + applied.coupledSwayMps, -1.8, 1.8),
-          },
-          dive: {
-            ...submarine.dive,
-            rollRateDegPerS: clamp(
-              submarine.dive.rollRateDegPerS + applied.coupledDiveRollRateDegPerS,
-              -14,
-              14,
-            ),
-            pitchRateDegPerS: clamp(
-              submarine.dive.pitchRateDegPerS + applied.coupledDivePitchRateDegPerS,
-              -10,
-              10,
-            ),
-          },
-        };
-      }
-      if (
-        (dcResult.submarineDamage > 0 ||
-          dcResult.submarineFloodingAdded > 0 ||
-          dcResult.submarineStressAdded > 0) &&
-        submarine.pressure
-      ) {
-        submarine = {
-          ...submarine,
-          pressure: applyExternalHullDamage(
-            submarine.pressure,
-            dcResult.submarineDamage,
-            'depthCharge',
-            nextTimeS,
-            submarine.depthM,
-            submarine.positionM,
-            {
-              floodingAdded: dcResult.submarineFloodingAdded,
-              stressAdded: dcResult.submarineStressAdded,
-            },
-          ),
-        };
-      }
+      const { blastResponse } = this.#aiConfig.depthCharges;
+      submarine = applyBoatHarm(
+        submarine,
+        {
+          hull: dcResult.submarineDamage,
+          flooding: dcResult.submarineFloodingAdded,
+          stress: dcResult.submarineStressAdded,
+          combat: dcResult.submarineCombatDamage,
+          impulses: [...dcResult.submarineBlastImpulses],
+        },
+        'depthCharge',
+        nextTimeS,
+        blastResponse,
+      );
+      this.#pack?.suffer(dcResult.alliedHarm, 'depthCharge', nextTimeS, blastResponse);
 
       // Synchronize combat fire-block reasons back onto each ship's targeting snapshot for debugging.
       if (artillery.length > 0 || depthChargeRacks.length > 0) {
@@ -1534,6 +1489,13 @@ export class Simulation {
     this.#snapshot = {
       tick: previous.tick + 1,
       ...(aviation ? { aviation } : {}),
+      ...(this.#pack
+        ? {
+            wolfpack: paused
+              ? { ...this.#pack.state, received: [] }
+              : this.#pack.settle(submarine, nextTimeS, dtS),
+          }
+        : {}),
       timeS: nextTimeS,
       paused,
       submarine,
@@ -1573,9 +1535,9 @@ export class Simulation {
 }
 
 /** The boat as other ships' lookouts see it. */
-function boatObstacle(submarine: SubmarineState): SeaObstacle {
+function boatObstacle({ id, submarine }: Boat): SeaObstacle {
   return {
-    id: TARGET_SUBMARINE_ENTITY_ID,
+    id,
     positionM: submarine.positionM,
     headingDeg: submarine.headingDeg,
     speedMps: submarine.speedMps,

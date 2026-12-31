@@ -1,3 +1,4 @@
+import type { Boat } from './boats.ts';
 import type { Vec2, SubmarineState, NavalShipState } from './types.ts';
 import type { NavalGroupState } from './navalGroups.ts';
 import type { VesselPerceptionConfig } from './vesselPerception.ts';
@@ -10,6 +11,8 @@ export interface AirWorld {
   readonly groups: readonly NavalGroupState[];
   readonly perception: VesselPerceptionConfig;
   readonly smoke: number;
+  /** Other boats at sea. Only their exposure and position can reach a crew's observation. */
+  readonly allies?: readonly Boat[];
 }
 export interface Fix {
   readonly positionM: Vec2;
@@ -51,6 +54,8 @@ export interface Flight extends Vec2 {
   readonly lastScanS: number;
   readonly confidence: number;
   readonly fix: Fix | null;
+  /** Boat this crew is observing. A committed run keeps it. */
+  readonly quarry: string;
   readonly uncertaintyM: number;
   readonly nextRadioS: number;
   readonly clearRunS: number;
@@ -67,7 +72,6 @@ export interface Airspace {
   )[];
   readonly intel: readonly { shipId: string; fix: Fix }[];
   readonly report: AirReport | null;
-  readonly pack: readonly { positionM: Vec2; report: AirReport | null; headingDeg: number }[];
   readonly seed: number;
   readonly nextId: number;
   readonly nextSpawnS: number;

@@ -20,6 +20,9 @@ The counter shows the current magazine and reserve. Empty magazines reload autom
 The tower and masts block low forward shots. Naval gunfire can damage the mount. Light AA hits
 stop at ships without damaging hulls or batteries. Settings are in `DEFAULT_FLAK_CONFIG`.
 The 20 mm profile uses a lighter flash, smoke, recoil and a pitched mix of existing gun sounds.
+Every round is a tracer. The barrel and bolt cycle with each shot, brass is ejected and the empty
+magazine drops away during a change (`gunAnimation.ts`, `gunCasings.ts`). The 8.8 cm opens its breech
+and ejects the case after recoil.
 
 ## Reusable architecture
 

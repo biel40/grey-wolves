@@ -369,6 +369,8 @@ describe('GameAudio', () => {
     await settle();
     audio.update(snapshot('surfaced', surfacedDraughtM, 0, false, 0, 1, 'none', 20));
     const diesel = voiceFor('diesel');
+    const pulses = voiceFor('diesel-pulses');
+    expect(targetGain(pulses)).toBeGreaterThan(0);
     const starting = targetGain(diesel) ?? 0;
     expect(starting).toBeGreaterThan(0);
     audio.update(snapshot('surfaced', surfacedDraughtM, 2, false, 0, 2, 'none', 300));
@@ -382,6 +384,8 @@ describe('GameAudio', () => {
     expect(targetGain(diesel)).toBeLessThan(running);
     audio.update(snapshot('surfaced', surfacedDraughtM, 5, false, 0, 4, 'none', 0));
     expect(targetGain(diesel)).toBe(0);
+    expect(targetGain(pulses)).toBe(0);
+    expect(pulses?.start).toHaveBeenCalledTimes(1);
     expect(context.voices.filter((v) => v.buffer?.endsWith('/diesel.mp3'))).toHaveLength(1);
   });
 
@@ -396,6 +400,8 @@ describe('GameAudio', () => {
     expect(voiceFor('motor-start')?.start).toHaveBeenCalledTimes(1);
     expect(targetGain(voiceFor('electric'))).toBeGreaterThan(0);
     expect(voiceFor('diesel')).toBeUndefined();
+    expect(voiceFor('diesel-pulses')).toBeUndefined();
+    expect(targetGain(voiceFor('electric-armature'))).toBeGreaterThan(0);
   });
 
   it('discards the alarm and hatch when the dive is canceled before audio unlock', async () => {
@@ -434,10 +440,32 @@ describe('GameAudio', () => {
 
 describe('engineMix', () => {
   const cfg = DEFAULT_SUBMARINE_CONFIG;
+
+  it('tracks three firings per revolution in either direction above idle', () => {
+    for (const rpm of [150, -210, 300, 470]) {
+      const mix = engineMix(rpm, 'diesel', 3, 0, cfg);
+      expect(mix.pulseRate * 15).toBeCloseTo((Math.abs(rpm) * 3) / 60);
+      expect(mix.armature).toBe(0);
+    }
+  });
+
+  it('changes load before pitch, unloading on stop and shaft reversal', () => {
+    for (const mode of ['diesel', 'electric'] as const) {
+      const at = (target: number) => engineMix(150, mode, 3, 1, cfg, undefined, target);
+      const detail = mode === 'diesel' ? 'pulses' : 'armature';
+      expect(at(250)[detail]).toBeGreaterThan(at(150)[detail]);
+      expect(at(150)[detail]).toBeGreaterThan(at(0)[detail]);
+      expect(at(-250)[detail]).toBe(at(0)[detail]);
+      expect(at(250).pulseRate).toBe(at(0).pulseRate);
+      expect(at(250).armatureRate).toBe(at(0).armatureRate);
+      expect(at(250)).toEqual(engineMix(-150, mode, 3, 1, cfg, undefined, -250));
+    }
+  });
+
   it('is silent with the shafts at rest whatever the speed', () => {
     for (const mode of ['diesel', 'electric'] as const) {
       const mix = engineMix(0, mode, 5, 1, cfg);
-      expect(mix.diesel + mix.electric + mix.propeller).toBe(0);
+      expect(mix.diesel + mix.electric + mix.propeller + mix.pulses + mix.armature).toBe(0);
     }
   });
 

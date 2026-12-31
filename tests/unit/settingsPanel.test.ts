@@ -264,8 +264,13 @@ describe('SettingsPanel', () => {
 
     // Controls pane lists real grouped keycaps.
     panel.selectCategory('controls');
-    expect(panel.element.querySelectorAll('.settings-control-group').length).toBeGreaterThan(3);
-    expect(panel.element.querySelectorAll('.settings-kbd').length).toBeGreaterThan(10);
+    expect(panel.element.querySelectorAll('.manual-page').length).toBe(6);
+    expect(panel.element.querySelectorAll('.manual-key').length).toBeGreaterThan(10);
+
+    panel.element.querySelector<HTMLButtonElement>('.manual-tab[value="weapons"]')!.click();
+    panel.refreshLanguage();
+    const openPages = panel.element.querySelectorAll<HTMLElement>('.manual-page:not([hidden])');
+    expect([...openPages].map((page) => page.dataset['chapter'])).toEqual(['weapons']);
   });
 
   it('supports gamepad RB/LB category switching, D-pad slider adjustment, X apply and B close', () => {

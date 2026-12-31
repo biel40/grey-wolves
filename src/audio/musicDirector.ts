@@ -1,4 +1,4 @@
-import type { DiveState, NavalShipState, SimulationSnapshot } from '../simulation/types.ts';
+import type { DiveState, NavalShipState, SimulationSnapshot, Vec2 } from '../simulation/types.ts';
 import type { VesselAiState } from '../simulation/vesselAi.ts';
 import { getVesselClassConfig } from '../simulation/vesselClasses.ts';
 import { MUSIC_DIRECTOR, MUSIC_MOODS, type MusicMood } from './audioConfig.ts';
@@ -79,10 +79,14 @@ export class MusicDirector {
     ) {
       this.#trigger('dive');
     }
+    // In a pack battle the score follows this boat's own fight, not every distant one.
+    const nearby = (at: Vec2): boolean =>
+      !snapshot.wolfpack ||
+      Math.hypot(at.x - sub.positionM.x, at.z - sub.positionM.z) <= MUSIC_DIRECTOR.packRangeM;
     for (const ship of snapshot.ships) {
       if (isLive(ship) || this.#mortal.has(ship.id)) continue;
       this.#mortal.add(ship.id);
-      this.#trigger('victory');
+      if (nearby(ship.positionM)) this.#trigger('victory');
     }
 
     // Nearest live ship: range, and how fast we close on it.
@@ -93,7 +97,12 @@ export class MusicDirector {
     for (const ship of snapshot.ships) {
       if (!isLive(ship)) continue;
       const role = ship.role ?? getVesselClassConfig(ship.shipClass).role;
-      if (role !== 'merchant' && ship.ai && COMBAT_STATES.has(ship.ai.state)) {
+      if (
+        role !== 'merchant' &&
+        ship.ai &&
+        COMBAT_STATES.has(ship.ai.state) &&
+        nearby(ship.positionM)
+      ) {
         this.#lastActiveS.destroyerCombat = now;
       }
       const dx = ship.positionM.x - sub.positionM.x;
@@ -121,7 +130,8 @@ export class MusicDirector {
 
     const stress = sub.pressure?.stressLevel ?? 'none';
     if (stress !== 'none') this.#lastActiveS.hullDanger = now;
-    if (snapshot.torpedoes.length > 0) this.#lastActiveS.attack = now;
+    if (snapshot.torpedoes.some((torpedo) => nearby(torpedo.positionM)))
+      this.#lastActiveS.attack = now;
     if (sub.torpedoDoorState !== 'CLOSED') this.#lastActiveS.tension = now;
     if (rangeM <= MUSIC_DIRECTOR.chaseRangeM && closingMps >= MUSIC_DIRECTOR.chaseMinClosingMps) {
       this.#lastActiveS.chase = now;

@@ -128,18 +128,17 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
 - Developer overlay (`?debug`, `?debug=vectors`: performance, navigation readouts and vectors),
   production PWA build with offline precache and prompt-to-update.
 - Main menu: two-shot moonlit intro (periscope on the merchant, iris, Type VIIC reveal timed to
-  "Legionnaire", Scott Buckley, CC BY 4.0) with 2D fallback, navigation (Begin patrol, Missions,
-  Options, Credits), blackout into patrol with full menu-scene disposal, return from pause or Game
-  Over; "Age of Wonder" in Credits. See [title screen](GAME_SYSTEMS.md#title-screen).
+  "Legionnaire", Scott Buckley, CC BY 4.0) with 2D fallback, controls guide and
+  [naval training](MISSIONS.md#naval-training) with local progress. Menu resources are released on
+  departure. Return via pause or Game Over. "Age of Wonder" in Credits. See [title screen](GAME_SYSTEMS.md#title-screen).
 - Mission **Happy Times** (Rockall, 1941): convoy HX 114 screened by two destroyers
   (`HMS Griffin` G-class & `HMS Cossack` Tribal-class) plus called-in patrols, 25,000 GRT quota then
   westward withdrawal, shorter approach with BdU contact reports on the chart, sunset→night light, debrief
   and best result. See [missions](MISSIONS.md).
-- **Wolfpack** retains its night attack, individual credit and escape objectives. Both Wolfpack and
-  free patrol have [maritime aviation](MISSIONS.md#maritime-aviation). Pack boats are radio contacts
-  with simulated courses and no physical hulls. [Flak](NAVAL_ARTILLERY.md#flak) is operational.
-- Recorded submarine machinery, ballast, environment and pressure effects with persistent volume
-  controls and mute. See [audio](GAME_SYSTEMS.md#audio).
+- **Wolfpack**: night attack with individual credit, beside four [autonomous allied boats](WOLFPACK_AI.md).
+  [Maritime aviation](MISSIONS.md#maritime-aviation) and [Flak](NAVAL_ARTILLERY.md#flak) are operational.
+- Load-sensitive diesel and electric recordings, ballast, sea and pressure effects with
+  persistent volume controls and mute. See [audio](GAME_SYSTEMS.md#audio).
 - Adaptive patrol soundtrack (17 Scott Buckley tracks, CC BY 4.0) chosen by situation: calm
   surface/submerged, dive, alarm dive, contact, chase, tube doors open, torpedo running, kill, hull
   danger and loss. Streams online only (not precached). See [audio](AUDIO.md).
@@ -172,9 +171,10 @@ contracts: [ARCHITECTURE](ARCHITECTURE.md); reasons: [DECISIONS](DECISIONS.md).
   for presentation in the sandbox. The [destroyer review](changes/2026-12-26-destroyer-models.md)
   covered desktop WebGL in the sandbox and Happy Times. The owner still needs to assess wakes,
   two-escort pacing and mobile performance. Compare silhouettes with `?destroyer&class=both`.
-- Wolfpack uses [stand-in models](MISSIONS.md#wolfpack-north-atlantic-16-march-1943-2315) for corvettes,
+- Wolfpack uses [stand-in models](MISSIONS.md#wolfpack) for corvettes,
   troopships, the rescue ship and heavy freighters. Its frame time was measured on one desktop GPU
   only ([figures](PERFORMANCE.md#measurements)); phones are untested.
+- Allied boats fire bow torpedoes only, which pass through friendly hulls. Pacing needs the owner's play.
 - All synthesized audio (`navalSynth.ts`, UI clicks, `sonar-ping.mp3`) has been removed; unpopulated
   `.mp3` slots (`NAVAL_EXTRA_AUDIO_CUES`, `UI_AUDIO_CUES`) stay silent awaiting licensed recordings.
 - The sandbox encounter was verified by deterministic tests; in the browser only the `?encounter`

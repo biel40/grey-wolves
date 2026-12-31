@@ -122,7 +122,6 @@ describe('maritime aviation', () => {
     expect(messages).toBeGreaterThan(1);
     state = stepAviation({ ...state, flights: [], nextSpawnS: 1e6 }, w, 801 + AIR.reportExpiryS, 1);
     expect(state.report).toBeNull();
-    expect(state.pack[0]?.report).toBeNull();
   });
   it('gates visual and radar evidence by depth, range, year, cone, light, sea, wake and exhaust', () => {
     const signal = (overrides: Partial<typeof world> = {}, flight = plane) =>
@@ -236,7 +235,7 @@ describe('maritime aviation', () => {
       expect(msg.fix.positionM).not.toEqual(boat.positionM);
     }
   });
-  it('runs both sides at night and shares Condor fixes with the pack and chart', () => {
+  it('runs both sides at night and shares Condor fixes with the chart', () => {
     const scenario = createMissionScenario(MISSIONS[1]);
     const groups = scenario.initialGroups!;
     const state0 = createAirspace(WOLFPACK_AIR, 96);
@@ -257,8 +256,6 @@ describe('maritime aviation', () => {
         dt,
       );
     expect(state.report?.groupId).toBe(groups[0]!.id);
-    expect(state.pack.length).toBeGreaterThan(0);
-    expect(state.pack[0]!.report).toEqual(state.report);
     expect(state.contacts.some((c) => c.id === scout.id)).toBe(true);
   });
   it('keeps quiet periods deterministic and respects the encounter budget', () => {

@@ -1,3 +1,4 @@
+import { NO_BOATS, type Boat } from './boats.ts';
 import {
   DEG_TO_RAD,
   RAD_TO_DEG,
@@ -32,6 +33,7 @@ import type { VesselIntelEvent } from './vesselEvents.ts';
 import {
   EMPTY_VESSEL_PERCEPTION,
   extractTargetCues,
+  type ObservableTargetCues,
   PERCEPTION_DIFFICULTY_PRESETS,
   resolveAwarenessLevel,
   type PerceptionChannel,
@@ -97,9 +99,9 @@ export interface AsdicPingEvent {
   readonly rangeM: number;
   /** Interval until the next ping (for cadence inspection), s. */
   readonly cadenceS: number;
-  /** True when the ping returned a valid underwater echo off the submarine. */
+  /** True when the ping returned a valid underwater echo off the player's boat. */
   readonly hitTarget: boolean;
-  /** Returned echo strength in [0, 1] (`0` on empty-water sweeps). */
+  /** Echo strength off the player's boat in [0, 1] (`0` on empty-water sweeps). */
   readonly echoStrength: number;
   /** Acoustic transmission intensity in (0, 1] (stronger during active hunt). */
   readonly pingIntensity: number;
@@ -110,6 +112,8 @@ export interface AsdicPingEvent {
 export interface NavalDetectionInput {
   readonly ships: readonly NavalShipState[];
   readonly submarine: SubmarineState;
+  /** Other boats at sea, sensed and tracked exactly like the player's. */
+  readonly allies?: readonly Boat[];
   readonly torpedoes: readonly TorpedoState[];
   readonly stimuli: WorldStimuliState;
   readonly timeS: number;
@@ -431,6 +435,46 @@ function isOperationalSensorShip(ship: NavalShipState): boolean {
   );
 }
 
+/** One boat as the observing ship senses it, reused from ship to ship. */
+interface BoatSense extends Boat {
+  readonly cues: ObservableTargetCues;
+  readonly visual: SubmarineVisualProfile;
+  distM: number;
+  bearingDeg: number;
+  relAbs: number;
+  losBlockedBy: LineOfSightResult['blockedBy'];
+  visual01: number;
+  visualRangeM: number;
+  acoustic01: number;
+  acousticRangeM: number;
+  sonarRangeM: number;
+  quietDeep: boolean;
+  asdicMask: number;
+  /** Echo of this evaluation's ping, 0 without one. */
+  echo: number;
+}
+
+function senseOf(id: string, submarine: SubmarineState, aiCfg: NavalAiSystemConfig): BoatSense {
+  return {
+    id,
+    submarine,
+    cues: extractTargetCues(submarine),
+    visual: computeSubmarineVisualProfile(submarine, aiCfg),
+    distM: 0,
+    bearingDeg: 0,
+    relAbs: 0,
+    losBlockedBy: 'none',
+    visual01: 0,
+    visualRangeM: 0,
+    acoustic01: 0,
+    acousticRangeM: 0,
+    sonarRangeM: 0,
+    quietDeep: false,
+    asdicMask: 1,
+    echo: 0,
+  };
+}
+
 /**
  * Evaluates the full Naval Detection, Contact Registry and Target Acquisition pipeline across
  * all operational warships. Staggers heavy scans deterministically across vessels.
@@ -455,8 +499,9 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
 
   const diff = PERCEPTION_DIFFICULTY_PRESETS[config.difficulty];
   const env = resolveEffectiveEnvironment(config, aiCfg);
-  const subCues = extractTargetCues(submarine);
-  const subVis = computeSubmarineVisualProfile(submarine, aiCfg);
+  const allies = input.allies ?? NO_BOATS;
+  const senses: BoatSense[] = [senseOf(TARGET_SUBMARINE_ENTITY_ID, submarine, aiCfg)];
+  for (const ally of allies) senses.push(senseOf(ally.id, ally.submarine, aiCfg));
   const eventsByShipId = new Map<string, VesselIntelEvent[]>();
   const asdicPings: AsdicPingEvent[] = [];
   const routineIntervalS = Math.max(0.05, config.evalIntervalS ?? aiCfg.scheduling.evalIntervalS);
@@ -529,87 +574,14 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
 
     const bucket = Math.floor(timeS / Math.max(0.5, config.estimateRefreshS));
     obsBuffer.length = 0;
+    const baseVisRange = Math.max(config.baseVisualRangeM, aiCfg.visual.baseHullRangeM);
 
     // -------------------------------------------------------------------------
     // 1. SUBMARINE VISUAL, ACOUSTIC, TORPEDO & SIMULATED ASDIC SONAR DETECTION
     // -------------------------------------------------------------------------
-    const subDx = subCues.positionM.x - ship.positionM.x;
-    const subDz = subCues.positionM.z - ship.positionM.z;
-    const subDistM = Math.hypot(subDx, subDz);
-    const subBearingDeg = normalizeHeadingDeg(Math.atan2(subDx, subDz) * RAD_TO_DEG);
-    const subRelAbs = Math.abs(shortestHeadingDeltaDeg(ship.headingDeg, subBearingDeg));
-    const arcFactor = 0.78 + 0.22 * Math.cos(subRelAbs * DEG_TO_RAD * 0.5);
-
-    // 1a. Visual detection with LOS occlusion, visible part, lighting, weather & fog.
-    const los = testVisualLineOfSight(
-      ship,
-      subCues.positionM,
-      subVis.exposedHeightM,
-      TARGET_SUBMARINE_ENTITY_ID,
-      ships,
-      aiCfg,
-      obstacles,
-    );
-    const baseVisRange = Math.max(config.baseVisualRangeM, aiCfg.visual.baseHullRangeM);
-    const effectiveVisualRangeM =
-      subVis.exposureFactor > 0
-        ? baseVisRange *
-          visualClassScale *
-          diff.rangeScale *
-          env.visibility *
-          env.fogRangeScale *
-          subVis.rangeScale
-        : 0;
-    const visualSignal =
-      los.clear && effectiveVisualRangeM > 1 && subDistM < effectiveVisualRangeM
-        ? clamp(
-            Math.pow(1 - subDistM / effectiveVisualRangeM, 1.15) *
-              arcFactor *
-              (0.4 + 0.6 * subVis.exposureFactor),
-            0,
-            1,
-          )
-        : 0;
-
-    // 1b. Passive acoustic hydrophone detection (escort self-noise & weather sea-state).
-    const escortSelfNoise = 1 - 0.34 * clamp(ship.speedMps / 16, 0, 1);
-    const effectiveAcousticRangeM =
-      config.baseAcousticRangeM *
-      acousticClassScale *
-      diff.rangeScale *
-      escortSelfNoise *
-      env.acousticMult *
-      (0.14 + 0.86 * subCues.acousticEmission);
-    const acousticSignal =
-      !submarine.pressure?.imploded &&
-      effectiveAcousticRangeM > 1 &&
-      subDistM < effectiveAcousticRangeM
-        ? clamp(
-            Math.pow(1 - subDistM / effectiveAcousticRangeM, 1.45) *
-              (0.3 + 0.7 * subCues.acousticEmission),
-            0,
-            1,
-          )
-        : 0;
-
-    // 1c. Simulated Active Sonar (ASDIC) ping evaluation on submerged submarine.
-    // Strictly ping-gated: fixes & echoes only refresh on discrete ping transmissions, never
-    // reading live player coordinates between pings.
     const sonarCfg = aiCfg.sonar;
-    let sonarSignal = 0;
-    let sonarActive = false;
-    let lastSonarPingS = prev.lastSonarPingS ?? -Infinity;
-
-    // Once a ping returns an echo, the ASDIC operator tightens sweep cadence even before FSM escalates.
+    const escortSelfNoise = 1 - 0.34 * clamp(ship.speedMps / 16, 0, 1);
     const holdingEcho = prev.sonarSignal > config.minSignalFloor;
-    const baseSonarIntervalS =
-      inActiveHunt || holdingEcho ? sonarCfg.activePingIntervalS : sonarCfg.patrolPingIntervalS;
-    const pingStepBucket = Math.floor(Math.max(0, lastSonarPingS) / 2);
-    const cadenceJitter =
-      1 +
-      deterministicUnitOffset((config.seed + 503) ^ shipHash, pingStepBucket * 13 + 5) *
-        clamp(sonarCfg.pingCadenceJitterFraction ?? 0.14, 0, 0.25);
-    const sonarIntervalS = Math.max(1.4, baseSonarIntervalS * cadenceJitter);
     const speedFlowFactor =
       ship.speedMps > sonarCfg.maxQuietSpeedMps
         ? clamp(1 - (ship.speedMps - sonarCfg.maxQuietSpeedMps) / 10, 0.35, 1)
@@ -619,43 +591,117 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
     const hullSensorFactor = structMetrics
       ? clamp(0.45 + 0.55 * structMetrics.hullIntegrity, 0.45, 1)
       : clamp(0.55 + 0.45 * (ship.integrity ?? 1), 0.55, 1);
-    const belowThermal = submarine.depthM > sonarCfg.thermalLayerDepthM;
-    const thermalFactor = belowThermal ? sonarCfg.thermalLayerAttenuation : 1;
-    const quietDeepStealth = belowThermal && Math.abs(submarine.speedMps) <= 1.25;
-    const effectiveSonarRangeM =
-      sonarCfg.enabled && (inActiveHunt || holdingEcho || !quietDeepStealth)
-        ? sonarCfg.baseRangeM *
-          asdicClassScale *
-          diff.rangeScale *
-          env.sonarMult *
-          speedFlowFactor *
-          hullSensorFactor *
-          thermalFactor *
-          (inActiveHunt || holdingEcho ? 1.0 : 0.62)
-        : 0;
 
-    // Recent depth-charge detonations churn water with aerated bubbles, masking ASDIC returns.
-    let asdicMask = 1;
-    for (let e = 0; e < stimuli.explosions.length; e++) {
-      const exp = stimuli.explosions[e];
-      if (!exp || exp.kind !== 'depthCharge') continue;
-      const ageS = timeS - exp.createdAtS;
-      if (ageS < 0 || ageS > 12) continue;
-      const dSub = Math.hypot(
-        exp.positionM.x - subCues.positionM.x,
-        exp.positionM.z - subCues.positionM.z,
+    // The boat giving the strongest return leads the telemetry; every boat is sensed on its own.
+    let lead = senses[0]!;
+    let nearestM = Infinity;
+    for (let k = 0; k < senses.length; k++) {
+      const sense = senses[k]!;
+      const { submarine: sub, cues, visual } = sense;
+      const dx = cues.positionM.x - ship.positionM.x;
+      const dz = cues.positionM.z - ship.positionM.z;
+      const distM = Math.hypot(dx, dz);
+      const bearingDeg = normalizeHeadingDeg(Math.atan2(dx, dz) * RAD_TO_DEG);
+      const relAbs = Math.abs(shortestHeadingDeltaDeg(ship.headingDeg, bearingDeg));
+      const arcFactor = 0.78 + 0.22 * Math.cos(relAbs * DEG_TO_RAD * 0.5);
+      sense.distM = distM;
+      sense.bearingDeg = bearingDeg;
+      sense.relAbs = relAbs;
+      sense.echo = 0;
+      nearestM = Math.min(nearestM, distM);
+
+      // 1a. Visual detection with LOS occlusion, visible part, lighting, weather & fog.
+      const los = testVisualLineOfSight(
+        ship,
+        cues.positionM,
+        visual.exposedHeightM,
+        sense.id,
+        ships,
+        aiCfg,
+        obstacles,
       );
-      if (dSub <= 160) {
-        const strength = (1 - ageS / 12) * (1 - dSub / 160);
-        asdicMask = Math.min(asdicMask, clamp(1 - strength * 0.68, 0.32, 1));
+      sense.losBlockedBy = los.blockedBy;
+      const visualRangeM =
+        visual.exposureFactor > 0
+          ? baseVisRange *
+            visualClassScale *
+            diff.rangeScale *
+            env.visibility *
+            env.fogRangeScale *
+            visual.rangeScale
+          : 0;
+      sense.visualRangeM = visualRangeM;
+      sense.visual01 =
+        los.clear && visualRangeM > 1 && distM < visualRangeM
+          ? clamp(
+              Math.pow(1 - distM / visualRangeM, 1.15) *
+                arcFactor *
+                (0.4 + 0.6 * visual.exposureFactor),
+              0,
+              1,
+            )
+          : 0;
+
+      // 1b. Passive acoustic hydrophone detection (escort self-noise & weather sea-state).
+      const acousticRangeM =
+        config.baseAcousticRangeM *
+        acousticClassScale *
+        diff.rangeScale *
+        escortSelfNoise *
+        env.acousticMult *
+        (0.14 + 0.86 * cues.acousticEmission);
+      sense.acousticRangeM = acousticRangeM;
+      sense.acoustic01 =
+        !sub.pressure?.imploded && acousticRangeM > 1 && distM < acousticRangeM
+          ? clamp(
+              Math.pow(1 - distM / acousticRangeM, 1.45) * (0.3 + 0.7 * cues.acousticEmission),
+              0,
+              1,
+            )
+          : 0;
+
+      const belowThermal = sub.depthM > sonarCfg.thermalLayerDepthM;
+      sense.quietDeep = belowThermal && Math.abs(sub.speedMps) <= 1.25;
+      sense.sonarRangeM =
+        sonarCfg.enabled && (inActiveHunt || holdingEcho || !sense.quietDeep)
+          ? sonarCfg.baseRangeM *
+            asdicClassScale *
+            diff.rangeScale *
+            env.sonarMult *
+            speedFlowFactor *
+            hullSensorFactor *
+            (belowThermal ? sonarCfg.thermalLayerAttenuation : 1) *
+            (inActiveHunt || holdingEcho ? 1.0 : 0.62)
+          : 0;
+      if (
+        k > 0 &&
+        Math.max(sense.visual01, sense.acoustic01) > Math.max(lead.visual01, lead.acoustic01)
+      ) {
+        lead = sense;
       }
     }
 
+    // 1c. Simulated Active Sonar (ASDIC) ping evaluation on submerged boats.
+    // Strictly ping-gated: fixes & echoes only refresh on discrete ping transmissions, never
+    // reading live boat coordinates between pings.
+    let sonarSignal = 0;
+    let sonarActive = false;
+    let lastSonarPingS = prev.lastSonarPingS ?? -Infinity;
+
+    // Once a ping returns an echo, the ASDIC operator tightens sweep cadence even before FSM escalates.
+    const baseSonarIntervalS =
+      inActiveHunt || holdingEcho ? sonarCfg.activePingIntervalS : sonarCfg.patrolPingIntervalS;
+    const pingStepBucket = Math.floor(Math.max(0, lastSonarPingS) / 2);
+    const cadenceJitter =
+      1 +
+      deterministicUnitOffset((config.seed + 503) ^ shipHash, pingStepBucket * 13 + 5) *
+        clamp(sonarCfg.pingCadenceJitterFraction ?? 0.14, 0, 0.25);
+    const sonarIntervalS = Math.max(1.4, baseSonarIntervalS * cadenceJitter);
     const surfaceVisualOnly =
-      visualSignal > config.minSignalFloor && submarine.depthM < sonarCfg.minTargetDepthM;
+      lead.visual01 > config.minSignalFloor && lead.submarine.depthM < sonarCfg.minTargetDepthM;
     const diveSpotPing =
       prev.visualSignal > config.minSignalFloor &&
-      submarine.depthM >= sonarCfg.minTargetDepthM &&
+      lead.submarine.depthM >= sonarCfg.minTargetDepthM &&
       inActiveHunt &&
       timeS - lastSonarPingS >= 1.2;
     const pingDue =
@@ -665,41 +711,67 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
     let pingHitEcho = 0;
 
     if (pingDue) {
-      if (
-        !submarine.pressure?.imploded &&
-        submarine.depthM >= sonarCfg.minTargetDepthM &&
-        effectiveSonarRangeM > sonarCfg.minRangeM
-      ) {
-        const inCone = subRelAbs <= asdicConeDeg;
-        const inRange = subDistM >= sonarCfg.minRangeM && subDistM <= effectiveSonarRangeM;
-        if (inCone && inRange) {
-          // Aspect factor: beam-on submarine gives a crisper ASDIC echo than bow/stern-on.
-          const subAspectRad =
-            Math.abs(shortestHeadingDeltaDeg(submarine.headingDeg, subBearingDeg)) * DEG_TO_RAD;
-          const aspectFactor = 0.72 + 0.28 * Math.abs(Math.sin(subAspectRad));
-          const rawSonar =
-            Math.pow(1 - subDistM / effectiveSonarRangeM, 1.15) *
-            aspectFactor *
-            (quietDeepStealth ? 0.55 : 1.0);
-          const maskedSonar = clamp(rawSonar * asdicMask, 0, 1);
-          if (maskedSonar > config.minSignalFloor) {
-            sonarSignal = maskedSonar;
-            pingHitEcho = maskedSonar;
-            sonarActive = true;
+      for (let k = 0; k < senses.length; k++) {
+        const sense = senses[k]!;
+        const sub = sense.submarine;
+        // Recent depth-charge detonations churn water with aerated bubbles, masking ASDIC returns.
+        let asdicMask = 1;
+        for (let e = 0; e < stimuli.explosions.length; e++) {
+          const exp = stimuli.explosions[e];
+          if (!exp || exp.kind !== 'depthCharge') continue;
+          const ageS = timeS - exp.createdAtS;
+          if (ageS < 0 || ageS > 12) continue;
+          const dSub = Math.hypot(
+            exp.positionM.x - sense.cues.positionM.x,
+            exp.positionM.z - sense.cues.positionM.z,
+          );
+          if (dSub <= 160) {
+            const strength = (1 - ageS / 12) * (1 - dSub / 160);
+            asdicMask = Math.min(asdicMask, clamp(1 - strength * 0.68, 0.32, 1));
           }
+        }
+        sense.asdicMask = asdicMask;
+        if (
+          sub.pressure?.imploded ||
+          sub.depthM < sonarCfg.minTargetDepthM ||
+          sense.sonarRangeM <= sonarCfg.minRangeM ||
+          sense.relAbs > asdicConeDeg ||
+          sense.distM < sonarCfg.minRangeM ||
+          sense.distM > sense.sonarRangeM
+        ) {
+          continue;
+        }
+        // Aspect factor: beam-on submarine gives a crisper ASDIC echo than bow/stern-on.
+        const subAspectRad =
+          Math.abs(shortestHeadingDeltaDeg(sub.headingDeg, sense.bearingDeg)) * DEG_TO_RAD;
+        const aspectFactor = 0.72 + 0.28 * Math.abs(Math.sin(subAspectRad));
+        const rawSonar =
+          Math.pow(1 - sense.distM / sense.sonarRangeM, 1.15) *
+          aspectFactor *
+          (sense.quietDeep ? 0.55 : 1.0);
+        const maskedSonar = clamp(rawSonar * asdicMask, 0, 1);
+        if (maskedSonar <= config.minSignalFloor) continue;
+        sense.echo = maskedSonar;
+        sonarActive = true;
+        if (maskedSonar > pingHitEcho) {
+          pingHitEcho = sonarSignal = maskedSonar;
+          if (maskedSonar > Math.max(lead.visual01, lead.acoustic01)) lead = sense;
         }
       }
     } else if (holdingEcho && timeS - lastSonarPingS < sonarIntervalS * 1.15) {
-      // Between discrete pings: gently decay displayed sonar return without peeking at player coords.
+      // Between discrete pings: gently decay displayed sonar return without peeking at boat coords.
       sonarSignal = prev.sonarSignal * Math.exp(-evalDtS * 0.14);
       if (sonarSignal <= config.minSignalFloor) sonarSignal = 0;
     }
 
+    const visualSignal = lead.visual01;
+    const acousticSignal = lead.acoustic01;
+    const effectiveSonarRangeM = lead.sonarRangeM;
     if (pingDue) {
       lastSonarPingS = timeS;
       // Emit spatial ASDIC ping event whenever the destroyer sweeps within audible range.
       const audibleRangeM = sonarCfg.maxPingAudibleRangeM ?? 2600;
-      if (subDistM <= audibleRangeM || inActiveHunt) {
+      if (nearestM <= audibleRangeM || inActiveHunt) {
         const datumForSweep = ship.targeting?.selectedTarget?.aimPositionM ?? prev.estimatedDatumM;
         const sweepOffsetDeg =
           deterministicUnitOffset((config.seed + 617) ^ shipHash, pingStepBucket * 11 + 3) *
@@ -730,8 +802,8 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
               effectiveSonarRangeM || sonarCfg.baseRangeM * 0.62,
             ),
             cadenceS: sonarIntervalS,
-            hitTarget: pingHitEcho > config.minSignalFloor,
-            echoStrength: pingHitEcho,
+            hitTarget: senses[0]!.echo > config.minSignalFloor,
+            echoStrength: senses[0]!.echo,
             pingIntensity,
             inActiveHunt,
           }),
@@ -765,143 +837,144 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
       }
     }
 
-    // 1e. Register submarine observations into Contact Registry (bounded uncertain fixes!).
+    // 1e. Register each boat's observations into the Contact Registry (bounded uncertain fixes!).
     const activeVisual = visualSignal > config.minSignalFloor;
     const activeAcoustic = acousticSignal > config.minSignalFloor;
-    if (activeVisual) {
-      const opticalFloorM =
-        subVis.exposedPart === 'fullHull'
-          ? Math.min(
-              config.minUncertaintyM,
-              clamp(4.5 + subDistM * 0.016, 4.5, config.minUncertaintyM),
-            )
-          : config.minUncertaintyM;
-      const visUnc = clamp(
-        (opticalFloorM + (1 - visualSignal) * (config.baseUncertaintyM * 0.58 + subDistM * 0.072)) *
-          diff.uncertaintyScale,
-        opticalFloorM,
-        config.maxUncertaintyM,
-      );
-      const visPos = synthesizeUncertainPosition(
-        subCues.positionM,
-        visUnc,
-        config.seed,
-        shipHash,
-        bucket,
-      );
-      const isPeriscope = subVis.exposedPart === 'periscope';
-      obsBuffer.push({
-        correlationKey: TARGET_SUBMARINE_ENTITY_ID,
-        identifiedEntityId: TARGET_SUBMARINE_ENTITY_ID,
-        entityKind: 'submarine',
-        observedFaction: 'kriegsmarine',
-        stimulusKind: isPeriscope ? 'periscope' : 'visual',
-        estimatedPositionM: visPos,
-        estimatedDepthM: isPeriscope ? submarine.depthM : 0,
-        uncertaintyRadiusM: visUnc,
-        confidenceGain:
-          config.baseGainPerS *
-          diff.gainRateScale *
-          (0.35 + 1.55 * visualSignal) *
-          evalDtS *
-          (searching && subVis.exposedPart === 'fullHull' ? aiCfg.visual.hullGainScale : 1),
-        confidenceCeiling: clamp(
-          isPeriscope ? 0.36 + visualSignal * 0.85 : 0.44 + visualSignal * 0.95,
-          0.36,
-          1,
-        ),
-        visualLock: !isPeriscope || visualSignal >= 0.22,
-        submergedTrack: false,
-        impliesHostile: true,
-      });
-    }
+    for (let k = 0; k < senses.length; k++) {
+      const sense = senses[k]!;
+      const { id, submarine: sub, cues, visual, distM } = sense;
+      if (sense.visual01 > config.minSignalFloor) {
+        const opticalFloorM =
+          visual.exposedPart === 'fullHull'
+            ? Math.min(
+                config.minUncertaintyM,
+                clamp(4.5 + distM * 0.016, 4.5, config.minUncertaintyM),
+              )
+            : config.minUncertaintyM;
+        const visUnc = clamp(
+          (opticalFloorM +
+            (1 - sense.visual01) * (config.baseUncertaintyM * 0.58 + distM * 0.072)) *
+            diff.uncertaintyScale,
+          opticalFloorM,
+          config.maxUncertaintyM,
+        );
+        const isPeriscope = visual.exposedPart === 'periscope';
+        obsBuffer.push({
+          correlationKey: id,
+          identifiedEntityId: id,
+          entityKind: 'submarine',
+          observedFaction: 'kriegsmarine',
+          stimulusKind: isPeriscope ? 'periscope' : 'visual',
+          estimatedPositionM: synthesizeUncertainPosition(
+            cues.positionM,
+            visUnc,
+            config.seed,
+            shipHash,
+            bucket,
+          ),
+          estimatedDepthM: isPeriscope ? sub.depthM : 0,
+          uncertaintyRadiusM: visUnc,
+          confidenceGain:
+            config.baseGainPerS *
+            diff.gainRateScale *
+            (0.35 + 1.55 * sense.visual01) *
+            evalDtS *
+            (searching && visual.exposedPart === 'fullHull' ? aiCfg.visual.hullGainScale : 1),
+          confidenceCeiling: clamp(
+            isPeriscope ? 0.36 + sense.visual01 * 0.85 : 0.44 + sense.visual01 * 0.95,
+            0.36,
+            1,
+          ),
+          visualLock: !isPeriscope || sense.visual01 >= 0.22,
+          submergedTrack: false,
+          impliesHostile: true,
+        });
+      }
 
-    if (sonarActive && pingDue) {
-      const effSonarSignal = pingHitEcho;
-      const maskUncMult = 1 + (1 - asdicMask) * 0.85;
-      const sonarUnc = clamp(
-        (sonarCfg.baseUncertaintyM + (1 - effSonarSignal) * 90) *
-          diff.uncertaintyScale *
-          maskUncMult,
-        28,
-        config.maxUncertaintyM,
-      );
-      // Distinct per-ping datum jitter: contact position ONLY refreshes when a ping returns an echo.
-      const pingSalt = Math.floor(timeS * 2) + nextAsdicPingId;
-      const sonarPos = synthesizeUncertainPosition(
-        subCues.positionM,
-        sonarUnc,
-        config.seed + 71,
-        shipHash,
-        pingSalt,
-      );
-      const depthJitter =
-        deterministicUnitOffset((config.seed + 113) ^ shipHash, pingSalt * 5 + 1) *
-        sonarCfg.depthEstimateErrorM *
-        maskUncMult;
-      const prevSubContact = (ship.contacts ?? []).find(
-        (c) => c.contactId === TARGET_SUBMARINE_ENTITY_ID,
-      );
-      const consecBonus =
-        1 +
-        Math.min(4, prevSubContact?.consecutiveHits ?? 0) * (sonarCfg.consecutivePingBoost ?? 0.14);
-      // Discrete ping integration interval: one solid ping builds ~0.26..0.44 confidence,
-      // converging to a full hostile lock over 2-3 consecutive echoes.
-      const pingWindowS = clamp(sonarIntervalS * 0.72, 1.35, 2.8);
-      obsBuffer.push({
-        correlationKey: TARGET_SUBMARINE_ENTITY_ID,
-        identifiedEntityId: TARGET_SUBMARINE_ENTITY_ID,
-        entityKind: 'submarine',
-        observedFaction: 'kriegsmarine',
-        stimulusKind: 'sonar',
-        estimatedPositionM: sonarPos,
-        estimatedDepthM: Math.max(sonarCfg.minTargetDepthM, submarine.depthM + depthJitter),
-        uncertaintyRadiusM: sonarUnc,
-        confidenceGain:
-          config.baseGainPerS *
-          diff.gainRateScale *
-          (0.38 + 1.15 * effSonarSignal) *
-          consecBonus *
-          pingWindowS,
-        confidenceCeiling: clamp(0.45 + effSonarSignal * 0.88, 0.45, 0.96),
-        visualLock: false,
-        submergedTrack: true,
-        impliesHostile: true,
-      });
-    }
+      if (sense.echo > 0 && pingDue) {
+        const effSonarSignal = sense.echo;
+        const maskUncMult = 1 + (1 - sense.asdicMask) * 0.85;
+        const sonarUnc = clamp(
+          (sonarCfg.baseUncertaintyM + (1 - effSonarSignal) * 90) *
+            diff.uncertaintyScale *
+            maskUncMult,
+          28,
+          config.maxUncertaintyM,
+        );
+        // Distinct per-ping datum jitter: contact position ONLY refreshes when a ping returns an echo.
+        const pingSalt = Math.floor(timeS * 2) + nextAsdicPingId;
+        const depthJitter =
+          deterministicUnitOffset((config.seed + 113) ^ shipHash, pingSalt * 5 + 1) *
+          sonarCfg.depthEstimateErrorM *
+          maskUncMult;
+        const prevSubContact = (ship.contacts ?? []).find((c) => c.contactId === id);
+        const consecBonus =
+          1 +
+          Math.min(4, prevSubContact?.consecutiveHits ?? 0) *
+            (sonarCfg.consecutivePingBoost ?? 0.14);
+        // Discrete ping integration interval: one solid ping builds ~0.26..0.44 confidence,
+        // converging to a full hostile lock over 2-3 consecutive echoes.
+        const pingWindowS = clamp(sonarIntervalS * 0.72, 1.35, 2.8);
+        obsBuffer.push({
+          correlationKey: id,
+          identifiedEntityId: id,
+          entityKind: 'submarine',
+          observedFaction: 'kriegsmarine',
+          stimulusKind: 'sonar',
+          estimatedPositionM: synthesizeUncertainPosition(
+            cues.positionM,
+            sonarUnc,
+            config.seed + 71,
+            shipHash,
+            pingSalt,
+          ),
+          estimatedDepthM: Math.max(sonarCfg.minTargetDepthM, sub.depthM + depthJitter),
+          uncertaintyRadiusM: sonarUnc,
+          confidenceGain:
+            config.baseGainPerS *
+            diff.gainRateScale *
+            (0.38 + 1.15 * effSonarSignal) *
+            consecBonus *
+            pingWindowS,
+          confidenceCeiling: clamp(0.45 + effSonarSignal * 0.88, 0.45, 0.96),
+          visualLock: false,
+          submergedTrack: true,
+          impliesHostile: true,
+        });
+      }
 
-    if (activeAcoustic) {
-      const acUnc = clamp(
-        (config.baseUncertaintyM * 0.85 + subDistM * config.rangeUncertaintyRatio) *
-          diff.uncertaintyScale,
-        45,
-        config.maxUncertaintyM,
-      );
-      const acPos = synthesizeUncertainPosition(
-        subCues.positionM,
-        acUnc,
-        config.seed + 37,
-        shipHash,
-        bucket,
-      );
-      obsBuffer.push({
-        correlationKey: TARGET_SUBMARINE_ENTITY_ID,
-        identifiedEntityId: acousticSignal > 0.35 ? TARGET_SUBMARINE_ENTITY_ID : null,
-        entityKind: 'submarine',
-        observedFaction: acousticSignal > 0.35 ? 'kriegsmarine' : undefined,
-        stimulusKind: 'acoustic',
-        estimatedPositionM: acPos,
-        estimatedDepthM:
-          submarine.depthM > aiCfg.visual.surfacedCutoffDepthM ? Math.max(15, submarine.depthM) : 0,
-        uncertaintyRadiusM: acUnc,
-        confidenceGain:
-          config.baseGainPerS * diff.gainRateScale * (0.28 + 1.45 * acousticSignal) * evalDtS,
-        confidenceCeiling: clamp(0.32 + acousticSignal * 0.88, 0.32, 0.92),
-        visualLock: false,
-        submergedTrack:
-          submarine.depthM > aiCfg.visual.surfacedCutoffDepthM && acousticSignal >= 0.48,
-        impliesHostile: acousticSignal >= 0.4,
-      });
+      if (sense.acoustic01 > config.minSignalFloor) {
+        const heard = sense.acoustic01;
+        const acUnc = clamp(
+          (config.baseUncertaintyM * 0.85 + distM * config.rangeUncertaintyRatio) *
+            diff.uncertaintyScale,
+          45,
+          config.maxUncertaintyM,
+        );
+        const submerged = sub.depthM > aiCfg.visual.surfacedCutoffDepthM;
+        obsBuffer.push({
+          correlationKey: id,
+          identifiedEntityId: heard > 0.35 ? id : null,
+          entityKind: 'submarine',
+          observedFaction: heard > 0.35 ? 'kriegsmarine' : undefined,
+          stimulusKind: 'acoustic',
+          estimatedPositionM: synthesizeUncertainPosition(
+            cues.positionM,
+            acUnc,
+            config.seed + 37,
+            shipHash,
+            bucket,
+          ),
+          estimatedDepthM: submerged ? Math.max(15, sub.depthM) : 0,
+          uncertaintyRadiusM: acUnc,
+          confidenceGain:
+            config.baseGainPerS * diff.gainRateScale * (0.28 + 1.45 * heard) * evalDtS,
+          confidenceCeiling: clamp(0.32 + heard * 0.88, 0.32, 0.92),
+          visualLock: false,
+          submergedTrack: submerged && heard >= 0.48,
+          impliesHostile: heard >= 0.4,
+        });
+      }
     }
 
     // -------------------------------------------------------------------------
@@ -1037,7 +1110,7 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
         // Explosions are salient sudden events -> strong immediate investigation jump (still below instant fire!).
         confidenceGain: Math.max(0.28 * eSig, config.baseGainPerS * 2.2 * eSig * evalDtS),
         confidenceCeiling: isSubGunfire ? 0.84 : 0.66,
-        visualLock: isSubGunfire && eVis > 0.35 && los.clear,
+        visualLock: isSubGunfire && eVis > 0.35 && senses[0]!.losBlockedBy === 'none',
         submergedTrack: false,
         impliesHostile: isSubGunfire,
       });
@@ -1151,6 +1224,7 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
       previous: ship.targeting,
       ships,
       submarine,
+      allies,
       timeS,
       config: aiCfg.targeting,
     });
@@ -1430,8 +1504,8 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
       sonarSignal,
       activeChannel,
       certainty,
-      effectiveVisualRangeM,
-      effectiveAcousticRangeM,
+      effectiveVisualRangeM: lead.visualRangeM,
+      effectiveAcousticRangeM: lead.acousticRangeM,
       effectiveSonarRangeM,
       estimatedDatumM,
       estimatedBearingDeg,
@@ -1443,7 +1517,7 @@ export function stepNavalDetection(input: NavalDetectionInput): NavalDetectionRe
       contactLostEmitted,
       lastEvalTimeS: timeS,
       lastSonarPingS,
-      visualLosBlockedBy: los.blockedBy,
+      visualLosBlockedBy: lead.losBlockedBy,
     });
 
     nextShips.push({

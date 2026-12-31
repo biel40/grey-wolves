@@ -240,6 +240,7 @@ function propeller(b: MeshBuilder, detail: number, handed: 1 | -1): number {
  * - carriage (`deckGunTraverse`: turntable, cheeks, handwheels, shoulder braces)
  * - cradle (`deckGunElevation`: recoil sleeve, hydraulic cylinders, elevating optical sight)
  * - barrel (`deckGunRecoil`: recoiling 88 mm tube, breech block, operating lever)
+ * - breech (`deckGunBreech`: wedge block and lever, opens after each shot)
  * - tampion (`deckGunTampion`: removable muzzle plug shown when stowed/submerged)
  */
 function deckGun(
@@ -248,6 +249,7 @@ function deckGun(
   carriage: MaterialBuilders,
   cradle: MaterialBuilders,
   barrel: MaterialBuilders,
+  breech: MaterialBuilders,
   tampion: MaterialBuilders,
 ): void {
   const seg = detail === 0 ? 24 : detail === 1 ? 14 : 8;
@@ -437,8 +439,15 @@ function deckGun(
   swatch(barrel.palette, first, 'gunSteel');
   if (detail <= 1) {
     // Breech operating crank lever (starboard) and recoil lug connecting to hydraulic rods.
-    first = beam(barrel.palette, vec3(0.18, 0.06, -0.78), vec3(0.32, 0.16, -0.84), 0.024, 0.024);
-    swatch(barrel.palette, first, 'bronze');
+    first = beam(breech.palette, vec3(0.18, 0.06, -0.78), vec3(0.32, 0.16, -0.84), 0.024, 0.024);
+    swatch(breech.palette, first, 'bronze');
+    // Wedge block (`deckGunBreech`, slides to starboard) covering the chamber mouth.
+    first = box(breech.palette, 0.22, 0.17, 0.16, 0.012, 1);
+    breech.palette.place({ z: -0.91 }, first);
+    swatch(breech.palette, first, 'gunSteel');
+    first = cylinder(barrel.palette, 0.062, 0.955, 0.963, 14);
+    barrel.palette.place({ rx: -Math.PI / 2 }, first);
+    swatch(barrel.palette, first, 'blackPaint');
     first = box(barrel.palette, 0.24, 0.15, 0.12, 0.015, 1);
     barrel.palette.place({ y: -0.18, z: -0.68 }, first);
     swatch(barrel.palette, first, 'gunSteel');
@@ -466,6 +475,9 @@ function flak(
   s: MaterialBuilders,
   mount: MaterialBuilders,
   gun: MaterialBuilders,
+  recoil: MaterialBuilders,
+  bolt: MaterialBuilders,
+  magazine: MaterialBuilders,
 ): void {
   const seg = detail === 0 ? 18 : 8;
   // Conical Sockel C/30 pedestal bolted to the cantilevered Wintergarten grating.
@@ -522,12 +534,12 @@ function flak(
   // Elevating 2 cm C/30 receiver, recoil cradle, side magazine, barrel and flash hider.
   first = box(gun.paint, 0.18, 0.22, 0.78, 0.025, 1);
   gun.paint.mapUvs(weathered, first);
-  first = cylinder(gun.palette, 0.055, -0.22, 0.56, 10);
-  gun.palette.place({ rx: Math.PI / 2, y: 0.06 }, first);
-  swatch(gun.palette, first, 'gunSteel');
+  first = cylinder(recoil.palette, 0.055, -0.22, 0.56, 10);
+  recoil.palette.place({ rx: Math.PI / 2, y: 0.06 }, first);
+  swatch(recoil.palette, first, 'gunSteel');
   // Long slender 2 cm barrel + conical flash suppressor.
   first = lathe(
-    gun.palette,
+    recoil.palette,
     [
       [0.036, 0.42],
       [0.028, 0.95],
@@ -539,12 +551,19 @@ function flak(
     ],
     detail === 0 ? 12 : 8,
   );
-  gun.palette.place({ rx: Math.PI / 2, y: 0.05 }, first);
-  swatch(gun.palette, first, 'gunSteel');
+  recoil.palette.place({ rx: Math.PI / 2, y: 0.05 }, first);
+  swatch(recoil.palette, first, 'gunSteel');
+  // Cocking handle on the starboard side of the receiver.
+  first = box(bolt.palette, 0.05, 0.03, 0.1, 0.008, 1);
+  bolt.palette.place({ x: 0.105, y: 0.075, z: 0.16 }, first);
+  swatch(bolt.palette, first, 'gunSteel');
+  first = cylinder(bolt.palette, 0.012, 0.12, 0.19, 6);
+  bolt.palette.place({ rz: -Math.PI / 2, y: 0.075, z: 0.16 }, first);
+  swatch(bolt.palette, first, 'bronze');
   // 20-round side box magazine (port side).
-  first = box(gun.palette, 0.06, 0.24, 0.18, 0.01, 1);
-  gun.palette.place({ x: -0.14, y: 0.02, z: 0.12 }, first);
-  swatch(gun.palette, first, 'gunSteel');
+  first = box(magazine.palette, 0.06, 0.24, 0.18, 0.01, 1);
+  magazine.palette.place({ x: -0.14, y: 0.02, z: 0.12 }, first);
+  swatch(magazine.palette, first, 'gunSteel');
   if (detail === 0) {
     // Open spider-web AA ring sight.
     const ring: Vec3[] = [];
@@ -1832,18 +1851,21 @@ export function buildFittings(
     const barrel = animateGun
       ? group('deckGunRecoil', ePivot, 'deckGunElevation', true)
       : builders();
+    const breech = animateGun ? group('deckGunBreech', ePivot, 'deckGunRecoil', true) : builders();
     const tampion = animateGun
       ? group('deckGunTampion', ePivot, 'deckGunRecoil', true)
       : builders();
-    deckGun(d, s, carriage, cradle, barrel, tampion);
+    deckGun(d, s, carriage, cradle, barrel, breech, tampion);
     if (!animateGun) {
       placeAll(carriage, tPivot);
       placeAll(cradle, ePivot);
       placeAll(barrel, ePivot);
+      placeAll(breech, ePivot);
       placeAll(tampion, ePivot);
       appendAll(s, carriage);
       appendAll(s, cradle);
       appendAll(s, barrel);
+      appendAll(s, breech);
       appendAll(s, tampion);
     }
   }
@@ -1852,11 +1874,19 @@ export function buildFittings(
     const tPivot = FLAK_TRAVERSE_PIVOT();
     const ePivot = vec3(tPivot.x, tPivot.y + FLAK_TRUNNION_HEIGHT, tPivot.z);
     if (lod.separateAnimated) {
-      flak(d, s, group('flakTraverse', tPivot), group('flakElevation', ePivot, 'flakTraverse'));
+      flak(
+        d,
+        s,
+        group('flakTraverse', tPivot),
+        group('flakElevation', ePivot, 'flakTraverse'),
+        group('flakRecoil', ePivot, 'flakElevation'),
+        group('flakBolt', ePivot, 'flakElevation'),
+        group('flakMagazine', ePivot, 'flakElevation'),
+      );
     } else {
       const mount = builders();
       const gun = builders();
-      flak(d, s, mount, gun);
+      flak(d, s, mount, gun, gun, gun, gun);
       // Default elevation (barrel raised) and aft traverse baked into the static copy.
       for (const key of ['paint', 'palette', 'wood'] as const) {
         mount[key].place({ ry: Math.PI });

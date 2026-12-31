@@ -1,7 +1,6 @@
-import { DEG_TO_RAD, RAD_TO_DEG, normalizeHeadingDeg } from './math.ts';
 import { AIR, AIRFRAMES } from './aviationConfig.ts';
 import { range, inView, visibility } from './aviationSensors.ts';
-import type { AirReport, AirWorld, Flight, Airspace, Fix } from './aviationTypes.ts';
+import type { AirReport, AirWorld, Flight, Fix } from './aviationTypes.ts';
 import type { Vec2 } from './types.ts';
 
 export function estimate(position: Vec2, timeS: number, errorM: number, angle: number): Fix {
@@ -54,31 +53,4 @@ export function recon(p: Flight, w: AirWorld, timeS: number): AirReport | null {
     };
   }
   return null;
-}
-
-// Off-scene pack stations dead reckon solely from the last received radio message.
-export function vectorPack(
-  pack: Airspace['pack'],
-  report: AirReport | null,
-  t: number,
-  dt: number,
-) {
-  if (!pack.length || (!report && !pack[0]?.report)) return pack;
-  return pack.map((member) => {
-    if (!report) return { ...member, report: null };
-    const leg = (t - report.timeS) * report.speedMps;
-    const bearing = report.courseDeg * DEG_TO_RAD;
-    const dx = report.positionM.x + leg * Math.sin(bearing) - member.positionM.x;
-    const dz = report.positionM.z + leg * Math.cos(bearing) - member.positionM.z;
-    const course = Math.atan2(dx, dz);
-    const step = Math.min(AIR.packSpeed * dt, Math.hypot(dx, dz));
-    return {
-      report,
-      headingDeg: normalizeHeadingDeg(course * RAD_TO_DEG),
-      positionM: {
-        x: member.positionM.x + step * Math.sin(course),
-        z: member.positionM.z + step * Math.cos(course),
-      },
-    };
-  });
 }

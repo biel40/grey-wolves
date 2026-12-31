@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="256" viewBox="0 0 1024 256">
+  <!-- Original hand-painted style emblems for the allied boats: wolf, falcon, pole star, shark. All face the bow (right). -->
+  <defs>
+    <filter id="brush" x="-10%" y="-10%" width="120%" height="120%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.045" numOctaves="2" seed="7" result="n"/>
+      <feDisplacementMap in="SourceGraphic" in2="n" scale="5"/>
+    </filter>
+  </defs>
+  <g filter="url(#brush)" stroke-linejoin="round" stroke-linecap="round">
+    <g>
+      <path fill="#d9d5c6" stroke="#1d2023" stroke-width="7" d="M34 214C40 176 44 140 66 112L58 44L98 78L112 34L142 82C164 92 178 106 190 122L230 140C236 146 236 154 230 160L212 168C206 182 192 188 176 186L142 184C130 200 112 214 92 222C74 226 52 224 34 214Z"/>
+      <path fill="#1d2023" d="M138 114L164 118L158 129L144 127Z"/>
+      <path fill="none" stroke="#1d2023" stroke-width="6" d="M210 160C192 160 176 158 158 164M72 122L84 96M118 78L114 58"/>
+      <path fill="#1d2023" d="M216 138L232 142L228 154L218 150Z"/>
+      <path fill="#f2efe4" stroke="#1d2023" stroke-width="3" d="M196 160L192 174L186 160ZM178 160L174 172L168 161Z"/>
+      <path fill="none" stroke="#565b5e" stroke-width="6" d="M60 204C66 178 76 158 92 146M84 212C92 188 104 174 120 168M112 206C118 194 126 186 138 182"/>
+    </g>
+    <g transform="translate(256 0)">
+      <path fill="#ddd8c8" stroke="#1d2023" stroke-width="7" d="M112 118C84 92 52 74 18 26C60 34 112 52 146 90C152 62 170 40 206 20C200 58 196 88 182 114L212 132C228 138 236 150 234 166L212 160C202 168 188 172 172 168C156 176 138 182 120 182L66 222L70 196L38 202L84 160C94 146 102 132 112 118Z"/>
+      <path fill="none" stroke="#4a4f52" stroke-width="6" d="M46 44C74 64 100 82 122 108M66 74C86 88 100 100 112 116M194 40C184 64 174 86 164 104M132 172C142 164 154 158 166 156"/>
+      <circle cx="205" cy="145" r="5" fill="#1d2023"/>
+      <path fill="#b48a3c" stroke="#1d2023" stroke-width="4" d="M216 146C230 148 238 156 234 168L216 160Z"/>
+      <path fill="#b48a3c" stroke="#1d2023" stroke-width="4" d="M140 180L148 204L156 194L164 206L166 192L178 196L158 172Z"/>
+    </g>
+    <g transform="translate(512 0)">
+      <circle cx="128" cy="128" r="104" fill="none" stroke="#c9c8bd" stroke-width="7"/>
+      <path fill="#e2dfd0" stroke="#1d2023" stroke-width="6" d="M128 10L144 104L246 128L144 152L128 246L112 152L10 128L112 104Z"/>
+      <path fill="#8f9aa0" stroke="none" d="M128 22L128 128L141 106ZM234 128L128 128L143 150ZM128 234L128 128L114 150ZM22 128L128 128L113 106Z"/>
+      <path fill="#d3d1c4" stroke="#1d2023" stroke-width="4" d="M176 80L150 112L158 98ZM176 176L144 150L158 158ZM80 176L112 144L98 158ZM80 80L106 112L98 98Z"/>
+    </g>
+    <g transform="translate(768 0)">
+      <path fill="#cfd0c8" stroke="#1d2023" stroke-width="7" d="M12 60C36 78 46 96 58 116C84 98 108 90 130 88L142 40C160 56 172 74 178 92C206 100 230 114 244 134C234 150 212 160 188 164L196 198C176 192 160 182 148 170C112 172 82 164 58 146C46 164 32 178 10 190C20 166 26 146 28 126C28 104 22 82 12 60Z"/>
+      <path fill="#f0eee4" stroke="#1d2023" stroke-width="4" d="M244 136C228 150 206 158 184 160L190 148L200 154L206 144L216 149L222 139L232 142L234 134Z"/>
+      <circle cx="206" cy="118" r="6" fill="#1d2023"/>
+      <path fill="none" stroke="#1d2023" stroke-width="5" d="M168 112C164 124 164 134 168 144M156 112C152 124 152 134 156 146M144 112C140 124 140 134 144 146"/>
+      <path fill="none" stroke="#6f777a" stroke-width="6" d="M66 128C88 116 108 108 130 106"/>
+    </g>
+  </g>
+</svg>

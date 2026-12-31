@@ -39,6 +39,7 @@ import {
   svg,
   type LampState,
 } from './components.ts';
+import { renderControlsGuide, type ControlsReferenceRow } from './controlsGuide.ts';
 import { setText } from './dom.ts';
 import {
   formatDepth,
@@ -104,7 +105,7 @@ export interface PanelContext {
   readonly missionOrders?: string;
   readonly initialBow: number;
   readonly initialStern: number;
-  readonly controls: ReadonlyArray<readonly [string, string, string]>;
+  readonly controls: ReadonlyArray<ControlsReferenceRow>;
   readonly onClose: () => void;
 }
 
@@ -1482,32 +1483,7 @@ export class HelpPanel implements StationPanel {
   constructor(ctx: PanelContext) {
     const { root, body } = panelShell(ctx, 'command', t('help.title'), t('help.sub'));
     root.classList.add('panel-help');
-    const columns = document.createElement('div');
-    columns.className = 'help-columns';
-    const groups = new Map<string, HTMLDListElement>();
-    for (const [group, keys, text] of ctx.controls) {
-      let dl = groups.get(group);
-      if (!dl) {
-        const section = document.createElement('section');
-        const h = document.createElement('h3');
-        h.className = 'engraved';
-        h.textContent = group;
-        dl = document.createElement('dl');
-        section.append(h, dl);
-        columns.append(section);
-        groups.set(group, dl);
-      }
-      const dt = document.createElement('dt');
-      for (const k of keys.split(' ')) {
-        const kbd = document.createElement('kbd');
-        kbd.textContent = k;
-        dt.append(kbd);
-      }
-      const dd = document.createElement('dd');
-      dd.textContent = text;
-      dl.append(dt, dd);
-    }
-    body.append(columns);
+    renderControlsGuide(body, ctx.controls, ctx.signal);
     this.element = root;
   }
 

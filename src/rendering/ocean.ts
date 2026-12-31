@@ -82,9 +82,8 @@ uniform vec4 uOceanGrid;
 
 varying vec3 vWorldPos;
 varying vec3 vNormal;
-varying float vCrest;
+varying vec2 vBlast; // (height, crest)
 varying vec2 vRestXZ;
-varying float vCellSize;
 
 ${OCEAN_WAVE_GLSL}
 ${OCEAN_BLAST_GLSL}
@@ -96,10 +95,8 @@ void main(void) {
   // this spacing can sample, so re-centring the grid never makes the surface swim or alias.
   float cellSize = oceanGridCellSize(wp.xz - uFocusPos);
   vRestXZ = wp.xz;
-  vCellSize = cellSize;
 
   vec3 displacement = vec3(0.0);
-  float maxAmp = 0.0;
 
   // Gerstner tangent (Z) and binormal (X) accumulators for exact analytical normals.
   vec3 tangent = vec3(0.0, 0.0, 1.0);
@@ -110,7 +107,6 @@ void main(void) {
       uWaveDirAmp[i], uWaveFreq[i], wp.xz, cellSize
     );
     displacement += wave.displacement;
-    maxAmp += wave.fadedAmplitude;
 
     vec2 dir = wave.direction;
     binormal.x -= dir.x * dir.x * wave.horizontalSlope;
@@ -132,9 +128,7 @@ void main(void) {
 
   // Left-handed Y-up cross(tangent, binormal) points upward (+Y).
   vNormal = normalize(cross(tangent, binormal));
-  float normH = maxAmp > 0.001 ? (wp.y / maxAmp + 1.0) * 0.5 : 0.5;
-  float slopeSteep = clamp(1.0 - vNormal.y, 0.0, 1.0);
-  vCrest = clamp((normH - 0.55) / 0.45 + slopeSteep * 1.4 + blast.crest, 0.0, 1.0);
+  vBlast = vec2(blast.height, blast.crest);
 
   gl_Position = viewProjection * wp;
 }
@@ -147,6 +141,7 @@ uniform sampler2D uRippleNormal;
 uniform sampler2D uRefractionTex;
 uniform vec3 uCameraPos;
 uniform float uTime;
+uniform vec2 uFocusPos;
 uniform float uDetailLevel;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
@@ -188,9 +183,8 @@ ${OCEAN_RESIDUAL_WAVE_GLSL}
 
 varying vec3 vWorldPos;
 varying vec3 vNormal;
-varying float vCrest;
+varying vec2 vBlast;
 varying vec2 vRestXZ;
-varying float vCellSize;
 
 vec2 rot2(vec2 p, float ca, float sa) {
   return vec2(ca * p.x - sa * p.y, sa * p.x + ca * p.y);
@@ -252,7 +246,16 @@ void main(void) {
     // At high free-camera elevations one pixel spans many metres along the view ray.
     footprint *= mix(1.0, inversesqrt(max(abs(V.y),0.02)),smoothstep(600.,2300.,dist));
   #endif
-  vec2 residualSlope = oceanResidualWaveSlope(vRestXZ, vCellSize, footprint);
+  // Evaluate cell size per pixel instead of interpolating vCellSize linearly across convex outer triangles.
+  float cellSize = oceanGridCellSize(vRestXZ - uFocusPos);
+  float waveHeight;
+  float waveAmplitude;
+  vec2 residualSlope = oceanResidualWaveSlope(
+    vRestXZ, cellSize, footprint, waveHeight, waveAmplitude
+  );
+  float normH = ((waveHeight + vBlast.x) / max(waveAmplitude, 0.001) + 1.0) * 0.5;
+  float slopeSteep = clamp(1.0 - normalize(vNormal).y, 0.0, 1.0);
+  float crest = clamp((normH - 0.55) / 0.45 + slopeSteep * 1.4 + vBlast.y, 0.0, 1.0);
   vec3 N = normalize(vec3(vNormal.x - residualSlope.x, vNormal.y, vNormal.z - residualSlope.y));
 
   // Anti-tiling: a slow, rotated, non-harmonic macro mask trades weight between the two ripple
@@ -303,7 +306,7 @@ void main(void) {
 
   // Shared whitecap & naval foam masks.
   float foamHeight = s1.a * 0.42 + s2.a * 0.36 + s3.a * 0.22;
-  float crestTrigger = smoothstep(0.38, 0.95, vCrest);
+  float crestTrigger = smoothstep(0.38, 0.95, crest);
   float foamMask = smoothstep(0.52, 0.78, foamHeight * (0.42 + 0.76 * crestTrigger))
     * crestTrigger
     * midFade
@@ -352,7 +355,7 @@ void main(void) {
     float camDepth = max(0.0, uOpticsSurfaceY.x - uCameraPos.y);
     vec3 tirVolume = opticsInScatterColor(camDepth + 14.0, reflDown);
     float rippleSheen = clamp(0.68 + 0.55 * (1.0 - N.y) + 0.32 * (n1.x + n2.y) * midFade, 0.4, 1.45);
-    float tirCrestGlow = vCrest * 0.16 * exp(-camDepth / 35.0) * min(1.2, sunInt);
+    float tirCrestGlow = crest * 0.16 * exp(-camDepth / 35.0) * min(1.2, sunInt);
     vec3 tirCol = tirVolume * (1.28 * rippleSheen)
       + uSeaShallow * vec3(0.65, 0.92, 0.95) * (0.22 * rippleSheen + tirCrestGlow);
 
@@ -401,8 +404,8 @@ void main(void) {
   vec3 skyRefl = sampleSkyDome(vec3(R.x, max(0.0, R.y), R.z), L, sunInt);
 
   float NdotL = max(dot(N, L), 0.0);
-  float sss = pow(max(dot(V, -L + N * 0.5), 0.0), 3.2) * vCrest * 0.42;
-  float bodyMix = clamp(0.16 + vCrest * 0.48 + navalTurb * 0.42 + (1.0 - NdotV) * 0.10, 0.0, 1.0);
+  float sss = pow(max(dot(V, -L + N * 0.5), 0.0), 3.2) * crest * 0.42;
+  float bodyMix = clamp(0.16 + crest * 0.48 + navalTurb * 0.42 + (1.0 - NdotV) * 0.10, 0.0, 1.0);
   vec3 body = mix(uSeaDeep, uSeaShallow, bodyMix);
   body += uSeaDeep * (0.32 * NdotL);
   body += uSeaShallow * uSunColor * (sss + navalTurb * 0.20);

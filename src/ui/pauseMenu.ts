@@ -3,9 +3,9 @@ import { DisposableBag, type Disposable } from '../core/lifecycle.ts';
 import { t, type MessageKey } from '../i18n/index.ts';
 import { fromTemplate, requireElement, setText, translateTree } from './dom.ts';
 import { ScenarioConfigPanel, type ScenarioConfigAdapter } from './scenarioConfigPanel.ts';
+import type { ControlsReferenceRow } from './controlsGuide.ts';
 import {
   SettingsPanel,
-  type ControlsReferenceRow,
   type PlayerSettingsAdapter,
   type SettingsCategory,
 } from './settingsPanel.ts';

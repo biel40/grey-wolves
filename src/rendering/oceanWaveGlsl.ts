@@ -13,7 +13,6 @@ struct OceanWaveSample {
   vec2 direction;
   float verticalSlope;
   float horizontalSlope;
-  float fadedAmplitude;
 };
 
 float oceanGridSpacingAt(float offsetM) {
@@ -46,7 +45,7 @@ float oceanGeometryWaveWeight(float wavelength, float cellSize) {
 
 OceanWaveSample sampleOceanWave(vec4 dirAmp, vec4 freq, vec2 restXZ, float cellSize) {
   if (freq.w <= 0.0 || dirAmp.z == 0.0) {
-    return OceanWaveSample(vec3(0.0), vec2(0.0), 0.0, 0.0, 0.0);
+    return OceanWaveSample(vec3(0.0), vec2(0.0), 0.0, 0.0);
   }
   float amplitude = dirAmp.z * oceanGeometryWaveWeight(freq.w, cellSize);
   float horizontalAmplitude = dirAmp.w * amplitude;
@@ -56,25 +55,34 @@ OceanWaveSample sampleOceanWave(vec4 dirAmp, vec4 freq, vec2 restXZ, float cellS
   vec2 horizontal = dirAmp.xy * horizontalAmplitude * c;
   return OceanWaveSample(
     vec3(horizontal.x, amplitude * s, horizontal.y), dirAmp.xy,
-    freq.x * amplitude * c, freq.x * horizontalAmplitude * s, amplitude
+    freq.x * amplitude * c, freq.x * horizontalAmplitude * s
   );
 }
 `;
 
 // Height slope of the waves the grid could not displace, shaded per pixel and faded by the
 // pixel footprint so the far field converges instead of shimmering.
+// `height` and `fullAmplitude` ignore the grid: whitecaps taken from the displaced waves alone
+// would move with the camera.
 export const OCEAN_RESIDUAL_WAVE_GLSL = /* glsl */ `
-vec2 oceanResidualWaveSlope(vec2 restXZ, float cellSize, float footprint) {
+vec2 oceanResidualWaveSlope(
+  vec2 restXZ, float cellSize, float footprint, out float height, out float fullAmplitude
+) {
   vec2 slope = vec2(0.0);
+  height = 0.0;
+  fullAmplitude = 0.0;
   for (int i = 0; i < ${WAVE_COUNT}; i++) {
     vec4 dirAmp = uWaveDirAmp[i];
     vec4 freq = uWaveFreq[i];
     if (freq.w <= 0.0) continue;
-    float w = (1.0 - oceanGeometryWaveWeight(freq.w, cellSize)) * smoothstep(
+    fullAmplitude += abs(dirAmp.z);
+    float pixelWeight = smoothstep(
       ${glslFloat(LOD.pixelMinSamples)}, ${glslFloat(LOD.pixelFullSamples)}, freq.w / footprint
     );
-    if (w <= 0.001) continue;
+    if (pixelWeight <= 0.001) continue;
     float phase = freq.x * dot(dirAmp.xy, restXZ) - freq.y * uTime + freq.z;
+    height += dirAmp.z * sin(phase) * pixelWeight;
+    float w = (1.0 - oceanGeometryWaveWeight(freq.w, cellSize)) * pixelWeight;
     slope += dirAmp.xy * (freq.x * dirAmp.z * cos(phase) * w);
   }
   return slope;

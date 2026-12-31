@@ -22,7 +22,7 @@ import {
 } from '../core/visualSettings.ts';
 import { DEFAULT_BATHYMETRY_CONFIG, type BathymetryConfig } from '../simulation/bathymetry.ts';
 import { SUBMARINE_TARGET_ID, type ArtilleryEvent } from '../simulation/navalArtillery.ts';
-import type { SimulationSnapshot, TorpedoDoorState } from '../simulation/types.ts';
+import type { SimulationSnapshot } from '../simulation/types.ts';
 import { CameraCollisionSolver } from './cameraCollision/solver.ts';
 import {
   DEFAULT_CAMERA_COLLISION_CONFIG,
@@ -71,11 +71,13 @@ import {
   type TorpedoLaunchFxConfig,
 } from './torpedoRenderer.ts';
 import {
-  TorpedoTubeController,
+  type TorpedoTubeController,
   type TorpedoTubeAnimConfig,
   type TorpedoTubeEventKind,
   type TorpedoTubeIndex,
 } from './uboat/torpedoTubeStateMachine.ts';
+import { BoatTubes } from './uboat/boatTubes.ts';
+import { PackRenderer } from './uboat/packRenderer.ts';
 import { Uboat } from './uboat/uboat.ts';
 import { projectScarToUboatSurface, SubmarineDamageEffects } from './uboat/submarineDamageFx.ts';
 import { UnderwaterAtmospherePass } from './underwaterAtmospherePass.ts';
@@ -176,7 +178,9 @@ export class GameRenderer implements Disposable {
   #lastCrashS = -1;
   readonly #fleet: NavalFleetRenderer;
   readonly #torpedoes: TorpedoRenderer;
+  readonly #boatTubes: BoatTubes;
   readonly #tubes: TorpedoTubeController;
+  readonly #pack: PackRenderer;
   readonly #cameraCollision: CameraCollisionSolver;
   readonly #colliderSync: VesselColliderSync;
   readonly #cameraRig: CameraRig;
@@ -204,7 +208,6 @@ export class GameRenderer implements Disposable {
   }> = [];
   #tubeAudioEventCount = 0;
   readonly #seenTorpedoIds = new Set<number>();
-  #lastDoorState: TorpedoDoorState | null = null;
   #lastDepthChargeEventId = 0;
   #primedDepthCharges = false;
   /** Decaying impact/concussion shock level in [0, 1] exposed for HUD instrument tremor. */
@@ -348,7 +351,17 @@ export class GameRenderer implements Disposable {
       options.torpedoLaunchFxConfig,
       this.#ocean.optics,
     );
-    this.#tubes = new TorpedoTubeController(options.torpedoTubeConfig);
+    this.#boatTubes = new BoatTubes(options.torpedoTubeConfig);
+    this.#tubes = this.#boatTubes.controller;
+    this.#pack = new PackRenderer(
+      scene,
+      this.#submarine,
+      this.#naval,
+      profile,
+      lighting,
+      this.#isHeadless,
+      this.#ocean.optics,
+    );
     this.#cameraCollision = new CameraCollisionSolver(
       options.cameraCollisionConfig ?? DEFAULT_CAMERA_COLLISION_CONFIG,
     );
@@ -737,16 +750,18 @@ export class GameRenderer implements Disposable {
     this.#artillery.drainSounds(sink);
   }
 
-  readonly #onTorpedoLaunched = (tube: TorpedoTubeIndex): void => {
-    const snap = this.#tubes.getTube(tube);
-    if (snap.state === 'CLOSED' || snap.state === 'OPENING') {
-      this.#tubes.snapToState(tube, true, true);
-    } else if (snap.state === 'EMPTY_OPEN') {
-      // Defensive sync if a reload completed on the exact same tick as launch.
-      this.#tubes.reloadTube(tube);
-    }
-    this.#tubes.fireTube(tube);
-  };
+  /** Hull a torpedo leaves from: the player's, an ally's, or null for one that is not drawn. */
+  readonly #muzzlesOf = (ownerId: string | undefined): Uboat | null =>
+    (ownerId ?? SUBMARINE_TARGET_ID) === SUBMARINE_TARGET_ID
+      ? this.#submarine
+      : this.#pack.hullOf(ownerId!);
+
+  get orbitCamera() {
+    return this.#cameraRig.camera;
+  }
+  get orbitRadius() {
+    return this.#cameraRig.desiredOrbitRadius;
+  }
 
   get cameraMode(): CameraMode {
     return this.#cameraRig.mode;
@@ -942,13 +957,15 @@ export class GameRenderer implements Disposable {
     severity: number,
   ): void => {
     const impulse = IMPACT_PROFILES[profileId].hullImpulse * severity;
-    this.#submarine.applyImpactImpulse(
+    const ally = ev.targetId !== undefined && ev.targetId !== SUBMARINE_TARGET_ID;
+    (ally ? this.#pack.hullOf(ev.targetId!) : this.#submarine)?.applyImpactImpulse(
       impulse,
       ev.localX ?? 0,
       ev.localY ?? 1,
       ev.localZ ?? 0,
       false,
     );
+    if (ally) return;
     this.#impactShockLevel = Math.min(1, Math.max(this.#impactShockLevel, impulse * 0.95));
   };
 
@@ -1001,6 +1018,7 @@ export class GameRenderer implements Disposable {
     this.#artillery.setQuality(profile);
     this.#depthCharges.setQuality(profile);
     this.#fleet.setQuality(profile);
+    this.#pack.setQuality(profile);
     this.#torpedoes.setQuality(profile);
   }
 
@@ -1036,6 +1054,7 @@ export class GameRenderer implements Disposable {
     this.#artillery.applyLighting(lighting);
     this.#depthCharges.applyLighting(lighting);
     this.#fleet.applyLighting(lighting);
+    this.#pack.applyLighting(lighting);
     this.#torpedoes.applyLighting(lighting);
   }
 
@@ -1064,42 +1083,13 @@ export class GameRenderer implements Disposable {
     // 1. Sync per-tube deterministic visual state machine with simulation door orders,
     //    reloaded bow warheads and newly fired torpedoes BEFORE updating submarine meshes so the
     //    seated warhead hands off seamlessly to the emerging torpedo on the exact same frame.
-    const doorState = current.submarine.torpedoDoorState;
-    const bowTubes = current.submarine.torpedoSystem?.bowTubes;
-    if (this.#lastDoorState === null) {
-      const openNow = doorState === 'OPEN';
-      for (let t = 1; t <= 5; t++) {
-        const bowLoaded = t <= 4 && bowTubes ? bowTubes[t - 1]?.state === 'READY' : true;
-        const loaded = t === 5 ? current.submarine.sternTorpedoesRemaining > 0 : bowLoaded;
-        if (openNow || !loaded) {
-          this.#tubes.snapToState(t as TorpedoTubeIndex, openNow, loaded);
-        }
-      }
-    } else if (doorState !== this.#lastDoorState && !current.paused) {
-      if (doorState === 'OPENING') {
-        this.#tubes.openAll();
-      } else if (doorState === 'CLOSING') {
-        this.#tubes.forceCloseAll();
-      }
-    }
-    this.#lastDoorState = doorState;
-    if (bowTubes) {
-      for (let i = 0; i < bowTubes.length; i++) {
-        const slot = bowTubes[i];
-        if (!slot || slot.state !== 'READY') continue;
-        const tubeNum = slot.id as TorpedoTubeIndex;
-        if (!this.#tubes.getTube(tubeNum).loaded) {
-          this.#tubes.reloadTube(tubeNum);
-        }
-      }
-    }
+    this.#boatTubes.sync(current.submarine, current.paused);
     for (let i = 0; i < current.torpedoes.length; i++) {
       const torp = current.torpedoes[i];
       if (!torp || this.#seenTorpedoIds.has(torp.id)) continue;
       this.#seenTorpedoIds.add(torp.id);
-      const tubeNum: TorpedoTubeIndex =
-        torp.tubeIndex ?? (torp.tubeSide === 'stern' ? 5 : torp.tubeSide === 'port' ? 2 : 1);
-      this.#onTorpedoLaunched(tubeNum);
+      const own = (torp.ownerId ?? SUBMARINE_TARGET_ID) === SUBMARINE_TARGET_ID;
+      (own ? this.#boatTubes : this.#pack.tubesOf(torp.ownerId!))?.launched(torp);
     }
     if (simDt > 0) this.#tubes.step(simDt);
 
@@ -1171,7 +1161,20 @@ export class GameRenderer implements Disposable {
       this.#cameraRig.activePosition,
       this.#cameraRig.mode === 'deckGun' ? this.deckGunMagnification : this.opticMagnification,
     );
-    this.#colliderSync.sync(this.#submarine, this.#fleet);
+    if (current.wolfpack) {
+      this.#pack.update(
+        previous.wolfpack?.boats ?? current.wolfpack.boats,
+        current.wolfpack.boats,
+        alpha,
+        this.#options.fixedDtS,
+        timeS,
+        simDt,
+        this.#cameraRig.activePosition,
+        this.#waterBlend.water > 0.5,
+        this.#cameraRig.mode === 'deckGun' ? this.deckGunMagnification : this.opticMagnification,
+      );
+    }
+    this.#colliderSync.sync(this.#submarine, this.#fleet, this.#pack);
     this.#cameraRig.resolveCollisions(current.paused ? 0 : frameDtS);
     this.#cameraCollisionDebugHook?.(this.#cameraCollision);
     const camPos = this.#cameraRig.activePosition;
@@ -1292,6 +1295,7 @@ export class GameRenderer implements Disposable {
       undefined,
       undefined,
       depthLight.scalar,
+      this.#muzzlesOf,
     );
 
     // Collect synchronized per-tube audio events anchored to each tube's world muzzle.
@@ -1663,6 +1667,7 @@ export class GameRenderer implements Disposable {
     this.#dieselExhaust.dispose();
     this.#navigationGizmos.dispose();
     this.#torpedoes.dispose();
+    this.#pack.dispose();
     this.#fleet.dispose();
     this.#depthCharges.dispose();
     this.#aircraft.dispose();
